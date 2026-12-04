@@ -8,6 +8,7 @@ Both functions accept a seed or a caller-owned numpy.random.Generator.
 
 from dataclasses import asdict, dataclass
 from functools import cached_property
+from statistics import NormalDist
 from typing import get_args
 
 import numpy as np
@@ -22,18 +23,22 @@ from .geometry import (
     Scale,
     Spatial,
     Translate,
+    Warp,
     compile_geometry,
 )
 from .pixels import (
     JPEG,
     BleedThrough,
+    Blots,
     Exposure,
+    FieldNoise,
     GaussianBlur,
     MotionBlur,
     Noise,
     Paper,
     Photometric,
     Speckle,
+    Spread,
     ThinStrokes,
     Threshold,
     apply_step,
@@ -64,6 +69,61 @@ class Recipe:
         steps = [s for s in self.steps if isinstance(s, Spatial)]
         return compile_geometry(self.size, self.staff_space, steps)
 
+    @cached_property
+    def ink_margin(self) -> float:
+        """Output pixels by which a label's damaged ink (darker than 128) may lie outside its
+        clean box carried by the geometric map. The rule for labels: grow every mapped box by
+        this much on each side (tests/damage/test_engraved.py checks it shape by shape).
+
+        Derivation: outside a box, all of that label's ink lies beyond one edge of the box, in a
+        half-plane. After Gaussian blurs of total variance s^2, a pixel at distance d from that
+        half-plane is darkened by at most 255 (1 - Phi(d / s)), so a later Threshold at L with
+        additive noise bounded by A (three sigma of FieldNoise, four of Noise) turns it black
+        only if d < s Phi^-1((L + A) / 255); a page that ends grey counts as thresholded at 128.
+        Spread adds its radius. The geometric map scales the bound, plus one source pixel for
+        anti-aliased clean edges, by its largest scale (5% more for Warp and Perspective
+        stretch) and adds one pixel for bilinear resampling and the minification filter. Ink
+        where two labels' blurs overlap (a closed gap) is covered only by the box of the
+        nearer label. Specks (Blots and Speckle below 128) are new ink that belongs to no
+        label and are not covered; JPEG, Paper and BleedThrough are taken not to move ink
+        edges, and so is Exposure, which keeps them exactly with gamma 1 and brightness 0 (as
+        in engraved_low).
+        """
+        margin, variance, noise = 0.0, 0.0, 0.0
+        warped = False
+
+        def threshold(level):
+            if variance == 0:
+                return 0.0
+            if level + noise >= 255:
+                return float("inf")
+            return variance**0.5 * max(0.0, NormalDist().inv_cdf((level + noise) / 255))
+
+        for step in self.steps:
+            if isinstance(step, Spatial):
+                if not warped:
+                    margin += threshold(128)
+                    variance, noise = 0.0, 0.0
+                    # one source pixel for anti-aliased edges of the clean page
+                    margin = (margin + 1) * max(self.geometry.scale_xy) * 1.05 + 1
+                    warped = True
+                continue
+            match step:
+                case GaussianBlur(sigma):
+                    variance += sigma**2
+                case MotionBlur(strength):
+                    variance += strength
+                case FieldNoise(sigma, _):
+                    noise += 3 * sigma
+                case Noise(sigma):
+                    noise += 4 * sigma
+                case Threshold(level):
+                    margin += threshold(level)
+                    variance, noise = 0.0, 0.0
+                case Spread(radius, _) if radius > 0:
+                    margin += radius
+        return float(margin + threshold(128))
+
     def to_dict(self):
         steps = []
         for step in self.steps:
@@ -85,9 +145,79 @@ class Recipe:
         return cls(tuple(data["size"]), data["staff_space"], tuple(steps))
 
 
+# The engraved presets: a page printed from engraved plates and scanned in black and white, as
+# the real validation scans (docs/scan-look.md has the measurements these ranges
+# were fitted to). Lengths are in staff spaces of the page they apply to; specks and holes per
+# 1000 square staff spaces (holes: of ink).
+ENGRAVED = {
+    "blur": (0.04, 0.08),  # Gaussian sigma before the print threshold
+    "noise": (10.0, 20.0),  # FieldNoise sigma, grey levels
+    "noise_scale": (0.06, 0.15),  # FieldNoise correlation length
+    # print threshold, capped at 230 - 3 noise: no white pixel far from ink flips, and a pixel
+    # turns black only if blur brings it 25 grey levels below white, which bounds the margin
+    "level": (160, 210),
+    "spread": (0.02, 0.07),  # ink-spread radius
+    "spread_keep": (0.4, 1.0),
+    "holes": (0.0, 40.0),
+    "hole_radius": (0.02, 0.06),
+    "specks": (0.0, 2.0),
+    "speck_radius": (0.02, 0.07),
+    "fan": (0.05, 0.5),  # degrees, random sign
+    "bend": (0.02, 0.10),  # standard deviation of each bow/S coefficient
+    "bend_modes": 4,
+    "skew": (-0.15, 0.15),  # degrees
+    "aspect": (0.99, 1.01),
+    # grey version: contrast about mid-grey after the reduction, which keeps every pixel on
+    # its side of 128 (the ink stays put) and gives the share of pure black of the scans
+    "contrast": (1.1, 1.4),
+}
+ENGRAVED_TARGET = {"engraved_full": (29.0, 34.0), "engraved_low": (6.6, 7.8)}
+
+
+def _engraved(preset, size, staff_space, rng):
+    r = ENGRAVED
+    u = rng.uniform
+    target = u(*ENGRAVED_TARGET[preset])
+    aspect = u(*r["aspect"])
+    width = max(1, round(size[0] * target / staff_space * aspect))
+    height = max(1, round(size[1] * target / staff_space))
+    noise = u(*r["noise"])
+    level = min(u(*r["level"]), 230 - 3 * noise)
+    per_mpx = 1e6 / (1000 * staff_space**2)  # per 1000 square spaces -> per million pixels
+    bends = rng.normal(0, u(*r["bend"]) * target, 2 * r["bend_modes"])
+    steps = [
+        # print: ink on paper, in the clean page's pixels
+        GaussianBlur(u(*r["blur"]) * staff_space),
+        FieldNoise(noise, u(*r["noise_scale"]) * staff_space),
+        Threshold(int(level)),
+        Spread(u(*r["spread"]) * staff_space, u(*r["spread_keep"])),
+        Blots(u(*r["holes"]) * per_mpx, u(*r["hole_radius"]) * staff_space, 255),
+        Blots(u(*r["specks"]) * per_mpx, u(*r["speck_radius"]) * staff_space, 0),
+        # scan: one geometric map
+        Scale(target, aspect),
+        Warp(rng.choice((-1, 1)) * u(*r["fan"]), tuple(bends)),
+        Rotate(u(*r["skew"])),
+        Translate(*u(-0.15, 0.15, 2) * target),
+        Crop(*(int(u(0, 0.004) * n) for n in (width, height, width, height))),
+    ]
+    if preset == "engraved_full":
+        steps.append(Threshold(128))  # the bilevel scan
+    else:
+        steps.append(Exposure(u(*r["contrast"])))
+    return Recipe(size, staff_space, tuple(steps))
+
+
 def sample_recipe(preset, size, staff_space, rng, *, bleed_through=False):
-    """Sample concrete parameters. Set bleed_through when a reverse-side page is available."""
+    """Sample concrete parameters. Set bleed_through when a reverse-side page is available.
+
+    Presets: scan_low, scan_full (generic scans, ranges not fitted to real pages) and
+    engraved_full, engraved_low (fitted to the black-and-white validation scans: bilevel at
+    29-34 px per staff space, and that page reduced to grey at about 7 px per space). The
+    engraved presets ignore bleed_through.
+    """
     rng = np.random.default_rng(rng)
+    if preset in ENGRAVED_TARGET:
+        return _engraved(preset, size, staff_space, rng)
     # The 1024 px validation scans have ~7 px per space. Original scans are ~20–33;
     # include 18 px at the lower end to bridge to the ~21 px generator renders.
     lo, hi = {"scan_low": (7, 10), "scan_full": (18, 33)}[preset]

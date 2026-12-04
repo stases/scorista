@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 from PIL import ImageDraw
 
-from scorista.damage import Recipe, apply_recipe, sample_recipe
+from scorista.damage import Blots, Recipe, apply_recipe, sample_recipe
 from scorista.generator import render, svglabels
 from scorista.generator.overlay import COLOURS, OTHER
 
@@ -130,3 +130,26 @@ def write_overlays(directory):
 
 if __name__ == "__main__":
     write_overlays(Path(sys.argv[1]))
+
+
+@pytest.mark.parametrize("preset", ["engraved_full", "engraved_low"])
+@pytest.mark.parametrize("seed", [0, 1])
+def test_engraved_ink_inside_grown_boxes(stress, preset, seed):
+    """On a rendered page, every damaged ink pixel other than specks lies in some label box
+    carried by the map and grown by the recipe's ink margin."""
+    page, clean, space = stress
+    recipe = sample_recipe(preset, clean.size, space, seed)
+    steps = tuple(s for s in recipe.steps if not (isinstance(s, Blots) and s.value < 128))
+    recipe = Recipe(recipe.size, recipe.staff_space, steps)
+    ink = np.asarray(apply_recipe(clean, recipe, seed)) < 128
+    covered = np.zeros_like(ink)
+    m = recipe.ink_margin
+    for _, _, original in label_boxes(page):
+        box = recipe.geometry.map_box(corners(original))
+        if box is None:
+            continue
+        x0, y0 = max(0, int(box[0] - m)), max(0, int(box[1] - m))
+        covered[y0 : int(np.ceil(box[3] + m)), x0 : int(np.ceil(box[2] + m))] = True
+    outside = int((ink & ~covered).sum())
+    print(f"{preset} seed {seed}: margin {m:.2f} px, {outside} of {ink.sum()} ink px outside")
+    assert outside == 0

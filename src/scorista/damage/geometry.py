@@ -24,6 +24,26 @@ class Bend:
 
 
 @dataclass(frozen=True)
+class Warp:
+    """Smooth vertical displacement of the current canvas that bends each staff differently.
+
+    With u = x / width and v = y / height, a point moves down by
+    `radians(fan) * (v - 0.5) * (x - width / 2)`, so the line angle changes by `fan` degrees
+    from the top edge to the bottom edge, plus, for mode k = 0, 1, ...,
+    `cos(pi k v) * (bends[2k] * sin(pi u) + bends[2k + 1] * sin(2 pi u))` pixels: a bow and an
+    S along each line whose sizes change slowly down the page.
+    """
+
+    fan: float
+    bends: tuple[float, ...] = ()
+
+    def __post_init__(self):
+        object.__setattr__(self, "bends", tuple(float(b) for b in self.bends))
+        if len(self.bends) % 2:
+            raise ValueError("bends come in pairs (bow, S) per mode")
+
+
+@dataclass(frozen=True)
 class Perspective:
     x: float  # fractional change in homogeneous denominator from centre to right edge
     y: float  # likewise from centre to bottom
@@ -45,13 +65,40 @@ class Crop:
     bottom: int
 
 
-Spatial = Rotate | Scale | Bend | Perspective | Translate | Crop
+Spatial = Rotate | Scale | Bend | Warp | Perspective | Translate | Crop
 
 
 @dataclass(frozen=True)
 class _Parabola:
     width: int
     rise: float
+
+
+@dataclass(frozen=True)
+class _Field:
+    width: int
+    height: int
+    warp: Warp
+    inverse: bool = False
+
+    def dy(self, x, y):
+        u, v = x / self.width, y / self.height
+        out = radians(self.warp.fan) * (v - 0.5) * (x - self.width / 2)
+        bow, s = np.sin(np.pi * u), np.sin(2 * np.pi * u)
+        for k in range(len(self.warp.bends) // 2):
+            a, b = self.warp.bends[2 * k : 2 * k + 2]
+            out = out + np.cos(np.pi * k * v) * (a * bow + b * s)
+        return out
+
+    def __call__(self, x, y):
+        if not self.inverse:
+            return x, y + self.dy(x, y)
+        # x is unchanged, so the source row solves y' = y + dy(x, y); the slope of dy in y
+        # is far below one for page-scale fields, and the fixed point converges geometrically.
+        source = y
+        for _ in range(8):
+            source = y - self.dy(x, source)
+        return x, source
 
 
 def _shift(x, y):
@@ -62,6 +109,8 @@ def _transform(ops, x, y):
     for op in ops:
         if isinstance(op, _Parabola):
             y = y + op.rise * (2 * x / op.width - 1) ** 2
+        elif isinstance(op, _Field):
+            x, y = op(x, y)
         else:
             den = op[2, 0] * x + op[2, 1] * y + op[2, 2]
             x, y = (
@@ -157,6 +206,9 @@ def compile_geometry(size, staff_space, steps):
             case Bend(rise):
                 ops.append(_Parabola(width, rise))
                 continue
+            case Warp():
+                ops.append(_Field(width, height, step))
+                continue
             case Rotate(degrees):
                 a = radians(degrees)
                 rotation = [[cos(a), -sin(a), 0], [sin(a), cos(a), 0], [0, 0, 1]]
@@ -190,8 +242,13 @@ def compile_geometry(size, staff_space, steps):
             ops[-1] = matrix @ ops[-1]
         else:
             ops.append(matrix)
-    inverse = tuple(
-        _Parabola(op.width, -op.rise) if isinstance(op, _Parabola) else np.linalg.inv(op)
-        for op in reversed(ops)
-    )
+
+    def invert(op):
+        if isinstance(op, _Parabola):
+            return _Parabola(op.width, -op.rise)
+        if isinstance(op, _Field):
+            return _Field(op.width, op.height, op.warp, inverse=True)
+        return np.linalg.inv(op)
+
+    inverse = tuple(invert(op) for op in reversed(ops))
     return Geometry((width, height), tuple(ops), inverse, tuple(factors))
