@@ -1,19 +1,15 @@
 #!/bin/bash
-#SBATCH --job-name=fetch_layout_detector_weights
-#SBATCH -p all
-#SBATCH -A basusers
+# Submit from the repository root:
+#   sbatch -o "$SCORISTA_LOGS/%x-%j.out" jobs/fetch_layout_detector_weights.sbatch
+#SBATCH -J fetch_layout_detector_weights
+#SBATCH -p delta
+#SBATCH -A deltausers
 #SBATCH --gres=gpu:0
-#SBATCH -c 2
-#SBATCH --mem=8G
+#SBATCH -c 1
+#SBATCH --mem=1G
 #SBATCH -t 02:00:00
-#SBATCH --output=/home/thadziv/data/scorista/logs/fetch_layout_detector_weights-%j.out
-
-set -eu
+set -euo pipefail
+: "${SCORISTA_DATA:?export SCORISTA_DATA before sbatch}"
 cd "$SLURM_SUBMIT_DIR"
-export SCORISTA_DATA="${SCORISTA_DATA:-/home/thadziv/data/scorista}"
-# Slurm can start a batch shell with SIGCHLD masked. uv needs it to reap Python.
-exec /usr/bin/python3 -c '
-import os, signal, sys
-signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGCHLD})
-os.execv(sys.argv[1], sys.argv[1:])
-' "$HOME/.local/bin/uv" run --no-cache scripts/fetch/layout_detector_weights.py
+# Do not exec uv: Slurm starts the batch shell with SIGCHLD blocked, and exec passes that on.
+"$HOME/.local/bin/uv" run scripts/fetch/layout_detector_weights.py

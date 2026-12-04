@@ -1,74 +1,16 @@
-import hashlib
-import importlib.util
-import io
+import json
+import stat
 import zipfile
-from pathlib import Path
 
 import pytest
 
-
-SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "fetch" / "audiolabs_v2.py"
-spec = importlib.util.spec_from_file_location("audiolabs_v2", SCRIPT)
-fetch = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(fetch)
-
-PAYLOAD = b"example release asset"
-DIGEST = hashlib.sha256(PAYLOAD).hexdigest()
+import _common as common
+import audiolabs_v2 as fetch
 
 
 def test_release_url():
-    assert fetch.asset_url() == "https://github.com/apacha/OMR-Datasets/releases/download/datasets/AudioLabs_v2.zip"
-
-
-@pytest.mark.parametrize("size", [0, -1, None, 10_000_000_001])
-def test_size_guard(size):
-    with pytest.raises(ValueError):
-        fetch.check_size(size)
-
-
-def test_size_limit_inclusive():
-    fetch.check_size(10_000_000_000)
-
-
-def test_skip_requires_size_and_checksum(tmp_path, monkeypatch):
-    path = tmp_path / "asset"
-    assert not fetch.is_complete(path, len(PAYLOAD), DIGEST)
-    path.write_bytes(b"x" * len(PAYLOAD))
-    assert not fetch.is_complete(path, len(PAYLOAD), DIGEST)
-    path.write_bytes(PAYLOAD)
-    assert not fetch.is_complete(path, len(PAYLOAD) + 1, DIGEST)
-    monkeypatch.setattr(fetch, "urlopen", lambda *a, **k: pytest.fail("unnecessary GET"))
-    assert fetch.download(path, len(PAYLOAD), DIGEST) == DIGEST
-
-
-@pytest.mark.parametrize("ranges_supported", [True, False])
-def test_resume(tmp_path, monkeypatch, ranges_supported):
-    path = tmp_path / "asset"
-    partial = path.with_suffix(".part")
-    partial.write_bytes(PAYLOAD[:4])
-
-    def response(request, timeout):
-        assert request.get_header("Range") == "bytes=4-"
-        stream = io.BytesIO(PAYLOAD[4:] if ranges_supported else PAYLOAD)
-        stream.status = 206 if ranges_supported else 200
-        stream.headers = {"Content-Range": f"bytes 4-{len(PAYLOAD) - 1}/{len(PAYLOAD)}"}
-        return stream
-
-    monkeypatch.setattr(fetch, "urlopen", response)
-    assert fetch.download(path, len(PAYLOAD), DIGEST) == DIGEST
-    assert path.read_bytes() == PAYLOAD
-    assert not partial.exists()
-
-
-def test_corrupt_response_is_never_promoted(tmp_path, monkeypatch):
-    stream = io.BytesIO(b"x" * len(PAYLOAD))
-    stream.status = 200
-    stream.headers = {}
-    monkeypatch.setattr(fetch, "urlopen", lambda *a, **k: stream)
-    path = tmp_path / "asset"
-    with pytest.raises(ValueError, match="SHA-256 mismatch"):
-        fetch.download(path, len(PAYLOAD), DIGEST)
-    assert not path.exists()
+    assert (f"https://github.com/{fetch.REPO}/releases/download/{fetch.TAG}/{fetch.ARCHIVE.name}"
+            == "https://github.com/apacha/OMR-Datasets/releases/download/datasets/AudioLabs_v2.zip")
 
 
 def test_unpack_repairs_corrupt_member_and_skips_intact_member(tmp_path):
@@ -86,8 +28,6 @@ def test_unpack_repairs_corrupt_member_and_skips_intact_member(tmp_path):
 
 
 def test_annotation_inventory_counts_each_coco_box_once(tmp_path):
-    import json
-
     coco = tmp_path / "coco"
     coco.mkdir()
     img = tmp_path / "score/img"
@@ -98,12 +38,52 @@ def test_annotation_inventory_counts_each_coco_box_once(tmp_path):
         "images": [{"id": 3, "file_name": "page.png", "license": 2}],
         "categories": [{"id": "1", "name": "stave"}],
         "licenses": [{"id": "2", "name": "test license"}],
-        "annotations": [{"image_id": 3, "category_id": 1}] * 2,
+        "annotations": [{"image_id": 3, "category_id": 1, "bbox": [1, 2, 3, 4]}] * 2,
     }))
     inventory = fetch.annotation_inventory(tmp_path)
     assert inventory["page_images"] == inventory["pages_with_boxes"] == 1
     assert inventory["boxes_per_class"] == {"stave": 2}
+    assert inventory["unique_boxes_per_class"] == {"stave": 1}
+    assert inventory["duplicate_boxes"] == inventory["pages_with_duplicate_boxes"] == 1
     assert inventory["image_counts_by_license_id"] == {2: 1}
     (img / "extra.png").touch()
     with pytest.raises(ValueError, match="Page images"):
         fetch.annotation_inventory(tmp_path)
+
+
+@pytest.mark.parametrize(("name", "mode"), [
+    ("../x", stat.S_IFREG), ("a/../x", stat.S_IFREG), ("absolute", stat.S_IFREG),
+    ("symlink", stat.S_IFLNK), ("fifo", stat.S_IFIFO), ("device", stat.S_IFCHR),
+])
+def test_reject_unsafe_members(tmp_path, name, mode):
+    archive = tmp_path / "release.zip"
+    dest = tmp_path / "unpacked"
+    # This absolute path is inside dest, so a containment-only check would pass.
+    member = zipfile.ZipInfo(str(dest / "x") if name == "absolute" else name)
+    member.create_system = 3
+    member.external_attr = mode << 16
+    with zipfile.ZipFile(archive, "w") as source:
+        source.writestr(member, "../x")
+    with pytest.raises(ValueError, match="Unsafe archive entry"):
+        fetch.unpack(archive, dest)
+    assert not dest.exists()
+    assert not (tmp_path / "x").exists()
+
+
+def test_complete_archive_fetch_is_offline(tmp_path, monkeypatch):
+    monkeypatch.setenv("SCORISTA_DATA", str(tmp_path))
+    root = tmp_path / fetch.DATASET
+    root.mkdir()
+    archive = root / fetch.ARCHIVE.name
+    inventory = json.dumps({
+        "info": {"version": "2.2"}, "images": [], "categories": [], "annotations": [], "licenses": [],
+    }).encode()
+    with zipfile.ZipFile(archive, "w") as source:
+        source.writestr("coco/all_annotations.json", inventory)
+    asset = common.Asset(archive.name, archive.stat().st_size, common.sha256(archive))
+    monkeypatch.setattr(fetch, "ARCHIVE", asset)
+    monkeypatch.setattr(common, "urlopen", lambda *a, **k: pytest.fail("unexpected network call"))
+    fetch.main()
+    report = json.loads((root / "FETCH_REPORT.json").read_bytes())
+    assert report["bytes_on_disk"] == asset.size + len(inventory)
+    assert report["file_counts_per_type"] == {".zip": 1, ".json": 1}
