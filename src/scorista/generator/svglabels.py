@@ -178,6 +178,7 @@ class Page:
     tree: etree._ElementTree
     unlabelled: list = field(default_factory=list)  # drawn primitives no label owns
     texts: list = field(default_factory=list)  # TextPiece per line of text, in drawing order
+    undrawn: int = 0  # music-font characters of texts that draw nothing (no SMuFL text font)
 
     def svg(self) -> str:
         """The patched SVG (no bounding-box helpers) used for rasterising."""
@@ -363,6 +364,7 @@ def parse_page(svg_text: str, zoom: float) -> Page:
     to_remove: list = []  # bounding-box groups / label titles: stripped before rasterising
     unlabelled: list = []  # drawn primitives that no label owns (should be empty)
     texts: list[TextPiece] = []
+    undrawn = [0]  # music-font characters of texts that draw nothing
     continuations: dict = {}  # tie/slur id -> number of continuation segments so far
 
     def _continuation(span: str) -> str:
@@ -532,9 +534,12 @@ def parse_page(svg_text: str, zoom: float) -> Page:
         if box is None:
             # a text of music-font characters only draws nothing: the rasteriser has no
             # SMuFL text font (see vocabulary.text)
-            drawn = [c for c in "".join(_lines(el)).strip() if not 0xE000 <= ord(c) <= 0xF8FF]
+            string = "".join(_lines(el)).strip()
+            drawn = [c for c in string if not 0xE000 <= ord(c) <= 0xF8FF]
             if text_only and "".join(drawn).strip():
                 unlabelled.append(("text-not-measured", tag, None))
+            elif text_only:
+                undrawn[0] += len(string) - len(drawn)
             return
 
         parent_cls = _classes(el.getparent())
@@ -621,4 +626,6 @@ def parse_page(svg_text: str, zoom: float) -> Page:
             mm["box"] = union(mm["box"], staves[sid].line_box)
         if mm["system"] is not None and mm["box"] is not None:
             systems[mm["system"]]["box"] = union(systems[mm["system"]]["box"], mm["box"])
-    return Page(width, height, labels, staves, measures, systems, tree, unlabelled, texts)
+    return Page(
+        width, height, labels, staves, measures, systems, tree, unlabelled, texts, undrawn[0]
+    )

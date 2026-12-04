@@ -5,12 +5,15 @@ same bytes for the same seed."""
 
 import importlib.util
 import json
+from collections import Counter
+from fractions import Fraction
 from pathlib import Path
 
 import pytest
 
 from scorista import formats
-from scorista.generator import pagesettings, render, source, write
+from scorista.eval import musicxml_events
+from scorista.generator import audit, pagesettings, render, source, write
 
 ROOT = Path(__file__).parents[2]
 DATA = ROOT / "tests" / "data"
@@ -58,6 +61,12 @@ def test_layout_fixtures_write_valid_folders(tmp_path, name):
     page = formats.load(out / "pages" / "0001" / "page.json")
     assert page["id"] == "source/s1/0001"
     assert page["render"]["options"]["page_settings"]["seed"] == 1
+    # no label without ink, no ink without a label (repeat dots belong to their barline's
+    # ink), positions agree with pitch, curves belong to the staff of their notes
+    for folder in (out / "pages").iterdir():
+        a = audit.page_audit(folder)
+        assert a["labels_without_ink"] == [] and a["dark_unlabelled"] == 0, folder
+        assert a["positions"]["differ"] == [] and a["curves_nearer_another_staff"] == []
 
 
 def test_relabelled_writer_output_still_reconstructs(trio):
@@ -140,3 +149,66 @@ def test_damaged_variant(tmp_path):
     a, b = (formats.load(f / "symbols.json")["marks"] for f in (clean, scan))
     assert Counter(m["cls"] for m in a) == Counter(m["cls"] for m in b)
     assert sum(summary["marks"].values()) == len(b)
+
+
+@pytest.fixture(scope="module")
+def cases(tmp_path_factory):
+    tmp = tmp_path_factory.mktemp("cases")
+    src = source.prepare(DATA / "events_cases.musicxml", tmp / "source.mei")
+    write.write_score(src, tmp / "s3", pagesettings.sample(3), None, variant="s3")
+    return tmp / "s3"
+
+
+def test_events_against_the_musicxml(cases):
+    """The cases Verovio's import loses or changes come out as the MusicXML says, by the
+    independent reader of scorista.eval: a hidden rest filling a voice, an unprinted staccato,
+    a detached-legato, a unison, a note under an octave line, a 9-in-4 group, a tie, a chord
+    with one hidden note."""
+    path, out = DATA / "events_cases.musicxml", cases
+    want = musicxml_events.source_events(musicxml_events.read_mxl(path))
+    got = musicxml_events.stage_events(formats.load(out / "score.json"))
+    counts, examples = Counter(), {}
+    musicxml_events.compare(want, got, "cases", counts, examples)
+    assert set(counts) == {"events compared"}, examples
+    events = {(k, e["onset"]): e for k, evs in got.items() for e in evs}
+    assert any(not e["visible"] and e["kind"] == "rest" for e in events.values())
+    bar2 = [e for (k, _), e in events.items() if k == (0, 1)]
+    assert [e["articulations"] for e in bar2[:2]] == [["staccato"], ["detached-legato"]]
+    assert [n[:3] for n in bar2[2]["notes"]] == [("D", 0, 4), ("D", 0, 4)]
+    assert bar2[3]["visible"]  # one hidden note does not hide its chord
+    assert [n[2] for e in got[(0, 2)] for n in e["notes"]] == [6, 6]  # under an 8va line
+    assert [e["duration"] for e in got[(0, 3)]][:3] == [Fraction(1, 36)] * 3
+    assert got[(0, 3)][-1]["notes"][0][3] is True
+
+
+def test_prepare_gives_the_same_bytes(tmp_path):
+    a = source.prepare(DATA / "events_cases.musicxml", tmp_path / "a.mei")
+    b = source.prepare(DATA / "events_cases.musicxml", tmp_path / "b.mei")
+    assert a.read_bytes().replace(b"b.musicxml", b"a.musicxml") == b.read_bytes().replace(
+        b"b.musicxml", b"a.musicxml"
+    )
+
+
+def test_a_curve_belongs_where_it_starts(cases):
+    """Ownership by the anchor (a curve's left end), not by its box centre: the slur of the
+    cases starts in bar 1 and has its centre in bar 2."""
+    page = cases / "pages" / "0001"
+    layout, symbols = formats.load(page / "layout.json"), formats.load(page / "symbols.json")
+    idx = formats.LayoutIndex(layout)
+    moved = [
+        m
+        for m in symbols["marks"]
+        if m["cls"] == "curve"
+        and idx.cell_at(m["staff"], (m["box"][0] + m["box"][2]) / 2) not in (m["cell"], None)
+    ]
+    assert moved
+    from scorista.formats import geometry as geo
+
+    assert all(m["cell"] == idx.cell_at(m["staff"], geo.anchor(m)[0]) for m in moved)
+
+
+def test_command_line_refuses_the_repository(tmp_path):
+    with pytest.raises(PermissionError):
+        write.main(
+            [str(DATA / "events_cases.musicxml"), "--out", str(ROOT / "rendered"), "--seed", "1"]
+        )

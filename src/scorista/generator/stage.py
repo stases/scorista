@@ -13,6 +13,7 @@ carries nothing (docs/formats.md, section 2).
 
 from __future__ import annotations
 
+import hashlib
 import itertools
 import math
 import random
@@ -250,6 +251,8 @@ class PageBuilder:
         self.geo = Geometry(page.tree.getroot(), zoom)
         self.counter = Counter()
         self.exceptions = Counter()  # named exceptions written on this page
+        if page.undrawn:
+            self.exceptions["music-font character in a text, not drawn"] += page.undrawn
         self.by_id, self.staff_n, self.sym = ctx.by_id, ctx.staff_n, ctx.sym
         self.part_of = {n: pid for pid, _, n in ctx.score.parts}
 
@@ -357,10 +360,11 @@ class PageBuilder:
 
     def _barlines(self, system, staves, bars) -> list:
         """The barlines of a system. Each bar starts where the bar before it ends (the first at
-        the start line); a barline printed at the left of a bar after that border (a repeat
-        start after the clef and key at a system start, or after a key change) borders no
-        cell of version 1: it is written as marks (`barline_marks`) and counted. `self.lefts`
-        gets the left border of each bar."""
+        the start line), except that a repeat start printed after that border (after the clef
+        and key at a system start, or after a key change) opens the bar; the stretch before it
+        belongs to no cell. Any other barline printed at the left of a bar borders no cell: it
+        is written as marks (`barline_marks`) and counted. `self.lefts` gets the left border
+        of each bar."""
         found = []  # (x, layout id, kind, ink, width)
         start = next(
             (b.id for b in self.lay.barlines if b.system == system.index and b.kind == "start"),
@@ -368,12 +372,18 @@ class PageBuilder:
         )
         self.lefts = [start] + [bar.right or f"invisible:{bar.measure}" for bar in bars[:-1]]
         extra = {bar.left for bar, left in zip(bars, self.lefts, strict=True) if bar.left != left}
+        kinds = {bl.id: bl.kind for bl in self.lay.barlines}
+        self.lefts = [
+            bar.left if bar.left in extra and kinds.get(bar.left) == "repeat_start" else left
+            for bar, left in zip(bars, self.lefts, strict=True)
+        ]
+        extra -= set(self.lefts)
         for bl in self.lay.barlines:
             if bl.system != system.index:
                 continue
             if bl.id in extra:
                 self.left_barlines[bl.id] = bl
-                self.exceptions["barline at the start of a system written as marks"] += 1
+                self.exceptions["barline at the left of a bar, not a repeat start: marks"] += 1
                 continue
             if bl.kind not in BARLINE_KINDS:
                 raise self.fail(f"a barline of kind {bl.kind!r}", bl.box)
@@ -440,6 +450,15 @@ class PageBuilder:
         el = self.by_id.get(_base(lab.id))
         if el is not None and el.get("staff"):
             return el.get("staff").split()[0]
+        for key in ("startid", "endid"):  # a slur or tie: the staff its start note is drawn on
+            target = self.by_id.get((el.get(key) or "").lstrip("#")) if el is not None else None
+            if target is not None:
+                note = next(target.iter(f"{MEI}note"), target)
+                if note.get(XMLID) in self.sym:
+                    return self.sym[note.get(XMLID)]["staff_n"]
+                staff = next(target.iterancestors(f"{MEI}staff"), None)
+                if staff is not None:
+                    return staff.get("n")
         return None
 
     # ---- text ----
@@ -576,7 +595,11 @@ class PageBuilder:
                         rows.append([cls, box])
                     continue
                 position = None
-                if family(cls) in ("accidental", "clef"):  # the line or space it names
+                ornament = family(cls) == "accidental" and lab.cls not in (
+                    "accidental",
+                    "keyAccidental",
+                )
+                if family(cls) in ("accidental", "clef") and not ornament:  # the line it names
                     position = round(geo.raw_position(staff, *origin))
                 self._add(lab, cls, staff, "glyph", box=box, position=position)
             elif tag == "text":
@@ -592,9 +615,8 @@ class PageBuilder:
                 self._add(lab, "ledger", staff, "ledger", segments([(a, b)], (0, w / 2)))
             elif lab.cls in ("beam", "tremolo") and tag == "polygon":
                 a, b, w = self.geo.beam_strokes(el)
-                self._add(
-                    lab, "beam", staff, "beam", segments([(a, b)], (0, w / 2)), extra=(a, b, w)
-                )
+                cls = "beam.tremolo" if lab.cls == "tremolo" else "beam"  # a fingered tremolo
+                self._add(lab, cls, staff, "beam", segments([(a, b)], (0, w / 2)), extra=(a, b, w))
             elif lab.cls == "dot" and tag in ("ellipse", "circle"):
                 self._add(lab, "dot", staff, "glyph", box=box)
             elif lab.cls in ("slur", "tie"):
@@ -691,14 +713,19 @@ class PageBuilder:
 
     # ---- symbols and truth ----
     def build_symbols(self) -> dict:
-        self.marks.sort(key=lambda r: geo.mark_order_key(r.mark))
-        rng = random.Random(self.page_id)  # fresh ids that carry nothing, not even the rank
+        # Ids and the order of marks that look alike carry nothing: the marks are shuffled and
+        # given random ids from a seed that the public files do not hold (the score ids of
+        # what the page draws), then sorted, which keeps the shuffled order among equals.
+        secret = "\n".join([self.page_id, *sorted(r.label.id for r in self.marks)])
+        rng = random.Random(hashlib.sha256(secret.encode()).hexdigest())
+        rng.shuffle(self.marks)
         taken = set()
         for rec in self.marks:
             while (mid := f"m{rng.getrandbits(32):08x}") in taken or mid in self.ctx.source_ids:
                 pass
             taken.add(mid)
             rec.mark["id"] = mid
+        self.marks.sort(key=lambda r: geo.mark_order_key(r.mark))
         return {
             **self.head("scorista-symbols"),
             "vocabulary": vocabulary.NAME,
@@ -764,10 +791,9 @@ class PageBuilder:
         return out
 
     def resolve_beams(self) -> None:
-        """Events each beam stroke spans and its level (`beam_link`). A stroke that links fewer
-        than two events cannot be a `beam` of version 1, which links two or more: a hook (a
-        fractional beam) is written as the box-only class `beamhook`, a stroke over grace notes
-        only as `gracebeam`, and both are counted."""
+        """Events each beam stroke spans and its level (`beam_link`): the notes and chords of
+        the beam whose stems the stroke touches, in printed order (a stroke of a beam nested in
+        it, such as one over grace notes, touches only its own). A hook spans one."""
         stems = {}  # MEI note or chord id -> stem (x, top, bottom, staff)
         for rec in self.marks:
             if rec.kind == "stem":
@@ -780,44 +806,40 @@ class PageBuilder:
                 beams.setdefault(_base(rec.label.id), []).append(rec)
         self.beam_link = {}
         for src, recs in beams.items():
-            for rec, spanned, level in self.beam_strokes(src, recs, stems):
-                # grace notes share the onset of the note they precede, which the strictly
-                # left-to-right beam events of version 1 refuse: a stroke links its other events
-                events = [e for e in spanned if e not in self.grace]
-                if len(events) >= 2:
-                    self.beam_link[id(rec)] = (events, level)
-                    if len(events) < len(spanned):
-                        self.exceptions["grace note under a beam stroke not linked to it"] += 1
-                    continue
-                cls = "gracebeam" if len(spanned) - len(events) >= 2 else "beamhook"
-                m = rec.mark
-                m["cls"], m["geometry"], rec.kind = cls, None, "line"
-                m["cell"] = self.idx.cell_at(m["staff"], geo.anchor(m)[0])
-                self.exceptions[f"beam stroke written as box-only {cls}"] += 1
+            for rec, events, level in self.beam_strokes(src, recs, stems):
+                if not events:  # drawn apart from its stems: link the stems it spans
+                    events = self.spanned(src, rec, stems)
+                    self.exceptions["beam stroke touching no stem, linked by its extent"] += 1
+                if not events:
+                    raise self.fail(f"a stroke of beam {src} spans no stem", rec.mark["box"])
+                self.beam_link[id(rec)] = (events, level)
+
+    def spanned(self, src, rec, stems) -> list:
+        (a, b, width), el = rec.extra, self.by_id[src]
+        members = [x.get(XMLID) for x in el.iter(f"{MEI}note", f"{MEI}chord")]
+        inside = [
+            m
+            for m in members
+            if m in stems and m in self.event_of and a[0] - width <= stems[m][0] <= b[0] + width
+        ]
+        return [self.event_of[m] for m in sorted(inside, key=lambda m: stems[m][0])]
 
     def beam_strokes(self, src, recs, stems):
-        """(stroke, events, level) of each stroke of one beam: the events by stem x; the level
-        1 for the stroke that spans the most, then by distance from it in units of the smallest
+        """(stroke, events, level) of each stroke of one beam. Level 1 is the stroke that spans
+        the most; the others count on by their distance from it in units of the smallest
         stroke gap."""
         el = self.by_id.get(src)
-        if el is not None and el.tag in (f"{MEI}beam", f"{MEI}fTrem"):
+        groups = (f"{MEI}beam", f"{MEI}beamSpan", f"{MEI}fTrem")
+        if el is None or el.tag not in groups:
+            raise self.fail(f"beam strokes of {src} without a beam element")
+        if el.tag == f"{MEI}beamSpan":  # across a barline: every stem the stroke reaches
+            members = list(stems)
+        else:
             members = [
                 x.get(XMLID)
                 for x in el.iter(f"{MEI}note", f"{MEI}chord")
                 if x.getparent().tag != f"{MEI}chord"
             ]
-        elif el is not None and el.tag == f"{MEI}beamSpan":  # stems that reach the stroke
-            space = self.idx.staves[recs[0].mark["staff"]]["staff_space"]
-            members = []
-            for m, (x, top, bottom, staff) in stems.items():
-                for rec in recs:
-                    a, b, _ = rec.extra
-                    y = geo.line_y([a, b], x)
-                    if staff == rec.mark["staff"] and top - space <= y <= bottom + space:
-                        members.append(m)
-                        break
-        else:
-            raise self.fail(f"beam strokes of {src} without a beam element")
         primary = max(recs, key=lambda r: r.extra[1][0] - r.extra[0][0]).extra
         gaps = []
         for rec in recs:
@@ -827,18 +849,28 @@ class PageBuilder:
         unit = min([g for g in gaps if g > 1], default=1.0)
         out = []
         for rec, gap in zip(recs, gaps, strict=True):
-            a, b, _ = rec.extra
-            if el.tag == f"{MEI}fTrem":  # the bars of a fingered tremolo span its two notes
+            a, b, width = rec.extra
+            if el.tag == f"{MEI}fTrem":  # the bars of a fingered tremolo join its two notes
                 inside = [m for m in members if m in self.event_of]
             else:
                 inside = [
                     m
                     for m in members
-                    if m in stems and m in self.event_of and a[0] - 1.5 <= stems[m][0] <= b[0] + 1.5
+                    if m in stems and m in self.event_of and self._touches(rec, stems[m], width)
                 ]
                 inside.sort(key=lambda m: stems[m][0])
             out.append((rec, [self.event_of[m] for m in inside], 1 + round(gap / unit)))
         return out
+
+    @staticmethod
+    def _touches(rec, stem, width) -> bool:
+        """The stroke reaches the stem: the stem's x within the stroke's ends and the stroke's
+        centre line within the stem's extent, both up to half the stroke's width and a pixel."""
+        (a, b, _), (x, top, bottom, staff) = rec.extra, stem
+        tol = width / 2 + 1
+        if staff != rec.mark["staff"] or not a[0] - tol <= x <= b[0] + tol:
+            return False
+        return top - tol <= geo.line_y([a, b], x) <= bottom + tol
 
     def attributes(self, symbols, events) -> dict:
         out = {}

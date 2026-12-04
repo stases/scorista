@@ -126,8 +126,16 @@ def draw(folder: Path, crop=None, scale: float = 1.0) -> Image.Image:
                     d.line([(p[0], p[1] - space), (p[0], p[1] + space)], fill=(255, 0, 0), width=3)
         if g is not None and m["cell"] is None:
             d.rectangle(m["box"], outline=(255, 0, 0), width=1)
-    if crop:
-        img = img.crop(tuple(round(v) for v in crop))
+    if crop:  # within the page: nothing of the drawing lies outside it
+        x0, y0, x1, y1 = crop
+        img = img.crop(
+            (
+                max(0, round(x0)),
+                max(0, round(y0)),
+                min(img.width, round(x1)),
+                min(img.height, round(y1)),
+            )
+        )
     if scale != 1:
         img = img.resize((round(img.width * scale), round(img.height * scale)), Image.LANCZOS)
     return img

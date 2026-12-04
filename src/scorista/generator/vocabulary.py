@@ -28,7 +28,7 @@ GLYPHS = {
     "E0A3": "notehead.half",
     "E0A4": "notehead.black",
     "E0D9": "notehead.diamond.half",
-    "E0FB": "notehead.half.filled",
+    "E0FB": "notehead.black",  # a filled half notehead: the same shape as E0A4
     # rests
     "E4E2": "rest.doublewhole",
     "E4E3": "rest.whole",
@@ -99,8 +99,8 @@ GLYPHS = {
     "EAA9": "wiggle.arpeggio",
     # octave lines
     "E510": "octave.8",
-    "E51A": "paren.left",
-    "E51B": "paren.right",
+    "E51A": "octave.paren.left",
+    "E51B": "octave.paren.right",
     # tuplet numbers
     **{f"E88{d}": f"tuplet.{d}" for d in range(10)},
     # stem tremolos

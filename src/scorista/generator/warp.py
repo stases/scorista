@@ -96,14 +96,19 @@ class Warp:
         }
 
 
-def apply(files: dict, page: dict, image, preset: str, seed: int, counts: Counter):
-    """The damaged copy of a written page: (files, page.json, image). `files` maps format names
-    to the clean page's stage files and is not changed; `counts` gets named exceptions. The
-    recipe is sampled from `seed` and applied with it, so the recipe and the seed replay it."""
-    files = copy.deepcopy(files)
+def sample(files: dict, image, preset: str, seed: int) -> damage.Recipe:
+    """The damage recipe of a page, sampled from `seed` for the page's size and staff space."""
     layout = files["scorista-layout"]
     spaces = [st["staff_space"] for s in layout["systems"] for st in s["staves"]]
-    recipe = damage.sample_recipe(preset, image.size, float(np.median(spaces)), seed)
+    return damage.sample_recipe(preset, image.size, float(np.median(spaces)), seed)
+
+
+def apply(files: dict, page: dict, image, recipe, seed: int, counts: Counter, preset: str):
+    """The damaged copy of a written page: (files, page.json, image). `files` maps format names
+    to the clean page's stage files and is not changed; `counts` gets named exceptions. The
+    recipe is applied with `seed`; the recipe and the seed replay it."""
+    files = copy.deepcopy(files)
+    layout = files["scorista-layout"]
     out = damage.apply_recipe(image, recipe, seed)
     w = Warp(recipe.geometry)
 
@@ -126,6 +131,11 @@ def apply(files: dict, page: dict, image, preset: str, seed: int, counts: Counte
         t["box"] = w.box(t["box"])
     layout["text_blocks"].sort(key=geo.text_order_key)
     idx = formats.LayoutIndex(layout)
+    for t in layout["text_blocks"]:  # a text owned by a cell or by its staff follows its centre
+        own = t["owner"]
+        staff = idx.cells[own]["staff"] if own in idx.cells else own if own in idx.staves else None
+        if staff is not None and t["role"] not in ("instrument_name",):
+            t["owner"] = idx.cell_at(staff, (t["box"][0] + t["box"][2]) / 2) or staff
 
     symbols = files["scorista-symbols"]
     for m in symbols["marks"]:

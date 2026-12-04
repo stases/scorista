@@ -1,7 +1,7 @@
 """Check written pages against their own image: no mark without a label, no label without ink,
 and notehead positions against pitch.
 
-    python -m scorista.generator.audit FOLDER... [--json OUT]
+    python -m scorista.generator.audit FOLDER... [--json OUT] [--workers N]
 
 FOLDER is a page folder or any folder above page folders (a score, a variant, a set). Per page:
 
@@ -11,13 +11,16 @@ FOLDER is a page folder or any folder above page folders (a score, a variant, a 
   ink, group, text and mark boxes, each grown by one pixel), as a count and as connected
   pieces larger than four pixels, with their boxes;
 * positions: noteheads whose measured position differs from `position_from_pitch` in
-  truth.json, or that have none.
+  truth.json, or that have none;
+* curve owners: slurs and ties with a closed end nearer to a notehead of another staff than to
+  any notehead of their own.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import multiprocessing
 import sys
 from pathlib import Path
 
@@ -99,6 +102,7 @@ def page_audit(folder: Path) -> dict:
             )
     return {
         "page": str(folder),
+        "curves_nearer_another_staff": curve_owners(symbols, layout),
         "labels": len(labels),
         "labels_without_ink": blank,
         "dark_pixels": int(dark.sum()),
@@ -107,6 +111,44 @@ def page_audit(folder: Path) -> dict:
         "noteheads": len(heads),
         "positions": pos,
     }
+
+
+def curve_owners(symbols: dict, layout: dict) -> list:
+    """Curves with a closed end that lies nearer to a notehead of another staff of its system
+    than to every notehead of its own staff. A curve meets its notes on the side away from its
+    bulge (an arc over the notes ends above them), so only noteheads on that side count."""
+    idx = formats.LayoutIndex(layout)
+    heads = {}
+    for m in symbols["marks"]:
+        if family(m["cls"]) == "notehead" and m["staff"] is not None:
+            b = m["box"]
+            heads.setdefault(m["staff"], []).append(((b[0] + b[2]) / 2, (b[1] + b[3]) / 2))
+    out = []
+    for m in symbols["marks"]:
+        if m["cls"] != "curve" or m["staff"] is None:
+            continue
+        system = idx.systems[idx.staff_system[m["staff"]]]
+        pts = m["geometry"]["points"]
+        over = pts[1][1] + pts[2][1] < pts[0][1] + pts[3][1]  # bulges upwards
+        slack = idx.staves[m["staff"]]["staff_space"] / 2
+        for side, p in (("left", pts[0]), ("right", pts[3])):
+            if side in m["open"]:
+                continue
+            near = {
+                st["id"]: min(
+                    (
+                        np.hypot(x - p[0], y - p[1])
+                        for x, y in heads.get(st["id"], [])
+                        if (y > p[1] - slack if over else y < p[1] + slack)
+                    ),
+                    default=np.inf,
+                )
+                for st in system["staves"]
+            }
+            best = min(near, key=near.get)
+            if best != m["staff"] and near[best] < near[m["staff"]]:
+                out.append({"id": m["id"], "side": side, "staff": m["staff"], "nearer": best})
+    return out
 
 
 def barline_box(b: dict, idx, y0: float, y1: float) -> list:
@@ -171,8 +213,10 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("folders", nargs="+", type=Path)
     ap.add_argument("--json", type=Path)
+    ap.add_argument("--workers", type=int, default=1)
     args = ap.parse_args(argv)
-    rows = [page_audit(p) for p in page_folders(args.folders)]
+    with multiprocessing.Pool(args.workers) as pool:
+        rows = pool.map(page_audit, page_folders(args.folders), chunksize=4)
     total = {
         "pages": len(rows),
         "labels": sum(r["labels"] for r in rows),
@@ -184,6 +228,7 @@ def main(argv=None) -> int:
         "positions_agree": sum(r["positions"]["agree"] for r in rows),
         "positions_differ": sum(len(r["positions"]["differ"]) for r in rows),
         "positions_without_pitch": sum(r["positions"]["no_pitch"] for r in rows),
+        "curves_nearer_another_staff": sum(len(r["curves_nearer_another_staff"]) for r in rows),
     }
     print(json.dumps(total, indent=1))
     if args.json:

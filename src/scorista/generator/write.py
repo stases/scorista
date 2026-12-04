@@ -51,6 +51,34 @@ def check_split(split: str | None, allow_real_validation: bool = False) -> None:
         raise PermissionError("a real_validation score is rendered only when explicitly allowed")
 
 
+def corpus_checksums(data: Path | None = None) -> dict:
+    """SHA-256 -> path (under openscore/) of every corpus file, from the pinned SHA256SUMS."""
+    data = Path(data or os.environ.get("SCORISTA_DATA", ""))
+    sums = data / "openscore" / "SHA256SUMS"
+    if not sums.is_file():
+        raise PermissionError(f"{sums} is not readable: the input cannot be checked")
+    out = {}
+    for line in sums.read_text(encoding="utf-8").splitlines():
+        digest, path = line.split("  ", 1)
+        out.setdefault(digest, path)
+    return out
+
+
+def split_of_file(path: Path, data: Path | None = None) -> tuple:
+    """(score id, split) of a score file by its bytes: a corpus file is known by its pinned
+    SHA-256 whatever its name; a file whose name is a corpus id but whose bytes are not that
+    score's is refused; any other file has no split."""
+    digest = hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    sums = corpus_checksums(data)
+    stem = Path(path).name.split(".")[0]
+    if digest in sums:
+        sid = Path(sums[digest]).name.split(".")[0]
+        return sid, split_of(sid)
+    if split_of(stem) is not None:
+        raise PermissionError(f"{path}: not the bytes of corpus score {stem}")
+    return stem, None
+
+
 def split_of(score_id: str, path: Path = SPLITS_FILE) -> str | None:
     """The split of a score id in the split file; None for a score outside it."""
     for line in path.read_text(encoding="utf-8").splitlines()[1:]:
@@ -162,7 +190,7 @@ def write_score(
     if not source.has_all_ids(root):
         raise WriteError(f"{score_path}: not every element has an xml:id; use source.prepare")
     score_id = score_id or score_path.stem
-    score = source.walk(data)
+    score = source.walk(data, source.companion(score_path, root))
     rendered = pagesettings.render_score(score_path, settings)
     settings = rendered.settings
     mei = etree.fromstring(rendered.tk.getMEI().encode())
@@ -227,8 +255,9 @@ def write_score(
             if damage:
                 preset, seed = damage
                 seed = warp.damage_seed(seed, preset, number)
+                recipe = warp.sample(files, image, preset, seed)
                 files, page_json, image = warp.apply(
-                    files, page_json, image, preset, seed, summary["exceptions"]
+                    files, page_json, image, recipe, seed, summary["exceptions"], preset
                 )
             folder = tmp / "pages" / f"{number:04d}"
             folder.mkdir(parents=True)
@@ -246,9 +275,11 @@ def write_score(
         problems = formats.validate_score_set(tmp)
         if problems:
             raise WriteError(f"{out_dir}: {len(problems)} problems:\n" + "\n".join(problems[:30]))
-        if out_dir.exists():
-            shutil.rmtree(out_dir)
+        old = out_dir.with_name(f".{out_dir.name}.old-{os.getpid()}")
+        if out_dir.exists():  # the old folder stays in place until the new one is
+            out_dir.rename(old)
         tmp.rename(out_dir)
+        shutil.rmtree(old, ignore_errors=True)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     summary["seconds"] = round(time.process_time() - t0, 2)
@@ -266,8 +297,9 @@ def main(argv=None) -> int:
     ap.add_argument("--pages", type=int, nargs="+")
     ap.add_argument("--real-validation", action="store_true", help="allow a real_validation score")
     args = ap.parse_args(argv)
-    score_id = args.score.name.split(".")[0]
-    split = split_of(score_id)
+    if args.out.resolve().is_relative_to(SPLITS_FILE.parents[1].resolve()):
+        raise PermissionError(f"{args.out}: rendered data never goes into the repository")
+    score_id, split = split_of_file(args.score)
     check_split(split, args.real_validation)
     args.out.mkdir(parents=True, exist_ok=True)
     src = source.prepare(args.score, args.out / "source.mei")

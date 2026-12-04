@@ -30,6 +30,7 @@ import json
 import multiprocessing
 import os
 import random
+import shutil
 import sys
 import traceback
 from pathlib import Path
@@ -72,8 +73,21 @@ def read_list(path: Path) -> list:
     return rows
 
 
+def set_folder(name: str, root: Path | None = None) -> Path:
+    """The folder of a set: one plain name under `$SCORISTA_DATA/rendered`, not a link."""
+    root = Path(root or data_root() / "rendered")
+    if not name or Path(name).name != name or name.startswith(".") or "/" in name:
+        raise PermissionError(f"set name {name!r}: one plain folder name")
+    folder = root / name
+    if folder.is_symlink() or folder.resolve().parent != root.resolve():
+        raise PermissionError(f"set {name!r} resolves outside {root}")
+    return folder
+
+
 def guard(rows: list, set_dir: Path, real_validation: bool, table: dict) -> None:
-    """Refuse the whole list if any score may not be rendered into this set."""
+    """Refuse the whole list if any score may not be rendered into this set. The set's splits
+    are recorded in set.json under a lock; a set that holds scores but no set.json is refused,
+    since what it holds cannot be told."""
     splits = set()
     for sid, split in rows:
         if sid not in table or table[sid][0] != split:
@@ -82,15 +96,48 @@ def guard(rows: list, set_dir: Path, real_validation: bool, table: dict) -> None
             )
         write.check_split(split, real_validation)
         splits.add(split)
-    record = set_dir / "set.json"
-    if record.exists():
-        splits |= set(json.loads(record.read_text())["splits"])
-    if "real_validation" in splits and splits != {"real_validation"}:
-        raise PermissionError(
-            f"set {set_dir.name}: real_validation scores never go into a set with {sorted(splits)}"
-        )
     set_dir.mkdir(parents=True, exist_ok=True)
-    record.write_text(json.dumps({"splits": sorted(splits)}) + "\n")
+    with open(set_dir / ".set.lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        record = set_dir / "set.json"
+        if record.exists():
+            splits |= set(json.loads(record.read_text())["splits"])
+        elif any(p.is_dir() and not p.name.startswith(".") for p in set_dir.iterdir()):
+            raise PermissionError(f"set {set_dir.name} holds scores but no set.json")
+        if "real_validation" in splits and splits != {"real_validation"}:
+            raise PermissionError(
+                f"set {set_dir.name}: real_validation scores never go into a set with "
+                f"{sorted(splits)}"
+            )
+        tmp = record.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"splits": sorted(splits)}) + "\n")
+        tmp.replace(record)
+
+
+def corpus_file(sid: str, table: dict, folder: Path) -> Path:
+    """A copy of a score's corpus file in its folder, after its bytes are checked against the
+    pinned SHA256SUMS (a link or a changed file under the corpus path is refused)."""
+    rel = Path(*SCORES.parts[1:]) / table[sid][1] / f"{sid}.mxl"
+    data = (data_root() / "openscore" / rel).read_bytes()
+    digest = hashlib.sha256(data).hexdigest()
+    if write.corpus_checksums().get(digest) != str(rel):
+        raise PermissionError(f"{sid}: the corpus file does not match its pinned checksum")
+    copy = folder / f"{sid}.mxl"
+    copy.write_bytes(data)
+    return copy
+
+
+FILES = ("page.png", "page.json", "layout.json", "symbols.json", "text.json", "truth.json")
+
+
+def complete(folder: Path, rec: dict | None) -> bool:
+    """A variant is complete when its record has no error and the folder holds every page it
+    names with every file."""
+    if not rec or "error" in rec or not (folder / "score.json").is_file():
+        return False
+    pages = [p for p in (folder / "pages").glob("[0-9][0-9][0-9][0-9]")]
+    files = (*FILES, "events.json")
+    return len(pages) == rec["pages"] and all((p / f).is_file() for p in pages for f in files)
 
 
 def layout_seed(base: int, score_id: str, k: int) -> int:
@@ -109,19 +156,30 @@ def variants(score_id: str, base: int, samples: int, damage: list) -> list:
 
 
 def render_score(sid, split, set_dir, base, samples, damage, real_validation, table) -> dict:
+    """Render the variants of one score that are not complete, under the score's lock; a
+    variant folder without a complete record is rebuilt, and abandoned temporary folders are
+    removed."""
     folder = set_dir / sid
     folder.mkdir(parents=True, exist_ok=True)
+    with open(folder / ".lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        return _render_score(sid, split, folder, base, samples, damage, real_validation, table)
+
+
+def _render_score(sid, split, folder, base, samples, damage, real_validation, table) -> dict:
+    for tmp in folder.glob(".*.tmp-*"):
+        shutil.rmtree(tmp, ignore_errors=True)
     path = folder / "record.json"
     record = json.loads(path.read_text()) if path.exists() else {"score": sid, "split": split}
     record.setdefault("variants", {})
     src = None
     for name, seed, preset in variants(sid, base, samples, damage):
-        if (folder / name).exists():
+        if complete(folder / name, record["variants"].get(name)):
             continue
+        shutil.rmtree(folder / name, ignore_errors=True)
         try:
             if src is None:
-                corpus = data_root() / SCORES / table[sid][1] / f"{sid}.mxl"
-                src = source.prepare(corpus, folder / "source.mei")
+                src = source.prepare(corpus_file(sid, table, folder), folder / "source.mei")
             record["variants"][name] = write.write_score(
                 src,
                 folder / name,
@@ -154,7 +212,7 @@ def manifest(set_dir: Path) -> Path:
         for rec in sorted(set_dir.glob("*/record.json")):
             r = json.loads(rec.read_text())
             for name, v in sorted(r["variants"].items()):
-                done = (rec.parent / name).exists() and "error" not in v
+                done = complete(rec.parent / name, v)
                 lines.append(json.dumps({"score": r["score"], "variant": name, "done": done, **v}))
         tmp = out.with_suffix(".tmp")
         tmp.write_text("".join(line + "\n" for line in lines))
@@ -188,7 +246,7 @@ def main(argv=None) -> int:
         for sid, split in select(args.seed, {k: v for k, v in counts.items() if v}):
             print(f"{sid}\t{split}")
         return 0
-    set_dir = data_root() / "rendered" / args.set
+    set_dir = set_folder(args.set)
     if args.cmd == "manifest":
         print(manifest(set_dir))
         return 0

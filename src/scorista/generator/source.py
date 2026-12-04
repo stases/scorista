@@ -17,6 +17,8 @@ from __future__ import annotations
 
 import hashlib
 import itertools
+import re
+import zipfile
 from collections import Counter
 from dataclasses import dataclass, field
 from fractions import Fraction
@@ -107,16 +109,154 @@ def has_all_ids(root) -> bool:
     )
 
 
+MUSICXML_TYPES = {
+    "maxima": Fraction(8),
+    "long": Fraction(4),
+    "breve": Fraction(2),
+    "whole": Fraction(1),
+    "half": Fraction(1, 2),
+    "quarter": Fraction(1, 4),
+    "eighth": Fraction(1, 8),
+    "16th": Fraction(1, 16),
+    "32nd": Fraction(1, 32),
+    "64th": Fraction(1, 64),
+    "128th": Fraction(1, 128),
+}
+TECHNICAL = ("up-bow", "down-bow", "harmonic", "open-string", "stopped", "snap-pizzicato")
+WITH_IDS = "with-ids"  # MEI source/@type of the MusicXML whose note ids the MEI carries
+
+
+@dataclass
+class XmlNote:
+    """What the MusicXML says of one <note>: the musical truth that Verovio's conversion loses
+    (hidden rests, unprinted and compound articulations, the tuplet ratio as notated)."""
+
+    rest: bool
+    visible: bool
+    duration: Fraction | None  # notated value; None for a whole-bar rest
+    alter: int
+    tie: bool  # a tie starts here
+    articulations: list  # MusicXML names, printed or not
+
+
+def read_musicxml(path: Path):
+    path = Path(path)
+    if path.suffix == ".mxl":
+        with zipfile.ZipFile(path) as z:
+            name = re.search(r'full-path="([^"]+)"', z.read("META-INF/container.xml").decode())[1]
+            data = z.read(name)
+    else:
+        data = path.read_bytes()
+    return etree.fromstring(data, etree.XMLParser(resolve_entities=False, no_network=True))
+
+
+def musicxml_notes(root) -> dict:
+    """note id -> XmlNote for every <note> of a MusicXML with ids (`prepare`)."""
+    out = {}
+    for n in root.iter("note"):
+        typ = n.findtext("type")
+        rest = n.find("rest")
+        duration = None
+        if typ is not None and not (rest is not None and rest.get("measure") == "yes"):
+            duration = MUSICXML_TYPES[typ.strip()] * (2 - Fraction(1, 2 ** len(n.findall("dot"))))
+            tm = n.find("time-modification")
+            if tm is not None and n.find("grace") is None:
+                duration *= Fraction(
+                    int(tm.findtext("normal-notes")), int(tm.findtext("actual-notes"))
+                )
+        starts = [t.get("type") for t in (*n.iterfind("tie"), *n.iterfind("notations/tied"))]
+        arts = [a.tag for a in n.iterfind("notations/articulations/*")]
+        arts += [a.tag for a in n.iterfind("notations/technical/*") if a.tag in TECHNICAL]
+        out[n.get("id")] = XmlNote(
+            rest=rest is not None,
+            visible=n.get("print-object") != "no",
+            duration=duration,
+            alter=round(float(n.findtext("pitch/alter") or 0)),
+            tie="start" in starts,
+            articulations=arts,
+        )
+    return out
+
+
+def octave_shifts(root) -> dict:
+    """note id -> octaves an octave line moves the printed note from the sounding one (an 8va
+    line: -1), for every note under one. MusicXML gives the sounding pitch; an octave-shift
+    direction acts on its part from its place in the bar up to its stop."""
+    out = {}
+    for part in root.iter("part"):
+        spans, open_ = [], {}  # spans: (start, stop, octaves); open_: number -> (start, octaves)
+        notes, divisions = [], 1  # notes: (place, id)
+        for b_index, measure in enumerate(part.findall("measure")):
+            pos = 0
+            for el in measure:
+                if el.tag == "attributes" and el.findtext("divisions"):
+                    divisions = int(el.findtext("divisions"))
+                elif el.tag in ("backup", "forward"):
+                    pos += int(el.findtext("duration")) * (-1 if el.tag == "backup" else 1)
+                elif el.tag == "direction":
+                    here = (b_index, Fraction(pos + int(el.findtext("offset") or 0), divisions))
+                    for o in el.iter("octave-shift"):
+                        number, kind = o.get("number", "1"), o.get("type")
+                        if kind == "stop" and number in open_:
+                            start, octaves = open_.pop(number)
+                            spans.append((start, here, octaves))
+                        elif kind in ("up", "down"):
+                            size = int(o.get("size", "8")) // 7
+                            open_[number] = (here, size * (-1 if kind == "down" else 1))
+                elif el.tag == "note":
+                    notes.append(((b_index, Fraction(pos, divisions)), el.get("id")))
+                    if el.find("chord") is None and el.find("grace") is None:
+                        pos += int(el.findtext("duration") or 0)
+        spans += [(start, (len(part), 0), octaves) for start, octaves in open_.values()]
+        for place, nid in notes:
+            for start, stop, octaves in spans:
+                if start <= place < stop:
+                    out[nid] = octaves
+    return out
+
+
 def prepare(src: Path, dest: Path) -> Path:
     """Write the MEI of `src` with an `xml:id` on every element of its music to `dest`, unless
-    `src` already is such an MEI file, which is used as it is. Returns the file to render."""
-    src = Path(src)
+    `src` already is such an MEI file, which is used as it is. Returns the file to render.
+
+    A MusicXML score first gets an id on every <note> (`xn1`, `xn2`, ...) and is kept next to
+    `dest` (`<dest stem>.musicxml`); Verovio keeps those ids, so every note, rest and chord
+    member of the MEI is tied to its MusicXML note, whose musical truth `walk` reads. A rest
+    the MusicXML hides becomes an invisible MEI rest (Verovio converts it to a space). The MEI
+    header records both files with their SHA-256; Verovio's conversion date is left out, so the
+    same input gives the same bytes."""
+    src, dest = Path(src), Path(dest)
     if src.suffix == ".mei" and has_all_ids(etree.parse(str(src)).getroot()):
         return src
-    tk = render.load(render.make_toolkit(pagesettings.DEFAULT["font"], {"xmlIdSeed": 1}), src)
+    tk = render.make_toolkit(pagesettings.DEFAULT["font"], {"xmlIdSeed": 1})
+    xml, notes = None, {}
+    if src.suffix in (".mxl", ".xml", ".musicxml"):
+        xml = read_musicxml(src)
+        for k, n in enumerate(xml.iter("note"), 1):
+            n.set("id", f"xn{k}")
+        notes = musicxml_notes(xml)
+        xml_bytes = etree.tostring(xml, xml_declaration=True, encoding="UTF-8")
+        if not tk.loadData(xml_bytes.decode()):
+            raise ScoreError(f"Verovio could not load {src}: {tk.getLog()}")
+    else:
+        render.load(tk, src)
     mei = tk.getMEI()
     mei = pagesettings.edit_score(mei, pagesettings.DEFAULT, pagesettings.credit_types(src)) or mei
     root = etree.fromstring(mei.encode())
+    for app in root.iter(f"{MEI}application"):
+        app.attrib.pop("isodate", None)
+    for space in list(root.iter(f"{MEI}space")):
+        info = notes.get(space.get(XMLID))
+        if info is not None and info.rest and not info.visible:
+            space.tag = f"{MEI}rest"
+            space.set("visible", "false")
+    if xml is not None:  # notes under an octave line that Verovio printed at their sound
+        shifts = octave_shifts(xml)
+        for note in root.iter(f"{MEI}note"):
+            octaves = shifts.get(note.get(XMLID))
+            if octaves and note.get("oct.ges") is None:
+                note.set("oct.ges", note.get("oct"))
+                note.set("oct", str(int(note.get("oct")) + octaves))
     taken = {el.get(XMLID) for el in root.iter() if el.get(XMLID)}
     counter = itertools.count(1)
     for el in root.find(f"{MEI}music").iter():
@@ -124,19 +264,39 @@ def prepare(src: Path, dest: Path) -> Path:
             while (new := f"id{next(counter)}") in taken:
                 pass
             el.set(XMLID, new)
-    head = root.find(f"{MEI}meiHead")
-    desc = head.find(f"{MEI}fileDesc")
-    sdesc = desc.find(f"{MEI}sourceDesc")
+    sdesc = root.find(f"{MEI}meiHead/{MEI}fileDesc/{MEI}sourceDesc")
     if sdesc is None:
-        sdesc = etree.SubElement(desc, f"{MEI}sourceDesc")
-    source = etree.SubElement(sdesc, f"{MEI}source", {"target": src.name})
-    ident = etree.SubElement(source, f"{MEI}identifier", {"type": "sha256"})
-    ident.text = sha256(src)
-    dest = Path(dest)
-    tmp = dest.with_name(f".{dest.name}.tmp")
-    tmp.write_bytes(etree.tostring(root, xml_declaration=True, encoding="UTF-8"))
-    tmp.replace(dest)
+        sdesc = etree.SubElement(root.find(f"{MEI}meiHead/{MEI}fileDesc"), f"{MEI}sourceDesc")
+    files = [("original", src.name, hashlib.sha256(src.read_bytes()).hexdigest())]
+    if xml is not None:
+        xml_dest = dest.with_suffix(".musicxml")
+        _write(xml_dest, xml_bytes)
+        files.append((WITH_IDS, xml_dest.name, hashlib.sha256(xml_bytes).hexdigest()))
+    for kind, name, digest in files:
+        source = etree.SubElement(sdesc, f"{MEI}source", {"type": kind, "target": name})
+        etree.SubElement(source, f"{MEI}identifier", {"type": "sha256"}).text = digest
+    _write(dest, etree.tostring(root, xml_declaration=True, encoding="UTF-8"))
     return dest
+
+
+def _write(path: Path, data: bytes) -> None:
+    tmp = path.with_name(f".{path.name}.tmp")
+    tmp.write_bytes(data)
+    tmp.replace(path)
+
+
+def companion(mei_path: Path, root=None) -> bytes | None:
+    """The MusicXML with ids next to a prepared MEI, checked against the SHA-256 its header
+    records; None for an MEI made without one."""
+    root = etree.parse(str(mei_path)).getroot() if root is None else root
+    for src in root.iter(f"{MEI}source"):
+        if src.get("type") == WITH_IDS:
+            data = (Path(mei_path).parent / src.get("target")).read_bytes()
+            want = src.findtext(f"{MEI}identifier")
+            if hashlib.sha256(data).hexdigest() != want:
+                raise ScoreError(f"{src.get('target')} does not match the checksum in {mei_path}")
+            return data
+    return None
 
 
 # ---- the walk ---------------------------------------------------------------------------------
@@ -321,35 +481,44 @@ class _Layer:
 
     def event(self, el, tag, t, ratio, tremolo) -> Fraction:
         grace = el.get("grace") is not None
-        if tag in ("mRest", "multiRest"):  # a whole-bar rest lasts the bar, or the bars
-            dur = self.bar_len * int(el.get("num", "1"))
+        notes = [el] if tag == "note" else list(el.iter(f"{MEI}note"))
+        xml = [self.walk.xml.get(x.get(XMLID)) for x in (notes or [el])]
+        if all(xml):  # tied to MusicXML notes: their notated value, ties, articulations
+            dur = None if tag in ("mRest", "multiRest") else xml[0].duration
+            visible = self.visible and any(x.visible for x in xml)
+            arts = [a for k, x in enumerate(xml) for a in x.articulations if a not in _seen(xml, k)]
+            pitches = [
+                self.walk.pitch(n, self.n, x) for n, x in zip(notes, xml[: len(notes)], strict=True)
+            ]
         else:
             # a grace note has its notated value; the two notes of a fingered tremolo share it
-            dur = notated(el, Fraction(1) if grace else ratio) / tremolo
-        notes = [el] if tag == "note" else list(el.iter(f"{MEI}note"))
-        hidden = [el.get("visible"), *(n.get("visible") for n in notes)]
-        visible = self.visible and "false" not in hidden
-        self.events.append(
-            Event(
-                el.get(XMLID),
-                "note" if notes else "rest",
-                t,
-                dur,
-                self.voice,
-                grace,
-                visible,
-                [self.walk.pitch(n, self.n) for n in notes],
-                _artics(el),
+            dur = (
+                None
+                if tag in ("mRest", "multiRest")
+                else notated(el, Fraction(1) if grace else ratio) / tremolo
             )
+            hidden = [el.get("visible"), *(n.get("visible") for n in notes)]
+            visible = self.visible and "false" not in hidden
+            arts = _artics(el)
+            pitches = [self.walk.pitch(n, self.n) for n in notes]
+        if dur is None:  # a whole-bar rest lasts the bar, or the bars
+            dur = self.bar_len * int(el.get("num", "1"))
+        kind = "note" if notes else "rest"
+        self.events.append(
+            Event(el.get(XMLID), kind, t, dur, self.voice, grace, visible, pitches, arts)
         )
         if el.get("grace") == "unacc":  # an acciaccatura, drawn with a slash
             self.walk.gaps["grace slashes"] += 1
         return t if grace else t + dur
 
 
+def _seen(xml, k) -> list:
+    return [a for x in xml[:k] for a in x.articulations]
+
+
 class _Walk:
-    def __init__(self, root):
-        self.root = root
+    def __init__(self, root, xml: dict):
+        self.root, self.xml = root, xml
         self.gaps, self.exceptions = Counter(), Counter()
         self.tie_starts = set()
         for t in root.iter(f"{MEI}tie"):
@@ -358,10 +527,15 @@ class _Walk:
         self.key: dict = {}  # staff n -> fifths
         self.memory: dict = {}  # (staff n, step, octave) -> alteration, within the bar
 
-    def pitch(self, note, n) -> Note:
+    def pitch(self, note, n, xml: XmlNote | None = None) -> Note:
+        """Written pitch of a note: step and octave as Verovio prints them; the alteration and
+        the tie start from the MusicXML note when there is one, else from the MEI accidentals,
+        the bar's earlier accidentals and the key."""
         if note.get("pname") is None or note.get("oct") is None:
             raise ScoreError(f"note {note.get(XMLID)} has no written pitch")
         step, octave = note.get("pname").upper(), int(note.get("oct"))
+        if xml is not None:
+            return Note([note.get(XMLID)], step, xml.alter, octave, xml.tie)
         written, sounding = _accid(note, "accid"), _accid(note, "accid.ges")
         for v in (written, sounding):
             if v is not None and v not in ALTERS:
@@ -380,10 +554,13 @@ class _Walk:
         return Note([note.get(XMLID)], step, alter, octave, tie)
 
 
-def walk(mei: str | bytes) -> Score:
-    """Parts, bars, events and changes of an MEI score (`prepare`'s output)."""
+def walk(mei: str | bytes, musicxml: bytes | None = None) -> Score:
+    """Parts, bars, events and changes of an MEI score (`prepare`'s output). With the MusicXML
+    whose note ids the MEI carries (`companion`), every event tied to it takes its notated
+    value, visibility, alteration, tie starts and articulations from there."""
     root = etree.fromstring(mei.encode() if isinstance(mei, str) else mei)
-    w = _Walk(root)
+    xml = musicxml_notes(etree.fromstring(musicxml)) if musicxml else {}
+    w = _Walk(root, xml)
     clef: dict = {}  # staff n -> clef dict
     meter: dict = {}  # staff n -> (beats, beat type)
     pending: dict = {}  # staff n -> changes at onset 0 of the next bar
@@ -430,9 +607,7 @@ def walk(mei: str | bytes) -> Score:
     for tag in GAPS:
         if tag not in ("tuplet", "beam", "bTrem", "fTrem"):  # those are counted per layer
             w.gaps[GAPS[tag]] += sum(1 for _ in root.iter(f"{MEI}{tag}"))
-    score = Score(_part_ids(parts), bars, counted, w.gaps, w.exceptions)
-    _resolve_ties(score)
-    return score
+    return Score(_part_ids(parts), bars, counted, w.gaps, w.exceptions)
 
 
 def _part_ids(parts) -> list:
@@ -479,7 +654,6 @@ def _bar(w, el, index, clef, meter, pending, first, counted) -> Bar:
         events.sort(key=lambda e: (e.onset, e.voice, not e.grace))
         counted["events"] += len(events)
         counted["notes"] += sum(len(e.notes) for e in events)
-        events = _merge_unisons(w, events)
         if not events:
             events = _empty_staff_bar(w, staff, bar_len)
         staves[n] = StaffBar(names, w.key.get(n, 0), changes, events)
@@ -499,23 +673,6 @@ def _change(onset: str, kind: str, v) -> dict:
     return {"onset": onset, "kind": "time", "value": {"beats": v[0], "beat_type": v[1]}}
 
 
-def _merge_unisons(w, events) -> list:
-    """Each pitch once per event: a unison in a chord (a double stop on one pitch) becomes one
-    note that keeps both source ids."""
-    for e in events:
-        by_pitch: dict = {}
-        for nt in e.notes:
-            key = (nt.octave, STEPS.index(nt.step), nt.alter)
-            if key in by_pitch:
-                by_pitch[key].sources += nt.sources
-                by_pitch[key].tie = by_pitch[key].tie or nt.tie
-                w.exceptions["unison in a chord written as one note"] += 1
-            else:
-                by_pitch[key] = nt
-        e.notes = [by_pitch[k] for k in sorted(by_pitch)]
-    return events
-
-
 def _empty_staff_bar(w, staff, bar_len) -> list:
     """A staff with nothing but spaces in a bar. Version 1 needs an event in every ground-truth
     cell; the space is written as an invisible whole-bar rest (the space's own id)."""
@@ -524,33 +681,3 @@ def _empty_staff_bar(w, staff, bar_len) -> list:
         raise ScoreError(f"staff {staff.get('n')} {staff.get(XMLID)} has no events and no space")
     w.exceptions["staff bar of spaces only written as an invisible rest"] += 1
     return [Event(space.get(XMLID), "rest", Fraction(0), bar_len, 1, False, False, [], [])]
-
-
-def _resolve_ties(score: Score) -> None:
-    """A note's tie flag says it is tied to the next note of the same pitch in the same voice
-    (docs/formats.md, section 10; the check of score.json). A tie the first version cannot
-    express that way (to another voice, an enharmonic or missing target) is not flagged and
-    is counted."""
-    for _, _, n in score.parts:
-        evs = [
-            (b.index, e)
-            for b in score.bars
-            for e in (b.staves[n].events if n in b.staves else [])
-            if not e.grace
-        ]
-        for i, (bar, e) in enumerate(evs):
-            for nt in e.notes:
-                if not nt.tie:
-                    continue
-                nxt = next(
-                    (
-                        x
-                        for b, x in evs[i + 1 :]
-                        if x.voice == e.voice and (b, x.onset) > (bar, e.onset)
-                    ),
-                    None,
-                )
-                pitch = (nt.step, nt.alter, nt.octave)
-                if nxt is None or all((k.step, k.alter, k.octave) != pitch for k in nxt.notes):
-                    nt.tie = False
-                    score.exceptions["tie not to the next note of its voice: not flagged"] += 1
