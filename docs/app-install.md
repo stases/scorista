@@ -2,7 +2,7 @@
 
 The viewer is a desktop app, `Scorista.app`, that shows rendered score pages with their labels. It reads bundles: folders of page images and label files made on the cluster (format in [bundle-format.md](bundle-format.md)). The app needs no cluster, GPU or Python on the Mac.
 
-The app is on the branch `app-preview` until it is merged to main; the commands below fetch that branch.
+The app is on the main branch, in the folder `app/`.
 
 What has been tested: on 2026-12-04 the owner reported that the app installed from the branch `app-preview` and started on the owner's Mac, following steps 2 to 4 (clone, `npm install`, `npm run app`, open). Not yet reported from the Mac: zooming with a trackpad pinch, the title bar, opening a bundle by dropping its folder on the window, and the fonts. On the cluster, the bundle command of step 5 was run as written on the `delta` partition on 2026-12-04. The first-launch dialogs of step 4 and the copy of step 6 are written from what macOS and rsync normally do; correct this guide when they turn out otherwise.
 
@@ -19,7 +19,7 @@ Copy the repository's address from the "Code" button on its GitHub page, then, w
 
 ```
 cd ~
-git clone --branch app-preview 'https://github.com/OWNER/scorista.git' scorista
+git clone 'https://github.com/stases/scorista.git' scorista
 ```
 
 ## 3. Build and install the app
@@ -88,7 +88,7 @@ npm install
 npm run app
 ```
 
-`git pull` updates the branch the clone was made from (`app-preview`). `npm install` is only needed when the app's dependencies changed. Quit the app before `npm run app`, since it replaces the installed copy.
+`git pull` updates the clone. A clone made earlier from the preview branch switches to main first with `git checkout main`. `npm install` is only needed when the app's dependencies changed. Quit the app before `npm run app`, since it replaces the installed copy.
 
 ## Troubleshooting
 
