@@ -29,7 +29,7 @@
   "prediction"
  ],
  "reader": {
-  "name": "ds2-strips-positions-yolo26s-best-20261204",
+  "name": "ds2-strips-positions-yolo26s-best-final",
   "score_min": 0.1
  }
 }
