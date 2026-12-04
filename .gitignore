@@ -1,24 +1,39 @@
-# Python
+# Python and uv
 __pycache__/
-*.pyc
+*.py[cod]
 .venv/
 venv/
 *.egg-info/
+build/
+dist/
 .pytest_cache/
 .ruff_cache/
 
-# Data, weights and run outputs live outside the repo (see PLAN.md, "Working rules")
-data/
+# Data, weights and run outputs live outside the repo, under $SCORISTA_DATA
+/data/
 runs/
 outputs/
 wandb/
 *.pt
+*.pth
 *.onnx
 *.ckpt
 *.safetensors
-*.tar
-*.tar.gz
+*.engine
+*.torchscript
+
+# Archives
 *.zip
+*.tar
+*.tar.*
+*.tgz
+*.gz
+!*.xml.gz
+*.bz2
+*.xz
+*.zst
+*.7z
+*.rar
 
 # Agent worktrees and logs
 .worktrees/
