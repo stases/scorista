@@ -46,3 +46,10 @@ Process.
 - Updates to the owner: fewer and slower; one summary per topic rather than one message per agent report.
 
 Open on this date: whether the reader's input is one bar or a staff strip, and when to test it; the remaining nine plan changes; three app details (the red for a disagreeing notehead, overlay line width at high zoom, trackpad and title-bar behaviour on the Mac).
+
+## 2026-12-04, M0 gate
+
+- M0 is approved and M1 starts ("Yeah please do"), beginning with three steps in order: the split file, the stage file formats, one end-to-end example page. The parallel M1 tasks start after these exist.
+- The data part of the layout model (layout labels from the generator, the four generator gaps named in `docs/layout/README.md`, scan damage that moves labels with the pixels) is part of M1. Training the layout model stays after the rendered pages exist.
+- Working design for the layout model, from the five reports in `docs/layout/`: a YOLO26 detector for coarse boxes (system, staff, bar, bracket, text blocks by kind), then a line fit for the five staff lines, then barlines confirmed by a vote across the staves of a system. The alternative for the exact lines, a pixel-level network, is tried only if the line fit fails on real scans.
+- Reader input: test single bar, single bar with margin, two-bar sliding window and staff strip on generator data; the owner does not consider this a major question.
