@@ -278,15 +278,13 @@ def render_strip(page: Image.Image, m: StaffMap) -> Image.Image:
     )
 
 
-def convert_page(task: dict, min_kept_area: float = MIN_KEPT_AREA) -> dict:
-    """Cut one page into strips, write their images, and return their labels and counts."""
-    counts: Counter = Counter()
-    drops: Counter = Counter()
-    page = Image.open(task["image"]).convert("L")
-    if page.size != (task["width"], task["height"]):
-        counts["page_size_mismatch"] += 1
+def usable_staves(boxes, counts: Counter | None = None) -> tuple[list, list]:
+    """(used, skipped) staff boxes of one page: zero-height boxes are dropped, single-line
+    boxes and boxes more than 25% off the page's median height are skipped; used boxes are
+    sorted top to bottom."""
+    counts = Counter() if counts is None else counts
     staves, skipped = [], []
-    for box in task["staves"]:
+    for box in boxes:
         if box[3] <= box[1]:
             counts["staves_skipped_zero_height"] += 1
         elif box[3] - box[1] < MIN_STAFF_HEIGHT:
@@ -301,6 +299,17 @@ def convert_page(task: dict, min_kept_area: float = MIN_KEPT_AREA) -> dict:
         skipped += [b for b in staves if b not in kept]
         staves = kept
     staves.sort(key=lambda b: (b[1], b[0]))
+    return staves, skipped
+
+
+def convert_page(task: dict, min_kept_area: float = MIN_KEPT_AREA) -> dict:
+    """Cut one page into strips, write their images, and return their labels and counts."""
+    counts: Counter = Counter()
+    drops: Counter = Counter()
+    page = Image.open(task["image"]).convert("L")
+    if page.size != (task["width"], task["height"]):
+        counts["page_size_mismatch"] += 1
+    staves, skipped = usable_staves(task["staves"], counts)
     counts["staves_used"] += len(staves)
     symbols = task["symbols"]  # (ann_id, name, box, rel_position or None)
     noteheads = [s for s in symbols if s[3] is not None]
