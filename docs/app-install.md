@@ -1,0 +1,100 @@
+# Installing the viewer app on a Mac
+
+The viewer is a desktop app, `Scorista.app`, that shows rendered score pages with their labels. It reads bundles: folders of page images and label files made on the cluster (format in [bundle-format.md](bundle-format.md)). The app needs no cluster, GPU or Python on the Mac.
+
+The app is on the branch `app-preview` until it is merged to main; the commands below fetch that branch.
+
+What has been tested: on 2026-12-04 the owner reported that the app installed from the branch `app-preview` and started on the owner's Mac, following steps 2 to 4 (clone, `npm install`, `npm run app`, open). Not yet reported from the Mac: zooming with a trackpad pinch, the title bar, opening a bundle by dropping its folder on the window, and the fonts. On the cluster, the bundle command of step 5 was run as written on the `delta` partition on 2026-12-04. The first-launch dialogs of step 4 and the copy of step 6 are written from what macOS and rsync normally do; correct this guide when they turn out otherwise.
+
+## 1. What the Mac needs
+
+Two tools, both checked in the Terminal app:
+
+1. git. Check with `git --version`. If macOS instead offers to install the "command line developer tools", accept; that installs git. You can also start that install yourself with `xcode-select --install`.
+2. Node.js 22.12 or later, which includes npm. Check with `node --version` (it must print `v22.12.0` or higher) and `npm --version`. If either is missing or Node.js is older, install the current LTS release with the macOS installer from https://nodejs.org, or, if Homebrew is installed, with `brew install node`.
+
+## 2. Get the repository
+
+Copy the repository's address from the "Code" button on its GitHub page, then, with that address in place of the one in quotes:
+
+```
+cd ~
+git clone --branch app-preview 'https://github.com/OWNER/scorista.git' scorista
+```
+
+## 3. Build and install the app
+
+```
+cd ~/scorista/app
+npm install
+npm run app
+```
+
+`npm install` downloads the app's dependencies into `app/node_modules` (the first time takes a few minutes). `npm run app` builds the app and installs `Scorista.app` into `/Applications`, or into `Applications` in your home folder when it cannot write to `/Applications`; its last line says where.
+
+To run the app from the repository without installing it, use `npm start` in the same folder instead of `npm run app`.
+
+## 4. First launch
+
+Open `Scorista.app` from the folder `npm run app` named. The app is not signed by a registered Apple developer; because it is built on the Mac itself rather than downloaded, macOS may open it without asking. If macOS refuses to open it with a double-click:
+
+1. In Finder, right-click (or Control-click) `Scorista.app`, choose Open, and confirm Open in the dialog.
+2. If no Open button appears, open System Settings, go to Privacy & Security, scroll to the message about Scorista being blocked, and click Open Anyway.
+
+macOS remembers the choice; later launches work with a double-click. On first launch the app shows the sample bundle that comes with it: the first three pages of a Haydn string quartet (`app/sample/haydn-op64-6`). Later launches show the bundle opened last.
+
+## 5. Make a bundle on the cluster
+
+This step is only needed for scores other than the sample. On the cluster, log in with ssh, go to your clone of the repository (any branch that contains `src/scorista/generator`, such as `main` or `app-preview`), and render pages of a score into a bundle. The commands need `uv` on the path (see the README's Setup section). Scores live under `$SCORISTA_DATA`, which only the `delta` node can see, so the export runs there through Slurm. Bundles go to the home directory, which the login node can see. For pages 1 to 3 of the Haydn quartet of the sample:
+
+```
+uv sync --locked
+export SCORISTA_DATA=/nvmestore/$USER/scorista
+score="$SCORISTA_DATA/openscore/StringQuartets/scores/Haydn,_Joseph/String_Quartet_in_E-flat_major,_Hob.III64,_Op.64_No.6/sq7300376.mxl"
+out="$HOME/scorista-bundles/haydn-op64-6"
+mkdir -p "$(dirname "$out")"
+srun -p delta -A deltausers --gres=gpu:0 -c 2 --mem=4G -t 15 \
+  .venv/bin/python -m scorista.viewer.bundle "$score" --out "$out" --pages 1-3
+```
+
+`uv sync --locked` builds or updates the Python environment in `.venv/` of the clone; it is quick once the environment exists. The export then runs that environment's Python directly. `uv run` is not used under `srun`, because Slurm starts the task with SIGCHLD blocked, and `uv run` then never notices that the export has finished and waits until the time limit.
+
+For another score, set `score` to its path and `out` to a new folder. The score can be MusicXML (`.musicxml`, `.xml`), compressed MusicXML (`.mxl`) or MEI, in UTF-8. `--pages` takes one page (`2`) or a range (`1-3`) within the score and defaults to all pages; `--font` chooses the music font (Bravura, Gootville, Leipzig, Leland or Petaluma; default Leland). The output folder must not exist yet or be empty.
+
+The command prints, per page, the number of cells, symbols, noteheads and position disagreements, and ends with a line that says `valid`. Three quartet pages take under 10 seconds and make a bundle of about 1 MB. When the export fails, the command says why and leaves no output folder behind.
+
+## 6. Copy the bundle to the Mac
+
+On the Mac, with what you type after `ssh` to log in to the cluster in place of `name@cluster`:
+
+```
+mkdir -p ~/Documents/scorista-bundles
+rsync -a 'name@cluster:scorista-bundles/haydn-op64-6' ~/Documents/scorista-bundles/
+```
+
+This makes the folder `~/Documents/scorista-bundles/haydn-op64-6`. `scp -r 'name@cluster:scorista-bundles/haydn-op64-6' ~/Documents/scorista-bundles/` does the same if rsync is not wanted.
+
+## 7. Open the bundle
+
+In the app, choose File > Open Bundle… and select the bundle folder (the folder that contains `bundle.json`), or drag that folder onto the app's window. File > Open Recent lists the bundles opened before.
+
+## 8. Update
+
+```
+cd ~/scorista
+git pull
+cd app
+npm install
+npm run app
+```
+
+`git pull` updates the branch the clone was made from (`app-preview`). `npm install` is only needed when the app's dependencies changed. Quit the app before `npm run app`, since it replaces the installed copy.
+
+## Troubleshooting
+
+- `node --version` prints a version below 22.12, or `npm run app` fails with errors about unsupported syntax or engines: install Node.js 22.12 or later (step 1) and run `npm install` again.
+- `git clone` asks for a user name and password, or fails with "Permission denied (publickey)": git on this Mac cannot read the repository. Sign in to GitHub for git (with an SSH key added to the GitHub account for an `git@github.com:` address, or with GitHub's own sign-in for an `https://` address), then clone again.
+- macOS says the app "cannot be opened because the developer cannot be verified": use the right-click Open or Privacy & Security steps in section 4.
+- The app says a folder is not a bundle: select the folder that holds `bundle.json`, not the `pages` folder inside it, and check that the copy is complete (step 6 copies the whole folder).
+- The bundle command on the cluster stops with "exists and is not an empty folder": set `out` to a new folder or delete the old one.
+- The bundle command stops with "is not a valid bundle" and a list of problems: the exporter made a bundle that does not match the format and wrote nothing. Keep the printed output and report it.

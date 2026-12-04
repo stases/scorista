@@ -4,7 +4,7 @@ Optical music recognition: sheet music as raster images (scans, rasterised PDFs,
 
 The design reads a score one cell at a time, where a cell is one staff in one bar. Nothing after the layout stage depends on how many instruments the score has.
 
-Status: planning is done and approved; no pipeline code exists yet. Three small experiments are in `spikes/`.
+Status: milestone M1 is under way. The repository holds the generator, which renders scores to page images with labels taken from the rendering, the exporter that turns its output into bundles for the viewer, and the viewer app for the Mac. Trained models and training scripts come later.
 
 | File | What it is |
 |---|---|
@@ -13,7 +13,16 @@ Status: planning is done and approved; no pipeline code exists yet. Three small 
 | [docs/ideas/](docs/ideas/README.md) | Conclusions on training with generated data: endless random scores, and data aimed at where a model is weak; with the two studies behind them. |
 | [research/](research/) | Fifteen reports: datasets, literature, tools, detector choice, IMSLP, and three hands-on experiments. |
 | [spikes/](spikes/) | Code for the experiments: label extraction from renders, bar detection by a general vision model, and an unfinished baseline evaluation. |
+| [src/scorista/](src/scorista/) | The Python package: the generator in `generator/`, the bundle exporter in `viewer/`, and empty packages for the later pipeline stages. |
+| [app/](app/) | The viewer app for the Mac, with a sample bundle in `app/sample/`. |
+| [docs/](docs/) | Cluster notes, the data manifest, the viewer's design requirements, the bundle format and the app's installation guide. |
+| [jobs/](jobs/) | Slurm job scripts. |
+| [tests/](tests/) | The test suite. |
 | [CLAUDE.md](CLAUDE.md), [AGENTS.md](AGENTS.md) | Standing instructions loaded automatically by Claude Code and by `codex`. |
+
+## Viewer app
+
+The viewer shows rendered pages with their labels on the owner's Mac. [docs/app-install.md](docs/app-install.md) explains how to install it, how to make a bundle of pages on the cluster and how to open it in the app. The bundle format is specified in [docs/bundle-format.md](docs/bundle-format.md).
 
 ## Setup
 
