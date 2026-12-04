@@ -14,7 +14,7 @@ The ordering, likelihoods and costs below are my judgments. “First visible” 
 
 ### 2. A completely reversed melody already earns 100% exact measures and note F1 in the baseline spike.
 
-**Verified by running the scorer.** I passed three in-memory MusicXML predictions to the baseline spike’s `evaluate()`. The reference was one bar of four quarter notes, C4 D4 E4 F4. The summary uses mapped pitch-duration F1. The scorer pools pitch-duration counts and optimises the staff mapping. Report 10 §B.2 also warns that musicdiff ignores voicing by default. [/home/thadziv/GitHub/scorista-wt/critique-a/spikes/baseline_eval/evaluate.py](/home/thadziv/GitHub/scorista-wt/critique-a/spikes/baseline_eval/evaluate.py) · [musicdiff comparison options](https://github.com/gregchapman-dev/musicdiff)
+**Verified by running the scorer.** I passed three in-memory MusicXML predictions to the baseline spike’s `evaluate()`. The reference was one bar of four quarter notes, C4 D4 E4 F4. The summary uses mapped pitch-duration F1. The scorer pools pitch-duration counts and optimises the staff mapping. Report 10 §B.2 also warns that musicdiff ignores voicing by default. [spikes/baseline_eval/evaluate.py](../../spikes/baseline_eval/evaluate.py) · [musicdiff comparison options](https://github.com/gregchapman-dev/musicdiff)
 
 | Prediction | Mapped F1 | Exact measures | Bar duration OK | Extra notes reported separately |
 |---|---:|---:|---:|---:|
@@ -145,7 +145,7 @@ I checked the following handoff statements against the named report sections. Li
 | §4.4, 87.6% versus 90.3% on type plus pitch, both 73.3% on ledger notes | **Numbers match** report 06 §1.12. Ledger accuracy is pitch on 90 notes, the joint figures are on all 476. Different detector operating points and one seed leave the ordering unresolved. This check is against the report. |
 | §4.5, measure performance falls from 0.954 to 0.25 | **Different denominators.** Report 09 §1.4 gives 0.954 for all classes in-domain and 0.249 for staff measures on held-out OSLiC. The corresponding in-domain staff-measure value is 0.930. The transfer problem survives the correction. |
 | §4.7, augmentation cuts real-scan error from 59.9% to 17.7% | **Confirmed for one specific metric and task.** Report 04 §5.2 and the OLiMPiC paper’s Table 3 give 59.90% to 17.72% full LMX symbol error for the Zeus system reader. Full MusicXML TEDn was 44.41% to 18.40%. Neither effect is a measured YOLO26 benefit. [OLiMPiC paper, Table 3](https://arxiv.org/html/2403.13763v1) |
-| §§4 and 5.4, fourteen reports and no report 14 | **Contradicted on inventory, correct about missing results.** All fifteen numbered files exist. Report 14 contains a title, date, laptop/CPU setup, references to the tool survey and spike code, a scratch-data note and the literal marker `__RESULTS_PLACEHOLDER__`. There is no results table or measured baseline in it. [/home/thadziv/GitHub/scorista-wt/critique-a/research/14-spike-baseline-tools.md](/home/thadziv/GitHub/scorista-wt/critique-a/research/14-spike-baseline-tools.md) |
+| §§4 and 5.4, fourteen reports and no report 14 | **Contradicted on inventory, correct about missing results.** All fifteen numbered files exist. Report 14 contains a title, date, laptop/CPU setup, references to the tool survey and spike code, a scratch-data note and the literal marker `__RESULTS_PLACEHOLDER__`. There is no results table or measured baseline in it. [research/14-spike-baseline-tools.md](../../research/14-spike-baseline-tools.md) |
 
 ## Questions only the owner can answer
 

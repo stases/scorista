@@ -21,8 +21,8 @@ The prerequisites are `make` and [uv](https://docs.astral.sh/uv/). From a fresh 
 Datasets and model weights never go into the repository. They live under the directory named by `SCORISTA_DATA`, and each one is listed in [docs/data-manifest.md](docs/data-manifest.md). On the cluster this is
 
 ```
-export SCORISTA_DATA=/nvmestore/thadziv/scorista
-export SCORISTA_LOGS=/home/thadziv/scorista-logs
+export SCORISTA_DATA=/nvmestore/$USER/scorista
+export SCORISTA_LOGS=$HOME/scorista-logs
 ```
 
 The data directory is visible only from the `delta` partition, so jobs that touch data run there.
