@@ -9,3 +9,5 @@ Every script sets `-t`, because the default time limit on every partition is 15 
 Logs go to `$SCORISTA_LOGS` (`$HOME/scorista-logs` on the cluster), which is in the home directory so that the login node can read it, and are named `%x-%j.out` (job name and job ID). Slurm does not expand environment variables in `#SBATCH` lines, so scripts carry no output line; pass it at submission instead: `sbatch -o "$SCORISTA_LOGS/%x-%j.out" jobs/<script>.sbatch`. The folder must exist before submission, or the job fails without a log.
 
 Scripts are submitted from the repository root and start with `cd "$SLURM_SUBMIT_DIR"`. `uv` lives in `~/.local/bin`, which scripts add to `PATH`. `jobs/test.sbatch` is the smallest working example: it builds the environment and runs the tests on a CPU node with 2 CPUs and 4 GB for at most 15 minutes.
+
+The slow generator tests (`pytest -m slow`) read five test scores under `$SCORISTA_DATA/test_scores/`, so they run only on `delta`: `sbatch -o "$SCORISTA_LOGS/%x-%j.out" jobs/test_slow.sbatch`. The fast tests of `make test` need no data and run anywhere.

@@ -46,7 +46,7 @@ No user quota is reported by `quota`; the 300 GB is the dataset size. There is n
 - Slurm logs go to `$SCORISTA_LOGS` = `$HOME/scorista-logs`, in home, so that they can be read from the login node. Logs are small.
 - Tests that need no dataset still run on `-p all -A basusers --gres=gpu:0`.
 
-The first M0 fetch jobs ran before this decision and wrote to `$HOME/data/scorista`; that copy is moved to `/nvmestore` and verified against its checksums before the M0 gate.
+The first M0 fetch jobs ran before this decision and wrote to the home directory. That copy was copied to `/nvmestore` (job 312826, checksum comparison without differences) and deleted from home on 2026-12-04.
 
 ## Software
 
