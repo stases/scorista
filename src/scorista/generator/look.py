@@ -3,7 +3,7 @@
     python -m scorista.generator.look PAGE_FOLDER OUT.png [--crop X0 Y0 X1 Y1] [--scale S]
 
 Staff lines thin teal; cells as outlines with their bar number and running index; barlines
-magenta at their crossings, their ink intervals thick; groups orange; text blocks blue with
+magenta at their crossings, the boxes of their ink intervals; groups orange; text blocks blue with
 their role. Marks by family colour: glyph boxes with the class (without its family) and the
 staff position; strokes as their outline polygons; curves as the centre curve drawn at their
 width; open sides of a span as a short bar across its end. A mark without a cell (leading or
@@ -21,6 +21,8 @@ from PIL import Image, ImageDraw, ImageFont
 from scorista import formats
 from scorista.formats import geometry as geo
 from scorista.formats.schema import family
+
+from .audit import barline_box
 
 COLOURS = {
     "notehead": (220, 30, 30),
@@ -67,7 +69,8 @@ def draw(folder: Path, crop=None, scale: float = 1.0) -> Image.Image:
                 d.line([(c["x"], y0), (c["x"], y1)], fill=(230, 0, 230, 160), width=1)
             x = b["crossings"][0]["x"]
             for y0, y1 in b["ink"]:
-                d.line([(x - 3, y0), (x - 3, y1)], fill=(230, 0, 230, 220), width=2)
+                box = barline_box(b, idx, y0, y1)
+                d.rectangle(box, outline=(230, 0, 230, 220), width=1)
             d.text(
                 (x + 2, b["ink"][0][0] - 2.2 * space if b["ink"] else 0),
                 b["kind"][:6],

@@ -25,6 +25,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from scorista import formats
+from scorista.formats import geometry as geo
 from scorista.formats.schema import family
 
 DARK = 128
@@ -37,6 +38,7 @@ def page_audit(folder: Path) -> dict:
     layout = formats.load(folder / "layout.json")
     symbols = formats.load(folder / "symbols.json")
     truth = formats.load(folder / "truth.json")
+    idx = formats.LayoutIndex(layout)
     h, w = grey.shape
     mask = Image.new("1", (w, h), 0)
     d = ImageDraw.Draw(mask)
@@ -60,9 +62,8 @@ def page_audit(folder: Path) -> dict:
                         fill=1,
                     )
         for b in s["barlines"]:
-            x = b["crossings"][0]["x"]
             for y0, y1 in b["ink"]:
-                box = [x - b["width"] / 2, y0, x + b["width"] / 2, y1]
+                box = barline_box(b, idx, y0, y1)
                 cover(box)
                 labels.append(("barline", b["id"], box))
         for g in s["groups"]:
@@ -106,6 +107,26 @@ def page_audit(folder: Path) -> dict:
         "noteheads": len(heads),
         "positions": pos,
     }
+
+
+def barline_box(b: dict, idx, y0: float, y1: float) -> list:
+    """Box of one ink interval of a barline: its path (through the crossings, at each staff's
+    middle line, vertical beyond the first and last) between y0 and y1, grown by half its
+    width."""
+    path = [
+        (c["x"], geo.line_y(idx.staves[c["staff"]]["lines"][2], c["x"])) for c in b["crossings"]
+    ]
+
+    def x_at(y):
+        if y <= path[0][1] or len(path) == 1:
+            return path[0][0]
+        for (xa, ya), (xb, yb) in zip(path, path[1:], strict=False):
+            if y <= yb:
+                return xa + (xb - xa) * (y - ya) / (yb - ya)
+        return path[-1][0]
+
+    xs = [x_at(y0), x_at(y1)] + [x for x, y in path if y0 < y < y1]
+    return [min(xs) - b["width"] / 2, y0, max(xs) + b["width"] / 2, y1]
 
 
 def _pieces(mask, min_size: int = 5) -> list:

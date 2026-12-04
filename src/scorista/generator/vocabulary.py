@@ -3,7 +3,8 @@
 A glyph's class is a function of its SMuFL code point (`GLYPHS`), with the variant `small`
 added when the glyph is drawn smaller than full size (grace and cue notes, their accidentals
 and flags, the accidental over a trill): two marks that look different have different classes.
-`glyph-1` is `glyph-0` of the fixture extended to everything the quartet corpus draws.
+`glyph-1` is `glyph-0` of the fixture extended to what 24 scores of the quartet corpus draw
+(the first M1 render set).
 
 Some glyphs are drawn as a row of repeated pieces (the wavy line of a trill, an arpeggio);
 the row is one mark (`ROWS`). Ink that is not a glyph has its class from the element that
@@ -36,7 +37,6 @@ GLYPHS = {
     "E4E6": "rest.8th",
     "E4E7": "rest.16th",
     "E4E8": "rest.32nd",
-    "E4E9": "rest.64th",
     # clefs, with the smaller glyphs of a change inside a bar
     "E050": "clef.g",
     "E052": "clef.g.8vb",
@@ -67,8 +67,6 @@ GLYPHS = {
     "E243": "flag.16th.down",
     "E244": "flag.32nd.up",
     "E245": "flag.32nd.down",
-    "E246": "flag.64th.up",
-    "E247": "flag.64th.down",
     # articulations: above and below glyphs that look the same share a class
     "E4A0": "artic.accent",
     "E4A1": "artic.accent",
@@ -76,12 +74,9 @@ GLYPHS = {
     "E4A3": "artic.staccato",
     "E4A4": "artic.tenuto",
     "E4A5": "artic.tenuto",
-    "E4A6": "artic.staccatissimo.above",
-    "E4A7": "artic.staccatissimo.below",
     "E4A8": "artic.wedge.above",
     "E4A9": "artic.wedge.below",
     "E4AC": "artic.marcato.above",
-    "E4AD": "artic.marcato.below",
     "ED40": "artic.softaccent",
     "ED41": "artic.softaccent",
     "E614": "artic.harmonic",
@@ -98,22 +93,16 @@ GLYPHS = {
     "E567": "ornament.turn",
     "E568": "ornament.turn.inverted",
     "E56C": "ornament.mordent.short",
-    "E56D": "ornament.mordent",
     "E56E": "ornament.tremblement",
-    "E56F": "ornament.haydn",
     "E59D": "wiggle.trill",
     "E59E": "wiggle.trill",
     "EAA9": "wiggle.arpeggio",
     # octave lines
     "E510": "octave.8",
-    "E511": "octave.8va",
-    "E512": "octave.8vb",
-    "E514": "octave.15",
     "E51A": "paren.left",
     "E51B": "paren.right",
     # tuplet numbers
     **{f"E88{d}": f"tuplet.{d}" for d in range(10)},
-    "E88A": "tuplet.colon",
     # stem tremolos
     "E220": "tremolo.1",
     "E221": "tremolo.2",
@@ -133,13 +122,9 @@ LINES = {
     "other:ending": "ending.bracket",
     "other:dynam": "extender.dashes",
     "other:dir": "extender.dashes",
-    "other:tempo": "extender.dashes",
     "other:gliss": "gliss.line",
     "other:bracketSpan": "bracket.line",
-    "other:pedal": "pedal.line",
-    "other:trill": "trill.line",
     "other:syl": "extender.line",
-    "rest": "rest.multi",
 }
 
 
