@@ -63,7 +63,7 @@ def test_export_bytes_splits_labels_and_overlap(tmp_path, vocab, monkeypatch):
     names = {r["id"]: r["name"] for r in meta["classes"]}
     spec = yaml.safe_load((dest / "data.yaml").read_text())
     assert spec["names"] == names
-    assert meta["vocabulary"] == "glyph-0" and meta["parameters"]["overlap"] == 160
+    assert meta["vocabulary"] == "glyph-1" and meta["parameters"]["overlap"] == 160
     for split, src in zip(("train", "val"), pages, strict=True):
         targets = ignored = count = 0
         for image in (dest / spec[split]).iterdir():
