@@ -1,0 +1,48 @@
+# Decisions
+
+The owner's decisions, newest section last, each with its date and what it changes. Agents read this file before they plan work; a decision here overrides `PLAN.md` where the two differ. The words in quotation marks are the owner's.
+
+## 2026-12-04, during milestone M0
+
+Data and cluster.
+- All data lives on `/nvmestore` on the `delta` partition ("lets put all on nvmestore").
+- Scorista may hold 4 GPUs on `delta` for now.
+- Training logs stay on the forge W&B host, entity `ai_ecg`, project `scorista`.
+
+Use of the project.
+- "It is personal, i do not intend to share anything, and even if we did later, it would be non commercial open source project". Non-commercial data may therefore be used for training; attribution and share-alike apply if anything is ever shared.
+
+Split.
+- One fixed split into train, validation and test, by work, never by page; each part mixes eras.
+- Real scans: validation is Haydn Op. 76 No. 2 and Dvořák Op. 51 (70 pages); the sealed test, scored once, is Elgar Op. 83, R. Strauss Op. 2, Schubert D. 810, Beethoven Op. 18 No. 1 and the Grosse Fuge (182 pages). The sealed works are never opened, rendered for training, or used to steer anything.
+- Rendered data: the other quartet scores, split by score, about 90% train and 10% validation, in proportion per composer. Other works by composers of the test set may be used for training.
+- Status: "confirmed for now".
+- The owner will download the seven original scans by hand from IMSLP for a full-resolution test; no script fetches from IMSLP.
+
+What counts as correct.
+- An exported bar is correct when both the printed notation and the sound match ("maybe both for now and we can relax it later").
+- No fixed number of flagged bars per page: the app shows everything and highlights the bars that the checks find problematic.
+
+The app.
+- It runs locally on the owner's Mac. Design: "simple, yet very aesthetically pleasing", light mode by default with a dark mode, no slogan or filler text, not the default look of AI-made interfaces. Details in `docs/viewer-design.md`.
+- The model's output is "the ansatz that we can accept or fix manually and export": the owner corrects proposals in the app before export.
+- The page counter counts the pages of the opened bundle ("1 / 3"), not the pages of the full score.
+
+Stage file formats of M1. All five changes proposed by the plan critiques are accepted:
+1. The symbol file holds only what a model can see; information that only the score knows (which fragments form one slur, voices, onsets) goes to a separate file that only the evaluator reads.
+2. Beams and stems are stored stroke by stroke with their endpoints, not as one box per beam group.
+3. The layout file carries a map from the visible rows of each system to persistent instruments, and from visual cells to bar numbers.
+4. One end-to-end example page with all stage files is built before the parallel tasks start, and every task tests against it.
+5. Every rendered cell records all generator settings that produced it and one row of attributes.
+The other nine proposed plan changes in `docs/critiques/RESPONSE.md` are still open.
+
+First detector training.
+- Start it before the M0 gate, with W&B logging, a `main` section for headline scores, sample images with boxes about every 1000 steps, and diagnostics per symbol group for future runs.
+- The run with the dataset's own classes broke and is dropped ("Drop it"); the run that reads the staff position as part of the class continues.
+- Reader input version 2 is parked in `TODO.md` ("lets wait for this").
+
+Process.
+- Stop after each milestone "for my approval / questions / decision making". M0 is finished; M1 waits for the summary of the layout study and the owner's approval.
+- Updates to the owner: fewer and slower; one summary per topic rather than one message per agent report.
+
+Open on this date: whether the reader's input is one bar or a staff strip, and when to test it; the remaining nine plan changes; three app details (the red for a disagreeing notehead, overlay line width at high zoom, trackpad and title-bar behaviour on the Mac).

@@ -1,6 +1,6 @@
 # scorista: instructions for Claude Code sessions
 
-Read `HANDOFF.md` and then `PLAN.md` before doing anything else. They carry the decisions, findings and the approved plan from the session in which this project was designed. Treat the decisions there as made; do not reopen them unless the owner asks or new measurements contradict them.
+Read `HANDOFF.md`, then `PLAN.md`, then `docs/decisions.md` before doing anything else. They carry the decisions, findings and the approved plan from the session in which this project was designed. Treat the decisions there as made; do not reopen them unless the owner asks or new measurements contradict them.
 
 ## Standing rules
 
