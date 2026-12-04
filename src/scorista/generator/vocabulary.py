@@ -27,6 +27,7 @@ GLYPHS = {
     "E0A3": "notehead.half",
     "E0A4": "notehead.black",
     "E0D9": "notehead.diamond.half",
+    "E0FB": "notehead.half.filled",
     # rests
     "E4E2": "rest.doublewhole",
     "E4E3": "rest.whole",
