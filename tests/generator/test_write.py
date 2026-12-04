@@ -216,3 +216,14 @@ def test_command_line_refuses_the_repository(tmp_path):
         write.main(
             [str(DATA / "events_cases.musicxml"), "--out", str(ROOT / "rendered"), "--seed", "1"]
         )
+
+
+def test_mark_ids_do_not_follow_from_the_page_id(trio):
+    """Ids are drawn from a seed the public files do not hold: the generator seeded with the
+    page id alone does not reproduce them (the review recovered every rank that way)."""
+    import random
+
+    symbols = formats.load(trio / "pages" / "0001" / "symbols.json")
+    rng = random.Random(symbols["page"])
+    guess = {f"m{rng.getrandbits(32):08x}" for _ in symbols["marks"]}
+    assert not guess & {m["id"] for m in symbols["marks"]}
