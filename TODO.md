@@ -20,3 +20,9 @@ Why it waits. Version 2 needs to know which staff owns each symbol. DeepScoresV2
 The rival to test against it in M3: whole-system input, where the model sees all staves of one system at once, finds every symbol once, and symbols are assigned to staves afterwards. It has no cut symbols, at the cost of larger images and smaller symbols. No published work compares the two.
 
 A cheap test that was considered and skipped: version 2 on DeepScoresV2 with guessed owners. Run it only if the diagnostics of the first runs show that edge symbols cost a large part of the missing recall.
+
+## Reader input: one bar, a staff strip, or a sliding window of two bars
+
+Decided on 2026-12-04: test it with our own generator data (M1 to M3); the owner does not consider it a major question. The first runs use staff strips of several bars because DeepScoresV2 has no bar boxes.
+
+The owner's idea to include in the comparison: a sliding window of two bars. Each window holds two neighbouring bars, so every bar is read twice, once as the left and once as the right bar, and every barline is seen once in the middle of a window. This keeps slurs, ties and beams that cross one barline whole, and it gives a check for free: if the two readings of the same bar disagree, the bar is flagged. Candidates to compare on the same music and at the same scale: single bar, single bar with a margin, two-bar sliding window, staff strip.
