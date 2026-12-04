@@ -9,6 +9,14 @@
   --symbols: #D9730D;
   --positions: #B4235A;
   --flag: #E5251B;
+  /* Match status, drawn on the paper in both modes. Lightness rises from wrong class (L* 29) through missed (45),
+     wrong position (55) and correct (64) to extra (75), so the five stay apart without hue; missed is also dashed. */
+  --st-wrong-class: #5B2A92;
+  --st-missed: #C2361F;
+  --st-wrong-position: #C75BB4;
+  --st-correct: #3DAE7C;
+  --st-extra: #EBB000;
+  --st-not-comparable: #8A9099;
   --mono: ui-monospace, 'SF Mono', Menlo, monospace;
 }
 
@@ -74,6 +82,24 @@ html, body, #root { margin: 0; height: 100%; }
 .tb.layer[aria-pressed='true'] { color: var(--ink); }
 .swatch { width: 9px; height: 9px; border-radius: 2px; box-sizing: border-box; border: 1.5px solid var(--c); background: transparent; }
 .tb.layer[aria-pressed='true'] .swatch { background: var(--c); }
+.swatch.on { background: var(--c); border: 0; flex: none; }
+
+/* View switch and score threshold */
+
+.segmented { display: flex; flex: none; padding: 2px; border-radius: 7px; background: var(--hover); }
+.seg {
+  height: 24px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.seg[aria-pressed='true'] { background: var(--bg); color: var(--ink); box-shadow: 0 0 0 1px var(--line); }
+.threshold { display: flex; flex: none; align-items: center; gap: 8px; color: var(--muted); }
+.threshold input { width: 96px; margin: 0; accent-color: var(--accent); }
+.threshold .value { min-width: 30px; font-variant-numeric: tabular-nums; color: var(--ink); }
 .counter { font-variant-numeric: tabular-nums; min-width: 52px; text-align: center; }
 .counter .of { color: var(--muted); }
 .zoom-label { font-variant-numeric: tabular-nums; min-width: 44px; text-align: center; color: var(--muted); }
@@ -131,10 +157,14 @@ html, body, #root { margin: 0; height: 100%; }
 .row:hover { background: var(--hover); }
 .row[aria-pressed='true'] { background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .row .pos { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+.row .cls { display: flex; align-items: center; gap: 7px; min-width: 0; }
 .row.flagged .pos { color: var(--flag); }
 .agree { display: flex; justify-content: space-between; padding: 10px 16px; border-top: 1px solid var(--line); }
 .agree .count { font-variant-numeric: tabular-nums; font-family: var(--mono); font-size: 12px; }
 .agree .count.flagged { color: var(--flag); }
+.agree.statuses { justify-content: flex-start; flex-wrap: wrap; gap: 4px 14px; }
+.st { display: inline-flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }
+.agree .st { font-family: var(--mono); font-size: 12px; }
 
 /* Status bar */
 

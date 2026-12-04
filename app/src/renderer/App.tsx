@@ -1,9 +1,12 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Command, ScoristaApi } from '../shared/api';
 import type { Bundle, LoadResult } from '../shared/bundle';
-import { Inspector } from './Inspector';
+import { Inspector, StatusCounts } from './Inspector';
 import type { Layers } from './Marks';
-import { cellOf, firstCell, modelOf, neighbour, type Direction, type Selection } from './model';
+import {
+  cellOf, display, firstCell, modelOf, neighbour, startThreshold, statusCounts, views, type Direction, type Selection,
+  type View,
+} from './model';
 import { PageView } from './PageView';
 import { Toolbar } from './Toolbar';
 
@@ -27,6 +30,8 @@ export function App({ api }: { api: ScoristaApi }) {
   const [dark, setDark] = useState(() => localStorage.getItem(THEME_KEY) === 'dark');
   // While Space is held, the page shows ink only.
   const [peek, setPeek] = useState(false);
+  const [view, setView] = useState<View>('truth');
+  const [threshold, setThreshold] = useState(0.25);
 
   const show = useCallback((result: LoadResult | null) => {
     if (result === null) {
@@ -40,6 +45,8 @@ export function App({ api }: { api: ScoristaApi }) {
     setBundle(result.bundle);
     setError(null);
     setPageIndex(0);
+    setView(views(result.bundle.layers)[0]);
+    setThreshold(startThreshold(result.bundle.reader?.scoreMin ?? 0));
     setSelection(firstCell(modelOf(result.bundle.pages[0])));
     document.title = result.bundle.title || 'Scorista';
   }, []);
@@ -59,6 +66,14 @@ export function App({ api }: { api: ScoristaApi }) {
 
   const page = bundle?.pages[pageIndex];
   const model = page && modelOf(page);
+  const shown = useMemo(() => model && display(model, view, threshold), [model, view, threshold]);
+
+  // A symbol that the view no longer shows gives way to its cell.
+  useEffect(() => {
+    if (!model || !shown || selection?.kind !== 'symbol' || shown.symbols.some((s) => s.id === selection.id)) return;
+    const owner = model.symbol.get(selection.id)?.cell;
+    setSelection(owner ? { kind: 'cell', id: owner } : null);
+  }, [model, shown, selection]);
 
   const goToPage = (index: number) => {
     if (!bundle || index < 0 || index >= bundle.pages.length) return;
@@ -136,7 +151,7 @@ export function App({ api }: { api: ScoristaApi }) {
 
   const inset = api.platform === 'darwin';
   const classes = ['sv', dark ? 't-dark' : 't-light', peek ? 'peek' : ''].join(' ');
-  if (!bundle || !page || !model) {
+  if (!bundle || !page || !model || !shown) {
     return (
       <div className={classes}>
         <div className={inset ? 'toolbar inset' : 'toolbar'} />
@@ -164,18 +179,26 @@ export function App({ api }: { api: ScoristaApi }) {
         onZoom={zoomStep}
         dark={dark}
         onTheme={() => setDark((d) => !d)}
+        views={views(bundle.layers)}
+        view={view}
+        onView={setView}
+        threshold={bundle.reader && { value: threshold, min: bundle.reader.scoreMin }}
+        onThreshold={setThreshold}
       />
       <div className="body">
-        <PageView model={model} layers={layers} width={width} onZoom={setWidth} selection={selection}
+        <PageView model={model} layers={layers} shown={shown} width={width} onZoom={setWidth} selection={selection}
           onSelect={setSelection} reveal={reveal} />
-        <Inspector model={model} layers={layers} selection={selection} onSelect={setSelection} />
+        <Inspector model={model} layers={layers} shown={shown} selection={selection} onSelect={setSelection} />
       </div>
       <div className="status">
         <span>{page.width} × {page.height} px</span>
         <span>staff space {page.staffSpace.toFixed(1)} px</span>
-        <span>{page.symbols.length} labels</span>
+        {view === 'compare'
+          ? <StatusCounts counts={statusCounts(model, shown.symbols, threshold)} all />
+          : <span>{shown.symbols.length} {view === 'prediction' ? 'predicted' : 'labels'}</span>}
         <span>{page.cells.length} cells</span>
-        <span>{bundle.kind.replace(/-/g, ' ')}</span>
+        {bundle.reader && view !== 'truth' && <span>{bundle.reader.name}</span>}
+        {bundle.version === 0 && <span>{bundle.layers[0] === 'truth' ? 'ground truth' : 'prediction'}</span>}
       </div>
     </div>
   );

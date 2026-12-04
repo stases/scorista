@@ -1,0 +1,35 @@
+{
+ "format": "scorista-bundle",
+ "version": 1,
+ "title": "DeepScoresV2 validation pages",
+ "source": "DeepScoresV2 dense, lg-136961156018845714-aug-emmentaler--page-2, lg-5230237-aug-gutenberg1939--page-2, lg-589779137106981191-aug-emmentaler--page-12",
+ "page_count_total": 3,
+ "pages": [
+  {
+   "image": "pages/0001.png",
+   "labels": "pages/0001.json",
+   "width": 1960,
+   "height": 2772
+  },
+  {
+   "image": "pages/0002.png",
+   "labels": "pages/0002.json",
+   "width": 1960,
+   "height": 2772
+  },
+  {
+   "image": "pages/0003.png",
+   "labels": "pages/0003.json",
+   "width": 1960,
+   "height": 2772
+  }
+ ],
+ "layers": [
+  "truth",
+  "prediction"
+ ],
+ "reader": {
+  "name": "ds2-strips-positions-yolo26s-best-20261204",
+  "score_min": 0.1
+ }
+}

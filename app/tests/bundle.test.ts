@@ -109,8 +109,8 @@ describe('bundle loading', () => {
     expect(await errorOf({ ...valid(), 'bundle.json': manifest({ format: undefined }) })).toBe('bundle.json has no "format" field.');
     expect(await errorOf({ ...valid(), 'bundle.json': manifest({ format: 'other' }) })).toContain('format is "other"');
     expect(await errorOf({ ...valid(), 'bundle.json': manifest({ version: undefined }) })).toBe('bundle.json has no "version" field.');
-    expect(await errorOf({ ...valid(), 'bundle.json': manifest({ version: 1 }) })).toBe(
-      'Bundle version 1 is not supported. This app reads version 0.',
+    expect(await errorOf({ ...valid(), 'bundle.json': manifest({ version: 2 }) })).toBe(
+      'Bundle version 2 is not supported. This app reads versions 0 and 1.',
     );
     expect(await errorOf({ ...valid(), 'bundle.json': '{oops' })).toBe('bundle.json is not valid JSON.');
   });
@@ -124,7 +124,10 @@ describe('bundle loading', () => {
     const { position: _, ...head } = page().symbols[0];
     expect(await withPage({ symbols: [head] })).toBe('pages/0001.json: symbols[0] has no "position" field.');
     const prediction = await loadBundle('b', memory({ ...valid(), 'bundle.json': manifest({ kind: 'prediction' }) }));
-    expect(prediction.ok && prediction.bundle.kind).toBe('prediction');
+    expect(prediction.ok && prediction.bundle.layers).toEqual(['prediction']);
+    const truth = await loadBundle('b', memory(valid()));
+    expect(truth.ok && truth.bundle.layers).toEqual(['truth']);
+    expect(truth.ok && truth.bundle.pages[0].symbols[0].layer).toBe('truth');
   });
 
   it('formats odd JSON values in messages without failing', async () => {
@@ -257,5 +260,73 @@ describe('bundle folders on disk', () => {
     expect(result).toMatchObject({ ok: false, error: '“bundle.json” is not a folder.' });
     const missing = await loadFolder(path.join(SAMPLE, 'nothing-here'), String);
     expect(missing.result).toMatchObject({ ok: false, error: 'The folder does not exist.' });
+  });
+});
+
+// ---- version 1
+
+const v1Manifest = (over: Record<string, unknown> = {}) => {
+  const { kind: _, ...rest } = manifest({ version: 1 });
+  return { ...rest, layers: ['truth', 'prediction'], reader: { name: 'r', score_min: 0.1 }, ...over };
+};
+
+const v1Page = (over: Record<string, unknown> = {}) => {
+  const { symbols: _, ...rest } = page();
+  return {
+    ...rest,
+    truth: [
+      { id: 't1', cls: 'noteheadBlack', box: [10, 12, 15, 16], cell: 'c1', position: 2, position_from_pitch: null, match: 'p1', status: 'wrong-position' },
+      { id: 't2', cls: 'stem', box: [20, 5, 21, 20], cell: 'c1', position: null, position_from_pitch: null, match: null, status: 'missed' },
+    ],
+    prediction: [
+      { id: 'p1', cls: 'noteheadBlack', box: [10, 12, 15, 16], cell: 'c1', position: 3, score: 0.9, match: 't1', status: 'wrong-position' },
+      { id: 'p2', cls: 'slur', box: [30, 5, 60, 10], cell: null, position: null, score: 0.2, match: null, status: 'extra' },
+    ],
+    ...over,
+  };
+};
+
+const v1 = (manifestOver = {}, pageOver = {}): Files =>
+  ({ 'bundle.json': v1Manifest(manifestOver), 'pages/0001.json': v1Page(pageOver), 'pages/0001.png': png(100, 200) });
+
+describe('bundle version 1', () => {
+  it('reads both layers, scores, matches and statuses', async () => {
+    const result = await loadBundle('b', memory(v1()));
+    if (!result.ok) throw new Error(result.error);
+    const b = result.bundle;
+    expect([b.version, b.layers, b.reader]).toEqual([1, ['truth', 'prediction'], { name: 'r', scoreMin: 0.1 }]);
+    expect(b.pages[0].symbols.map((s) => [s.id, s.layer, s.score, s.match, s.status])).toEqual([
+      ['t1', 'truth', null, 'p1', 'wrong-position'],
+      ['t2', 'truth', null, null, 'missed'],
+      ['p1', 'prediction', 0.9, 't1', 'wrong-position'],
+      ['p2', 'prediction', 0.2, null, 'extra'],
+    ]);
+  });
+
+  it('reads a page with predictions only', async () => {
+    const prediction = v1Page().prediction.map((s) => ({ ...s, match: null, status: null }));
+    const result = await loadBundle('b', memory(v1({ layers: ['prediction'] }, { truth: null, prediction })));
+    expect(result.ok && result.bundle.pages[0].symbols.length).toBe(2);
+  });
+
+  it('refuses what does not fit the layers', async () => {
+    const err = (m = {}, p = {}) => errorOf(v1(m, p));
+    expect(await err({ layers: ['prediction', 'truth'] })).toContain('in that order');
+    expect(await err({ layers: ['truth'] })).toBe('pages/0001.json: "prediction" must be null.');
+    expect(await err({ reader: null })).toBe('bundle.json: reader must be a JSON object.');
+    expect(await err({}, { truth: null })).toBe('pages/0001.json: "truth" must be a list.');
+    const [p1, p2] = v1Page().prediction;
+    expect(await err({}, { prediction: [{ ...p1, score: 2 }, p2] })).toContain('score must be a number from 0 to 1');
+    expect(await err({}, { prediction: [{ ...p1, match: 't2' }, p2] })).toContain('do not pair up');
+    expect(await err({}, { prediction: [p1, { ...p2, status: 'missed' }] })).toContain('is not a status this page can have');
+    expect(await err({}, { prediction: [p1, { ...p2, position: 1 }] })).toContain('only a notehead has a position');
+    expect(await err({}, { prediction: [p1, { ...p2, id: 't2' }] })).toBe('pages/0001.json: id "t2" is used twice.');
+  });
+
+  it('reads the DeepScoresV2 sample', async () => {
+    const { result } = await loadFolder(fileURLToPath(new URL('../sample/deepscores-val', import.meta.url)), String);
+    if (!result.ok) throw new Error(result.error);
+    expect(result.bundle.layers).toEqual(['truth', 'prediction']);
+    expect(result.bundle.pages.every((p) => p.symbols.some((s) => s.layer === 'prediction'))).toBe(true);
   });
 });

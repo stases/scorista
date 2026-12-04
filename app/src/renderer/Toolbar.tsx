@@ -1,5 +1,10 @@
 import type { CSSProperties } from 'react';
 import type { Layers } from './Marks';
+import type { View } from './model';
+
+const VIEW_NAMES: Record<View, string> = { truth: 'Truth', prediction: 'Prediction', compare: 'Compare' };
+/** The views in the order the switch shows them. */
+const VIEW_ORDER: View[] = ['truth', 'prediction', 'compare'];
 
 export const LAYERS: { key: keyof Layers; label: string; colour: string }[] = [
   { key: 'systems', label: 'Systems', colour: 'var(--systems)' },
@@ -22,6 +27,13 @@ interface Props {
   onZoom(step: 1 | -1): void;
   dark: boolean;
   onTheme(): void;
+  /** The views the bundle offers; the switch appears when there is more than one. */
+  views: View[];
+  view: View;
+  onView(view: View): void;
+  /** The score threshold and its lowest value, when the bundle has predictions. */
+  threshold: { value: number; min: number } | null;
+  onThreshold(value: number): void;
 }
 
 const icon = { 'aria-hidden': true, fill: 'none', stroke: 'currentColor', strokeLinecap: 'round', strokeLinejoin: 'round' } as const;
@@ -43,6 +55,21 @@ export function Toolbar(p: Props) {
         </button>
       </div>
       <div className="spacer" />
+      {p.views.length > 1 && (
+        <div className="segmented" role="group" aria-label="View">
+          {VIEW_ORDER.filter((v) => p.views.includes(v)).map((v) => (
+            <button key={v} className="seg" aria-pressed={p.view === v} onClick={() => p.onView(v)}>{VIEW_NAMES[v]}</button>
+          ))}
+        </div>
+      )}
+      {p.threshold && p.view !== 'truth' && (
+        <label className="threshold">
+          <span>Score</span>
+          <input type="range" min={p.threshold.min} max={1} step={0.01} value={p.threshold.value}
+            onChange={(e) => p.onThreshold(Number(e.target.value))} onKeyDown={(e) => e.stopPropagation()} />
+          <span className="value">{p.threshold.value.toFixed(2)}</span>
+        </label>
+      )}
       <div className="group">
         {LAYERS.map((l) => (
           <button key={l.key} className="tb layer" aria-pressed={p.layers[l.key]} onClick={() => p.onLayer(l.key)}>

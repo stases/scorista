@@ -1,8 +1,10 @@
 """Export rendered pages of one score as a bundle for the viewer app, and validate bundles.
 
 A bundle is a folder holding page images and, per page, the labels to draw on them. Its
-format (version 0) is specified in docs/bundle-format.md. The pages and labels come from
-the generator (`scorista.generator`); this module only lays them out in that format.
+format is specified in docs/bundle-format.md. `write_bundle` lays out the generator's pages
+and labels (`scorista.generator`) in version 0; `write_bundle_v1` writes version 1, in which a
+page carries a layer of true symbols, a layer of the reader's predictions, or both, matched
+by `scorista.viewer.compare`. `validate_bundle` checks either version.
 
     python -m scorista.viewer.bundle SCORE --out DIR [--pages 1-3] [--font Leland]
 """
@@ -27,10 +29,13 @@ from lxml import etree
 from PIL import Image
 
 from scorista.generator import render, staffpos, svglabels
+from scorista.viewer import compare
 
 FORMAT = "scorista-bundle"
 VERSION = 0
+VERSIONS = (0, 1)
 KINDS = ("ground-truth", "prediction")
+LAYERS = ("truth", "prediction")
 # Fixed seed for the xml:ids Verovio assigns on import, so that exporting the same score
 # twice gives the same symbol and cell ids.
 XML_ID_SEED = 1
@@ -51,6 +56,23 @@ PAGE_KEYS = {"width", "height", "staff_space", "systems", "cells", "symbols"}
 SYSTEM_KEYS = {"box"}
 CELL_KEYS = {"id", "part", "part_name", "bar", "system", "box", "line_ys"}
 SYMBOL_KEYS = {"id", "cls", "box", "cell", "position", "position_from_pitch"}
+# Version 1
+BUNDLE_KEYS_V1 = {
+    "format",
+    "version",
+    "title",
+    "source",
+    "page_count_total",
+    "pages",
+    "layers",
+    "reader",
+}
+READER_KEYS = {"name", "score_min"}
+PAGE_KEYS_V1 = {"width", "height", "staff_space", "systems", "cells", "truth", "prediction"}
+TRUTH_KEYS = SYMBOL_KEYS | {"match", "status"}
+PREDICTION_KEYS = {"id", "cls", "box", "cell", "position", "score", "match", "status"}
+TRUTH_STATUSES = ("correct", "wrong-class", "wrong-position", "missed", "not-comparable")
+PREDICTION_STATUSES = ("correct", "wrong-class", "wrong-position", "extra", "not-comparable")
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 _UNREADABLE = object()
 
@@ -253,6 +275,22 @@ def export_page(tk, page_no: int, info: dict) -> tuple[Image.Image, dict]:
     return image, labels
 
 
+def open_score(score: Path, font: str = "Leland"):
+    """The Verovio toolkit with `score` loaded in the bundle's layout, and the score
+    information `export_page` needs."""
+    options = {"spacingStaff": SPACING_STAFF, "xmlIdSeed": XML_ID_SEED}
+    tk = render.make_toolkit(font, options)
+    check_font(tk, font)
+    load_score(tk, score)
+    mei = tk.getMEI()
+    root = etree.fromstring(mei.encode())
+    info = score_info(root, score)
+    info["sym"] = staffpos.symbolic_positions(mei)
+    info["staff_n_of"] = staffpos.staff_ids_by_n(mei)
+    info["reserved"] = {el.get(staffpos.XMLID) for el in root.iter() if el.get(staffpos.XMLID)}
+    return tk, info
+
+
 def write_bundle(score: str | Path, out: str | Path, pages=None, font: str = "Leland") -> Path:
     """Render `pages` of `score` with music font `font`, validate the result and publish it
     as the bundle folder `out`, which must not exist or be empty.
@@ -265,21 +303,11 @@ def write_bundle(score: str | Path, out: str | Path, pages=None, font: str = "Le
     score, out = Path(score), Path(out)
     if out.exists() and (not out.is_dir() or any(out.iterdir())):
         raise FileExistsError(f"{out} exists and is not an empty folder")
-    options = {"spacingStaff": SPACING_STAFF, "xmlIdSeed": XML_ID_SEED}
-    tk = render.make_toolkit(font, options)
-    check_font(tk, font)
-    load_score(tk, score)
-    mei = tk.getMEI()
-    root = etree.fromstring(mei.encode())
-    info = score_info(root, score)
-    info["sym"] = staffpos.symbolic_positions(mei)
-    info["staff_n_of"] = staffpos.staff_ids_by_n(mei)
-    info["reserved"] = {el.get(staffpos.XMLID) for el in root.iter() if el.get(staffpos.XMLID)}
+    tk, info = open_score(score, font)
     total = tk.getPageCount()
     selected = select_pages(pages, total)
 
-    out.parent.mkdir(parents=True, exist_ok=True)
-    tmp = Path(tempfile.mkdtemp(prefix=f".{out.name}.", dir=out.parent))
+    tmp = _new_bundle_folder(out)
     try:
         (tmp / "pages").mkdir()
         entries = []
@@ -306,14 +334,90 @@ def write_bundle(score: str | Path, out: str | Path, pages=None, font: str = "Le
             "pages": entries,
         }
         _write_json(tmp / "bundle.json", meta, indent=1)
-        problems = validate_bundle(tmp)
-        if problems:
-            raise BundleError(out, problems)
-        tmp.chmod(0o755)  # mkdtemp makes the folder private
-        try:
-            os.rename(tmp, out)  # replaces an empty folder, fails on a non-empty one
-        except OSError as e:
-            raise FileExistsError(f"{out} was created or filled during the export") from e
+        _publish(tmp, out)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    return out
+
+
+def _new_bundle_folder(out: Path) -> Path:
+    """A temporary folder next to `out`, which must not exist or be an empty folder."""
+    if out.exists() and (not out.is_dir() or any(out.iterdir())):
+        raise FileExistsError(f"{out} exists and is not an empty folder")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    return Path(tempfile.mkdtemp(prefix=f".{out.name}.", dir=out.parent))
+
+
+def _publish(tmp: Path, out: Path) -> None:
+    """Validate the bundle in `tmp` and rename it to `out`."""
+    problems = validate_bundle(tmp)
+    if problems:
+        raise BundleError(out, problems)
+    tmp.chmod(0o755)  # mkdtemp makes the folder private
+    try:
+        os.rename(tmp, out)  # replaces an empty folder, fails on a non-empty one
+    except OSError as e:
+        raise FileExistsError(f"{out} was created or filled during the export") from e
+
+
+def write_bundle_v1(
+    out: str | Path,
+    title: str,
+    source: str,
+    page_count_total: int,
+    pages: list[dict],
+    reader: dict | None = None,
+    truth_class=compare.deepscores_class,
+    prediction_class=compare.deepscores_class,
+) -> Path:
+    """Write a version 1 bundle to `out` (must not exist or be empty) and return it.
+
+    `pages` are dicts with `number` (page number in the whole score, for the file names),
+    `image` (an 8-bit greyscale PIL image) and `labels`: `width`, `height`, `staff_space`,
+    `systems`, `cells`, and `truth` and `prediction`, each a list of symbols or None. Every
+    page has the same layers. Symbols come without `match` and `status`; on pages with both
+    layers they are computed with `compare.match` under the two class maps, else set to None.
+    `reader` ({"name", "score_min"}) is required when there is a prediction layer.
+    """
+    out = Path(out)
+    layers = [name for name in LAYERS if pages and pages[0]["labels"][name] is not None]
+    tmp = _new_bundle_folder(out)
+    try:
+        (tmp / "pages").mkdir()
+        entries = []
+        for page in pages:
+            labels = dict(page["labels"])
+            truth, prediction = labels["truth"], labels["prediction"]
+            if [n for n in LAYERS if labels[n] is not None] != layers:
+                raise ValueError(f"page {page['number']} has other layers than {layers}")
+            if truth is not None and prediction is not None:
+                compare.match(truth, prediction, truth_class, prediction_class)
+            else:
+                for s in truth or prediction or []:
+                    s["match"] = s["status"] = None
+            stem = f"pages/{page['number']:04d}"
+            page["image"].save(tmp / f"{stem}.png", optimize=True)
+            _write_json(tmp / f"{stem}.json", labels)
+            entries.append(
+                {
+                    "image": f"{stem}.png",
+                    "labels": f"{stem}.json",
+                    "width": labels["width"],
+                    "height": labels["height"],
+                }
+            )
+        meta = {
+            "format": FORMAT,
+            "version": 1,
+            "title": title,
+            "source": source,
+            "page_count_total": page_count_total,
+            "pages": entries,
+            "layers": layers,
+            "reader": reader if "prediction" in layers else None,
+        }
+        _write_json(tmp / "bundle.json", meta, indent=1)
+        _publish(tmp, out)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     return out
@@ -404,8 +508,10 @@ def _check_png(path: Path, rel: str, width: int, height: int, problems: list) ->
         problems.append(f"{rel}: image is {size[0]}x{size[1]}, not {width}x{height}")
 
 
-def _check_page(labels, width: int, height: int, where: str, problems: list) -> None:
-    if not _keys(labels, PAGE_KEYS, where, problems):
+def _check_page(
+    labels, width: int, height: int, where: str, problems: list, version=0, layers=()
+) -> None:
+    if not _keys(labels, PAGE_KEYS if version == 0 else PAGE_KEYS_V1, where, problems):
         return
     if not (_is_int(labels["width"]) and _is_int(labels["height"])) or (
         labels["width"],
@@ -414,10 +520,21 @@ def _check_page(labels, width: int, height: int, where: str, problems: list) -> 
         problems.append(f"{where}: width and height are not the integers in bundle.json")
     if not (_is_num(labels["staff_space"]) and labels["staff_space"] > 0):
         problems.append(f"{where}: staff_space is not a positive number")
-    for name in ("systems", "cells", "symbols"):
+    lists = ("systems", "cells", "symbols") if version == 0 else ("systems", "cells")
+    for name in lists:
         if not isinstance(labels[name], list):
             problems.append(f"{where}: {name} is not a list")
             return
+    if version == 1:
+        for name in LAYERS:
+            if name in layers and not isinstance(labels[name], list):
+                problems.append(f"{where}: {name} is not a list, but bundle.json lists the layer")
+                return
+            if name not in layers and labels[name] is not None:
+                problems.append(
+                    f"{where}: {name} is not null, but bundle.json does not list the layer"
+                )
+                return
 
     system_boxes = []
     for i, system in enumerate(labels["systems"]):
@@ -459,9 +576,38 @@ def _check_page(labels, width: int, height: int, where: str, problems: list) -> 
         elif box_ok and [ys[0], ys[-1]] != cell["box"][1::2]:
             problems.append(f"{w}: box top and bottom are not the first and last of line_ys")
 
-    for i, s in enumerate(labels["symbols"]):
-        w = f"{where} symbols[{i}]"
-        if not _keys(s, SYMBOL_KEYS, w, problems):
+    if version == 0:
+        _check_symbols(
+            labels["symbols"],
+            SYMBOL_KEYS,
+            "symbols",
+            0,
+            cell_ids,
+            ids,
+            width,
+            height,
+            where,
+            problems,
+        )
+    else:
+        for name, keys in (("truth", TRUTH_KEYS), ("prediction", PREDICTION_KEYS)):
+            if labels[name] is not None:
+                _check_symbols(
+                    labels[name], keys, name, 1, cell_ids, ids, width, height, where, problems
+                )
+    repeated = sorted(i for i, k in ids.items() if k > 1)
+    if repeated:
+        problems.append(f"{where}: ids not unique: {repeated[:10]}")
+    if version == 1 and not repeated:
+        _check_matches(labels, where, problems)
+
+
+def _check_symbols(
+    symbols, keys, layer, version, cell_ids, ids, width, height, where, problems
+) -> None:
+    for i, s in enumerate(symbols):
+        w = f"{where} {layer}[{i}]"
+        if not _keys(s, keys, w, problems):
             continue
         if isinstance(s["id"], str) and s["id"]:
             ids[s["id"]] += 1
@@ -469,21 +615,69 @@ def _check_page(labels, width: int, height: int, where: str, problems: list) -> 
             problems.append(f"{w}: id is not a non-empty string")
         if not (isinstance(s["cls"], str) and s["cls"]):
             problems.append(f"{w}: cls is not a non-empty string")
+            continue
         _check_box(s["box"], width, height, w, problems)
         if s["cell"] is not None and not (isinstance(s["cell"], str) and s["cell"] in cell_ids):
             problems.append(f"{w}: cell {s['cell']!r} is not a cell on this page")
+        notehead = s["cls"] == "notehead" if version == 0 else compare.is_notehead(s["cls"])
         for key in ("position", "position_from_pitch"):
+            if key not in s:
+                continue
             if s[key] is not None and not _is_int(s[key]):
                 problems.append(f"{w}: {key} is neither an integer nor null")
-            if s[key] is not None and s["cls"] != "notehead":
+            if s[key] is not None and not notehead:
                 problems.append(f"{w}: {key} set on a {s['cls']!r}")
-    repeated = sorted(i for i, k in ids.items() if k > 1)
-    if repeated:
-        problems.append(f"{where}: ids not unique: {repeated[:10]}")
+        if "score" in s and not (_is_num(s["score"]) and 0 <= s["score"] <= 1):
+            problems.append(f"{w}: score is not a number from 0 to 1")
+
+
+def _check_matches(labels, where: str, problems: list) -> None:
+    """Statuses and matches of a version 1 page: null with one layer; with both, a status of
+    the layer's list, and matches that pair a true and a predicted symbol both ways."""
+    truth, prediction = labels["truth"], labels["prediction"]
+    layers = [(n, labels[n]) for n in LAYERS if isinstance(labels[n], list)]
+    for _, symbols in layers:
+        for s in symbols:
+            if not isinstance(s, dict) or not {"id", "match", "status"} <= set(s):
+                return  # reported by _check_symbols
+            if not isinstance(s["id"], str):
+                return
+    if len(layers) == 1:
+        name, symbols = layers[0]
+        if any(s["match"] is not None or s["status"] is not None for s in symbols):
+            problems.append(f"{where}: {name} has a match or status, but the page has one layer")
+        return
+    if len(layers) == 0:
+        return
+    by_id = {"truth": {s["id"]: s for s in truth}, "prediction": {s["id"]: s for s in prediction}}
+    allowed = {"truth": TRUTH_STATUSES, "prediction": PREDICTION_STATUSES}
+    other = {"truth": "prediction", "prediction": "truth"}
+    for name, symbols in layers:
+        for s in symbols:
+            w = f"{where} {name} {s['id']!r}"
+            if s["status"] not in allowed[name]:
+                problems.append(f"{w}: status {s['status']!r} is not one of {allowed[name]}")
+                continue
+            paired = s["status"] in compare.BY_RANK
+            if s["match"] is None:
+                if paired:
+                    problems.append(f"{w}: status {s['status']} without a match")
+                continue
+            partner = by_id[other[name]].get(s["match"]) if isinstance(s["match"], str) else None
+            if partner is None:
+                problems.append(
+                    f"{w}: match {s['match']!r} is not a {other[name]} symbol of the page"
+                )
+            elif not paired:
+                problems.append(f"{w}: status {s['status']} with a match")
+            elif partner["match"] != s["id"] or partner["status"] != s["status"]:
+                problems.append(
+                    f"{w}: its match {s['match']!r} does not match it back with the same status"
+                )
 
 
 def validate_bundle(path: str | Path) -> list[str]:
-    """Check a bundle folder against format version 0; return the problems found
+    """Check a bundle folder against format version 0 or 1; return the problems found
     (an empty list for a valid bundle). Never raises on bad input."""
     problems: list[str] = []
     try:
@@ -494,17 +688,41 @@ def validate_bundle(path: str | Path) -> list[str]:
     if manifest is None:
         return problems
     meta = _read_json(manifest, "bundle.json", problems)
-    if meta is _UNREADABLE or not _keys(meta, BUNDLE_KEYS, "bundle.json", problems):
+    if meta is _UNREADABLE:
+        return problems
+    version = meta.get("version") if isinstance(meta, dict) else None
+    if not (_is_int(version) and version in VERSIONS):
+        problems.append(f"bundle.json: version is {version!r}, not one of {VERSIONS}")
+        return problems
+    if not _keys(meta, BUNDLE_KEYS if version == 0 else BUNDLE_KEYS_V1, "bundle.json", problems):
         return problems
     if meta["format"] != FORMAT:
         problems.append(f"bundle.json: format is {meta['format']!r}, not {FORMAT!r}")
-    if not (_is_int(meta["version"]) and meta["version"] == VERSION):
-        problems.append(f"bundle.json: version is {meta['version']!r}, not {VERSION}")
     for key in ("title", "source"):
         if not isinstance(meta[key], str):
             problems.append(f"bundle.json: {key} is not a string")
-    if meta["kind"] not in KINDS:
+    layers = ()
+    if version == 0 and meta["kind"] not in KINDS:
         problems.append(f"bundle.json: kind {meta['kind']!r} is not one of {KINDS}")
+    if version == 1:
+        layers = meta["layers"]
+        if not (
+            isinstance(layers, list) and layers and layers == [n for n in LAYERS if n in layers]
+        ):
+            problems.append(
+                f"bundle.json: layers is not a non-empty list from {list(LAYERS)} in that order"
+            )
+            return problems
+        reader = meta["reader"]
+        if "prediction" not in layers and reader is not None:
+            problems.append("bundle.json: reader is not null, but there is no prediction layer")
+        if "prediction" in layers and not (
+            _keys(reader, READER_KEYS, "bundle.json reader", problems)
+            and isinstance(reader["name"], str)
+            and _is_num(reader["score_min"])
+            and 0 <= reader["score_min"] <= 1
+        ):
+            problems.append("bundle.json: reader needs a name and a score_min from 0 to 1")
     pages = meta["pages"]
     if not (isinstance(pages, list) and pages):
         problems.append("bundle.json: pages is not a non-empty list")
@@ -532,7 +750,7 @@ def validate_bundle(path: str | Path) -> list[str]:
         if labels_path is not None:
             labels = _read_json(labels_path, entry["labels"], problems)
             if labels is not _UNREADABLE:
-                _check_page(labels, width, height, entry["labels"], problems)
+                _check_page(labels, width, height, entry["labels"], problems, version, layers)
     return problems
 
 

@@ -1,5 +1,5 @@
-// The bundle a viewer opens (bundle format version 0, docs/bundle-format.md) as plain typed data, and the one loader
-// that reads and checks it. The loader reads through a BundleReader, so the main process reads from disk and the
+// The bundle a viewer opens (bundle format version 0 or 1, docs/bundle-format.md) as plain typed data, and the one
+// loader that reads and checks it. The loader reads through a BundleReader, so the main process reads from disk and the
 // browser entry over HTTP with the same checks and the same messages.
 
 export type Box = [number, number, number, number];
@@ -19,15 +19,33 @@ export interface Cell {
   lineYs: number[];
 }
 
+/** The true symbols of a page, or the reader's predictions. */
+export type Layer = 'truth' | 'prediction';
+export const LAYERS: Layer[] = ['truth', 'prediction'];
+
+/** How a symbol compares with the other layer (docs/bundle-format.md, "Match status"). */
+export type Status = 'correct' | 'missed' | 'extra' | 'wrong-class' | 'wrong-position' | 'not-comparable';
+export const STATUSES: Status[] = ['correct', 'missed', 'extra', 'wrong-class', 'wrong-position', 'not-comparable'];
+const TRUTH_STATUSES: Status[] = ['correct', 'wrong-class', 'wrong-position', 'missed', 'not-comparable'];
+const PREDICTION_STATUSES: Status[] = ['correct', 'wrong-class', 'wrong-position', 'extra', 'not-comparable'];
+
 export interface Sym {
   id: string;
   cls: string;
   box: Box;
   cell: string | null;
-  /** Measured from the staff lines; null for symbols that are not noteheads, or when it cannot be measured. */
+  /** Measured from the staff lines (true symbols) or read from the class (predictions); null for symbols that are not
+   * noteheads, or when it is not known. */
   position: number | null;
-  /** From pitch and clef; null for symbols that are not noteheads, or when it cannot be computed. */
+  /** From pitch and clef; null for symbols that are not noteheads, for predictions, or when it cannot be computed. */
   positionFromPitch: number | null;
+  layer: Layer;
+  /** The reader's score of a prediction; null for true symbols. */
+  score: number | null;
+  /** Id of the symbol of the other layer it is paired with, on pages with both layers. */
+  match: string | null;
+  /** On pages with both layers, at the reader's lowest score; null otherwise. */
+  status: Status | null;
 }
 
 export interface Page {
@@ -38,7 +56,14 @@ export interface Page {
   staffSpace: number;
   systems: System[];
   cells: Cell[];
+  /** The symbols of every layer, true symbols first. Ids are unique across layers. */
   symbols: Sym[];
+}
+
+export interface Reader {
+  name: string;
+  /** The lowest score of the predictions in the bundle. */
+  scoreMin: number;
 }
 
 export interface Bundle {
@@ -46,7 +71,11 @@ export interface Bundle {
   folder: string;
   title: string;
   source: string;
-  kind: string;
+  /** The format version the bundle was read from. */
+  version: number;
+  /** The layers every page has, in the order of LAYERS. Version 0: truth for ground truth, else prediction. */
+  layers: Layer[];
+  reader: Reader | null;
   /** Pages of the whole score; the bundle may hold fewer. */
   pageCountTotal: number;
   pages: Page[];
@@ -71,7 +100,7 @@ export interface BundleReader {
 }
 
 export const FORMAT = 'scorista-bundle';
-export const VERSION = 0;
+export const VERSIONS = [0, 1];
 export const KINDS = ['ground-truth', 'prediction'];
 
 export class BundleError extends Error {}
@@ -133,25 +162,46 @@ export interface PageEntry {
 interface Manifest {
   title: string;
   source: string;
-  kind: string;
+  version: number;
+  layers: Layer[];
+  reader: Reader | null;
   pageCountTotal: number;
   pages: PageEntry[];
+}
+
+function parseLayers(m: Json, name: string): { layers: Layer[]; reader: Reader | null } {
+  if (m.version === 0) {
+    fields(m, ['kind'], name);
+    if (typeof m.kind !== 'string' || !KINDS.includes(m.kind)) {
+      throw new BundleError(`${name}: kind is ${show(m.kind)}, expected ${KINDS.map((k) => `"${k}"`).join(' or ')}.`);
+    }
+    return { layers: [m.kind === 'prediction' ? 'prediction' : 'truth'], reader: null };
+  }
+  fields(m, ['layers', 'reader'], name);
+  const layers = m.layers;
+  if (!Array.isArray(layers) || layers.length === 0 || layers.join() !== LAYERS.filter((l) => layers.includes(l)).join()) {
+    throw new BundleError(`${name}: layers must be "truth", "prediction" or both, in that order.`);
+  }
+  if (!layers.includes('prediction')) return { layers, reader: null };
+  const r = fields(m.reader, ['name', 'score_min'], `${name}: reader`);
+  if (typeof r.name !== 'string' || !isNumber(r.score_min) || r.score_min < 0 || r.score_min > 1) {
+    throw new BundleError(`${name}: reader needs a name and a score_min from 0 to 1.`);
+  }
+  return { layers, reader: { name: r.name, scoreMin: r.score_min } };
 }
 
 export function parseManifest(raw: unknown): Manifest {
   const name = 'bundle.json';
   const m = fields(raw, ['format', 'version'], name);
   if (m.format !== FORMAT) throw new BundleError(`${name}: format is ${show(m.format)}, expected "${FORMAT}".`);
-  if (m.version !== VERSION) {
-    throw new BundleError(`Bundle version ${show(m.version)} is not supported. This app reads version ${VERSION}.`);
+  if (!VERSIONS.includes(m.version as number)) {
+    throw new BundleError(`Bundle version ${show(m.version)} is not supported. This app reads versions ${VERSIONS.join(' and ')}.`);
   }
-  fields(m, ['title', 'source', 'kind', 'page_count_total', 'pages'], name);
+  fields(m, ['title', 'source', 'page_count_total', 'pages'], name);
   for (const key of ['title', 'source'] as const) {
     if (typeof m[key] !== 'string') throw new BundleError(`${name}: ${key} must be text.`);
   }
-  if (typeof m.kind !== 'string' || !KINDS.includes(m.kind)) {
-    throw new BundleError(`${name}: kind is ${show(m.kind)}, expected ${KINDS.map((k) => `"${k}"`).join(' or ')}.`);
-  }
+  const { layers, reader } = parseLayers(m, name);
   if (!Array.isArray(m.pages) || m.pages.length === 0) throw new BundleError(`${name} lists no pages.`);
   if (!isInteger(m.page_count_total) || m.page_count_total < m.pages.length) {
     throw new BundleError(`${name}: page_count_total must be a whole number of at least ${m.pages.length}.`);
@@ -175,18 +225,42 @@ export function parseManifest(raw: unknown): Manifest {
       height: p.height,
     };
   });
-  return { title: m.title as string, source: m.source as string, kind: m.kind, pageCountTotal: m.page_count_total, pages };
+  return {
+    title: m.title as string,
+    source: m.source as string,
+    version: m.version as number,
+    layers,
+    reader,
+    pageCountTotal: m.page_count_total,
+    pages,
+  };
 }
 
-export function parsePageLabels(raw: unknown, name: string, entry: PageEntry): Omit<Page, 'image'> {
+/** Whether a class is a notehead: the generator's `notehead`, or a DeepScoresV2 type such as `noteheadBlack`. */
+export const isNoteheadClass = (cls: string) => /^notehead([A-Z].*)?$/.test(cls);
+
+export function parsePageLabels(
+  raw: unknown,
+  name: string,
+  entry: PageEntry,
+  version = 0,
+  layers: Layer[] = ['truth'],
+): Omit<Page, 'image'> {
   const { width, height } = entry;
-  const page = fields(raw, ['width', 'height', 'staff_space', 'systems', 'cells', 'symbols'], name);
+  const lists = version === 0 ? ['systems', 'cells', 'symbols'] : ['systems', 'cells'];
+  const page = fields(raw, ['width', 'height', 'staff_space', ...lists, ...(version === 0 ? [] : LAYERS)], name);
   if (page.width !== width || page.height !== height) {
     throw new BundleError(`${name}: size ${show(page.width)} × ${show(page.height)} differs from bundle.json (${width} × ${height}).`);
   }
   if (!isNumber(page.staff_space) || page.staff_space <= 0) throw new BundleError(`${name} needs a positive "staff_space".`);
-  for (const key of ['systems', 'cells', 'symbols']) {
+  for (const key of lists) {
     if (!Array.isArray(page[key])) throw new BundleError(`${name}: "${key}" must be a list.`);
+  }
+  if (version > 0) {
+    for (const layer of LAYERS) {
+      if (layers.includes(layer) && !Array.isArray(page[layer])) throw new BundleError(`${name}: "${layer}" must be a list.`);
+      if (!layers.includes(layer) && page[layer] !== null) throw new BundleError(`${name}: "${layer}" must be null.`);
+    }
   }
   const ids = new Set<string>();
   const id = (v: unknown, where: string): string => {
@@ -224,29 +298,65 @@ export function parsePageLabels(raw: unknown, name: string, entry: PageEntry): O
     };
   });
   const cellIds = new Set(cells.map((c) => c.id));
-  const symbols = (page.symbols as unknown[]).map((v, i): Sym => {
-    const where = `${name}: symbols[${i}]`;
-    const s = fields(v, ['id', 'cls', 'box', 'cell', 'position', 'position_from_pitch'], where);
+  const compared = version > 0 && layers.length === 2;
+  const symbol = (layer: Layer, key: string) => (v: unknown, i: number): Sym => {
+    const where = `${name}: ${key}[${i}]`;
+    const extra = version === 0 ? [] : layer === 'truth' ? ['match', 'status'] : ['score', 'match', 'status'];
+    const own = layer === 'truth' ? ['position_from_pitch'] : [];
+    const s = fields(v, ['id', 'cls', 'box', 'cell', 'position', ...own, ...extra], where);
     const symId = id(s.id, where);
     if (typeof s.cls !== 'string' || s.cls === '') throw new BundleError(`${where}.cls must be a class name.`);
     if (s.cell !== null && (typeof s.cell !== 'string' || !cellIds.has(s.cell))) {
       throw new BundleError(`${where}.cell names a cell ${show(s.cell)} that is not on the page.`);
     }
-    if (!isIntegerOrNull(s.position) || !isIntegerOrNull(s.position_from_pitch)) {
+    const fromPitch = layer === 'truth' ? s.position_from_pitch : null;
+    if (!isIntegerOrNull(s.position) || !isIntegerOrNull(fromPitch)) {
       throw new BundleError(`${where}: position and position_from_pitch must be whole numbers or null.`);
     }
-    if (s.cls !== 'notehead' && (s.position !== null || s.position_from_pitch !== null)) {
+    const notehead = version === 0 ? s.cls === 'notehead' : isNoteheadClass(s.cls);
+    if (!notehead && (s.position !== null || fromPitch !== null)) {
       throw new BundleError(`${where}: only a notehead has a position; this is a ${show(s.cls)}.`);
     }
+    let score: number | null = null;
+    if (layer === 'prediction' && version > 0) {
+      if (!isNumber(s.score) || s.score < 0 || s.score > 1) throw new BundleError(`${where}.score must be a number from 0 to 1.`);
+      score = s.score;
+    }
+    const allowed = layer === 'truth' ? TRUTH_STATUSES : PREDICTION_STATUSES;
+    const status = (s.status ?? null) as Status | null;
+    const match = (s.match ?? null) as string | null;
+    if (compared ? !allowed.includes(status as Status) : status !== null) {
+      throw new BundleError(`${where}.status ${show(s.status)} is not a status this page can have.`);
+    }
+    if (match !== null && typeof match !== 'string') throw new BundleError(`${where}.match must be an id or null.`);
     return {
       id: symId,
       cls: s.cls,
       box: box(s.box, width, height, where),
       cell: s.cell,
       position: s.position,
-      positionFromPitch: s.position_from_pitch,
+      positionFromPitch: fromPitch,
+      layer,
+      score,
+      match,
+      status,
     };
-  });
+  };
+  const symbols =
+    version === 0
+      ? (page.symbols as unknown[]).map(symbol(layers[0], 'symbols'))
+      : LAYERS.flatMap((layer) => (layers.includes(layer) ? (page[layer] as unknown[]).map(symbol(layer, layer)) : []));
+  if (compared) {
+    const byId = new Map(symbols.map((s) => [s.id, s]));
+    for (const s of symbols) {
+      const partner = s.match === null ? undefined : byId.get(s.match);
+      const paired = s.status === 'correct' || s.status === 'wrong-class' || s.status === 'wrong-position';
+      const ok = s.match === null
+        ? !paired
+        : partner !== undefined && partner.layer !== s.layer && partner.match === s.id && partner.status === s.status;
+      if (!ok) throw new BundleError(`${name}: ${show(s.id)} and its match ${show(s.match)} do not pair up.`);
+    }
+  }
   return { width, height, staffSpace: page.staff_space, systems, cells, symbols };
 }
 
@@ -279,11 +389,11 @@ async function load(folder: string, reader: BundleReader): Promise<Bundle> {
     const header = await reader.head(entry.image, PNG_HEADER_BYTES);
     if (header === null) throw new BundleError(`${entry.image} is missing.`);
     checkPngHeader(header, entry);
-    const page = parsePageLabels(parseJson(labels, entry.labels), entry.labels, entry);
+    const page = parsePageLabels(parseJson(labels, entry.labels), entry.labels, entry, manifest.version, manifest.layers);
     pages.push({ image: reader.imageUrl(entry.image, i), ...page });
   }
-  const { title, source, kind, pageCountTotal } = manifest;
-  return { folder, title, source, kind, pageCountTotal, pages };
+  const { title, source, version, layers, reader: model, pageCountTotal } = manifest;
+  return { folder, title, source, version, layers, reader: model, pageCountTotal, pages };
 }
 
 export async function loadBundle(folder: string, reader: BundleReader): Promise<LoadResult> {

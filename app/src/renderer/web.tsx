@@ -1,6 +1,6 @@
-// Browser-only entry for the Vite dev server (web.html): shows the first bundle under app/sample/ over HTTP, so that
-// the interface can be tried and tested without Electron. Shortcuts that the Electron menu carries are read from the
-// keyboard.
+// Browser-only entry for the Vite dev server (web.html): shows a bundle under app/sample/ over HTTP, so that the
+// interface can be tried and tested without Electron: the one named by `?sample=<folder>`, else the first by name.
+// Shortcuts that the Electron menu carries are read from the keyboard.
 
 import { createRoot } from 'react-dom/client';
 import type { Command, ScoristaApi } from '../shared/api';
@@ -8,7 +8,9 @@ import { loadBundle } from '../shared/bundle';
 import { App } from './App';
 import './styles.css';
 
-const manifest = Object.keys(import.meta.glob('/sample/*/bundle.json')).sort()[0];
+const manifests = Object.keys(import.meta.glob('/sample/*/bundle.json')).sort();
+const wanted = new URLSearchParams(location.search).get('sample');
+const manifest = manifests.find((m) => m === `/sample/${wanted}/bundle.json`) ?? manifests[0];
 const base = manifest?.replace(/bundle\.json$/, '');
 const KEYS: Record<string, Command> = { '=': 'zoom-in', '+': 'zoom-in', '-': 'zoom-out', '0': 'zoom-actual' };
 const url = (path: string) => base + path.split('/').map(encodeURIComponent).join('/');

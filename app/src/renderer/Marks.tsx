@@ -2,8 +2,8 @@
 // neither. Lines are one or two screen pixels wide at every zoom, so that a box never covers the ink it labels.
 
 import { memo, type SVGProps } from 'react';
-import type { Box, Sym } from '../shared/bundle';
-import { isFlagged, isNotehead, positionLabel, type PageModel, type Rect, type Selection } from './model';
+import type { Box, Status, Sym } from '../shared/bundle';
+import { isFlagged, isNotehead, positionLabel, type PageModel, type Rect, type Selection, type View } from './model';
 
 export interface Layers {
   systems: boolean;
@@ -21,6 +21,11 @@ export const positionSize = (screenPerPage: number) => Math.min(POSITION_SIZE, P
 // Colours go through style, not presentation attributes, so that CSS variables apply.
 const paint = (stroke: string, fill = 'none') => ({ stroke, fill, vectorEffect: 'non-scaling-stroke' as const });
 
+/** The colour of a match status (styles.css). */
+export const statusColour = (status: Status) => `var(--st-${status})`;
+/** Missed boxes are dashed and boxes without a counterpart dotted, so that they differ by more than colour. */
+const DASH: Partial<Record<Status, string>> = { missed: '5 3', 'not-comparable': '1.5 2.5' };
+
 function BoxRect({ box, pad = 0, ...rest }: { box: Box; pad?: number } & SVGProps<SVGRectElement>) {
   return <rect x={box[0] - pad} y={box[1] - pad} width={box[2] - box[0] + 2 * pad} height={box[3] - box[1] + 2 * pad} {...rest} />;
 }
@@ -35,10 +40,12 @@ interface BoxesProps {
   bars: boolean;
   /** The symbols whose boxes are drawn, or none. */
   symbols: Sym[] | null;
+  /** In Compare, each symbol's match status, which gives its colour. */
+  statusOf: ((s: Sym) => Status | null) | null;
 }
 
 /** Systems, cells and symbol boxes; they do not change with the zoom. */
-const Boxes = memo(function Boxes({ model, systems, bars, symbols }: BoxesProps) {
+const Boxes = memo(function Boxes({ model, systems, bars, symbols, statusOf }: BoxesProps) {
   const pad = 0.3 * model.page.staffSpace;
   return (
     <>
@@ -49,7 +56,14 @@ const Boxes = memo(function Boxes({ model, systems, bars, symbols }: BoxesProps)
         <AreaRect key={c.id} rect={model.rect.get(c.id)!} strokeWidth={1}
           style={paint('color-mix(in srgb, var(--accent) 55%, transparent)')} />
       ))}
-      {symbols?.map((s) => <BoxRect key={s.id} box={s.box} style={paint('var(--symbols)')} strokeWidth={1} />)}
+      {symbols?.map((s) => {
+        const status = statusOf?.(s);
+        if (!status) return <BoxRect key={s.id} box={s.box} style={paint('var(--symbols)')} strokeWidth={1} />;
+        return (
+          <BoxRect key={s.id} box={s.box} style={paint(statusColour(status))} strokeDasharray={DASH[status]}
+            strokeWidth={status === 'correct' ? 1 : 1.5} />
+        );
+      })}
       {symbols?.filter(isFlagged).map((s) => (
         <BoxRect key={s.id} box={s.box} pad={pad} style={paint('var(--flag)')} strokeWidth={2} />
       ))}
@@ -57,16 +71,26 @@ const Boxes = memo(function Boxes({ model, systems, bars, symbols }: BoxesProps)
   );
 });
 
+interface PositionsProps {
+  model: PageModel;
+  view: View;
+  heads: Sym[];
+  fontSize: number;
+}
+
 /** Position numbers next to the noteheads; their size follows the zoom. */
-const Positions = memo(function Positions({ heads, fontSize }: { heads: Sym[]; fontSize: number }) {
+const Positions = memo(function Positions({ model, view, heads, fontSize }: PositionsProps) {
   return (
     <>
-      {heads.map((s) => (
-        <text key={s.id} x={s.box[2] + fontSize / 5} y={s.box[1] - fontSize / 6} fontSize={fontSize} fontWeight={600}
-          style={{ fontFamily: 'var(--mono)', fill: isFlagged(s) ? 'var(--flag)' : 'var(--positions)' }}>
-          {positionLabel(s)}
-        </text>
-      ))}
+      {heads.map((s) => {
+        const flagged = isFlagged(s) || (view === 'compare' && s.status === 'wrong-position');
+        return (
+          <text key={s.id} x={s.box[2] + fontSize / 5} y={s.box[1] - fontSize / 6} fontSize={fontSize} fontWeight={600}
+            style={{ fontFamily: 'var(--mono)', fill: flagged ? 'var(--flag)' : 'var(--positions)' }}>
+            {positionLabel(s, model, view)}
+          </text>
+        );
+      })}
     </>
   );
 });
@@ -74,19 +98,23 @@ const Positions = memo(function Positions({ heads, fontSize }: { heads: Sym[]; f
 interface MarksProps {
   model: PageModel;
   layers: Layers;
+  view: View;
   /** The symbols to draw; the inspector's crop passes only those near it. Must keep its identity between renders. */
   symbols: Sym[];
   /** Noteheads among `symbols`, likewise stable. */
   heads: Sym[];
+  /** In Compare, each symbol's status at the current threshold; stable between renders. */
+  statusOf: ((s: Sym) => Status | null) | null;
   /** Font size of the position numbers, in page pixels. */
   fontSize: number;
 }
 
-export function Marks({ model, layers, symbols, heads, fontSize }: MarksProps) {
+export function Marks({ model, layers, view, symbols, heads, statusOf, fontSize }: MarksProps) {
   return (
     <g className="marks">
-      <Boxes model={model} systems={layers.systems} bars={layers.bars} symbols={layers.symbols ? symbols : null} />
-      {layers.positions && <Positions heads={heads} fontSize={fontSize} />}
+      <Boxes model={model} systems={layers.systems} bars={layers.bars} symbols={layers.symbols ? symbols : null}
+        statusOf={statusOf} />
+      {layers.positions && <Positions model={model} view={view} heads={heads} fontSize={fontSize} />}
     </g>
   );
 }

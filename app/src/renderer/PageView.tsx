@@ -2,7 +2,7 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { Marks, noteheads, positionSize, SelectionMarks, type Layers } from './Marks';
-import { cellAt, cellOf, hit, symbolAt, type PageModel, type Selection } from './model';
+import { cellAt, cellOf, hit, symbolAt, type Display, type PageModel, type Selection } from './model';
 
 export const ZOOM_MIN = 300;
 export const ZOOM_MAX = 8000;
@@ -10,6 +10,8 @@ export const ZOOM_MAX = 8000;
 interface Props {
   model: PageModel;
   layers: Layers;
+  /** The view, the threshold and the symbols they show; keeps its identity while they stay the same. */
+  shown: Display;
   /** Displayed page width in CSS pixels. */
   width: number;
   onZoom(width: number): void;
@@ -27,7 +29,7 @@ interface Geometry {
   scrollTop: number;
 }
 
-export function PageView({ model, layers, width, onZoom, selection, onSelect, reveal }: Props) {
+export function PageView({ model, layers, shown, width, onZoom, selection, onSelect, reveal }: Props) {
   const page = model.page;
   const desk = useRef<HTMLDivElement>(null);
   const sheet = useRef<HTMLDivElement>(null);
@@ -37,7 +39,7 @@ export function PageView({ model, layers, width, onZoom, selection, onSelect, re
   // Width asked for by pinch events that React has not rendered yet.
   const asked = useRef<number | null>(null);
   const [pointer, setPointer] = useState(false);
-  const heads = useMemo(() => noteheads(page.symbols), [page]);
+  const heads = useMemo(() => noteheads(shown.symbols), [shown]);
 
   const record = () => {
     const d = desk.current!;
@@ -120,13 +122,13 @@ export function PageView({ model, layers, width, onZoom, selection, onSelect, re
 
   const click = (e: MouseEvent) => {
     const { x, y } = toPage(e);
-    const target = hit(model, x, y, layers.symbols);
+    const target = hit(model, x, y, layers.symbols ? shown.symbols : null);
     if (target !== null) onSelect(target);
   };
 
   const move = (e: MouseEvent) => {
     const { x, y } = toPage(e);
-    const over = (layers.symbols && symbolAt(model, x, y) !== null) || cellAt(model, x, y) !== null;
+    const over = (layers.symbols && symbolAt(model, x, y, shown.symbols) !== null) || cellAt(model, x, y) !== null;
     if (over !== pointer) setPointer(over);
   };
 
@@ -136,7 +138,8 @@ export function PageView({ model, layers, width, onZoom, selection, onSelect, re
         <div className={pointer ? 'page on-mark' : 'page'} ref={sheet} style={{ width }} onClick={click} onMouseMove={move}>
           <img src={page.image} alt="Page" draggable={false} width={page.width} height={page.height} />
           <svg viewBox={`0 0 ${page.width} ${page.height}`} aria-hidden="true">
-            <Marks model={model} layers={layers} symbols={page.symbols} heads={heads} fontSize={positionSize(width / page.width)} />
+            <Marks model={model} layers={layers} view={shown.view} symbols={shown.symbols} heads={heads}
+              statusOf={shown.statusOf} fontSize={positionSize(width / page.width)} />
             <SelectionMarks model={model} selection={selection} cell />
           </svg>
         </div>
