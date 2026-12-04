@@ -4,13 +4,13 @@
 - **What it contains** — Voice and piano songs, string quartets with score and part PDFs, and orchestral movements with separate Hauptstimme melody extracts and annotations.
 - **Source URLs** — [Lieder](https://github.com/OpenScore/Lieder), [StringQuartets](https://github.com/OpenScore/StringQuartets), [Orchestra](https://github.com/MarkGotham/Hauptstimme)
 - **Version or revision** — Lieder `38c5db510224d9facdc4b08d741fc788cfb58ea8`, StringQuartets `2614b0b2958dd1ce3f52e172a43e5f4d0e29570f`, Orchestra `9309b15c44b8e1e8c5ebce5b88173a16f72dd243`. Each checkout is one commit deep.
-- **SHA-256 of each archive** — The Git pack digests appear in the table below and in [/home/thadziv/data/scorista/openscore/SHA256SUMS](/home/thadziv/data/scorista/openscore/SHA256SUMS).
+- **Integrity** — Each corpus must have its pinned commit at HEAD, the root tree listed below, a successful `git fsck --full` and an empty `git status --porcelain --untracked-files=all`. The fetch also verifies a SHA-256 over the checked-out files.
 - **Licence** — Lieder and String Quartets each include “CC0 1.0 Universal”. The Orchestra README states “Scores: CC0 1.0 Universal”, “Annotations: CC-By-SA” and “Code: MIT”. Its licence file reads “MIT License”. [Lieder licence](https://github.com/OpenScore/Lieder/blob/38c5db510224d9facdc4b08d741fc788cfb58ea8/LICENSE.txt) [String Quartets licence](https://github.com/OpenScore/StringQuartets/blob/2614b0b2958dd1ce3f52e172a43e5f4d0e29570f/LICENSE.txt) [Orchestra scope](https://github.com/MarkGotham/Hauptstimme/blob/9309b15c44b8e1e8c5ebce5b88173a16f72dd243/README.md#licence) [Orchestra licence](https://github.com/MarkGotham/Hauptstimme/blob/9309b15c44b8e1e8c5ebce5b88173a16f72dd243/LICENSE)
 - **Date fetched (UTC)** — 2026-12-04T07:24:41.284303Z
-- **Size on disk** — 2,184,267,264 allocated bytes (ZFS, measured with `du -s -B1`), 3,614,476,372 apparent regular-file bytes including Git metadata, checksums and report. The three checked-out source trees contain 2,709,354,448 apparent bytes.
-- **Path under $SCORISTA_DATA** — [/home/thadziv/data/scorista/openscore](/home/thadziv/data/scorista/openscore) contains [/home/thadziv/data/scorista/openscore/Lieder](/home/thadziv/data/scorista/openscore/Lieder), [/home/thadziv/data/scorista/openscore/StringQuartets](/home/thadziv/data/scorista/openscore/StringQuartets), [/home/thadziv/data/scorista/openscore/Orchestra](/home/thadziv/data/scorista/openscore/Orchestra).
-- **Counts** — 1,754 distinct full scores with direct MusicXML and 0 MuseScore-only. Local metadata identifies a specific IMSLP source file for 1,716 scores. The table counts files by format and deduplicates representations for the score totals. Counts for all file types are in [/home/thadziv/data/scorista/openscore/FETCH_REPORT.json](/home/thadziv/data/scorista/openscore/FETCH_REPORT.json).
-- **Anything not verified** — Musical fidelity, rendered layout and scan alignment were not assessed. IMSLP references were read locally. Upstream does not state a version for the Orchestra annotation licence or publish SHA-256 values for negotiated Git packs.
+- **Size on disk** — Job `312840` measured 3,616,129,965 apparent bytes including Git metadata and the per-file checksum index, excluding the report and fetch lock. The initial fetch measured 3,614,476,372 apparent bytes with the original pack checksum index and report. The three source trees contain 2,709,354,448 apparent bytes. After checkout, the fetch sums actual tracked file lengths and checks each corpus against its pinned total below.
+- **Path under $SCORISTA_DATA** — `$SCORISTA_DATA/openscore` contains `Lieder`, `StringQuartets` and `Orchestra`.
+- **Counts** — 1,754 distinct full scores with direct MusicXML and 0 MuseScore-only. Local metadata identifies a specific IMSLP source file for 1,716 scores. The table counts files by format and deduplicates representations for the score totals. Counts for all file types are in `$SCORISTA_DATA/openscore/FETCH_REPORT.json`.
+- **Verification scope** — Quartet rendering was tested with Verovio 6.4.1. Musical fidelity and alignment to real scans remain unverified. IMSLP references were read locally. Upstream gives no version for the Orchestra annotation licence.
 
 | Corpus | Metadata claim | Score catalogue rows | Full scores on disk | .mscx | .mscz | .mxl files | .musicxml | Other score files | Full scores with MusicXML | MuseScore-only | On-disk scores with IMSLP source file ID |
 |---|---:|---|---:|---:|---:|---:|---:|---|---:|---:|---:|
@@ -24,29 +24,39 @@ String Quartets’ aggregate of 698 equals the sum of the set catalogue’s move
 
 Orchestra’s “c.100” movements are self-reported in the README. Its set table sums to 94 and its composer table to 93. The additional movements on disk are the opening movements of Haydn’s Symphony No. 104 and Schubert’s Symphony No. 5. The 192 MXL files comprise 96 full scores and 96 single-stave melody extracts. The two Humdrum fixtures cover Bach movements already counted. The set catalogue links to IMSLP work pages. The MusicXML identification headers identify 15 distinct IMSLP source files across 58 movements. The remaining 38 have no specific IMSLP file ID in the checked score metadata. The fetch report maps each of the 58 movements to its file ID. File numbers in the audio catalogue identify recordings. [Orchestra README](https://github.com/MarkGotham/Hauptstimme/blob/9309b15c44b8e1e8c5ebce5b88173a16f72dd243/README.md) [Score catalogue](https://github.com/MarkGotham/Hauptstimme/blob/9309b15c44b8e1e8c5ebce5b88173a16f72dd243/data/scores.tsv) [Set catalogue](https://github.com/MarkGotham/Hauptstimme/blob/9309b15c44b8e1e8c5ebce5b88173a16f72dd243/data/sets.tsv) [Composer catalogue](https://github.com/MarkGotham/Hauptstimme/blob/9309b15c44b8e1e8c5ebce5b88173a16f72dd243/data/composers.tsv)
 
-Verification job `312791` checked all 18 pack digests and parsed all 1,754 full MusicXML scores and 96 melody extracts, finding notes in each. Initial fetch job `312782` wrote the data before its launcher stalled and was cancelled. A launcher fix completed in job `312800`. Job `312805` encountered HTTP 403 while re-reading GitHub size metadata. Final job `312813` used the measured totals for the pinned commits, reused all local blobs and exited successfully.
+Initial fetch job `312782` wrote the data before its launcher stalled and was cancelled. A launcher fix completed in job `312800`. Job `312805` encountered HTTP 403 while re-reading GitHub size metadata. Job `312813` used the measured totals for the pinned commits, reused all local blobs and exited successfully. After the move to delta, job `312840` verified all three checkout hashes with all Git transports disabled and retained the original fetch date. A subsequent run from another worktree (job `312841`) replaced the shared report and index using a different checksum format. The measurements below use the convention from job `312840`.
 
-## Git pack checksums
+## Checkout integrity
 
-The shallow fetch retained these pack archives. Git verified the objects against the pinned revisions.
+From each corpus root, the following pipeline reproduces its checksum. It orders tracked paths by filename bytes, hashes each checked-out file, and hashes the resulting list, including its filenames and newlines.
 
-| Corpus | Git pack ID | SHA-256 |
-|---|---|---|
-| Lieder | `12d35899d283948ee400d92e03ae7a8fbc26f7f7` | `4924ebfdaa1b9d75e83e54b5f464b0b97b019b9d88a5e7cef7c04575d1efc8dc` |
-| Lieder | `89d00490b336af0f1ee5663c7844cba8f34e1061` | `8d4a735617371887848c949eaf409aa7877a0aeec8d29889c3c1dd3bc3904c69` |
-| Lieder | `c7358f3942f4c15ce0cc91779f0bd97bd8e101e9` | `20ae80ba6dad21cf164a8b8f2246fbfa166baa4c1ae6bb5dee37c2ea76c3a031` |
-| Lieder | `e28605cbd189f5ec65be50580b8ba7c09c42632c` | `17fd60537143a77d62c9b242f90c4398883e86eb0f4be787ab57173db728ced5` |
-| Lieder | `feebad74be79e42d642137af7cce88562fe6eb79` | `f9c49e5aedaa1096735c24bef29448d5f0d37df8c2e60d67967edb69ccd36bac` |
-| StringQuartets | `1ba0b0174a121b7bf77f7980e311ae87133f3a6e` | `5907ac8ef56f13b85ddb94d7f2351fd540170baf581cecd0a41aeddc320a36f8` |
-| StringQuartets | `2efcb6d04209b17f12d7c3d19ca55adde7965571` | `dcbc921cdbd42632a108abf15071cd3e880bd5abdf408f8e65b7351ced47383a` |
-| StringQuartets | `36464dae23a77e3810650585f0d0b98ca21891c6` | `0f50ab1762e9de484fbd5cab1ce438f87667f150728c4217e2be6081622eb2ec` |
-| StringQuartets | `4b8800b2b9c5ebf7dd42cc49fc8a8dbf61593f03` | `1721feb65dc4b022b26da1d6fae2b48b32913c29d5e562df1d45c4d78ee71eb5` |
-| StringQuartets | `54840177a884ec85ff4c7f66a759a2675ffc99d5` | `1ae4e86e65b34591e95f8e0d5a043f365dc3c6c36bd0309b68cbd482f7432bfd` |
-| StringQuartets | `9a00adf467cc782ba46c90fc62ba56546c407488` | `6536333f7a422ef3250c2ca46a2893afec3b19e1d7aad0874f1e6c6fe20ba694` |
-| StringQuartets | `adbfb0022fa47a06d45b02ec88c1b92a96d62f4e` | `ce50734ec84a9e6733209f34b2daa5e043075c704bb6923bb931aac8404e1ccf` |
-| StringQuartets | `b29a66236effedebb068fd21623db8b666ab8b12` | `fc4648ab7d4984eb7e36715b6040a5524843d2b0ebf3a1e68746cb6251772d4a` |
-| StringQuartets | `cc5146119b5ae04aa40cf4a4ee33c036e5836db9` | `ad9f050271b3716a31386882bbe124e2a8035e2f074546baec58df7329535b57` |
-| StringQuartets | `f3ab17305ff1c8e76761b880d5d97c6273bccae0` | `f6874b90cf15699b574b4e3b277ad570d3ef896e44fc2983d6a886ca2a76d891` |
-| StringQuartets | `fb2258194aec741e278c2e5ff32283b86d75a78b` | `62c7aa74c11dd46ba59d909148a682099f7659c09b667d7eea8a6f25b2309254` |
-| Orchestra | `26173137766b3a4adad656b2a10a8480a850383f` | `7948f53b171acc61007228d2fabf91fd3bf3ec10bf74c04202731fe1ac65ca1b` |
-| Orchestra | `9243cf15445205dfeccd468ba8614ed547c1928a` | `644e8cc0c75454abf5dab18ef28166fadf566c53c7cd8426909350e8c80bd192` |
+```bash
+set -o pipefail
+git ls-files -z | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum
+```
+
+| Corpus | Git root tree | Tracked bytes | Checkout SHA-256 |
+|---|---|---:|---|
+| Lieder | `4cc02acf365c1c231a9c281d567c7196b50019a3` | 667,262,469 | `15da2c9431fb38795f17d2d2e4be515bcee485f5db341d6a5367f261f06ce7e1` |
+| StringQuartets | `7c07ae94554f2126c1d61c5f6ac2a85becaf2b2b` | 1,896,603,703 | `74bff9135112f2147210b2bd7b64b9e417786e292cddc0a6f4e28b4136ecfc90` |
+| Orchestra | `038a9ddf46ac6458b5171cadad0519ef64b6f021` | 145,488,276 | `9baa80a2ff02ed7a7f83d009178e350160d4c9c12d144ed670ab4276269f51f8` |
+
+The per-file index can also be verified with `sha256sum --check SHA256SUMS` from `$SCORISTA_DATA/openscore`. The report records each corpus tree, checkout SHA-256 and tracked byte count.
+
+## Rendering and training splits
+
+Verovio 6.4.1 loaded and rendered 195 of the 196 quartet scores, producing 8,249 pages (median 43 per score). Loading `Berg,_Alban/String_Quartet,_Op.3/sq8955300.mxl` crashed Verovio with SIGFPE. Across 160 scores, Verovio emitted 8,425 “dashes/extender lines could not be closed” warnings and dropped dashed text lines such as crescendos. Of the 196 quartet scores, 194 have four parts, one has five and one has six.
+
+Keep the following seven scores out of training renders. They are the sources of the 252 LEGATO real-scan test pages. The remaining 189 scores by 61 composers have no LEGATO page.
+
+| Score ID | Work |
+|---|---|
+| `sq7362818` | Elgar, Op. 83 |
+| `sq9137469` | Dvořák, Op. 51 |
+| `sq9608209` | R. Strauss, Op. 2 |
+| `sq7397765` | Schubert, D. 810 |
+| `sq12772795` | Haydn, Op. 76 No. 2 |
+| `sq8071278` | Beethoven, Op. 18 No. 1 |
+| `sq10502527` | Beethoven, Grosse Fuge |
+
+The Orchestra full-score MXL files contain 7,893 Hauptstimme annotations in 70 of 96 scores, encoded as red lyrics (`<lyric color="#FF0000">`). These are CC BY-SA annotations added to the engraving. Strip them before rendering. A 23-staff system overflows Verovio’s default page.

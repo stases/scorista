@@ -10,11 +10,12 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import zipfile
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import NamedTuple
 from xml.etree import ElementTree
 
@@ -22,30 +23,36 @@ from xml.etree import ElementTree
 class Snapshot(NamedTuple):
     repo: str
     revision: str
+    tree: str
+    checkout_sha256: str
     checkout_bytes: int
 
 
 # Sum of all blob sizes in each immutable commit, including repeated blobs.
 # Pinning these measurements keeps size checks independent of GitHub API quotas.
 CORPORA = {
-    "Lieder": Snapshot("OpenScore/Lieder", "38c5db510224d9facdc4b08d741fc788cfb58ea8", 667_262_469),
-    "StringQuartets": Snapshot("OpenScore/StringQuartets", "2614b0b2958dd1ce3f52e172a43e5f4d0e29570f", 1_896_603_703),
-    "Orchestra": Snapshot("MarkGotham/Hauptstimme", "9309b15c44b8e1e8c5ebce5b88173a16f72dd243", 145_488_276),
+    "Lieder": Snapshot(
+        "OpenScore/Lieder", "38c5db510224d9facdc4b08d741fc788cfb58ea8",
+        "4cc02acf365c1c231a9c281d567c7196b50019a3",
+        "15da2c9431fb38795f17d2d2e4be515bcee485f5db341d6a5367f261f06ce7e1", 667_262_469,
+    ),
+    "StringQuartets": Snapshot(
+        "OpenScore/StringQuartets", "2614b0b2958dd1ce3f52e172a43e5f4d0e29570f",
+        "7c07ae94554f2126c1d61c5f6ac2a85becaf2b2b",
+        "74bff9135112f2147210b2bd7b64b9e417786e292cddc0a6f4e28b4136ecfc90", 1_896_603_703,
+    ),
+    "Orchestra": Snapshot(
+        "MarkGotham/Hauptstimme", "9309b15c44b8e1e8c5ebce5b88173a16f72dd243",
+        "038a9ddf46ac6458b5171cadad0519ef64b6f021",
+        "9baa80a2ff02ed7a7f83d009178e350160d4c9c12d144ed670ab4276269f51f8", 145_488_276,
+    ),
 }
-LIMIT = 10_000_000_000
 MUSICXML = {".mxl", ".musicxml"}
 MUSESCORE = {".mscx", ".mscz"}
 
 
 def source_url(repo):
     return f"https://github.com/{repo}.git"
-
-
-def check_size(sizes):
-    total = sum(sizes)
-    if total > LIMIT:
-        raise ValueError(f"Download upper bound {total:,} bytes exceeds 10 GB. Aborting before fetch.")
-    return total
 
 
 def git(path, *args, stdin=None):
@@ -69,27 +76,48 @@ def missing_batches(blobs, complete, max_objects=512):
         yield batch
 
 
-def checkout(path, url, revision):
+def local_objects(path):
+    output = git(path, "cat-file", "--batch-all-objects", "--batch-check=%(objectname)")
+    return set(output.decode().splitlines())
+
+
+def checkout(path, url, revision, checkout_bytes=None):
     # init + depth-one fetch targets an exact SHA even after upstream HEAD moves.
     path.mkdir(exist_ok=True)
     if not (path / ".git").exists():
         git(path, "init", "-q")
+    # The caller holds the dataset lock, so no other fetch can own this index lock.
+    try:
+        os.unlink(path / ".git/index.lock")
+    except FileNotFoundError:
+        pass
     git(path, "config", "remote.origin.url", url)
     git(path, "config", "remote.origin.promisor", "true")
     git(path, "config", "remote.origin.partialclonefilter", "blob:none")
     git(path, "config", "gc.auto", "0")
     git(path, "config", "fetch.unpackLimit", "1")
-    if not (path / ".git/shallow").is_file() or revision not in (path / ".git/shallow").read_text().splitlines():
+    complete = local_objects(path)
+    if revision not in complete:
         git(path, "fetch", "--no-tags", "--depth=1", "--filter=blob:none", "origin", revision)
-    # Git validates and installs packs atomically. Retrying an interrupted
-    # fetch resumes at the first missing batch without retransferring good packs.
-    # Reading IDs (without sizes) needs only trees, already in the first pack.
+        # A server may also send blobs in the initial fetch.
+        complete = local_objects(path)
+    # Trees from the initial fetch list every required blob without lazy-fetching its size.
     blobs = dict.fromkeys(git(path, "ls-tree", "-r", "--format=%(objectname)", revision).decode().splitlines())
-    complete = set(git(path, "cat-file", "--batch-all-objects", "--batch-check=%(objectname)").decode().splitlines())
     print(f"{path.name}: {len(complete.intersection(blobs))}/{len(blobs)} source blobs already local", flush=True)
+    if checkout_bytes is not None:
+        existing = sum(f.stat().st_size for f in tracked_files(path) if f.is_file())
+        required = max(0, checkout_bytes - existing)
+        if not complete.issuperset(blobs):
+            # Allow for incompressible blobs and Git pack headers while fetching.
+            required += checkout_bytes + checkout_bytes // 100 + 32 * 1024**2
+        if shutil.disk_usage(path).free < required:
+            raise ValueError(f"{path.name}: estimated checkout needs {required:,} additional free bytes")
     for batch in missing_batches(blobs, complete):
         git(path, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head",
             "--recurse-submodules=no", "--stdin", "origin", stdin=("\n".join(batch) + "\n").encode())
+    # With all pinned objects present, subsequent checks and consumers operate locally.
+    git(path, "config", "--unset-all", "remote.origin.promisor")
+    git(path, "config", "--unset-all", "remote.origin.partialclonefilter")
     if (path / ".git/HEAD").read_text().strip() != revision:
         git(path, "checkout", "--quiet", "--detach", revision)
     # A previous interrupted checkout (or missing file) can leave HEAD valid.
@@ -98,7 +126,8 @@ def checkout(path, url, revision):
         git(path, "--literal-pathspecs", "restore", "--source", revision, "--staged", "--worktree",
             "--pathspec-from-file=-", "--pathspec-file-nul", stdin=changed)
     git(path, "fsck", "--full", "--no-dangling")
-    if git(path, "rev-parse", "HEAD").decode().strip() != revision or git(path, "diff", "--name-only", revision):
+    status = git(path, "status", "--porcelain", "--untracked-files=all")
+    if git(path, "rev-parse", "HEAD").decode().strip() != revision or status:
         raise ValueError(f"Incomplete checkout of {url} at {revision}")
 
 
@@ -127,6 +156,12 @@ def catalogue_file_ids(references):
 def embedded_imslp_id(mxl):
     """Read the MusicXML identification header without following source links."""
     with zipfile.ZipFile(mxl) as archive:
+        # MXL is read in memory. Accept ordinary ZIP files and directories only.
+        for info in archive.infolist():
+            path = PureWindowsPath(info.filename)
+            kind = stat.S_IFMT(info.external_attr >> 16)
+            if path.anchor or ".." in path.parts or kind not in (0, stat.S_IFREG, stat.S_IFDIR):
+                raise ValueError(f"Unsafe MXL member {info.filename!r}")
         container = ElementTree.fromstring(archive.read("META-INF/container.xml"))
         member = container.find(".//{*}rootfile").attrib["full-path"]
         with archive.open(member) as score:
@@ -157,8 +192,9 @@ def score_catalogue(path, identities):
         sets = tsv(data / "sets.tsv")
         claimed = sum(int(s["scores"]) for s in sets)
         details["composer_scores_total"] = sum(int(r["scores"]) for r in tsv(data / "composers.tsv"))
-        metadata_keys = {r["path"] for r in raw}
-        disk_keys = {str(Path(k).parent) for k in identities}
+        prefix = data.relative_to(path.parent)
+        metadata_keys = {str(prefix / r["path"]) for r in raw}
+        disk_keys = {str(prefix / Path(k).parent) for k in identities}
         ids = {}
     else:
         claimed = yaml.safe_load((data / "corpus.yaml").read_text())["TOTAL"]["scores"]
@@ -189,11 +225,24 @@ def score_catalogue(path, identities):
     }
 
 
-def inventory(path):
+def tracked_files(path):
+    names = sorted(name for name in git(path, "ls-files", "-z").split(b"\0") if name)
+    return [path / os.fsdecode(name) for name in names]
+
+
+def checksum_line(digest, path):
+    # GNU sha256sum escapes backslashes and newlines in filenames.
+    name = os.fsencode(path)
+    escaped = name.replace(b"\\", b"\\\\").replace(b"\n", b"\\n")
+    return (b"\\" if escaped != name else b"") + digest.encode("ascii") + b"  " + escaped + b"\n"
+
+
+def inventory(path, files=None):
     orchestra = path.name == "Orchestra"
     data = path / "data"
     scores = data if orchestra else path / "scores"
-    files = [path / os.fsdecode(s) for s in git(path, "ls-files", "-z").split(b"\0") if s]
+    if files is None:
+        files = tracked_files(path)
     counts = Counter(f.suffix.lower() or "(none)" for f in files)
     formats, extras = Counter(), Counter()
     identities = defaultdict(set)
@@ -213,7 +262,7 @@ def inventory(path):
         if orchestra and ext == ".mxl":
             file_id = embedded_imslp_id(f)
             if file_id:
-                embedded_ids[f.relative_to(path).as_posix()] = file_id
+                embedded_ids[f.relative_to(path.parent).as_posix()] = file_id
         identities[f.relative_to(scores).with_suffix("").as_posix()].add(ext)
 
     catalogue = score_catalogue(path, identities)
@@ -233,72 +282,64 @@ def inventory(path):
 
 def write_atomic(path, content):
     tmp = path.with_suffix(".tmp")
-    tmp.write_text(content)
+    tmp.write_bytes(content)
     tmp.replace(path)
 
 
-def run(root):
-    # An uncompressed checkout overestimates the compressed payload. Allow
-    # another 1% for incompressible blobs and 32 MiB per pin for paths,
-    # pack/tree headers and framing (the largest pin has 10,609 entries).
-    sizes = [s.checkout_bytes for s in CORPORA.values()]
-    upper = check_size(n + n // 100 + 32 * 1024**2 for n in sizes)
-    required = upper + sum(sizes)
-    existing = sum(p.stat().st_size for p in root.rglob("*") if p.is_file())
-    if shutil.disk_usage(root).free < 20_000_000_000 + max(0, required - existing):
-        raise ValueError(f"Estimated install {required:,} bytes would breach the 20 GB free-space reserve")
-    print(f"Git download upper bound {upper:,} bytes; checkout and pack estimate {required:,} bytes", flush=True)
-    sums_path = root / "SHA256SUMS"
-    previous = {}
-    if sums_path.is_file():
-        for line in sums_path.read_text().splitlines():
-            digest, name = line.split("  ", 1)
-            previous[name] = digest
-    sums, corpora = {}, {}
-    for name, (repo, rev, expected_bytes) in CORPORA.items():
-        print(f"Checking {name} at {rev}", flush=True)
+def fetch_corpora(root):
+    sums = bytearray()
+    corpora = {}
+    for name, pin in CORPORA.items():
+        print(f"Checking {name} at {pin.revision}", flush=True)
         path = root / name
-        url = source_url(repo)
-        checkout(path, url, rev)
-        packs = sorted((path / ".git/objects/pack").glob("*.pack"))
-        if not packs:
-            raise ValueError(f"No Git pack archives for {name}")
-        for pack in packs:
-            rel = pack.relative_to(root).as_posix()
-            sums[rel] = sha256(pack)
-            if rel in previous:
-                verify_checksum(sums[rel], previous[rel], rel)
-        facts = inventory(path)
-        if facts["tracked_file_bytes"] != expected_bytes:
-            raise ValueError(f"{name}: checked-out file sizes differ from the pinned total {expected_bytes}")
-        corpora[name] = {"source_url": url, "revision": rev, **facts}
-    write_atomic(sums_path, "".join(f"{digest}  {name}\n" for name, digest in sums.items()))
+        url = source_url(pin.repo)
+        checkout(path, url, pin.revision, pin.checkout_bytes)
+        tree = git(path, "rev-parse", "HEAD^{tree}").decode().strip()
+        if tree != pin.tree:
+            raise ValueError(f"{name}: expected tree {pin.tree}, found {tree}")
+        files = tracked_files(path)
+        facts = inventory(path, files)
+        if facts["tracked_file_bytes"] != pin.checkout_bytes:
+            raise ValueError(f"{name}: checked-out file sizes differ from the pinned total {pin.checkout_bytes}")
+        checksum = hashlib.sha256()
+        for file in files:
+            digest = sha256(file)
+            checksum.update(checksum_line(digest, file.relative_to(path)))
+            sums.extend(checksum_line(digest, file.relative_to(root)))
+        digest = checksum.hexdigest()
+        verify_checksum(digest, pin.checkout_sha256, name)
+        corpora[name] = {"source_url": url, "revision": pin.revision, "tree": tree, "checkout_sha256": digest, **facts}
+        print(f"{name}: verified checkout SHA-256 {digest}", flush=True)
+
+    write_atomic(root / "SHA256SUMS", sums)
     report_path = root / "FETCH_REPORT.json"
     fetched = datetime.now(timezone.utc).isoformat()
     if report_path.exists():
-        fetched = json.loads(report_path.read_text())["date_fetched_utc"]
-    contents = [p for p in root.rglob("*") if p not in (report_path, report_path.with_suffix(".tmp"))]
-    files = [p for p in contents if p.is_file()]
+        previous = json.loads(report_path.read_text())
+        old_pins = {name: facts["revision"] for name, facts in previous["corpora"].items()}
+        if old_pins == {name: pin.revision for name, pin in CORPORA.items()}:
+            fetched = previous["date_fetched_utc"]
+    excluded = {report_path, report_path.with_suffix(".tmp"), root / ".fetch.lock"}
+    files = [p for p in root.rglob("*") if p not in excluded and p.is_file()]
     report = {
-        "date_fetched_utc": fetched, "corpora": corpora, "archive_sha256": sums,
+        "date_fetched_utc": fetched, "corpora": corpora,
         "bytes_on_disk": sum(p.stat().st_size for p in files),
-        "bytes_definition": "Apparent file bytes including Git packs and SHA256SUMS, excluding FETCH_REPORT.json.",
-        "allocated_bytes_excluding_report": sum(p.stat().st_blocks * 512 for p in [root, *contents]),
+        "bytes_definition": "Apparent file bytes including Git metadata and SHA256SUMS, excluding FETCH_REPORT.json and .fetch.lock.",
         "file_counts_by_type": dict(sorted(Counter(p.suffix or "(none)" for p in files).items())),
     }
-    write_atomic(report_path, json.dumps(report, ensure_ascii=False, indent=2) + "\n")
+    write_atomic(report_path, (json.dumps(report, ensure_ascii=False, indent=2) + "\n").encode())
+    print(f"Wrote {report_path.name}: {report['bytes_on_disk']:,} apparent bytes, fetched {fetched}.", flush=True)
     print(f"Verified {sum(c['unique_scores'] for c in corpora.values())} scores.", flush=True)
+
+
+def run(root):
+    root.mkdir(parents=True, exist_ok=True)
+    with (root / ".fetch.lock").open("a+b") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        fetch_corpora(root)
 
 
 if __name__ == "__main__":
     if not os.environ.get("SCORISTA_DATA"):
         raise SystemExit("Set SCORISTA_DATA to the shared dataset directory.")
-    destination = Path(os.environ["SCORISTA_DATA"]) / "openscore"
-    destination.mkdir(parents=True, exist_ok=True)
-    # Lock the directory itself; concurrent jobs must not write the same clone.
-    fd = os.open(destination, os.O_RDONLY)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
-        run(destination)
-    finally:
-        os.close(fd)
+    run(Path(os.environ["SCORISTA_DATA"]) / "openscore")

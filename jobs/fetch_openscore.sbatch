@@ -1,19 +1,16 @@
 #!/bin/bash
-#SBATCH --job-name=fetch_openscore
-#SBATCH -p all
-#SBATCH -A basusers
+# Submit from the repository root:
+#   sbatch -o "$SCORISTA_LOGS/%x-%j.out" jobs/fetch_openscore.sbatch
+#SBATCH -J fetch_openscore
+#SBATCH -p delta
+#SBATCH -A deltausers
 #SBATCH --gres=gpu:0
 #SBATCH -c 2
 #SBATCH --mem=8G
 #SBATCH -t 02:00:00
-#SBATCH --output=/home/thadziv/data/scorista/logs/fetch_openscore-%j.out
 set -euo pipefail
-export SCORISTA_DATA="${SCORISTA_DATA:-/home/thadziv/data/scorista}"
-export UV_CACHE_DIR="${UV_CACHE_DIR:-${TMPDIR:-/tmp}/scorista-uv-$UID}"
-export UV_NATIVE_TLS=true
+: "${SCORISTA_DATA:?export SCORISTA_DATA before sbatch}"
 cd "$SLURM_SUBMIT_DIR"
-# Slurm can start the batch shell with SIGCHLD blocked. uv needs the
-# notification to reap Python and propagate its exit status to Slurm.
-exec python3 -c 'import os, signal, sys
-signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGCHLD})
-os.execv(sys.argv[1], sys.argv[1:])' ~/.local/bin/uv run scripts/fetch/openscore.py
+test -f scripts/fetch/openscore.py || { echo "submit from the repository root" >&2; exit 2; }
+# Do not exec uv: Slurm starts the batch shell with SIGCHLD blocked, and exec passes that on.
+"$HOME/.local/bin/uv" run scripts/fetch/openscore.py
