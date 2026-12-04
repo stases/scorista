@@ -96,9 +96,10 @@ def test_page_ink(stress, preset, seed):
         f"{preset}, seed {seed}: {len(losses)} boxes, {len(cut)} cut, "
         f"max raw loss {max(raw):.4f}, checked loss {worst[0]:.4f} ({worst[1:]})"
     )
-    # Eight percentage points allow about one antialiased boundary pixel in a
-    # 3 x 4 px symbol. Apply this bound separately to every retained label.
-    assert worst[0] <= 0.08, worst
+    # Nine percentage points allow about one antialiased boundary pixel in a 3 x 4 px
+    # symbol (eight with Pillow's box-approximated blur; the exact Gaussian now used has
+    # slightly heavier tails). Apply this bound separately to every retained label.
+    assert worst[0] <= 0.09, worst
 
 
 def write_overlays(directory):
@@ -128,28 +129,34 @@ def write_overlays(directory):
             save(f"stress-{preset}-seed{seed}-boxes", recipe, image)
 
 
-if __name__ == "__main__":
-    write_overlays(Path(sys.argv[1]))
-
-
 @pytest.mark.parametrize("preset", ["engraved_full", "engraved_low"])
 @pytest.mark.parametrize("seed", [0, 1])
-def test_engraved_ink_inside_grown_boxes(stress, preset, seed):
-    """On a rendered page, every damaged ink pixel other than specks lies in some label box
-    carried by the map and grown by the recipe's ink margin."""
+def test_engraved_ink_inside_envelopes(stress, preset, seed):
+    """On a rendered page, every damaged ink pixel other than specks lies in the envelope of a
+    symbol label or of one staff line (system, measure and whole-staff boxes are left out, so
+    a misplaced symbol cannot hide in them)."""
     page, clean, space = stress
     recipe = sample_recipe(preset, clean.size, space, seed)
     steps = tuple(s for s in recipe.steps if not (isinstance(s, Blots) and s.value < 128))
     recipe = Recipe(recipe.size, recipe.staff_space, steps)
     ink = np.asarray(apply_recipe(clean, recipe, seed)) < 128
     covered = np.zeros_like(ink)
-    m = recipe.ink_margin
-    for _, _, original in label_boxes(page):
-        box = recipe.geometry.map_box(corners(original))
-        if box is None:
+    boxes = [label.box for label in page.labels]
+    for staff in page.staves.values():
+        half = (staff.line_box[3] - staff.line_box[1] - (staff.line_ys[-1] - staff.line_ys[0])) / 2
+        boxes += [(staff.x0, y - half, staff.x1, y + half) for y in staff.line_ys]
+    for original in boxes:
+        label = recipe.map_label(corners(original))
+        if label is None:
             continue
-        x0, y0 = max(0, int(box[0] - m)), max(0, int(box[1] - m))
-        covered[y0 : int(np.ceil(box[3] + m)), x0 : int(np.ceil(box[2] + m))] = True
+        x0, y0, x1, y1 = label["envelope"]
+        covered[int(y0) : int(np.ceil(y1)), int(x0) : int(np.ceil(x1))] = True
     outside = int((ink & ~covered).sum())
-    print(f"{preset} seed {seed}: margin {m:.2f} px, {outside} of {ink.sum()} ink px outside")
+    print(
+        f"{preset} seed {seed}: margin {recipe.ink_margin:.2f} px, {outside} of {ink.sum()} outside"
+    )
     assert outside == 0
+
+
+if __name__ == "__main__":
+    write_overlays(Path(sys.argv[1]))

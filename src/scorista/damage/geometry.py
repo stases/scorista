@@ -3,8 +3,11 @@
 from dataclasses import dataclass
 from math import ceil, cos, radians, sin
 
+import cv2
 import numpy as np
-from PIL import Image, ImageFilter
+from PIL import Image
+
+from .pixels import blur_u8
 
 
 @dataclass(frozen=True)
@@ -41,6 +44,18 @@ class Warp:
         object.__setattr__(self, "bends", tuple(float(b) for b in self.bends))
         if len(self.bends) % 2:
             raise ValueError("bends come in pairs (bow, S) per mode")
+
+    def slope_bound(self, width, height):
+        """Upper bound on |d(displacement)/dy| over a width x height canvas. The map moves
+        points only vertically, so it folds nowhere while this stays below 1."""
+        out = abs(radians(self.fan)) * width / (2 * height)
+        for k in range(len(self.bends) // 2):
+            a, b = self.bends[2 * k : 2 * k + 2]
+            out += np.pi * k / height * (abs(a) + abs(b))
+        return out
+
+
+WARP_SLOPE_LIMIT = 0.5  # compile_geometry rejects a Warp whose slope bound reaches this
 
 
 @dataclass(frozen=True)
@@ -93,12 +108,15 @@ class _Field:
     def __call__(self, x, y):
         if not self.inverse:
             return x, y + self.dy(x, y)
-        # x is unchanged, so the source row solves y' = y + dy(x, y); the slope of dy in y
-        # is far below one for page-scale fields, and the fixed point converges geometrically.
+        # x is unchanged, so the source row solves y' = y + dy(x, y). compile_geometry keeps
+        # the slope of dy in y below WARP_SLOPE_LIMIT, so this fixed point is a contraction.
         source = y
-        for _ in range(8):
-            source = y - self.dy(x, source)
-        return x, source
+        for _ in range(60):
+            step = y - self.dy(x, source) - source
+            source = source + step
+            if np.max(np.abs(step), initial=0) < 1e-6:
+                return x, source
+        raise RuntimeError("inverse Warp did not converge to 1e-6 px")
 
 
 def _shift(x, y):
@@ -134,8 +152,8 @@ class Geometry:
             raise ValueError("points must have shape (N, 2)")
         return np.column_stack(_transform(self.forward, *points.T))
 
-    def map_polyline(self, points):
-        """Map a connected label, or drop it (None) if any part is cut.
+    def map_polyline(self, points, keep_cut=False):
+        """Map a connected label, or drop it (None) if any part is cut (unless keep_cut).
 
         Densify straight segments to at most one source pixel before bending.
         A singleton is a point label. Repeat the first vertex to close an outline.
@@ -149,9 +167,75 @@ class Geometry:
             segments.append(np.linspace(start, end, count, endpoint=False))
         segments.append(points[-1:])
         mapped = self.map_points(np.concatenate(segments))
-        if (mapped < 0).any() or (mapped > self.size).any():
+        if not keep_cut and ((mapped < 0).any() or (mapped > self.size).any()):
             return None
         return mapped
+
+    def map_label(self, corners):
+        """(box, cut) for four cyclic corners: the AABB of the mapped outline clipped to the
+        canvas, and whether clipping removed part of it. None if nothing is left."""
+        corners = np.asarray(corners, dtype=float)
+        if corners.shape != (4, 2):
+            raise ValueError("expected four corners in perimeter order")
+        outline = self.map_polyline(np.vstack((corners, corners[0])), keep_cut=True)
+        lo, hi = outline.min(axis=0), outline.max(axis=0)
+        clo, chi = np.maximum(lo, 0), np.minimum(hi, self.size)
+        if (clo >= chi).any():
+            return None
+        return (*clo.tolist(), *chi.tolist()), bool((clo != lo).any() or (chi != hi).any())
+
+    def lipschitz(self, source_size):
+        """Largest stretch of the forward map over the source canvas (operator norm of its
+        Jacobian on a 65 x 65 grid, central differences of 0.5 px), plus 2% for the grid."""
+        if not self.forward:
+            return 1.0
+        w, h = source_size
+        x, y = np.meshgrid(np.linspace(0, w, 65), np.linspace(0, h, 65))
+        x, y = x.ravel(), y.ravel()
+        d = 0.5
+        jac = np.empty((len(x), 2, 2))
+        for col, (dx, dy) in enumerate(((d, 0), (0, d))):
+            p = np.column_stack(_transform(self.forward, x + dx, y + dy))
+            m = np.column_stack(_transform(self.forward, x - dx, y - dy))
+            jac[:, :, col] = (p - m) / (2 * d)
+        return 1.02 * float(np.linalg.norm(jac, ord=2, axis=(1, 2)).max())
+
+    def inverse_nodes(self, x0, y0, x1, y1):
+        """The inverse map, as source pixel indices, at nodes every `step` output px (8 on a
+        canvas under 1500 px a side, else 16) that cover [y0, y1) x [x0, x1) with one node to
+        spare on each side. Nodes are aligned to the whole canvas, so every region of a page
+        gets the same values. Returns (map_x, map_y, (kx0, ky0, step))."""
+        step = 8 if min(self.size) < 1500 else 16
+        kx0, kx1 = x0 // step - 1, -(-x1 // step) + 1
+        ky0, ky1 = y0 // step - 1, -(-y1 // step) + 1
+        nx = np.arange(kx0, kx1 + 1) * step + step / 2
+        ny = np.arange(ky0, ky1 + 1) * step + step / 2
+        sx, sy = _transform(self.inverse, nx[None, :], ny[:, None])
+        shape = (len(ny), len(nx))
+        return np.broadcast_to(sx, shape) - 0.5, np.broadcast_to(sy, shape) - 0.5, (kx0, ky0, step)
+
+    def inverse_grid(self, x0, y0, x1, y1, nodes=None, offset=(0, 0)):
+        """float32 maps (map_x, map_y) of source pixel indices minus `offset` for output
+        pixels [y0, y1) x [x0, x1), interpolated bilinearly between `inverse_nodes`."""
+        sx, sy, (kx0, ky0, step) = nodes or self.inverse_nodes(x0, y0, x1, y1)
+        size = (sx.shape[1] * step, sx.shape[0] * step)
+        rows, cols = (
+            slice(y0 - ky0 * step, y1 - ky0 * step),
+            slice(x0 - kx0 * step, x1 - kx0 * step),
+        )
+        maps = []
+        for n, o in ((sx, offset[0]), (sy, offset[1])):
+            dense = cv2.resize(n.astype(np.float32), size, interpolation=cv2.INTER_LINEAR)
+            dense = dense[rows, cols]
+            if o:  # after interpolation, so every region sees the same values
+                dense = cv2.subtract(dense, float(o))
+            maps.append(dense)
+        return maps
+
+    @property
+    def band_limit(self):
+        """(sigma_x, sigma_y) in source px of the filter applied before minification."""
+        return tuple(0.5 * max(0, 1 / s**2 - 1) ** 0.5 for s in self.scale_xy)
 
     def map_box(self, corners):
         """AABB of four cyclic corners' mapped outline. None for a cut or empty box."""
@@ -170,11 +254,9 @@ class Geometry:
         if not self.inverse:
             return image.copy()
         # Band-limit the source before minification. This filter leaves its grid fixed.
-        sigma = tuple(0.5 * max(0, 1 / s**2 - 1) ** 0.5 for s in self.scale_xy)
-        if any(sigma):
-            image = image.filter(ImageFilter.GaussianBlur(sigma))
+        source = blur_u8(np.asarray(image), *self.band_limit)
         # One white border pixel supports bilinear interpolation at the page edge.
-        source = np.pad(np.asarray(image), 1, constant_values=255)
+        source = np.pad(source, 1, constant_values=255)
         width, height = self.size
         output = np.empty((height, width), dtype=np.uint8)
         cols = np.arange(width, dtype=float) + 0.5
@@ -207,6 +289,8 @@ def compile_geometry(size, staff_space, steps):
                 ops.append(_Parabola(width, rise))
                 continue
             case Warp():
+                if step.slope_bound(width, height) >= WARP_SLOPE_LIMIT:
+                    raise ValueError("Warp slope bound reaches the folding limit on this canvas")
                 ops.append(_Field(width, height, step))
                 continue
             case Rotate(degrees):

@@ -31,13 +31,14 @@ script_python() {
     "$UV" python find --script "$1"
 }
 VARIANTS=(${VARIANTS:-clean heavy scan_full scan_low engraved_full engraved_low
-          heavy+engraved_full heavy+engraved_low heavy+scan_full clean+downscale heavy+downscale})
+          heavy+engraved_full heavy+engraved_low heavy+scan_full clean+downscale heavy+downscale
+          clean+bilevel})
 case "$1" in
 real)
     PY=$(script_python scripts/scan_look/measure.py)
-    "$PY" scripts/scan_look/measure.py "$OUT/real_full.npy" --real "$SCORISTA_DATA" \
+    "$PY" scripts/scan_look/measure.py "$OUT/real_full.npy" --real \
         --debug "$LOOK/found" --jobs 8
-    "$PY" scripts/scan_look/measure.py "$OUT/real_low.npy" --real "$SCORISTA_DATA" --low --jobs 8
+    "$PY" scripts/scan_look/measure.py "$OUT/real_low.npy" --real --low --jobs 8
     ;;
 render)
     "$UV" sync --locked

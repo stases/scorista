@@ -8,12 +8,12 @@ Both functions accept a seed or a caller-owned numpy.random.Generator.
 
 from dataclasses import asdict, dataclass
 from functools import cached_property
-from statistics import NormalDist
 from typing import get_args
 
 import numpy as np
 from PIL import Image
 
+from .fast import apply_fast as apply_fast
 from .geometry import (
     Bend,
     Crop,
@@ -42,9 +42,27 @@ from .pixels import (
     ThinStrokes,
     Threshold,
     apply_step,
+    gaussian_kernel,
 )
 
 _STEP_TYPES = {c.__name__: c for c in get_args(Spatial | Photometric)}
+
+
+def tail_radius(kx, ky, level, noise):
+    """Distance (between pixel centres) beyond which non-white pixels, blurred by the
+    separable kernel (kx, ky), can no longer pull a pixel below `level` with additive noise
+    bounded by `noise` grey levels. Infinite if the noise alone can."""
+    allowed = (255 - level - noise - 0.5) / 255
+    if allowed <= 0:
+        return float("inf")
+    weights = np.outer(ky, kx).ravel()
+    ry, rx = len(ky) // 2, len(kx) // 2
+    yy, xx = np.mgrid[-ry : ry + 1, -rx : rx + 1]
+    dist = np.round(np.hypot(yy, xx).ravel(), 9)
+    radii, group = np.unique(dist, return_inverse=True)
+    per_radius = np.bincount(group, weights=weights, minlength=len(radii))
+    tail = np.cumsum(per_radius[::-1])[::-1]  # weight at this distance or farther
+    return float(radii[np.flatnonzero(tail > allowed).max()])
 
 
 @dataclass(frozen=True)
@@ -71,58 +89,80 @@ class Recipe:
 
     @cached_property
     def ink_margin(self) -> float:
-        """Output pixels by which a label's damaged ink (darker than 128) may lie outside its
-        clean box carried by the geometric map. The rule for labels: grow every mapped box by
-        this much on each side (tests/damage/test_engraved.py checks it shape by shape).
+        """Output pixels by which damaged ink (darker than 128) can lie outside the clean label
+        boxes carried by the geometric map: every black output pixel lies within this distance
+        of the mapped box of some label whose clean pixels are non-white near it. Grow mapped
+        boxes by it to get a covering envelope. Infinite for steps it cannot bound.
 
-        Derivation: outside a box, all of that label's ink lies beyond one edge of the box, in a
-        half-plane. After Gaussian blurs of total variance s^2, a pixel at distance d from that
-        half-plane is darkened by at most 255 (1 - Phi(d / s)), so a later Threshold at L with
-        additive noise bounded by A (three sigma of FieldNoise, four of Noise) turns it black
-        only if d < s Phi^-1((L + A) / 255); a page that ends grey counts as thresholded at 128.
-        Spread adds its radius. The geometric map scales the bound, plus one source pixel for
-        anti-aliased clean edges, by its largest scale (5% more for Warp and Perspective
-        stretch) and adds one pixel for bilinear resampling and the minification filter. Ink
-        where two labels' blurs overlap (a closed gap) is covered only by the box of the
-        nearer label. Specks (Blots and Speckle below 128) are new ink that belongs to no
-        label and are not covered; JPEG, Paper and BleedThrough are taken not to move ink
-        edges, and so is Exposure, which keeps them exactly with gamma 1 and brightness 0 (as
-        in engraved_low).
+        Derivation, in the clean page's pixels first. A non-white clean pixel lies within one
+        pixel of its label's box (antialiasing). Blurs (GaussianBlur, MotionBlur) since the last
+        threshold make one discrete kernel K; a pixel all of whose non-white sources lie beyond
+        distance D receives at most 255 times the weight of K beyond D, so with FieldNoise
+        bounded by A (three sigma, the clip) a Threshold at L can turn it black only for D
+        below the radius where that tail weight first exceeds (255 - L - A - 0.5) / 255 (the
+        0.5 for rounding). This holds however many labels surround the pixel. Spread adds its
+        radius; holes (Blots of white) and ThinStrokes only remove ink. The geometric map adds
+        its band-limit filter to K, and bilinear sampling reads source pixels within sqrt(2);
+        the whole source distance is then multiplied by the map's largest stretch
+        (Geometry.lipschitz). An output Threshold, or the end of a grey page, counts as the
+        threshold at 128. Exposure is allowed only as a contrast about mid-grey at the end,
+        which keeps every pixel on its side of 128. Specks (Blots of black, Speckle) are ink
+        that belongs to no label and are not covered. Noise (unbounded), JPEG, Paper and
+        BleedThrough make the margin infinite.
         """
-        margin, variance, noise = 0.0, 0.0, 0.0
-        warped = False
-
-        def threshold(level):
-            if variance == 0:
-                return 0.0
-            if level + noise >= 255:
-                return float("inf")
-            return variance**0.5 * max(0.0, NormalDist().inv_cdf((level + noise) / 255))
-
-        for step in self.steps:
+        inf = float("inf")
+        kx, ky = np.ones(1), np.ones(1)
+        noise, margin, level_out = 0.0, 1.0, 128
+        geometric = [i for i, s in enumerate(self.steps) if isinstance(s, Spatial)]
+        end_pre = geometric[0] if geometric else len(self.steps)
+        for i, step in enumerate(self.steps):
             if isinstance(step, Spatial):
-                if not warped:
-                    margin += threshold(128)
-                    variance, noise = 0.0, 0.0
-                    # one source pixel for anti-aliased edges of the clean page
-                    margin = (margin + 1) * max(self.geometry.scale_xy) * 1.05 + 1
-                    warped = True
                 continue
+            post = i >= end_pre
             match step:
-                case GaussianBlur(sigma):
-                    variance += sigma**2
-                case MotionBlur(strength):
-                    variance += strength
-                case FieldNoise(sigma, _):
+                case GaussianBlur(sigma) if not post:
+                    g = gaussian_kernel(sigma)
+                    kx, ky = np.convolve(kx, g), np.convolve(ky, g)
+                case MotionBlur(strength) if not post:
+                    kx = np.convolve(kx, [strength / 2, 1 - strength, strength / 2])
+                case FieldNoise(sigma, _) if not post:
                     noise += 3 * sigma
-                case Noise(sigma):
-                    noise += 4 * sigma
-                case Threshold(level):
-                    margin += threshold(level)
-                    variance, noise = 0.0, 0.0
-                case Spread(radius, _) if radius > 0:
-                    margin += radius
-        return float(margin + threshold(128))
+                case Threshold(level) if not post:
+                    margin += tail_radius(kx, ky, level, noise)
+                    kx, ky, noise = np.ones(1), np.ones(1), 0.0
+                case Threshold(level) if post:
+                    level_out = level
+                case Spread(radius) if not post:
+                    margin += max(radius, 0)
+                case Exposure(_, 0, 1) if post and i == len(self.steps) - 1:
+                    pass
+                case Blots() | ThinStrokes() | Speckle():
+                    pass
+                case _:
+                    return inf
+        if not geometric:
+            return margin + tail_radius(kx, ky, level_out, noise)
+        sx, sy = self.geometry.band_limit
+        kx, ky = np.convolve(kx, gaussian_kernel(sx)), np.convolve(ky, gaussian_kernel(sy))
+        source = margin + tail_radius(kx, ky, level_out, noise) + 2**0.5
+        return float(source * self.geometry.lipschitz(self.size))
+
+    def map_label(self, corners):
+        """A label's targets on the damaged page, or None if it left the canvas: `box`, its
+        clean box carried by the map and clipped to the canvas (centre and axes of the drawn
+        symbol); `envelope`, that box grown by ink_margin (None if unbounded), which covers its
+        damaged ink; `cut`, whether part of it fell off the canvas."""
+        mapped = self.geometry.map_label(corners)
+        if mapped is None:
+            return None
+        box, cut = mapped
+        m = self.ink_margin
+        envelope = None
+        if np.isfinite(m):
+            w, h = self.geometry.size
+            x0, y0, x1, y1 = box
+            envelope = (max(x0 - m, 0), max(y0 - m, 0), min(x1 + m, w), min(y1 + m, h))
+        return {"box": box, "envelope": envelope, "cut": cut}
 
     def to_dict(self):
         steps = []
@@ -150,26 +190,34 @@ class Recipe:
 # were fitted to). Lengths are in staff spaces of the page they apply to; specks and holes per
 # 1000 square staff spaces (holes: of ink).
 ENGRAVED = {
-    "blur": (0.04, 0.08),  # Gaussian sigma before the print threshold
+    "blur": (0.03, 0.06),  # Gaussian sigma before the print threshold
     "noise": (10.0, 20.0),  # FieldNoise sigma, grey levels
     "noise_scale": (0.06, 0.15),  # FieldNoise correlation length
     # print threshold, capped at 230 - 3 noise: no white pixel far from ink flips, and a pixel
     # turns black only if blur brings it 25 grey levels below white, which bounds the margin
-    "level": (160, 210),
-    "spread": (0.02, 0.07),  # ink-spread radius
+    "level": (150, 195),
+    # Ink spread in patches, then thinning in other patches: strokes thicken and thin along
+    # their length (staff-line thickness varies by 11-16% on the scans) without a uniform
+    # dilation that would fatten slurs and close small counters.
+    "spread": (0.04, 0.09),  # ink-spread radius
     "spread_keep": (0.4, 1.0),
-    "holes": (0.0, 40.0),
+    "spread_patch": (0.4, 0.8),
+    "thin": (0.04, 0.06),  # thinning radius (one pixel at 20-30 px per space)
+    "thin_patch": (0.05, 0.2),
+    "patch_scale": (0.4, 1.0),
+    "holes": (0.0, 25.0),
     "hole_radius": (0.02, 0.06),
-    "specks": (0.0, 2.0),
+    "specks": (0.0, 1.0),
     "speck_radius": (0.02, 0.07),
     "fan": (0.05, 0.5),  # degrees, random sign
-    "bend": (0.02, 0.10),  # standard deviation of each bow/S coefficient
+    "bend": (0.02, 0.10),  # standard deviation of each bow/S coefficient, clipped at 3 sd
     "bend_modes": 4,
+    "warp_slope": 0.25,  # largest slope bound of the warp (Warp.slope_bound)
     "skew": (-0.15, 0.15),  # degrees
     "aspect": (0.99, 1.01),
     # grey version: contrast about mid-grey after the reduction, which keeps every pixel on
     # its side of 128 (the ink stays put) and gives the share of pure black of the scans
-    "contrast": (1.1, 1.4),
+    "contrast": (1.0, 1.25),
 }
 ENGRAVED_TARGET = {"engraved_full": (29.0, 34.0), "engraved_low": (6.6, 7.8)}
 
@@ -184,18 +232,37 @@ def _engraved(preset, size, staff_space, rng):
     noise = u(*r["noise"])
     level = min(u(*r["level"]), 230 - 3 * noise)
     per_mpx = 1e6 / (1000 * staff_space**2)  # per 1000 square spaces -> per million pixels
-    bends = rng.normal(0, u(*r["bend"]) * target, 2 * r["bend_modes"])
+    sd = u(*r["bend"]) * target
+    bends = np.clip(rng.normal(0, sd, 2 * r["bend_modes"]), -3 * sd, 3 * sd)
+    warp = Warp(rng.choice((-1, 1)) * u(*r["fan"]), tuple(bends))
+    # On a short canvas (a strip) the same bends would fold the map: shrink the whole warp
+    # until its slope bound is at most warp_slope, far from folding (1) and the limit (0.5).
+    bound = warp.slope_bound(width, height)
+    if bound > r["warp_slope"]:
+        f = r["warp_slope"] / bound
+        warp = Warp(warp.fan * f, tuple(b * f for b in warp.bends))
     steps = [
         # print: ink on paper, in the clean page's pixels
         GaussianBlur(u(*r["blur"]) * staff_space),
         FieldNoise(noise, u(*r["noise_scale"]) * staff_space),
         Threshold(int(level)),
-        Spread(u(*r["spread"]) * staff_space, u(*r["spread_keep"])),
+        Spread(
+            u(*r["spread"]) * staff_space,
+            u(*r["spread_keep"]),
+            u(*r["spread_patch"]),
+            u(*r["patch_scale"]) * staff_space,
+        ),
+        Spread(
+            -u(*r["thin"]) * staff_space,
+            1.0,
+            u(*r["thin_patch"]),
+            u(*r["patch_scale"]) * staff_space,
+        ),
         Blots(u(*r["holes"]) * per_mpx, u(*r["hole_radius"]) * staff_space, 255),
         Blots(u(*r["specks"]) * per_mpx, u(*r["speck_radius"]) * staff_space, 0),
         # scan: one geometric map
         Scale(target, aspect),
-        Warp(rng.choice((-1, 1)) * u(*r["fan"]), tuple(bends)),
+        warp,
         Rotate(u(*r["skew"])),
         Translate(*u(-0.15, 0.15, 2) * target),
         Crop(*(int(u(0, 0.004) * n) for n in (width, height, width, height))),

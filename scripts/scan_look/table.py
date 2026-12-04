@@ -9,10 +9,16 @@ numbers as median [min-max] over pages.
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
 import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import realguard  # noqa: E402
+
+MANIFEST = realguard.manifest(Path(os.environ["SCORISTA_DATA"]))
 
 FULL = [
     ("real_full", "real Haydn", "Haydn"),
@@ -41,6 +47,10 @@ POOLED = [  # key, label, scale
     ("head_w", "filled notehead width (sp)", 1),
     ("head_h", "filled notehead height (sp)", 1),
     ("bend", "bend per staff (sp)", 1),
+    ("curve", "slur and tie thickness, middle (sp)", 1),
+    ("curve_end", "slur and tie thickness, ends (sp)", 1),
+    ("curve_ratio", "slur middle over staff-line thickness", 1),
+    ("line_variation", "staff-line thickness variation along a line (%)", 100),
     ("speck_area", "speck area (sp^2 x 1000)", 1000),
     ("hole_area", "hole area (sp^2 x 1000)", 1000),
 ]
@@ -53,6 +63,8 @@ PER_PAGE = [
     ("beam_fused", "beam runs merged with a staff line at an edge (%)", 100),
     ("specks_per_1000", "specks per 1000 sp^2 of page", 1),
     ("holes_per_1000_ink", "holes per 1000 sp^2 of ink", 1),
+    ("counters_per_head", "small counters (flat holes etc.) per filled notehead", 1),
+    ("line_breaks_per_100", "staff-line breaks per 100 sp of line", 1),
     ("skew_deg", "skew per page (deg)", 1),
     ("fan_deg", "spread of staff angles per page (deg)", 1),
 ]
@@ -102,21 +114,51 @@ def per_page(results, key, scale):
     return f"{fmt(np.median(v))} [{fmt(v.min())}-{fmt(v.max())}]"
 
 
+BASE = {  # damaged variant -> the undamaged render it was made from
+    "render_scan_full": "render_clean",
+    "render_engraved_full": "render_clean",
+    "render_heavy_engraved_full": "render_heavy",
+}
+
+
+def survival(derived, stem):
+    """Counters on the damaged pages over counters on the same pages before damage."""
+    if stem not in BASE or not (derived / f"{BASE[stem]}.npy").exists():
+        return "-"
+    damaged = np.load(derived / f"{stem}.npy", allow_pickle=True).item()
+    base = {
+        Path(p).name: r
+        for p, r in np.load(derived / f"{BASE[stem]}.npy", allow_pickle=True).item().items()
+    }
+    pairs = [
+        (r["counters"], base[Path(p).name]["counters"])
+        for p, r in damaged.items()
+        if "counters" in r and "counters" in base.get(Path(p).name, {})
+    ]
+    total = sum(b for _, b in pairs)
+    return f"{100 * sum(a for a, _ in pairs) / total:.0f}% of {total}" if total else "-"
+
+
 def table(derived, columns, rows_pooled, rows_page, title):
     loaded = []
     for stem, label, *part in columns:
         path = derived / f"{stem}.npy"
         if path.exists():
             data = np.load(path, allow_pickle=True).item()
+            if stem.startswith("real"):  # a stale cache naming other pages is refused
+                realguard.check_cache(data.keys(), MANIFEST)
             res = [r for p, r in data.items() if r.get("n_staves") and all(s in p for s in part)]
-            loaded.append((label, res))
+            loaded.append((stem, label, res))
     print(f"\n### {title}\n")
-    print("| quantity | " + " | ".join(f"{lab} ({len(r)} p.)" for lab, r in loaded) + " |")
+    print("| quantity | " + " | ".join(f"{lab} ({len(r)} p.)" for _, lab, r in loaded) + " |")
     print("|---" * (len(loaded) + 1) + "|")
     for key, label, scale in rows_page:
-        print(f"| {label} | " + " | ".join(per_page(r, key, scale) for _, r in loaded) + " |")
+        print(f"| {label} | " + " | ".join(per_page(r, key, scale) for *_, r in loaded) + " |")
     for key, label, scale in rows_pooled:
-        print(f"| {label} | " + " | ".join(pooled(r, key, scale) for _, r in loaded) + " |")
+        print(f"| {label} | " + " | ".join(pooled(r, key, scale) for *_, r in loaded) + " |")
+    if rows_page is PER_PAGE:
+        cells = " | ".join(survival(derived, stem) for stem, *_ in loaded)
+        print(f"| small counters kept after damage (same pages) | {cells} |")
 
 
 def main():

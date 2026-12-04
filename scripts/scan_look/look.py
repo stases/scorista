@@ -7,9 +7,9 @@
 # ]
 # ///
 """Side-by-side crops for looking: a real crop, a damaged render crop with similar content at
-the same scale, and the render crop again with its label boxes (mapped by the recipe and grown
-by its ink margin). Three kinds of content (several staves with beams; slurs and dynamics; a
-system start with clefs) for both engraved presets, six images.
+the same scale, and the render crop again with its label boxes (the clean boxes carried by
+the recipe's map, not grown). Three kinds of content (several staves with beams; slurs and
+dynamics; a system start with clefs) for both engraved presets, six images.
 
 Real crops are chosen without labels: beams from measure.py's beam mask, slurs as thin wide
 arcs in the lines-removed ink, the system start from the staff lines. Render crops are chosen
@@ -20,19 +20,21 @@ from their labels.
 
 from __future__ import annotations
 
-import csv
 import json
 import os
 import sys
 from multiprocessing import Pool
 from pathlib import Path
 
-import cv2
 import numpy as np
 from PIL import Image, ImageDraw
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import measure  # noqa: E402
+import realguard  # noqa: E402
+
+DATA = Path(os.environ.get("SCORISTA_DATA", "."))
+RENDERS = DATA / realguard.RENDERS
 
 CROP = (30, 14)  # staff spaces, width x height
 DISPLAY = 28  # display pixels per staff space
@@ -78,8 +80,8 @@ def render_pick(kind, folder: Path):
     for meta_path in sorted((folder.parent / "labels" / folder.name).glob("*.json")):
         meta = json.loads(meta_path.read_text())
         space = meta["staff_space_px"]
-        boxes = meta["boxes"]
-        image = folder / f"{meta_path.stem}.png"
+        boxes = [(b["cls"], b["id"], b["box"]) for b in meta["boxes"]]
+        image = realguard.check_render(folder / f"{meta_path.stem}.png", RENDERS)
         size = Image.open(image).size
         if kind == "start":
             staves = sorted((b for b in boxes if b[0] == "staff"), key=lambda b: b[2][1])
@@ -112,7 +114,7 @@ def render_pick(kind, folder: Path):
 
 def real_candidates(path):
     """Per kind of content, (score, top-left corner in page px, staff space) on one page."""
-    gray = cv2.imread(path, cv2.IMREAD_GRAYSCALE)
+    gray = measure.read_page(path, DATA, True)
     res = measure.measure_page(gray, debug=True)
     if not res.get("n_staves"):
         return path, {}
@@ -176,28 +178,28 @@ def draw_boxes(panel, boxes, box, factor):
 def main():
     derived, out = Path(sys.argv[1]), Path(sys.argv[2])
     out.mkdir(parents=True, exist_ok=True)
-    pages, low_pages = measure.real_inputs(Path(os.environ["SCORISTA_DATA"]))
-    assert len(pages) == len(low_pages)
-    rows = list(csv.DictReader((Path(pages[0]).parents[1] / "pages.tsv").open(), delimiter="\t"))
-    scale_of = dict(zip(pages, (float(r["scale_x"]) for r in rows), strict=True))
-    low_of = dict(zip(pages, low_pages, strict=True))
+    manifest = realguard.manifest(DATA)
+    pages = [str(p.full) for _, p in sorted(manifest.items())]
+    scale_of = {str(p.full): p.scale for p in manifest.values()}
+    low_of = {str(p.full): str(p.low) for p in manifest.values()}
     notes = {}
     picks = real_picks(pages)
     for kind in ("beams", "slurs", "start"):
         r_path, r_where, r_space = picks[kind]
         for preset, variant in VARIANTS.items():
             image_path, where, boxes, space = render_pick(kind, derived / "pages" / variant)
-            render = Image.open(image_path).convert("RGB")
+            render = Image.open(realguard.check_render(image_path, RENDERS)).convert("RGB")
             r_crop, box = crop(render, where, space)
             labelled = r_crop.copy()
             draw_boxes(labelled, boxes, box, DISPLAY / space)
             if preset == "full":
                 real_src = r_path
-                real_crop, _ = crop(Image.open(r_path).convert("RGB"), r_where, r_space)
+                image = realguard.read_real(r_path, manifest, Image.open).convert("RGB")
+                real_crop, _ = crop(image, r_where, r_space)
             else:
                 # the LEGATO page of the same real page: page px = scale * LEGATO px
                 real_src = low_of[r_path]
-                image = Image.open(real_src).convert("RGB")
+                image = realguard.read_real(real_src, manifest, Image.open).convert("RGB")
                 real_crop, _ = crop(image, r_where, r_space, scale=1 / scale_of[r_path])
             gap = Image.new("RGB", (12, real_crop.height), (255, 255, 255))
             panel = Image.new("RGB", (3 * real_crop.width + 24, real_crop.height), "white")

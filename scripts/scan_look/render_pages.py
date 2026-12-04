@@ -3,16 +3,20 @@ scan-look comparison (docs/scan-look.md).
 
 Scores come from split `render_train` of `splits/quartets.tsv` only. Each page gets layout
 settings from `pagesettings.sample`, a staff space drawn from 29-34 px (the validation scans)
-and an engraving from `engraving.sample`. Variants per page:
+and an engraving (`pagesettings.sample` draws it with `scorista.engraving`). Variants:
 
   clean          Verovio's default drawing
   heavy          the sampled engraving, no damage
   <preset>       a damage preset applied to the clean page (old presets: scan_full, scan_low)
   heavy+<preset> a damage preset applied to the heavy page
   <base>+downscale  reduced to about 7 px per staff space, no damage
+  <base>+bilevel    thresholded at 128, no damage (the tone control)
 
-Writes <out>/<variant>/<name>.png and <out>/labels/<variant>/<name>.json (label boxes mapped by
-the recipe's single map and grown by its ink margin, the recipe, the margin).
+Writes <out>/<variant>/<name>.png and <out>/labels/<variant>/<name>.json: per label its class,
+id, `box` (the clean box carried by the recipe's single map, clipped to the page), `envelope`
+(that box grown by the recipe's ink margin), `cut` (part of it left the page) and `ink_px`
+(ink pixels in the box grown by one pixel, 0 when a tiny symbol vanished); the recipe; the
+margin. The engraved presets run through the fast path (`apply_fast`).
 
     .venv/bin/python scripts/scan_look/render_pages.py OUT_DIR --pages 30 --jobs 8 \
         --variants clean heavy scan_full heavy+engraved_full ...
@@ -31,8 +35,15 @@ from pathlib import Path
 
 import numpy as np
 
-from scorista import engraving
-from scorista.damage import ENGRAVED_TARGET, Recipe, Scale, apply_recipe, sample_recipe
+from scorista.damage import (
+    ENGRAVED_TARGET,
+    Recipe,
+    Scale,
+    Threshold,
+    apply_fast,
+    apply_recipe,
+    sample_recipe,
+)
 from scorista.generator import pagesettings, render, svglabels
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -77,10 +88,9 @@ def render_one(job):
     name = f"{path.stem}_s{k}_p{page_no}"
     clean_pages = {}
     for kind in {base(v)[0] for v in variants}:
-        if kind == "clean":
-            r = pagesettings.render_page(path, settings, page_no)
-        else:
-            r = engraving.render_page(path, settings, page_no, engraving.sample(seed))
+        # the sampled settings carry an engraving; the clean page draws Verovio's defaults
+        weights = settings["engraving"] if kind == "heavy" else None
+        r = pagesettings.render_page(path, {**settings, "engraving": weights}, page_no)
         native = 20 * pagesettings.unit(r.settings) * r.zoom / 10
         zoom = r.zoom * space / native
         page = svglabels.parse_page(r.svg, zoom)
@@ -93,18 +103,27 @@ def render_one(job):
         if preset == "downscale":  # the grey version of a page without damage
             target = random.Random(seed).uniform(*ENGRAVED_TARGET["engraved_low"])
             recipe = Recipe(image.size, space, (Scale(target),))
+        elif preset == "bilevel":  # the clean page without its antialiasing (tone control)
+            recipe = Recipe(image.size, space, (Threshold(128),))
         elif preset:
             recipe = sample_recipe(preset, image.size, space, seed)
         else:
             recipe = Recipe(image.size, space, ())
-        result = apply_recipe(image, recipe, seed)
-        margin = recipe.ink_margin
+        # the engraved presets through the fast path, the old ones through the reference
+        fast = preset.startswith("engraved") or preset in ("downscale", "bilevel")
+        result = (apply_fast if fast else apply_recipe)(image, recipe, seed)
+        ink = np.asarray(result) < 128
         boxes = []
         for cls, lid, box in labelled(page):
-            mapped = recipe.geometry.map_box(corners(box))
-            if mapped is not None:
-                x0, y0, x1, y1 = mapped
-                boxes.append([cls, lid, [x0 - margin, y0 - margin, x1 + margin, y1 + margin]])
+            label = recipe.map_label(corners(box))
+            if label is None:
+                continue
+            bx0, by0, bx1, by1 = label["box"]
+            visible = ink[
+                max(0, int(by0) - 1) : int(np.ceil(by1)) + 1,
+                max(0, int(bx0) - 1) : int(np.ceil(bx1)) + 1,
+            ].sum()
+            boxes.append({"cls": cls, "id": lid, **label, "ink_px": int(visible)})
         (out / variant).mkdir(parents=True, exist_ok=True)
         (out / "labels" / variant).mkdir(parents=True, exist_ok=True)
         result.save(out / variant / f"{name}.png")
@@ -115,7 +134,7 @@ def render_one(job):
             "settings": settings_used,
             "recipe": recipe.to_dict(),
             "seed": seed,
-            "ink_margin_px": margin,
+            "ink_margin_px": recipe.ink_margin if np.isfinite(recipe.ink_margin) else None,
             "boxes": boxes,
         }
         (out / "labels" / variant / f"{name}.json").write_text(json.dumps(meta))

@@ -13,8 +13,8 @@ dev = [
     {include-group = "fetch"},
     {include-group = "generator"},
 ]
-# scorista.generator and scorista.viewer.bundle; exact pins, because the labels rely on the SVG
-# structure of this Verovio release.
+# scorista.generator, scorista.damage and scorista.viewer.bundle; exact pins, because the labels
+# rely on the SVG structure of this Verovio release.
 generator = [
     "verovio==6.4.1",
     "resvg_py==0.5.0",
@@ -22,6 +22,7 @@ generator = [
     "lxml==6.2.1",
     "numpy==2.5.5",
     "pillow==13.0.0",
+    "opencv-python-headless==5.1.0.95",  # scorista.damage: blur, morphology, one remap
 ]
 # What the dataset fetch scripts in scripts/fetch/ import; each script also declares its own.
 fetch = [

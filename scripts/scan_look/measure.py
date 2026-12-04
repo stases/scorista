@@ -30,18 +30,24 @@ fits each line. Everything else comes from run lengths and connected components 
   centre in them; merged = a staff-line centre within 0.75 line thicknesses of the run's top or
   bottom row, among runs inside a staff;
 * specks: ink components under 0.03 square staff spaces; holes: enclosed white components
-  under 0.05 square staff spaces;
+  under 0.05 square staff spaces; counters: compact enclosed white components of 0.02-0.4
+  square spaces (a flat's hole, a half notehead's inside), per filled notehead found;
+* thin curves (slurs, ties, hairpins): wide flat sparse components of the lines-removed ink
+  with one run in most columns; middle thickness = 80th percentile of their runs (also as a
+  ratio to the page's staff-line thickness), end thickness = 10th percentile;
+* along each staff line: variation of its thickness over one-space windows, and breaks;
 * skew, fan (spread of staff angles on a page) and bend per staff from `staffgeom`.
 
-Run as `python measure.py OUT.npy PAGE.png ...`, or `--real $SCORISTA_DATA` for the
-validation scans; `--low` measures grey low-resolution pages (tone, darkness, line ink).
+Run as `python measure.py OUT.npy PAGE.png ...` (rendered pages under the derived render
+folder only), or `--real` for the validation scans (from `realguard.manifest`); `--low`
+measures grey low-resolution pages (tone, darkness, line ink).
 """
 
 from __future__ import annotations
 
 import argparse
-import csv
-import json
+import functools
+import os
 import sys
 from multiprocessing import Pool
 from pathlib import Path
@@ -50,6 +56,8 @@ import cv2
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "real_pages"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import realguard  # noqa: E402
 import staffgeom  # noqa: E402
 
 
@@ -158,6 +166,25 @@ def measure_page(gray: np.ndarray, debug: bool = False) -> dict:
     rag = np.concatenate(rag) if rag else np.zeros(0)
     out["ragged_px"] = rag
     out["ragged"] = rag / S
+    # Slow variation of a line's thickness (coefficient of variation of the thickness averaged
+    # over one staff space, along stretches without symbols) and breaks in it (a gap with no
+    # ink within one pixel of the fitted centre, per 100 staff spaces of line).
+    variation, breaks, length_sp = [], 0, 0.0
+    for _, _, xs, ys in lines:
+        run = length[ys, xs]
+        near = run.copy()
+        for d in (-1, 1):
+            near = np.maximum(near, length[np.clip(ys + d, 0, h - 1), xs])
+        gap = near == 0
+        starts = np.flatnonzero(np.diff(np.concatenate(([0], gap.astype(np.int8)))) == 1)
+        breaks += len(starts)
+        length_sp += len(xs) / S
+        ok = (run >= 0.3 * T) & (run <= 2 * T)
+        if ok.sum() >= 4 * window:
+            smooth = np.convolve(run[ok].astype(float), np.ones(window) / window, mode="valid")
+            variation.append(float(smooth.std() / max(smooth.mean(), 1e-9)))
+    out["line_variation"] = np.array(variation)
+    out["line_breaks_per_100"] = 100 * breaks / max(length_sp, 1e-9)
 
     # Erase thin runs through the line centres.
     erase = np.zeros(mask.shape, bool)
@@ -272,6 +299,26 @@ def measure_page(gray: np.ndarray, debug: bool = False) -> dict:
     gap = ys_o[1:] - ends_o[:-1]
     out["beam_gap"] = gap[same & (gap > 0) & (gap < 0.6 * S)] / S
 
+    # Thin curves (slurs, ties, hairpin lines): wide, flat, sparse components of the
+    # lines-removed ink with one run in most columns; thickness = 80th percentile of their
+    # vertical runs (the curve's middle), also as a ratio to the page's staff-line thickness.
+    n, lab, st = components(clean)
+    curves = []
+    for i in range(1, n):
+        x, y, bw, bh, area = st[i]
+        if bw < 2.5 * S or not (0.3 * S <= bh <= 2.5 * S) or area > 0.35 * bw * bh:
+            continue
+        sub = (lab[y : y + bh, x : x + bw] == i).astype(np.int8)
+        runs_per_col = (np.diff(sub, axis=0, prepend=0) == 1).sum(axis=0)
+        if (runs_per_col == 1).mean() < 0.7:
+            continue
+        runs = sub.sum(axis=0)[runs_per_col == 1]
+        curves.append((np.percentile(runs, 80), np.percentile(runs, 10)))
+    curves = np.array(curves, float).reshape(-1, 2)
+    out["curve"] = curves[:, 0] / S
+    out["curve_end"] = curves[:, 1] / S
+    out["curve_ratio"] = curves[:, 0] / max(T, 1e-9)
+
     # Ink share, specks, holes.
     band = staff_band(staves, mask.shape, S)
     out["black_page"] = float(mask.mean())
@@ -286,6 +333,18 @@ def measure_page(gray: np.ndarray, debug: bool = False) -> dict:
     area = st[1:, 4][~border] / S**2
     out["hole_area"] = area[area < 0.05]
     out["holes_per_1000_ink"] = 1000 * float((area < 0.05).sum()) / max(mask.sum() / S**2, 1)
+    # Small enclosed counters (the inside of a flat, a half notehead, a sharp's centre):
+    # compact white components of 0.02-0.4 square spaces, at most 0.8 spaces across.
+    bw, bh, ar = (st[1:, k][~border] for k in (2, 3, 4))
+    compact = (
+        (ar >= 0.02 * S**2)
+        & (ar <= 0.4 * S**2)
+        & (np.maximum(bw, bh) <= 0.8 * S)
+        & (ar >= 0.4 * bw * bh)
+        & (np.maximum(bw, bh) <= 2.5 * np.minimum(bw, bh))
+    )
+    out["counters"] = int(compact.sum())
+    out["counters_per_head"] = float(compact.sum() / max(len(heads), 1))
     if debug:
         out["_debug"] = {"heads": heads, "beams": beams, "vertical": vertical, "staves": staves}
     return out
@@ -347,65 +406,62 @@ def debug_image(gray: np.ndarray, path: str) -> None:
     cv2.imwrite(path, crop)
 
 
-ALLOWED = {"IMSLP28078", "IMSLP407265"}  # the two validation works; nothing else is read
+@functools.cache
+def _manifest(data: Path):
+    return realguard.manifest(data)
 
 
-def real_inputs(data: Path) -> tuple[list[str], list[str]]:
-    """Full pages and their LEGATO pages of the validation works, from real_pages' pages.tsv;
-    each LEGATO page is checked against legato_quartets/works.tsv."""
-    rows = list(csv.DictReader((data / "real_pages/validation/pages.tsv").open(), delimiter="\t"))
-    assert {r["imslp_file"] for r in rows} <= ALLOWED
-    works = {
-        r["filename"]: r["imslp_file_id"]
-        for r in csv.DictReader((data / "legato_quartets/works.tsv").open(), delimiter="\t")
-    }
-    wanted = {r["legato_file"] for r in rows}
-    legato = {}
-    with (data / "legato_quartets/pages.jsonl").open() as f:
-        for line in f:
-            entry = json.loads(line)
-            name = entry["filename"]
-            if name in wanted and works.get(name) in ALLOWED:
-                legato[name] = str(data / "legato_quartets" / entry["image_imslp"])
-    full = [str(data / r["image"]) for r in rows]
-    low = [legato[r["legato_file"]] for r in rows if r["legato_file"] in legato]
-    return full, low
+def read_page(path, data: Path, real: bool) -> np.ndarray:
+    """Every page this script opens: a real page only through the manifest, anything else
+    only from the derived render folder."""
+    if real:
+        return realguard.read_real(path, _manifest(data), _grey)
+    return _grey(str(realguard.check_render(path, Path(data) / realguard.RENDERS)))
+
+
+def _grey(path):
+    return cv2.imread(path, cv2.IMREAD_GRAYSCALE)
 
 
 def _job(args):
-    path, low = args
-    gray = cv2.imread(path, cv2.IMREAD_GRAYSCALE)
+    path, low, data, real = args
+    gray = read_page(path, data, real)
     return path, (measure_low if low else measure_page)(gray)
 
 
-def run(paths: list[str], low: bool, jobs: int) -> dict:
+def run(paths, low, jobs, data, real) -> dict:
     with Pool(jobs) as pool:
-        out = dict(pool.imap(_job, [(p, low) for p in paths]))
+        out = dict(pool.imap(_job, [(p, low, data, real) for p in paths]))
     for p, r in out.items():
         print(Path(p).name, r.get("n_staves"), flush=True)
     return out
 
 
-def main():
+def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("out", type=Path, help="output .npy (dict path -> samples)")
-    ap.add_argument("pages", nargs="*")
-    ap.add_argument("--real", type=Path, help="SCORISTA_DATA: measure the validation scans")
+    ap.add_argument(
+        "pages", nargs="*", help="rendered pages under $SCORISTA_DATA/" + realguard.RENDERS
+    )
+    ap.add_argument("--real", action="store_true", help="measure the validation scans")
     ap.add_argument("--low", action="store_true", help="grey low-resolution pages")
-    ap.add_argument("--debug", type=Path, help="folder for overlays of the first two pages")
+    ap.add_argument("--debug", type=Path, help="folder for overlays of a few pages")
     ap.add_argument("--jobs", type=int, default=4)
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
+    data = Path(os.environ["SCORISTA_DATA"])
     if args.real:
-        full, low = real_inputs(args.real)
-        pages = low if args.low else full
+        if args.pages:
+            raise SystemExit("--real takes its pages from the manifest, not from arguments")
+        pages = [str(p.low if args.low else p.full) for _, p in sorted(_manifest(data).items())]
     else:
-        pages = args.pages
+        root = data / realguard.RENDERS
+        pages = [str(realguard.check_render(p, root)) for p in args.pages]
     if args.debug and not args.low:
         args.debug.mkdir(parents=True, exist_ok=True)
         for p in pages[:: max(1, len(pages) // 2)][:3]:
-            gray = cv2.imread(p, cv2.IMREAD_GRAYSCALE)
+            gray = read_page(p, data, args.real)
             debug_image(gray, str(args.debug / f"{Path(p).parent.name}_{Path(p).stem}_found.png"))
-    np.save(args.out, run(pages, args.low, args.jobs), allow_pickle=True)
+    np.save(args.out, run(pages, args.low, args.jobs, data, args.real), allow_pickle=True)
 
 
 if __name__ == "__main__":

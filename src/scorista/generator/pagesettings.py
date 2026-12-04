@@ -36,6 +36,7 @@ from typing import NamedTuple
 import verovio
 from lxml import etree
 
+from .. import engraving as engraving_weights
 from . import render
 
 MEI = "{http://www.music-encoding.org/ns/mei}"
@@ -72,6 +73,7 @@ DEFAULT = {  # the generator's page before this module: A4, unit 9, barlines as 
     "barlines": "score",
     "hide_empty_staves": False,
     "breaks": "auto",
+    "engraving": None,
 }
 
 
@@ -84,7 +86,9 @@ def sample(seed: int) -> dict:
     units); `justify_vertically`; `barlines` ("group": through every bracketed or braced
     group, "staff": per staff except in braced groups); `hide_empty_staves` (acts on
     scores of `HIDE_MIN_STAVES` staves or more); `breaks`
-    (Verovio's system and page breaks: always "auto" here, "encoded" in tests).
+    (Verovio's system and page breaks: always "auto" here, "encoded" in tests); `engraving`
+    (stroke weights from `scorista.engraving.sample`, drawn through `vrv_options` and
+    `engraving.apply_svg`; None, as in `DEFAULT`, draws Verovio's defaults).
     """
     rng = random.Random(seed)
     u = rng.uniform
@@ -107,6 +111,7 @@ def sample(seed: int) -> dict:
         "barlines": "group" if rng.random() < P_THROUGH_GROUP else "staff",
         "hide_empty_staves": rng.random() < P_HIDE_EMPTY,
         "breaks": "auto",
+        "engraving": engraving_weights.sample(seed),
     }
 
 
@@ -133,6 +138,7 @@ def vrv_options(settings: dict) -> dict:
         "condense": "encoded" if settings["hide_empty_staves"] else "none",
         "breaks": settings["breaks"],
         "xmlIdSeed": 1,
+        **engraving_weights.vrv_options(settings.get("engraving") or {}),
     }
 
 
@@ -256,6 +262,8 @@ def render_page(path: str | Path, settings: dict, page_no: int) -> Rendered:
         tk = load(path, settings)
         page_no = min(page_no, tk.getPageCount())
         svg, zoom = render.render_page(tk, page_no)
+        if settings.get("engraving"):
+            svg = engraving_weights.apply_svg(svg, settings["engraving"])
         over = overflow(svg, settings)
         if over <= 1 or unit(settings) <= UNIT_RANGE[0] or attempt == MAX_REFITS:
             break
