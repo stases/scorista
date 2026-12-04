@@ -31,8 +31,7 @@ COLOURS = {
     "text_composer": (180, 100, 40),
     "text_tempo": (0, 160, 160),
     "text_instrument": (90, 90, 255),
-    "text_dynamic": (200, 120, 0),
-    "text_direction": (0, 110, 60),
+    "text_expression": (200, 120, 0),
     "text_lyric": (160, 0, 90),
     "text_bar_number": (110, 110, 110),
     "text_other": (60, 60, 60),
@@ -103,10 +102,11 @@ def choose(meta: dict) -> list[tuple[str, str]]:
     return picks
 
 
-def pages_cmd(data: Path, out: Path) -> None:
+def pages_cmd(data: Path, out: Path, named: list[str]) -> None:
     out.mkdir(parents=True, exist_ok=True)
     meta = json.loads((data / "meta.json").read_text())
-    for folder, name in choose(meta):
+    picks = [tuple(n.split("/", 1)) for n in named] or choose(meta)
+    for folder, name in picks:
         image = Image.open(data / "images" / folder / f"{name}.png")
         boxes = read_yolo(data / "labels" / folder / f"{name}.txt", *image.size)
         tag = f"{folder}_{name}"
@@ -171,9 +171,9 @@ def augmented_cmd(data: Path, out: Path, n: int, workers: int, count: int, clean
         item = ds[(int(i), 0)]
         img = item["img"].numpy().transpose(1, 2, 0)[..., ::-1]  # CHW BGR -> HWC RGB
         name = Path(item["im_file"]).stem
-        damage = item["damage"]
-        look = "clean" if damage["clean"] else "damaged"
-        tag = f"{k:02d}_{name}_s{damage['staff_space']:.1f}_{look}"
+        record = item["damage"]
+        look = "clean" if record["clean"] else "damaged"
+        tag = f"{k:02d}_{name}_s{record['staff_space']:.1f}_{look}"
         draw(Image.fromarray(np.ascontiguousarray(img)), boxes_of(item)).save(out / f"{tag}.png")
     before, after = collections.Counter(), collections.Counter()
     ratios, t0 = [], time.perf_counter()
@@ -241,6 +241,7 @@ def main(argv=None) -> None:
     p = sub.add_parser("pages")
     p.add_argument("--data", type=Path, required=True)
     p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--pages", nargs="*", default=[], help="<folder>/<name> instead of the choice")
     a = sub.add_parser("augmented")
     a.add_argument("--data", type=Path, required=True)
     a.add_argument("--out", type=Path, required=True)
@@ -250,7 +251,7 @@ def main(argv=None) -> None:
     a.add_argument("--clean", action="store_true", help="the random staff space only")
     args = ap.parse_args(argv)
     if args.cmd == "pages":
-        pages_cmd(args.data, args.out)
+        pages_cmd(args.data, args.out, args.pages)
     else:
         augmented_cmd(args.data, args.out, args.n, args.workers, args.count, args.clean)
 
