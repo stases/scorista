@@ -127,3 +127,60 @@ def test_unknown_class_is_an_error(tmp_path, vocab):
     with pytest.raises(ValueError, match="no vocabulary id"):
         export_dataset([page], "set", vocab, data_root=tmp_path)
     assert not (tmp_path / "derived/set").exists()
+
+
+def test_multiple_label_sets_and_margin_counts(tmp_path, vocab):
+    page = export_page(tmp_path, "work", "render_train")
+    table = formats.load(vocab)
+    first = next(
+        m for m in formats.load(page / "symbols.json")["marks"] if m["cls"] == "notehead.black"
+    )
+    special_id = len(table["classes"])
+    table["classes"].append(
+        dict(id=special_id, cls=first["cls"], position=first["position"], name="head_at_position")
+    )
+    positions = tmp_path / "positions.json"
+    formats.dump(table, positions)
+    params = CutParams(vertical_margin=2)
+    result = export_dataset(
+        [page],
+        "both",
+        params=params,
+        data_root=tmp_path,
+        label_sets={"classes": vocab, "positions": positions},
+    )
+    report = formats.load(result / "REPORT.json")
+    assert report["owned_without_target"] == dict.fromkeys(params.kinds, 5)
+    assert report["vertically_clipped_by_margin"] == {"2": 10}
+    assert report["splits"]["train"]["images"] == 54
+
+    seen = False
+    for ann in (result / "positions/annotations/train").glob("*.json"):
+        rec = formats.load(ann)
+        assert rec == formats.load(result / "classes" / ann.relative_to(result / "positions"))
+        assert (result / "classes" / rec["cut"]["image"]).read_bytes() == (
+            result / "positions" / rec["cut"]["image"]
+        ).read_bytes()
+        rows = (result / "positions/labels/train" / ann.with_suffix(".txt").name).read_text()
+        for line, mark in zip(rows.splitlines(), rec["targets"], strict=True):
+            matches = (mark["cls"], mark["position"]) == (first["cls"], first["position"])
+            assert (int(line.split()[0]) == special_id) == matches
+            seen |= matches
+    assert seen
+
+
+@pytest.mark.parametrize("kind", ["cell", "cell_margin", "window", "strip"])
+def test_export_width_limit_names_cut(tmp_path, vocab, kind):
+    page = export_page(tmp_path, "work", "render_train")
+    params = CutParams(kinds=(kind,), max_width=300, overlap=20)
+    # A strip splits at 300, then its first emitted piece fails the tighter limit.
+    with pytest.raises(ValueError, match=rf"work: {kind} cut x1.*exceeding export maximum"):
+        export_dataset(
+            [page],
+            "limit",
+            vocab,
+            params,
+            max_width=250 if kind == "strip" else None,
+            data_root=tmp_path,
+        )
+    assert not (tmp_path / "derived/limit").exists()

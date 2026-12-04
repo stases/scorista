@@ -1,4 +1,9 @@
-"""Normalised staff cuts. See README.md for page sidecars and strip-piece conventions."""
+"""Normalised staff cuts.
+
+The affine residual measures departure at sampled staff-line vertices. A layout
+with only one sample per bar cannot reveal bowing between barlines. With fewer
+than three actual samples on any line in the cut the residual is unknown.
+"""
 
 from collections.abc import Iterator
 from dataclasses import asdict, dataclass
@@ -67,8 +72,11 @@ def _spans(idx, staff, params):
                 )
 
 
-def _fit(staff, left, right, params):
+def _fit(staff, left, width, params):
     """Fit page y = intercept + slope*(page x - left) + gap*line_index."""
+    sx = round(staff["staff_space"] / params.staff_space, 6)
+    left = round(left, 6)
+    right = left + width * sx
     lines = staff["lines"]
     # Include the interpolated cut endpoints and all enclosed vertices. Context beyond
     # either end of the printed staff contributes no fictitious samples to the regression.
@@ -86,12 +94,19 @@ def _fit(staff, left, right, params):
     if gap <= 0:
         raise ValueError(f"nonpositive fitted staff space on {staff['id']}")
     error = (ys - design @ coeff) / gap
-    sx, sy = staff["staff_space"] / params.staff_space, gap / params.staff_space
+    sy = gap / params.staff_space
     matrix = [[sx, 0.0, left], [slope * sx, sy, middle - (params.vertical_margin + 2) * gap]]
-    return matrix, {"rms_spaces": np.sqrt(np.mean(error**2)), "max_spaces": max(abs(error))}
+    # Canonicalise negative zero too: it has a distinct JSON representation.
+    matrix = [[round(float(v), 6) or 0.0 for v in row] for row in matrix]
+    if any(sum(left <= x <= right for x, _ in line) < 3 for line in lines):
+        return matrix, None
+    return matrix, {
+        "rms_spaces": round(float(np.sqrt(np.mean(error**2))), 6),
+        "max_spaces": round(float(max(abs(error))), 6),
+    }
 
 
-def _cuts(idx, params, used_ids) -> Iterator[tuple[dict, dict, str | None]]:
+def _cuts(idx, params, used_ids) -> Iterator[tuple[dict, dict | None, str | None]]:
     height = max(1, ceil((2 * params.vertical_margin + 4) * params.staff_space))
     counter = 0
     for staff in idx.staves.values():
@@ -102,7 +117,7 @@ def _cuts(idx, params, used_ids) -> Iterator[tuple[dict, dict, str | None]]:
                 counter += 1
             key = f"x{counter}"
             width = max(1, round((right - left) / sx))
-            matrix, residual = _fit(staff, left, right, params)
+            matrix, residual = _fit(staff, left, width, params)
             cut = dict(
                 id=key,
                 kind=kind,
@@ -116,10 +131,11 @@ def _cuts(idx, params, used_ids) -> Iterator[tuple[dict, dict, str | None]]:
             yield cut, residual, None
             if kind != "strip" or params.max_width is None or width <= params.max_width:
                 continue
+            matrix_sx = matrix[0][0]
             start = 0
             while start < width:
                 end = min(start + params.max_width, width)
-                matrix, residual = _fit(staff, left + start * sx, left + end * sx, params)
+                matrix, residual = _fit(staff, left + start * matrix_sx, end - start, params)
                 piece_id = f"{key}-u{start}"
                 yield (
                     {
@@ -134,7 +150,8 @@ def _cuts(idx, params, used_ids) -> Iterator[tuple[dict, dict, str | None]]:
                 )
                 if end == width:
                     break
-                start = end - params.overlap
+                # Enlarge only the last overlap to give the tail at least half a frame.
+                start = min(end - params.overlap, width - (params.max_width + 1) // 2)
 
 
 def _inputs(folder):
@@ -152,17 +169,67 @@ def _inputs(folder):
     return files
 
 
-def _samples(files, params):
-    layout = files[LAYOUT]
-    idx = formats.LayoutIndex(layout)
-    objects = list(page_objects(files[SYMBOLS], idx)) if SYMBOLS in files else None
+def _descriptors(idx, symbols, params):
     used = set().union(
         idx.systems, idx.staves, idx.barlines, idx.groups, idx.cells, idx.text_blocks
     )
-    if objects is not None:
-        used.update(obj["id"] for obj in objects)
-    for cut, residual, parent in _cuts(idx, params, used):
-        labels = annotations(objects, cut, params.min_visible) if objects is not None else None
+    if symbols is not None:
+        used.update(mark["id"] for mark in symbols["marks"])
+    yield from _cuts(idx, params, used)
+
+
+def _split_parent(cut, params):
+    return (
+        cut["kind"] == "strip" and params.max_width is not None and cut["width"] > params.max_width
+    )
+
+
+def iter_cuts(layout, symbols=None, params=DEFAULT_PARAMS):
+    """Yield reader cut descriptors, substituting split pieces for oversized strips."""
+    for cut, _, _ in _descriptors(formats.LayoutIndex(layout), symbols, params):
+        if not _split_parent(cut, params):
+            yield cut
+
+
+class _Coverage:
+    """Unique owned marks per page, measured on the cuts the reader receives."""
+
+    def __init__(self, symbols, params):
+        marks = symbols["marks"]
+        self.missing = {
+            kind: {
+                m["id"]
+                for m in marks
+                if m["staff"] is not None and (kind == "strip" or m["cell"] is not None)
+            }
+            for kind in params.kinds
+        }
+        self.margin = str(float(params.vertical_margin)).removesuffix(".0")
+        self.clipped = set()
+
+    def counts(self):
+        return {
+            "owned_without_target": {kind: len(ids) for kind, ids in self.missing.items()},
+            "vertically_clipped_by_margin": {self.margin: len(self.clipped)},
+        }
+
+
+def _samples(files, params, coverage):
+    idx = formats.LayoutIndex(files[LAYOUT])
+    symbols = files.get(SYMBOLS)
+    objects = list(page_objects(symbols, idx)) if symbols is not None else None
+    for cut, residual, parent in _descriptors(idx, symbols, params):
+        labels = None
+        if objects is not None:
+            measured = coverage is not None and not _split_parent(cut, params)
+            labels = annotations(
+                objects,
+                cut,
+                params.min_visible,
+                vertically_clipped=coverage.clipped if measured else None,
+            )
+            if measured:
+                coverage.missing[cut["kind"]].difference_update(m["id"] for m in labels["targets"])
         yield cut, residual, parent, labels
 
 
@@ -175,6 +242,12 @@ def _render(image, cut):
         Image.Resampling.BILINEAR,
         fillcolor="white",
     )
+
+
+def cut_sample(image, layout, symbols, cut, *, min_visible=DEFAULT_PARAMS.min_visible):
+    """Return a PIL cut image and its targets and ignore regions without writing files."""
+    objects = page_objects(symbols, formats.LayoutIndex(layout))
+    return _render(image, cut), annotations(objects, cut, min_visible)
 
 
 def cut_page(folder, params=DEFAULT_PARAMS):
@@ -193,8 +266,9 @@ def cut_page(folder, params=DEFAULT_PARAMS):
     )
     sidecar = dict(page=layout["page"], parameters=asdict(params), cuts={})
     (folder / "cuts").mkdir(exist_ok=True)
+    coverage = _Coverage(files[SYMBOLS], params) if SYMBOLS in files else None
     with Image.open(folder / formats.IMAGE_NAME) as image:
-        for cut, residual, parent, labels in _samples(files, params):
+        for cut, residual, parent, labels in _samples(files, params, coverage):
             _render(image, cut).save(folder / cut["image"])
             record = {"line_fit": residual}
             if labels is not None:
@@ -204,6 +278,8 @@ def cut_page(folder, params=DEFAULT_PARAMS):
             else:
                 record.update(parent=parent, piece=cut)
             sidecar["cuts"][cut["id"]] = record
+    if coverage is not None:
+        sidecar.update(coverage.counts())
     formats.dump(sidecar, folder / "cut-labels.json")
     formats.dump(cells, folder / "cells.json")
     return cells

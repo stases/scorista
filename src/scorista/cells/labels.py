@@ -16,19 +16,30 @@ def page_objects(symbols, idx):
     for block in idx.text_blocks.values():
         yield {"id": block["id"], "cls": "text." + block["role"], "box": block["box"]}
     for bar in idx.barlines.values():
-        # One box per printed interval, so gaps between staves stay unmasked.
-        crossings = bar["crossings"]
-        xs = [c["x"] for c in crossings]
-        ys = [geo.line_y(idx.staves[c["staff"]]["lines"][2], c["x"]) for c in crossings]
-        half = bar["width"] / 2
-        for top, bottom in bar["ink"]:
-            path = np.interp([top, bottom], ys, xs).tolist()
-            path.extend(x for x, y in zip(xs, ys, strict=True) if top < y < bottom)
-            yield {
-                "id": bar["id"],
-                "cls": "barline",
-                "box": [min(path) - half, top, max(path) + half, bottom],
-            }
+        boxes = bar["stroke_boxes"] if "stroke_boxes" in bar else bar_boxes(bar, idx)
+        for box in boxes:
+            yield {"id": bar["id"], "cls": "barline", "box": box}
+
+
+def bar_outlines(bar, idx):
+    """One stroke outline per printed interval, following the v1 crossing polyline."""
+    xs = [c["x"] for c in bar["crossings"]]
+    ys = [geo.line_y(idx.staves[c["staff"]]["lines"][2], c["x"]) for c in bar["crossings"]]
+    half = bar["width"] / 2
+    for top, bottom in bar["ink"]:
+        heights = np.array([top, *(y for y in ys if top < y < bottom), bottom])
+        path = np.interp(heights, ys, xs)
+        left = np.column_stack((path - half, heights))
+        right = np.column_stack((path + half, heights))
+        yield np.concatenate((left, right[::-1]))
+
+
+def bounds(points):
+    return [*points.min(axis=0).tolist(), *points.max(axis=0).tolist()]
+
+
+def bar_boxes(bar, idx):
+    return (bounds(points) for points in bar_outlines(bar, idx))
 
 
 def _clip(poly, axis, bound, sign):
@@ -44,15 +55,21 @@ def _clip(poly, axis, bound, sign):
     return out
 
 
-def _intersection(box, to_cut, width, height):
+def _intersection(box, to_cut, width, height, *, clipped=None, mark_id=None):
     x0, y0, x1, y1 = box
     if x0 >= x1 or y0 >= y1:
         return None
     poly = [geo.apply(to_cut, p) for p in ((x0, y0), (x1, y0), (x1, y1), (x0, y1))]
     xs, ys = zip(*poly, strict=True)
-    if max(xs) <= 0 or min(xs) >= width or max(ys) <= 0 or min(ys) >= height:
+    if max(xs) <= 0 or min(xs) >= width:
         return None
-    horizontal = min(xs) < 0 or max(xs) > width
+    if clipped is not None and (min(ys) < 0 or max(ys) > height):
+        # Only the part over this piece's horizontal span can hit its vertical margin.
+        slab = _clip(_clip(poly, 0, 0, 1), 0, width, -1)
+        if any(y < -1e-9 or y > height + 1e-9 for _, y in slab):
+            clipped.add(mark_id)
+    if max(ys) <= 0 or min(ys) >= height:
+        return None
     for axis, bound, sign in ((0, 0, 1), (0, width, -1), (1, 0, 1), (1, height, -1)):
         poly = _clip(poly, axis, bound, sign)
         if len(poly) < 3:
@@ -68,23 +85,29 @@ def _intersection(box, to_cut, width, height):
     (a, b, _), (d, e, _) = to_cut
     total = (x1 - x0) * (y1 - y0) * abs(a * e - b * d)
     xs, ys = zip(*poly, strict=True)
-    return [min(xs), min(ys), max(xs), max(ys)], (area / total if horizontal else 1.0)
+    return [min(xs), min(ys), max(xs), max(ys)], area / total
 
 
-def annotations(objects, cut, min_visible):
+def annotations(objects, cut, min_visible, *, vertically_clipped=None):
     to_cut = geo.invert(cut["to_page"])
     targets, ignore = [], []
     for obj in objects:
-        hit = _intersection(obj["box"], to_cut, cut["width"], cut["height"])
+        owned = obj.get("staff") == cut["staff"] and (
+            cut["kind"] == "strip" or obj.get("cell") in cut["cells"]
+        )
+        hit = _intersection(
+            obj["box"],
+            to_cut,
+            cut["width"],
+            cut["height"],
+            clipped=vertically_clipped if owned else None,
+            mark_id=obj["id"],
+        )
         if hit is None:
             continue
         box, share = hit
         row = dict(id=obj["id"], cls=obj["cls"], box=box)
-        if (
-            obj.get("staff") == cut["staff"]
-            and obj.get("cell") in cut["cells"]
-            and (share + 1e-12 >= min_visible)
-        ):
+        if owned and (share + 1e-12 >= min_visible):
             targets.append({**row, "position": obj["position"]})
         else:
             ignore.append({**row, "source_cls": obj["cls"], "cls": IGNORE})
