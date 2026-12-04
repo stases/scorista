@@ -14,8 +14,17 @@ geometric extent of every drawing primitive:
   renderer and its ink box is measured (`text_ink_box`).
 
 Each primitive is owned by its innermost labelled ancestor group (a notehead,
-stem, beam, ...).  Verovio's own bounding boxes (`g.bounding-box > rect`) are
-kept alongside for comparison.  All output coordinates are PNG pixels.
+stem, beam, ...).  Primitives under `visibility="hidden"` (inherited through
+groups; MusicXML `print-object="no"` and MEI `@visible="false"` become this) draw
+nothing and are skipped, so hidden elements get no label and no staff position.
+A visible element whose parts are hidden is labelled by what is drawn: a beam
+whose notes are all hidden is a beam label with no noteheads or stems under it.
+The segments of a tie or slur broken across systems are labelled `<id>`,
+`<id>-cont`, `<id>-cont-2`, ...; the class token `id-<id>` joins them.
+
+Verovio's own bounding boxes (`g.bounding-box > rect`) are kept alongside for
+comparison.  All output coordinates are PNG pixels; `Page.width` and
+`Page.height` are the size of the image `render.rasterise` returns.
 
 Two SVG patches make resvg render Verovio's text correctly: `font-size="0px"` is
 removed from `<text>` (otherwise lyrics are dropped), and the bounding-box groups
@@ -37,7 +46,7 @@ import svgelements
 from lxml import etree
 from PIL import Image
 
-from .render import RESVG_FONTS
+from .render import pixel_size, resvg_fonts
 
 SVG_NS = "http://www.w3.org/2000/svg"
 XLINK = "{http://www.w3.org/1999/xlink}href"
@@ -249,7 +258,7 @@ def text_ink_box(text_el, m: svgelements.Matrix, zoom: float, threshold: int = 1
         mini.set("height", f"{Hc}px")
         mini.set("viewBox", f"{X0 / zoom} {Y0 / zoom} {Wc / zoom} {Hc / zoom}")
         png = resvg_py.svg_to_bytes(svg_string=etree.tostring(mini, encoding="unicode"),
-                                    **RESVG_FONTS)
+                                    **resvg_fonts())
         a = np.asarray(Image.open(io.BytesIO(bytes(png))).convert("RGBA"))[:, :, 3]
         yy, xx = np.nonzero(a >= threshold)
         if len(xx) == 0:
@@ -268,8 +277,8 @@ def parse_page(svg_text: str, zoom: float) -> Page:
     """Parse one Verovio SVG page.  `zoom` = PNG pixels per SVG px."""
     tree = etree.ElementTree(etree.fromstring(svg_text.encode()))
     root = tree.getroot()
-    width = round(float(root.get("width").rstrip("px")) * zoom)
-    height = round(float(root.get("height").rstrip("px")) * zoom)
+    width, height = pixel_size(float(root.get("width").rstrip("px")),
+                               float(root.get("height").rstrip("px")), zoom)
     defs = {g.get("id"): g for g in root.iter(f"{{{SVG_NS}}}g")
             if g.getparent().tag == f"{{{SVG_NS}}}defs"}
     glyph_boxes: dict = {}  # defs glyph id -> outline box
@@ -281,6 +290,7 @@ def parse_page(svg_text: str, zoom: float) -> Page:
     vrv_boxes: dict = {}   # element id -> Verovio's own bounding box (px)
     to_remove: list = []   # bounding-box groups / label titles: stripped before rasterising
     unlabelled: list = []  # drawn primitives that no label owns (should be empty)
+    continuations: dict = {}  # tie/slur id -> number of continuation segments so far
 
     def visit(el, m, owner, ctx):
         tag = _local(el.tag)
@@ -289,6 +299,8 @@ def parse_page(svg_text: str, zoom: float) -> Page:
             return
         if tag in ("defs", "style", "desc"):
             return
+        if el.get("visibility") is not None:   # inherited, a descendant may override it
+            ctx = {**ctx, "hidden": el.get("visibility") != "visible"}
         if el.get("transform") and tag != "use":
             m = svgelements.Matrix(el.get("transform")) * m
         cls = _classes(el)
@@ -333,7 +345,9 @@ def parse_page(svg_text: str, zoom: float) -> Page:
                 if lid is None and c0 == "notehead":
                     lid = f"{ctx.get('note')}-head"
                 elif lid is None:   # continuation of a tie/slur across a system break
-                    lid = next((c[3:] for c in cls if c.startswith("id-")), "?") + "-cont"
+                    span = next((c[3:] for c in cls if c.startswith("id-")), "?")
+                    n = continuations[span] = continuations.get(span, 0) + 1
+                    lid = f"{span}-cont" if n == 1 else f"{span}-cont-{n}"
                 owner = Label(cls=LABEL_CLASSES[c0], id=lid, measure=ctx.get("measure"),
                               staff=ctx.get("staff"), system=ctx.get("system"), _g=el)
                 labels.append(owner)
@@ -364,6 +378,16 @@ def parse_page(svg_text: str, zoom: float) -> Page:
             return
 
         # ---- drawing primitives ----
+        if tag == "text":
+            # Verovio sets font-size="0px" on <text> and the real size on an
+            # inner <tspan>; resvg then drops lyrics and garbles other text.
+            if el.get("font-size") == "0px":
+                del el.attrib["font-size"]
+            for sub in el.iter(f"{{{SVG_NS}}}g", f"{{{SVG_NS}}}title"):
+                if _local(sub.tag) == "title" or "bounding-box" in _classes(sub):
+                    to_remove.append(sub)
+        if ctx.get("hidden"):   # visibility="hidden" (e.g. MEI @visible="false"): no ink
+            return
         box = None
         glyph = None
         text_only = False
@@ -375,14 +399,7 @@ def parse_page(svg_text: str, zoom: float) -> Page:
             glyph = ref.lstrip("#").split("-")[0]
         elif tag == "text":
             text_only = True
-            # Verovio sets font-size="0px" on <text> and the real size on an
-            # inner <tspan>; resvg then drops lyrics and garbles other text.
-            if el.get("font-size") == "0px":
-                del el.attrib["font-size"]
             box = text_ink_box(el, m, zoom)
-            for sub in el.iter(f"{{{SVG_NS}}}g", f"{{{SVG_NS}}}title"):
-                if _local(sub.tag) == "title" or "bounding-box" in _classes(sub):
-                    to_remove.append(sub)
         else:
             local = _primitive_box(el)
             if local is not None:

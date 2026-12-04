@@ -16,6 +16,7 @@ from pathlib import Path
 
 VEROVIO_ORG = ("https://raw.githubusercontent.com/rism-digital/verovio.org/"
                "d2da5e50270ff1aacf223a8180add56458b64ac1/examples/musicxml/")
+REPO = Path(__file__).resolve().parents[2]
 MUSIC21 = "https://raw.githubusercontent.com/cuthbertLab/music21/v10.5.2/music21/corpus/"
 # name -> (url, member inside a zip or None, sha256)
 SCORES = {
@@ -38,6 +39,8 @@ def default_dest() -> Path:
 
 
 def main(dest: Path) -> None:
+    if dest.resolve().is_relative_to(REPO):
+        raise SystemExit(f"{dest} is inside the repository; data lives outside it")
     dest.mkdir(parents=True, exist_ok=True)
     for name, (url, member, sha) in SCORES.items():
         data = subprocess.run(["curl", "-sSfL", url], check=True, capture_output=True).stdout

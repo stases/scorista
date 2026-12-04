@@ -111,7 +111,11 @@ def symbolic_positions(mei_text: str):
 
     Clef changes inside layers are applied by onset time within the measure,
     so a clef change in layer 1 also affects later notes in layer 2 and
-    cross-staff notes that land on that staff.
+    cross-staff notes that land on that staff.  A note is drawn on its own
+    `@staff`, else its chord's `@staff`, else the staff it is encoded in.  On its
+    own staff, a clef change at the same onset applies if it comes earlier in
+    the document; a cross-staff note gets every clef change of the destination
+    staff up to and including its onset, wherever that staff is encoded.
     """
     root = etree.fromstring(mei_text.encode())
     current = {}          # staff n -> clef dict (state at measure start)
@@ -134,8 +138,13 @@ def symbolic_positions(mei_text: str):
                 _walk(layer, Fraction(0), Fraction(1), staff.get("n"), order, changes, notes)
         # pass 2: resolve each note's clef by onset on the staff it is drawn on
         for nt, sn, t, o in notes:
-            draw_n = nt.get("staff") or sn
-            cand = [c for c in changes.get(draw_n, []) if (c[0], c[1]) <= (t, o) or c[0] < t]
+            chord = nt.getparent()
+            chord_n = chord.get("staff") if chord.tag == f"{MEI}chord" else None
+            draw_n = nt.get("staff") or chord_n or sn
+            if draw_n == sn:
+                cand = [c for c in changes.get(draw_n, []) if (c[0], c[1]) <= (t, o)]
+            else:
+                cand = [c for c in changes.get(draw_n, []) if c[0] <= t]
             clef = max(cand, key=lambda c: (c[0], c[1]))[2] if cand else None
             pname, octv = nt.get("pname"), nt.get("oct")
             pos = clef_position(clef, pname, octv) if (clef and pname and octv) else None

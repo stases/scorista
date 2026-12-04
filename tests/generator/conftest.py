@@ -1,4 +1,8 @@
+from pathlib import Path
+
 import pytest
+
+HERE = Path(__file__).parent
 
 
 def pytest_configure(config):
@@ -7,10 +11,10 @@ def pytest_configure(config):
 
 
 def pytest_collection_modifyitems(config, items):
-    """Skip `slow` tests unless a marker expression (-m) is given."""
-    if config.getoption("markexpr"):
+    """Skip this directory's `slow` tests unless they are selected with `-m slow`."""
+    if config.getoption("markexpr") == "slow":
         return
     skip = pytest.mark.skip(reason="slow; run with -m slow")
     for item in items:
-        if "slow" in item.keywords:
+        if "slow" in item.keywords and item.path.is_relative_to(HERE):
             item.add_marker(skip)
