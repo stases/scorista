@@ -1,0 +1,28 @@
+{
+ "format": "scorista-bundle",
+ "version": 0,
+ "title": "Joseph Haydn, String Quartet in E-flat major, Hob.III:64, Op.64 No.6",
+ "source": "sq7300376.mxl, OpenScore (CC0)",
+ "kind": "ground-truth",
+ "page_count_total": 23,
+ "pages": [
+  {
+   "image": "pages/0001.png",
+   "labels": "pages/0001.json",
+   "width": 2480,
+   "height": 3509
+  },
+  {
+   "image": "pages/0002.png",
+   "labels": "pages/0002.json",
+   "width": 2480,
+   "height": 3509
+  },
+  {
+   "image": "pages/0003.png",
+   "labels": "pages/0003.json",
+   "width": 2480,
+   "height": 3509
+  }
+ ]
+}
