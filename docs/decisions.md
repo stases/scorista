@@ -53,3 +53,8 @@ Open on this date: whether the reader's input is one bar or a staff strip, and w
 - The data part of the layout model (layout labels from the generator, the four generator gaps named in `docs/layout/README.md`, scan damage that moves labels with the pixels) is part of M1. Training the layout model stays after the rendered pages exist.
 - Working design for the layout model, from the five reports in `docs/layout/`: a YOLO26 detector for coarse boxes (system, staff, bar, bracket, text blocks by kind), then a line fit for the five staff lines, then barlines confirmed by a vote across the staves of a system. The alternative for the exact lines, a pixel-level network, is tried only if the line fit fails on real scans.
 - Reader input: test single bar, single bar with margin, two-bar sliding window and staff strip on generator data; the owner does not consider this a major question.
+
+## 2026-12-04, M1 formats
+
+- Slurs and ties are one class, `curve`: the model reports a curved line, and the rules decide which it is (same pitch at both ends is a tie). General rule for classes: two marks that look different have different classes; two that look the same have the same class wherever they occur.
+- The hidden answer file (`truth.json`) may be read by the evaluator, by the data tools that decide which training data to make more of, and by the app when it shows ground truth. No model and no assembly or stitching stage reads it.
