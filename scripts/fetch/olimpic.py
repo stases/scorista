@@ -3,16 +3,16 @@
 # dependencies = ["PyYAML>=6,<7", "pypdf>=5,<7"]
 # ///
 """Fetch the two OLiMPiC scanned release assets, including their alignment."""
-import fcntl
-import hashlib
 import json
-import os
 import shutil
 import subprocess
 import tarfile
 from collections import Counter
-from datetime import datetime, timezone
 from pathlib import Path
+from urllib.error import URLError
+from urllib.request import urlopen
+
+from fetch_common import digest, fetch_date, run_locked, write_bytes, write_json
 
 RELEASE = "https://github.com/ufal/olimpic-icdar24/releases/download/datasets"
 API = "https://api.github.com/repos/ufal/olimpic-icdar24/releases/tags/datasets"
@@ -23,6 +23,11 @@ MD5_SOURCE = "https://lindat.mff.cuni.cz/repository/server/api/core/bitstreams/e
 SCANNED_MD5 = "cca3555c8a469fc7d9d349fb66040a40"
 # Locally measured on the initial, gzip-CRC-checked release download.
 SOURCES_SHA256 = "8b77529d06cbf3d0f392af7ea5457906a510cf6ca7dad8eb751f6839bfde39f8"
+SIZES = {SCANNED: 225_607_163, SOURCES: 1_589_585_159}
+SHA256 = {
+    SCANNED: "a84091b50154251b66d37b50806f98d8a6d758b4195d2aa9805d1b9cb78e6993",
+    SOURCES: SOURCES_SHA256,
+}
 LIMIT = 10_000_000_000
 RESERVE = 20_000_000_000
 
@@ -43,11 +48,6 @@ def check_size(sizes):
 def space_for(root, additional):
     if shutil.disk_usage(root).free - additional < RESERVE:
         raise ValueError("Insufficient free space to retain the 20 GB reserve")
-
-
-def digest(path, algorithm="sha256"):
-    with path.open("rb") as stream:
-        return hashlib.file_digest(stream, algorithm).hexdigest()
 
 
 def complete(path, size, checks):
@@ -72,6 +72,7 @@ def download(path, size, checks):
 
 
 def unpack(archive, root):
+    root = root.resolve()
     with tarfile.open(archive, "r|gz") as tar:
         for member in tar:
             path = root / member.name
@@ -81,7 +82,7 @@ def unpack(archive, root):
             if member.isdir():
                 path.mkdir(exist_ok=True, parents=True)
                 continue
-            if not member.isfile():
+            if member.type not in (tarfile.REGTYPE, tarfile.AREGTYPE):
                 raise ValueError(f"Unsupported member {member.name!r}")
             if path.is_file() and path.stat().st_size == member.size:
                 continue
@@ -125,55 +126,58 @@ def survey(root):
     }
 
 
+def release_assets():
+    try:
+        with urlopen(API, timeout=15) as response:
+            metadata = json.load(response)
+    except (URLError, TimeoutError, ValueError):
+        return {}
+    return {asset["name"]: asset for asset in metadata.get("assets", [])}
+
+
 def fetch(root):
-    metadata = subprocess.check_output(["curl", "-q", "--fail", "--silent", "--show-error",
-                                        "--retry", "3", "--max-time", "30", API])
-    assets = {a["name"]: a for a in json.loads(metadata)["assets"]}
-    sizes = {name: assets[name]["size"] for name in (SCANNED, SOURCES)}
-    check_size(list(sizes.values()))
-    # Both archives mostly contain PDFs and PNGs. Budget 3x compressed size for
-    # a fresh installation and check exact member sizes during extraction.
-    installed = sum(p.stat().st_size for p in root.rglob("*") if p.is_file())
-    space_for(root, max(0, 3 * sum(sizes.values()) - installed))
-    sums = root / "SHA256SUMS"
-    hashes = {}
-    for name, size in sizes.items():
-        checks = {"md5": SCANNED_MD5} if name == SCANNED else {"sha256": SOURCES_SHA256}
-        if published := assets[name].get("digest"):
-            algorithm, value = published.split(":", 1)
-            checks[algorithm] = value
-        print(f"Checking {name} ({size:,} bytes)", flush=True)
-        download(root / name, size, checks)
-        hashes[name] = digest(root / name)
-    tmp = sums.with_suffix(".tmp")
-    tmp.write_text("".join(f"{sha}  {name}\n" for name, sha in hashes.items()))
-    tmp.replace(sums)
-    extracted = root / "unpacked"
+    check_size(list(SIZES.values()))
+    missing = [name for name, size in SIZES.items()
+               if not complete(root / name, size, {"sha256": SHA256[name]})]
+    if missing:
+        installed = sum(p.stat().st_size for p in root.rglob("*") if p.is_file())
+        space_for(root, max(0, 3 * sum(SIZES.values()) - installed))
+        assets = release_assets()
+        for name in missing:
+            checks = {"sha256": SHA256[name]}
+            if name == SCANNED:
+                checks["md5"] = SCANNED_MD5
+            if asset := assets.get(name):
+                if asset["size"] != SIZES[name]:
+                    raise ValueError(f"GitHub size disagrees with pin for {name}")
+                if published := asset.get("digest"):
+                    algorithm, value = published.split(":", 1)
+                    if algorithm in checks and checks[algorithm] != value:
+                        raise ValueError(f"GitHub {algorithm} disagrees with pin for {name}")
+                    checks[algorithm] = value
+            download(root / name, SIZES[name], checks)
+    else:
+        print("Verified both local archives. No download needed.", flush=True)
+    date = fetch_date(root, downloaded=bool(missing))
+    write_bytes(root / "SHA256SUMS", "".join(f"{sha}  {name}\n" for name, sha in SHA256.items()).encode())
+    extracted = (root / "unpacked").resolve()
     extracted.mkdir(exist_ok=True)
-    for name in sizes:
+    for name in SIZES:
         print(f"Unpacking {name}", flush=True)
         unpack(root / name, extracted)
     report = survey(extracted)
     counts = report["file_counts_by_type"]
     counts.update({".tar.gz": 1, ".tar.gz.tgz": 1})
-    payload = [p for p in root.rglob("*") if p.is_file() and p.name not in ("SHA256SUMS", "FETCH_REPORT.json", "FETCH_REPORT.tmp")]
+    size = sum(SIZES.values()) + sum(p.stat().st_size for p in extracted.rglob("*") if p.is_file())
     report.update({
-        "version": "OLiMPiC 1.0, 2024-02-12", "source_urls": [asset_url(n) for n in sizes],
-        "sha256": hashes, "published_md5": {SCANNED: SCANNED_MD5}, "md5_source": MD5_SOURCE,
-        "date_fetched_utc": datetime.fromtimestamp(max((root / n).stat().st_mtime for n in sizes), timezone.utc).isoformat(),
-        "bytes_on_disk": sum(p.stat().st_blocks * 512 for p in payload),
-        "payload_file_bytes": sum(p.stat().st_size for p in payload),
+        "version": "OLiMPiC 1.0, 2024-02-12", "source_urls": [asset_url(n) for n in SIZES],
+        "sha256": SHA256, "published_md5": {SCANNED: SCANNED_MD5}, "md5_source": MD5_SOURCE,
+        "date_fetched_utc": date, "bytes_on_disk": size, "payload_file_bytes": size,
         "size_and_count_scope": "archives and unpacked regular files, excluding fetch bookkeeping",
     })
-    tmp = root / "FETCH_REPORT.tmp"
-    tmp.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
-    tmp.replace(root / "FETCH_REPORT.json")
-    print(json.dumps(report, indent=2), flush=True)
+    write_json(root / "FETCH_REPORT.json", report)
+    print(f"Verified {report['system_triplets']:,} system triplets. Wrote FETCH_REPORT.json ({size:,} payload bytes).")
 
 
 if __name__ == "__main__":
-    root = Path(os.environ["SCORISTA_DATA"]).resolve() / "olimpic"
-    root.mkdir(exist_ok=True, parents=True)
-    lock = os.open(root, os.O_RDONLY)
-    fcntl.flock(lock, fcntl.LOCK_EX)
-    fetch(root)
+    run_locked("olimpic", fetch)
