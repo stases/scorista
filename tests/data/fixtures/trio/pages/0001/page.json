@@ -3,7 +3,7 @@
  "version": 1,
  "id": "fixture_trio/0001",
  "width": 2480,
- "height": 1337,
+ "height": 3507,
  "source": "render",
  "score": {
   "id": "fixture_trio",
@@ -28,16 +28,43 @@
   "music_font": "Leland",
   "text_font": "Nimbus Roman",
   "options": {
-   "pageWidth": 2100,
-   "pageHeight": 2970,
-   "scale": 100,
-   "svgBoundingBoxes": true,
-   "footer": "none",
-   "breaks": "encoded",
-   "font": "Leland",
-   "xmlIdSeed": 1,
-   "adjustPageHeight": true,
-   "spacingStaff": 8
+   "verovio": {
+    "pageWidth": 2100,
+    "pageHeight": 2970,
+    "scale": 100,
+    "svgBoundingBoxes": true,
+    "footer": "none",
+    "breaks": "encoded",
+    "font": "Leland",
+    "pageMarginLeft": 50,
+    "pageMarginRight": 50,
+    "pageMarginTop": 50,
+    "pageMarginBottom": 50,
+    "unit": 9.0,
+    "spacingStaff": 8,
+    "spacingSystem": 4,
+    "justifyVertically": false,
+    "condense": "none",
+    "xmlIdSeed": 1
+   },
+   "page_settings": {
+    "font": "Leland",
+    "page_height": 2970,
+    "margins": [
+     50,
+     50,
+     50,
+     50
+    ],
+    "staff_spaces_across": 116.66666666666667,
+    "spacing_staff": 8,
+    "spacing_system": 4,
+    "justify_vertically": false,
+    "barlines": "score",
+    "hide_empty_staves": false,
+    "breaks": "encoded",
+    "seed": 1
+   }
   },
   "zoom": 1.180952380952381,
   "grey_levels": 32,

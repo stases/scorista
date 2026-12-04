@@ -67,6 +67,7 @@ LABEL_CLASSES = {
     "barLine": "barline",
     "stem": "stem",
     "beam": "beam",
+    "beamSpan": "beam",  # a beam across a barline
     "flag": "flag",
     "bTrem": "tremolo",
     "fTrem": "tremolo",
@@ -99,7 +100,6 @@ CONTAINERS = {
     "sb",
     "pageMilestoneEnd",
     "systemMilestoneEnd",
-    "beamSpan",
     "verse",
     "rend",
     "lb",
