@@ -19,8 +19,10 @@ groups; MusicXML `print-object="no"` and MEI `@visible="false"` become this) dra
 nothing and are skipped, so hidden elements get no label and no staff position.
 A visible element whose parts are hidden is labelled by what is drawn: a beam
 whose notes are all hidden is a beam label with no noteheads or stems under it.
-The segments of a tie or slur broken across systems are labelled `<id>`,
-`<id>-cont`, `<id>-cont-2`, ...; the class token `id-<id>` joins them.
+The segments of a tie, slur, hairpin or extender (of a dynamic or a lyric) broken
+across systems are labelled `<id>`, `<id>-cont`, `<id>-cont-2`, ...; the class token
+`id-<id>` joins them.  The divider between two systems is labelled
+`<system id>-divider`.
 
 Verovio's own bounding boxes (`g.bounding-box > rect`) are kept alongside for
 comparison.  All output coordinates are PNG pixels; `Page.width` and
@@ -129,10 +131,11 @@ class Label:
     text_only: bool = False  # box comes from an isolated text render
     note_id: str | None = None  # for noteheads: the MEI/SVG note id
     elems: list = field(default_factory=list)  # lxml primitives (for pixel checks)
+    part_boxes: list = field(default_factory=list)  # ink box (px) of each primitive in `elems`
     _g: object = field(default=None, repr=False)  # the owning SVG group
 
     def as_dict(self) -> dict:
-        d = {k: v for k, v in self.__dict__.items() if k not in ("elems", "_g")}
+        d = {k: v for k, v in self.__dict__.items() if k not in ("elems", "part_boxes", "_g")}
         for k in ("box", "vrv_box"):
             if d[k] is not None:
                 d[k] = [round(v, 2) for v in d[k]]
@@ -153,6 +156,18 @@ class StaffInstance:
 
 
 @dataclass
+class TextPiece:
+    """One line of a drawn `<text>` element: its ink box (px), its string, the label that
+    owns it and the `@label` of the text's first `<rend>` (Verovio writes it as
+    `<title class="labelAttr">`)."""
+
+    owner: Label | None
+    box: Box
+    text: str
+    rend_label: str | None = None
+
+
+@dataclass
 class Page:
     width: int
     height: int
@@ -162,6 +177,7 @@ class Page:
     systems: list  # [{"id", "box", "ink"}]
     tree: etree._ElementTree
     unlabelled: list = field(default_factory=list)  # drawn primitives no label owns
+    texts: list = field(default_factory=list)  # TextPiece per line of text, in drawing order
 
     def svg(self) -> str:
         """The patched SVG (no bounding-box helpers) used for rasterising."""
@@ -174,6 +190,22 @@ def _local(tag) -> str:
 
 def _classes(el) -> list:
     return (el.get("class") or "").split()
+
+
+def _is_lb(e) -> bool:
+    return _local(e.tag) == "tspan" and "lb" in _classes(e)
+
+
+def _lines(el) -> list:
+    """The <text> element's drawn strings, one per line (Verovio starts a line after each
+    `<tspan class="lb">`), whitespace collapsed; <title> text is not drawn."""
+    lines = [[]]
+    for e in el.iter():
+        if _is_lb(e):
+            lines.append([])
+        elif _local(e.tag) != "title" and e.text:
+            lines[-1].append(e.text)
+    return [" ".join("".join(parts).split()) for parts in lines]
 
 
 def _map_box(m: svgelements.Matrix, box: Box) -> Box:
@@ -240,14 +272,23 @@ def _primitive_box(el) -> Box | None:
     return None
 
 
-def text_ink_box(text_el, m: svgelements.Matrix, zoom: float, threshold: int = 128) -> Box | None:
+def text_ink_box(
+    text_el, m: svgelements.Matrix, zoom: float, threshold: int = 128, line: int | None = None
+) -> Box | None:
     """Rasterise one <text> element alone (with its ancestors' transforms,
-    classes and the page CSS) in a crop around its anchor; return its ink box (px)."""
+    classes and the page CSS) in a crop around its anchor; return its ink box (px).
+    With `line`, only that line of the text (see `_lines`) is drawn."""
     root = text_el.getroottree().getroot()
     t = copy.deepcopy(text_el)
     for sub in list(t.iter(f"{{{SVG_NS}}}g", f"{{{SVG_NS}}}title")):
         if _local(sub.tag) == "title" or "bounding-box" in _classes(sub):
             sub.getparent().remove(sub)
+    if line is not None:  # blank the other lines; each line has its own anchor
+        k = 0
+        for e in t.iter():
+            k += _is_lb(e)
+            if k != line and e.text:
+                e.text = None
     if t.get("font-size") == "0px":
         del t.attrib["font-size"]
     # crop estimate from the anchor points and font size (SVG default x/y is 0)
@@ -321,7 +362,12 @@ def parse_page(svg_text: str, zoom: float) -> Page:
     vrv_boxes: dict = {}  # element id -> Verovio's own bounding box (px)
     to_remove: list = []  # bounding-box groups / label titles: stripped before rasterising
     unlabelled: list = []  # drawn primitives that no label owns (should be empty)
+    texts: list[TextPiece] = []
     continuations: dict = {}  # tie/slur id -> number of continuation segments so far
+
+    def _continuation(span: str) -> str:
+        n = continuations[span] = continuations.get(span, 0) + 1
+        return f"{span}-cont" if n == 1 else f"{span}-cont-{n}"
 
     def visit(el, m, owner, ctx):
         tag = _local(el.tag)
@@ -378,14 +424,13 @@ def parse_page(svg_text: str, zoom: float) -> Page:
             elif c0 == "note":
                 ctx["note"] = el.get("id")
 
+            span = next((c[3:] for c in cls if c.startswith("id-")), None)
             if c0 in LABEL_CLASSES and c0 != "ledgerLines":
                 lid = el.get("id")
                 if lid is None and c0 == "notehead":
                     lid = f"{ctx.get('note')}-head"
                 elif lid is None:  # continuation of a tie/slur across a system break
-                    span = next((c[3:] for c in cls if c.startswith("id-")), "?")
-                    n = continuations[span] = continuations.get(span, 0) + 1
-                    lid = f"{span}-cont" if n == 1 else f"{span}-cont-{n}"
+                    lid = _continuation(span or "?")
                 owner = Label(
                     cls=LABEL_CLASSES[c0],
                     id=lid,
@@ -400,10 +445,23 @@ def parse_page(svg_text: str, zoom: float) -> Page:
             elif c0 == "ledgerLines":
                 ctx["ledger"] = True
                 owner = None
-            elif c0 is not None and c0 not in CONTAINERS and el.get("id"):
+            elif (
+                c0 is not None
+                and c0 not in CONTAINERS
+                and (el.get("id") or span or c0 == "systemDivider")
+            ):
+                # Without an id of its own: the continuation of a hairpin, a dynamic's or a
+                # lyric's extender across a system break (named like tie continuations), or
+                # the divider between two systems.
+                if el.get("id"):
+                    lid = el.get("id")
+                elif span:
+                    lid = _continuation(span)
+                else:
+                    lid = f"{systems[ctx['system']]['id']}-divider"
                 owner = Label(
                     cls="other:" + c0,
-                    id=el.get("id"),
+                    id=lid,
                     measure=ctx.get("measure"),
                     staff=ctx.get("staff"),
                     system=ctx.get("system"),
@@ -455,6 +513,18 @@ def parse_page(svg_text: str, zoom: float) -> Page:
         elif tag == "text":
             text_only = True
             box = text_ink_box(el, m, zoom)
+            if box is not None:
+                attr = next(
+                    (t.text for t in el.iter(f"{{{SVG_NS}}}title") if "labelAttr" in _classes(t)),
+                    None,
+                )
+                lines = _lines(el)
+                if len(lines) == 1:
+                    texts.append(TextPiece(owner, box, lines[0], attr))
+                for k, string in enumerate(lines if len(lines) > 1 else []):
+                    line_box = text_ink_box(el, m, zoom, line=k) if string else None
+                    if line_box is not None:
+                        texts.append(TextPiece(owner, line_box, string, attr))
         else:
             local = _primitive_box(el)
             if local is not None:
@@ -486,6 +556,7 @@ def parse_page(svg_text: str, zoom: float) -> Page:
                 system=ctx.get("system"),
             )
             lab.elems.append(el)
+            lab.part_boxes.append(box)
             labels.append(lab)
         elif tag == "path" and parent_cls[:1] == ["system"]:
             lab = Label(
@@ -495,12 +566,14 @@ def parse_page(svg_text: str, zoom: float) -> Page:
                 system=ctx.get("system"),
             )
             lab.elems.append(el)
+            lab.part_boxes.append(box)
             labels.append(lab)
         elif owner is not None:
             owner.text_only = owner.text_only or text_only
             owner.box = union(owner.box, box)
             owner.glyph = owner.glyph or glyph
             owner.elems.append(el)
+            owner.part_boxes.append(box)
         else:
             unlabelled.append((parent_cls[0] if parent_cls else "?", tag, [round(v) for v in box]))
         # every primitive contributes to the measure / system ink extents
@@ -545,4 +618,4 @@ def parse_page(svg_text: str, zoom: float) -> Page:
             mm["box"] = union(mm["box"], staves[sid].line_box)
         if mm["system"] is not None and mm["box"] is not None:
             systems[mm["system"]]["box"] = union(systems[mm["system"]]["box"], mm["box"])
-    return Page(width, height, labels, staves, measures, systems, tree, unlabelled)
+    return Page(width, height, labels, staves, measures, systems, tree, unlabelled, texts)

@@ -1,0 +1,127 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mei xmlns="http://www.music-encoding.org/ns/mei" meiversion="5.1">
+  <!-- Written for the layout tests: twenty staves, too tall for an A4 page at Verovio's
+     default size; one bracketed group only (strings), so Verovio's condense "auto"
+     hides nothing; staves 9-15 (horns, trumpets, timpani) rest in measures 3-4, the
+     second system with breaks "encoded". -->
+  <meiHead><fileDesc><titleStmt><title>Layout test orchestra</title></titleStmt><pubStmt/></fileDesc></meiHead>
+  <music><body><mdiv><score>
+    <scoreDef meter.count="4" meter.unit="4">
+      <staffGrp>
+        <staffDef n="1" lines="5" clef.shape="G" clef.line="2"><label>Flute 1</label></staffDef>
+        <staffDef n="2" lines="5" clef.shape="G" clef.line="2"><label>Flute 2</label></staffDef>
+        <staffDef n="3" lines="5" clef.shape="G" clef.line="2"><label>Oboe 1</label></staffDef>
+        <staffDef n="4" lines="5" clef.shape="G" clef.line="2"><label>Oboe 2</label></staffDef>
+        <staffDef n="5" lines="5" clef.shape="G" clef.line="2"><label>Clarinet 1</label></staffDef>
+        <staffDef n="6" lines="5" clef.shape="G" clef.line="2"><label>Clarinet 2</label></staffDef>
+        <staffDef n="7" lines="5" clef.shape="F" clef.line="4"><label>Bassoon 1</label></staffDef>
+        <staffDef n="8" lines="5" clef.shape="F" clef.line="4"><label>Bassoon 2</label></staffDef>
+        <staffDef n="9" lines="5" clef.shape="G" clef.line="2"><label>Horn 1</label></staffDef>
+        <staffDef n="10" lines="5" clef.shape="G" clef.line="2"><label>Horn 2</label></staffDef>
+        <staffDef n="11" lines="5" clef.shape="G" clef.line="2"><label>Horn 3</label></staffDef>
+        <staffDef n="12" lines="5" clef.shape="G" clef.line="2"><label>Horn 4</label></staffDef>
+        <staffDef n="13" lines="5" clef.shape="G" clef.line="2"><label>Trumpet 1</label></staffDef>
+        <staffDef n="14" lines="5" clef.shape="G" clef.line="2"><label>Trumpet 2</label></staffDef>
+        <staffDef n="15" lines="5" clef.shape="F" clef.line="4"><label>Timpani</label></staffDef>
+        <staffGrp symbol="bracket">
+          <staffDef n="16" lines="5" clef.shape="G" clef.line="2"><label>Violin I</label></staffDef>
+          <staffDef n="17" lines="5" clef.shape="G" clef.line="2"><label>Violin II</label></staffDef>
+          <staffDef n="18" lines="5" clef.shape="C" clef.line="3"><label>Viola</label></staffDef>
+          <staffDef n="19" lines="5" clef.shape="F" clef.line="4"><label>Violoncello</label></staffDef>
+          <staffDef n="20" lines="5" clef.shape="F" clef.line="4"><label>Contrabass</label></staffDef>
+        </staffGrp>
+      </staffGrp>
+    </scoreDef>
+    <section>
+      <measure n="1">
+        <staff n="1"><layer n="1"><note pname="g" oct="4" dur="2"/><note pname="g" oct="4" dur="2"/></layer></staff>
+        <staff n="2"><layer n="1"><note pname="g" oct="4" dur="2"/><note pname="g" oct="4" dur="2"/></layer></staff>
+        <staff n="3"><layer n="1"><note pname="g" oct="4" dur="2"/><note pname="g" oct="4" dur="2"/></layer></staff>
+        <staff n="4"><layer n="1"><note pname="g" oct="4" dur="2"/><note pname="g" oct="4" dur="2"/></layer></staff>
+        <staff n="5"><layer n="1"><note pname="g" oct="4" dur="2"/><note pname="g" oct="4" dur="2"/></layer></staff>
+        <staff n="6"><layer n="1"><note pname="g" oct="4" dur="2"/><note pname="g" oct="4" dur="2"/></layer></staff>
+        <staff n="7"><layer n="1"><note pname="c" oct="3" dur="2"/><note pname="c" oct="3" dur="2"/></layer></staff>
+        <staff n="8"><layer n="1"><note pname="c" oct="3" dur="2"/><note pname="c" oct="3" dur="2"/></layer></staff>
+        <staff n="9"><layer n="1"><note pname="g" oct="4" dur="2"/><note pname="g" oct="4" dur="2"/></layer></staff>
+        <staff n="10"><layer n="1"><note pname="g" oct="4" dur="2"/><note pname="g" oct="4" dur="2"/></layer></staff>
+        <staff n="11"><layer n="1"><note pname="g" oct="4" dur="2"/><note pname="g" oct="4" dur="2"/></layer></staff>
+        <staff n="12"><layer n="1"><note pname="g" oct="4" dur="2"/><note pname="g" oct="4" dur="2"/></layer></staff>
+        <staff n="13"><layer n="1"><note pname="g" oct="4" dur="2"/><note pname="g" oct="4" dur="2"/></layer></staff>
+        <staff n="14"><layer n="1"><note pname="g" oct="4" dur="2"/><note pname="g" oct="4" dur="2"/></layer></staff>
+        <staff n="15"><layer n="1"><note pname="c" oct="3" dur="2"/><note pname="c" oct="3" dur="2"/></layer></staff>
+        <staff n="16"><layer n="1"><note pname="g" oct="4" dur="2"/><note pname="g" oct="4" dur="2"/></layer></staff>
+        <staff n="17"><layer n="1"><note pname="g" oct="4" dur="2"/><note pname="g" oct="4" dur="2"/></layer></staff>
+        <staff n="18"><layer n="1"><note pname="c" oct="4" dur="2"/><note pname="c" oct="4" dur="2"/></layer></staff>
+        <staff n="19"><layer n="1"><note pname="c" oct="3" dur="2"/><note pname="c" oct="3" dur="2"/></layer></staff>
+        <staff n="20"><layer n="1"><note pname="c" oct="3" dur="2"/><note pname="c" oct="3" dur="2"/></layer></staff>
+      </measure>
+      <measure n="2">
+        <staff n="1"><layer n="1"><note pname="g" oct="4" dur="1"/></layer></staff>
+        <staff n="2"><layer n="1"><note pname="g" oct="4" dur="1"/></layer></staff>
+        <staff n="3"><layer n="1"><note pname="g" oct="4" dur="1"/></layer></staff>
+        <staff n="4"><layer n="1"><note pname="g" oct="4" dur="1"/></layer></staff>
+        <staff n="5"><layer n="1"><note pname="g" oct="4" dur="1"/></layer></staff>
+        <staff n="6"><layer n="1"><note pname="g" oct="4" dur="1"/></layer></staff>
+        <staff n="7"><layer n="1"><note pname="c" oct="3" dur="1"/></layer></staff>
+        <staff n="8"><layer n="1"><note pname="c" oct="3" dur="1"/></layer></staff>
+        <staff n="9"><layer n="1"><note pname="g" oct="4" dur="1"/></layer></staff>
+        <staff n="10"><layer n="1"><note pname="g" oct="4" dur="1"/></layer></staff>
+        <staff n="11"><layer n="1"><note pname="g" oct="4" dur="1"/></layer></staff>
+        <staff n="12"><layer n="1"><note pname="g" oct="4" dur="1"/></layer></staff>
+        <staff n="13"><layer n="1"><note pname="g" oct="4" dur="1"/></layer></staff>
+        <staff n="14"><layer n="1"><note pname="g" oct="4" dur="1"/></layer></staff>
+        <staff n="15"><layer n="1"><note pname="c" oct="3" dur="1"/></layer></staff>
+        <staff n="16"><layer n="1"><note pname="g" oct="4" dur="1"/></layer></staff>
+        <staff n="17"><layer n="1"><note pname="g" oct="4" dur="1"/></layer></staff>
+        <staff n="18"><layer n="1"><note pname="c" oct="4" dur="1"/></layer></staff>
+        <staff n="19"><layer n="1"><note pname="c" oct="3" dur="1"/></layer></staff>
+        <staff n="20"><layer n="1"><note pname="c" oct="3" dur="1"/></layer></staff>
+      </measure>
+      <sb/>
+      <measure n="3">
+        <staff n="1"><layer n="1"><note pname="g" oct="4" dur="2"/><note pname="g" oct="4" dur="2"/></layer></staff>
+        <staff n="2"><layer n="1"><note pname="g" oct="4" dur="2"/><note pname="g" oct="4" dur="2"/></layer></staff>
+        <staff n="3"><layer n="1"><note pname="g" oct="4" dur="2"/><note pname="g" oct="4" dur="2"/></layer></staff>
+        <staff n="4"><layer n="1"><note pname="g" oct="4" dur="2"/><note pname="g" oct="4" dur="2"/></layer></staff>
+        <staff n="5"><layer n="1"><note pname="g" oct="4" dur="2"/><note pname="g" oct="4" dur="2"/></layer></staff>
+        <staff n="6"><layer n="1"><note pname="g" oct="4" dur="2"/><note pname="g" oct="4" dur="2"/></layer></staff>
+        <staff n="7"><layer n="1"><note pname="c" oct="3" dur="2"/><note pname="c" oct="3" dur="2"/></layer></staff>
+        <staff n="8"><layer n="1"><note pname="c" oct="3" dur="2"/><note pname="c" oct="3" dur="2"/></layer></staff>
+        <staff n="9"><layer n="1"><mRest/></layer></staff>
+        <staff n="10"><layer n="1"><mRest/></layer></staff>
+        <staff n="11"><layer n="1"><mRest/></layer></staff>
+        <staff n="12"><layer n="1"><mRest/></layer></staff>
+        <staff n="13"><layer n="1"><mRest/></layer></staff>
+        <staff n="14"><layer n="1"><mRest/></layer></staff>
+        <staff n="15"><layer n="1"><mRest/></layer></staff>
+        <staff n="16"><layer n="1"><note pname="g" oct="4" dur="2"/><note pname="g" oct="4" dur="2"/></layer></staff>
+        <staff n="17"><layer n="1"><note pname="g" oct="4" dur="2"/><note pname="g" oct="4" dur="2"/></layer></staff>
+        <staff n="18"><layer n="1"><note pname="c" oct="4" dur="2"/><note pname="c" oct="4" dur="2"/></layer></staff>
+        <staff n="19"><layer n="1"><note pname="c" oct="3" dur="2"/><note pname="c" oct="3" dur="2"/></layer></staff>
+        <staff n="20"><layer n="1"><note pname="c" oct="3" dur="2"/><note pname="c" oct="3" dur="2"/></layer></staff>
+      </measure>
+      <measure n="4">
+        <staff n="1"><layer n="1"><note pname="g" oct="4" dur="1"/></layer></staff>
+        <staff n="2"><layer n="1"><note pname="g" oct="4" dur="1"/></layer></staff>
+        <staff n="3"><layer n="1"><note pname="g" oct="4" dur="1"/></layer></staff>
+        <staff n="4"><layer n="1"><note pname="g" oct="4" dur="1"/></layer></staff>
+        <staff n="5"><layer n="1"><note pname="g" oct="4" dur="1"/></layer></staff>
+        <staff n="6"><layer n="1"><note pname="g" oct="4" dur="1"/></layer></staff>
+        <staff n="7"><layer n="1"><note pname="c" oct="3" dur="1"/></layer></staff>
+        <staff n="8"><layer n="1"><note pname="c" oct="3" dur="1"/></layer></staff>
+        <staff n="9"><layer n="1"><mRest/></layer></staff>
+        <staff n="10"><layer n="1"><mRest/></layer></staff>
+        <staff n="11"><layer n="1"><mRest/></layer></staff>
+        <staff n="12"><layer n="1"><mRest/></layer></staff>
+        <staff n="13"><layer n="1"><mRest/></layer></staff>
+        <staff n="14"><layer n="1"><mRest/></layer></staff>
+        <staff n="15"><layer n="1"><mRest/></layer></staff>
+        <staff n="16"><layer n="1"><note pname="g" oct="4" dur="1"/></layer></staff>
+        <staff n="17"><layer n="1"><note pname="g" oct="4" dur="1"/></layer></staff>
+        <staff n="18"><layer n="1"><note pname="c" oct="4" dur="1"/></layer></staff>
+        <staff n="19"><layer n="1"><note pname="c" oct="3" dur="1"/></layer></staff>
+        <staff n="20"><layer n="1"><note pname="c" oct="3" dur="1"/></layer></staff>
+      </measure>
+    </section>
+  </score></mdiv></body></music>
+</mei>
