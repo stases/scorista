@@ -52,17 +52,16 @@ def test_render_strip_pads_white_and_keeps_lines_on_rows():
     assert strip.getpixel((300, 170)) > 200
 
 
-def test_window_offsets():
-    assert ds.window_offsets(1000) == [0]
-    assert ds.window_offsets(1280) == [0]
-    offs = ds.window_offsets(3000)
-    assert offs[0] == 0 and offs[-1] == 3000 - 1280
-    assert all(b - a <= 1280 - 160 for a, b in zip(offs, offs[1:], strict=False))
-    assert len(offs) == 3
+def test_windows_share_exactly_the_overlap():
+    assert ds.windows(1000) == [(0, 1000)]
+    assert ds.windows(1280) == [(0, 1280)]
+    assert ds.windows(1281) == [(0, 1280), (1120, 161)]  # [0, 1280) and [1120, 1281)
+    assert ds.windows(3000) == [(0, 1280), (1120, 1280), (2240, 760)]
     for width in range(1281, 6000, 37):
-        offs = ds.window_offsets(width)
-        assert offs[-1] + 1280 == width
-        assert all(0 < b - a <= 1120 for a, b in zip(offs, offs[1:], strict=False))
+        wins = ds.windows(width)
+        assert wins[0][0] == 0 and wins[-1][0] + wins[-1][1] == width
+        assert all(w <= 1280 for _, w in wins)
+        assert all(a[0] + a[1] - b[0] == 160 for a, b in zip(wins, wins[1:], strict=False))
 
 
 def test_clip_box():
@@ -107,13 +106,119 @@ def test_notehead_naming():
     assert ds.kind_of("stem") == ("other", None, None)
 
 
+def test_ownership_needs_the_staff_span():
+    left = (0.0, 100.0, 400.0, 140.0)  # two staves side by side at the same height
+    right = (500.0, 100.0, 900.0, 140.0)
+    note = ("n1", "noteheadBlackOnLine", (200.0, 115.0, 210.0, 125.0), 0)
+    far = ("n2", "noteheadBlackOnLine", (450.0, 115.0, 460.0, 125.0), 0)  # between the staves
+    edge = ("n3", "noteheadBlackOnLine", (895.0, 115.0, 905.0, 125.0), 0)  # centre on the end
+    got = ds.owners([note, far, edge], [left, right])
+    assert got == {"n1": [0], "n2": [], "n3": [1]}
+    assert ds.unowned_cause(far[2], 0, [(440.0, 100.0, 480.0, 140.0)]) == "owner_staff_skipped"
+    assert ds.unowned_cause(far[2], 0, [left]) == "no_matching_staff"
+
+
+def test_validation_only_class_fails():
+    from collections import Counter
+
+    names = {
+        "classes": {"train": {"stem"}, "val": {"stem", "segno"}},
+        "positions": {"train": {"stem"}, "val": {"stem"}},
+    }
+    counts = {
+        "classes": {"train": Counter(stem=5), "val": Counter(stem=1, segno=3)},
+        "positions": {"train": Counter(stem=5), "val": Counter(stem=1)},
+    }
+    assert ds.check_vocabulary(names, counts) == [
+        "class only in validation: classes segno (3 labels)"
+    ]
+    names["classes"]["val"] = {"stem"}
+    assert ds.check_vocabulary(names, counts) == []
+
+
+def _page_task(tmp_path, symbols):
+    page = Image.new("L", (600, 300), 255)
+    image = tmp_path / "lg-1-aug-x--page-1.png"
+    page.save(image)
+    out = tmp_path / "out"
+    out.mkdir()
+    return {
+        "image": str(image),
+        "width": 600,
+        "height": 300,
+        "filename": image.name,
+        "split": "train",
+        "out_dir": str(out),
+        "staves": [(100.0, 100.0, 500.0, 140.0)],
+        "symbols": symbols,
+    }
+
+
+def test_convert_page_keeps_exactly_the_minimum_area(tmp_path):
+    # Staff space 10 px -> scale 2; the strip shows page x >= 100 and y >= 20. Each box sits on
+    # the strip's top-left corner, its centre inside: half its width and 59%, 60% or 61% of
+    # its height remain, so 29.5%, 30% and 30.5% of its area.
+    symbols = [
+        ("a", "segno", (95.0, 15.9, 105.0, 25.9), None),  # 0.5 * 0.59 = 0.295
+        ("b", "coda", (95.0, 16.0, 105.0, 26.0), None),  # 0.5 * 0.60 = 0.300
+        ("c", "fermataAbove", (95.0, 16.1, 105.0, 26.1), None),  # 0.5 * 0.61 = 0.305
+    ]
+    r = ds.convert_page(_page_task(tmp_path, symbols))
+    (strip,) = r["strips"]
+    assert [name for name, *_ in strip["labels"]] == ["coda", "fermataAbove"]
+    assert r["drops"] == {"kept_area_below_30pct": 1}
+    _, _, _, box = strip["labels"][0]
+    assert box == (0.0, 0.0, 10.0, 12.0)
+
+
+def test_convert_page_windows_and_ownership(tmp_path):
+    symbols = [
+        ("n1", "noteheadBlackOnLine", (300.0, 115.0, 305.0, 125.0), 0),  # owned, x 400..410
+        ("n2", "noteheadBlackOnLine", (300.0, 85.0, 305.0, 95.0), 2),  # rel 2, geometry 6
+    ]
+    task = _page_task(tmp_path, symbols)
+    task["staves"] = [(100.0, 100.0, 740.5, 140.0)]  # 640.5 page px -> 1281 strip px
+    r = ds.convert_page(task)
+    assert [(s["offset"], s["width"]) for s in r["strips"]] == [(0, 1280), (1120, 161)]
+    labels = r["strips"][0]["labels"]
+    assert [pos for _, pos, *_ in labels] == ["noteheadBlack_p+00", "noteheadBlack_otherStaff"]
+    assert r["counts"]["noteheads_owned_by_no_staff"] == 1
+    assert r["counts"]["noteheads_unowned_no_matching_staff_labelled_other_staff"] == 1
+
+
 def test_position_class_order():
     order = {"stem": 42, "clefG": 6, "noteheadBlackOnLine": 25, "noteheadHalfOnLine": 29}
-    names = {"stem", "clefG", "noteheadHalf_p+01", "noteheadBlack_otherStaff",
-             "noteheadBlack_p-02", "noteheadBlack_p+05", "noteheadBlack_below"}
+    names = {
+        "stem",
+        "clefG",
+        "noteheadHalf_p+01",
+        "noteheadBlack_otherStaff",
+        "noteheadBlack_p-02",
+        "noteheadBlack_p+05",
+        "noteheadBlack_below",
+    }
     assert ds.position_class_order(names, order) == [
-        "clefG", "stem", "noteheadBlack_p-02", "noteheadBlack_p+05", "noteheadBlack_below",
-        "noteheadBlack_otherStaff", "noteheadHalf_p+01"]
+        "clefG",
+        "stem",
+        "noteheadBlack_p-02",
+        "noteheadBlack_p+05",
+        "noteheadBlack_below",
+        "noteheadBlack_otherStaff",
+        "noteheadHalf_p+01",
+    ]
+    # small types rank by their own source classes ('noteheadHalfInSpaceSmall'), which a
+    # prefix match on 'noteheadHalfSmall' would not find
+    order = {
+        "noteheadBlackOnLine": 25,
+        "noteheadHalfInSpaceSmall": 10,
+        "noteheadBlackInSpaceSmall": 40,
+    }
+    names = {"noteheadBlack_p+00", "noteheadHalfSmall_p+01", "noteheadBlackSmall_p+02"}
+    assert ds.position_class_order(names, order) == [
+        "noteheadHalfSmall_p+01",
+        "noteheadBlack_p+00",
+        "noteheadBlackSmall_p+02",
+    ]
 
 
 def test_yolo_line():

@@ -3,17 +3,26 @@
 Every staff box becomes one or more strips: the page is rescaled so that one staff space
 (staff box height / 4) is 20 px, the staff plus 8 staff spaces above and below is cut out
 (400 px high, staff lines on rows 160 to 240), and long staves are cut into windows of at
-most 1280 px with 160 px overlap. Each window carries two label sets on the same image:
-``classes`` (the DeepScores classes) and ``positions`` (noteheads merged into types and
-labelled with their staff position, or as ink of a neighbouring staff).
+most 1280 px, each window starting 1120 px after the previous one, so neighbouring windows
+share exactly 160 px (the last window is narrower when the staff ends). Each window carries two
+label sets on the same image: ``classes`` (the DeepScores classes) and ``positions``
+(noteheads merged into types and labelled with their staff position, or as ink of a
+neighbouring staff).
 
-    python -m scorista.reader.deepscores_strips convert --workers 16
+Version 1 (``deepscores_strips_v1``) differs from version 0 in the windows (v0 spread
+full-width windows over the staff, with 167 to 1,184 px of overlap), in notehead ownership (a
+staff owns a notehead only if the notehead's centre lies within the staff's horizontal span),
+and in failing instead of dropping labels whose class occurs only in validation. Datasets are
+never replaced: the converter refuses an existing destination.
+
+    python -m scorista.reader.deepscores_strips convert --workers 16  # refuses an existing dataset
     python -m scorista.reader.deepscores_strips overlays --out "$SCORISTA_LOGS/overlays"
 """
 
 from __future__ import annotations
 
 import argparse
+import fcntl
 import json
 import math
 import multiprocessing
@@ -41,7 +50,7 @@ MIN_KEPT_AREA = 0.3
 CLAMP = 12
 VAL_FRACTION = 0.1
 SEED = 0
-NAME = "deepscores_strips_v0"
+NAME = "deepscores_strips_v1"
 # Staff boxes under 16 px high are the single-line (percussion) staves of the source pages
 # (1 px high); boxes more than 25% off their page's median height span other ink.
 MIN_STAFF_HEIGHT = 16
@@ -96,8 +105,11 @@ def position_class_name(ntype: str, kind: str, position: int | None = None) -> s
     prefix = type_prefix(ntype)
     if kind == "notehead":
         return f"{prefix}_p{position:+03d}"
-    suffix = {"notehead_below": "below", "notehead_above": "above",
-              "notehead_other_staff": "otherStaff"}[kind]
+    suffix = {
+        "notehead_below": "below",
+        "notehead_above": "above",
+        "notehead_other_staff": "otherStaff",
+    }[kind]
     return f"{prefix}_{suffix}"
 
 
@@ -145,8 +157,12 @@ class StaffMap:
 
     def to_strip(self, box) -> tuple[float, float, float, float]:
         s = self.scale
-        return ((box[0] - self.x0) * s, (box[1] - self.y0) * s + STAFF_TOP_ROW,
-                (box[2] - self.x0) * s, (box[3] - self.y0) * s + STAFF_TOP_ROW)
+        return (
+            (box[0] - self.x0) * s,
+            (box[1] - self.y0) * s + STAFF_TOP_ROW,
+            (box[2] - self.x0) * s,
+            (box[3] - self.y0) * s + STAFF_TOP_ROW,
+        )
 
     def source_box(self) -> tuple[float, float, float, float]:
         """The page region that the strip shows."""
@@ -155,13 +171,19 @@ class StaffMap:
         return (self.x0, y_top, self.x0 + self.width / s, y_top + STRIP_HEIGHT / s)
 
 
-def window_offsets(width: int, max_width: int = MAX_WIDTH, overlap: int = OVERLAP) -> list[int]:
-    """Left edges of windows of max_width covering [0, width) with at least `overlap` shared."""
-    if width <= max_width:
-        return [0]
-    n = math.ceil((width - overlap) / (max_width - overlap))
-    span = width - max_width
-    return [i * span // (n - 1) for i in range(n)]
+def windows(
+    width: int, max_width: int = MAX_WIDTH, overlap: int = OVERLAP
+) -> list[tuple[int, int]]:
+    """(left edge, width) of the windows covering [0, width).
+
+    Windows start at 0 and every `max_width - overlap` px after that, as long as the previous
+    window ends before the strip does; each is `max_width` wide or ends at the strip's end. So
+    neighbouring windows share exactly `overlap` px. Width 1281 gives [0, 1280) and [1120, 1281).
+    """
+    offsets = [0]
+    while offsets[-1] + max_width < width:
+        offsets.append(offsets[-1] + max_width - overlap)
+    return [(off, min(max_width, width - off)) for off in offsets]
 
 
 def clip_box(box, width: float, height: float):
@@ -175,6 +197,54 @@ def clip_box(box, width: float, height: float):
         return None, 0.0
     area = (box[2] - box[0]) * (box[3] - box[1])
     return (x0, y0, x1, y1), (x1 - x0) * (y1 - y0) / area
+
+
+def in_span(staff_box, box) -> bool:
+    """Whether the box centre lies within the staff's horizontal extent (ends included)."""
+    cx = (box[0] + box[2]) / 2
+    return staff_box[0] <= cx <= staff_box[2]
+
+
+def owners(noteheads, staves) -> dict[str, list[int]]:
+    """{notehead id: indices of the staves that own it}.
+
+    A staff owns a notehead if the notehead's centre lies within the staff's horizontal span and
+    the position computed from geometry against that staff equals the source's rel_position.
+    `noteheads` are (ann_id, name, box, rel_position) tuples.
+    """
+    out: dict[str, list[int]] = {s[0]: [] for s in noteheads}
+    for si, staff in enumerate(staves):
+        for ann_id, _, box, rel in noteheads:
+            if in_span(staff, box) and geometric_position(staff, box) == rel:
+                out[ann_id].append(si)
+    return out
+
+
+def unowned_cause(box, rel: int, skipped_staves) -> str:
+    """Why a notehead on a used page has no owner among the used staves.
+
+    `owner_staff_skipped`: a skipped staff box (single line, or height off the page median)
+    would own it; `no_matching_staff`: no staff box of the page does.
+    """
+    for staff in skipped_staves:
+        if staff[3] > staff[1] and in_span(staff, box) and geometric_position(staff, box) == rel:
+            return "owner_staff_skipped"
+    return "no_matching_staff"
+
+
+def check_vocabulary(names: dict[str, dict[str, set]], counts: dict[str, dict[str, Counter]]):
+    """Failures for classes that occur in validation but not in training, per label set.
+
+    `names[label_set][split]` is the set of class names, `counts[label_set][split]` their label
+    counts. A validation-only class would have no class id, so its references would vanish.
+    """
+    failures = []
+    for label_set, splits in names.items():
+        for n in sorted(splits["val"] - splits["train"]):
+            failures.append(
+                f"class only in validation: {label_set} {n} ({counts[label_set]['val'][n]} labels)"
+            )
+    return failures
 
 
 def centre_in(box, width: float, height: float) -> bool:
@@ -201,39 +271,40 @@ def render_strip(page: Image.Image, m: StaffMap) -> Image.Image:
     px1, py1 = min(ix1, page.width), min(iy1, page.height)
     if px1 > px0 and py1 > py0:
         canvas.paste(page.crop((px0, py0, px1, py1)), (px0 - ix0, py0 - iy0))
-    return canvas.resize((m.width, STRIP_HEIGHT), Image.Resampling.BICUBIC,
-                         box=(bx0 - ix0, by0 - iy0, bx1 - ix0, by1 - iy0))
+    return canvas.resize(
+        (m.width, STRIP_HEIGHT),
+        Image.Resampling.BICUBIC,
+        box=(bx0 - ix0, by0 - iy0, bx1 - ix0, by1 - iy0),
+    )
 
 
-def convert_page(task: dict) -> dict:
+def convert_page(task: dict, min_kept_area: float = MIN_KEPT_AREA) -> dict:
     """Cut one page into strips, write their images, and return their labels and counts."""
     counts: Counter = Counter()
     drops: Counter = Counter()
     page = Image.open(task["image"]).convert("L")
     if page.size != (task["width"], task["height"]):
         counts["page_size_mismatch"] += 1
-    staves = []
+    staves, skipped = [], []
     for box in task["staves"]:
         if box[3] <= box[1]:
             counts["staves_skipped_zero_height"] += 1
         elif box[3] - box[1] < MIN_STAFF_HEIGHT:
             counts["staves_skipped_single_line"] += 1
+            skipped.append(box)
         else:
             staves.append(box)
     if staves:
         median = statistics.median(b[3] - b[1] for b in staves)
         kept = [b for b in staves if abs((b[3] - b[1]) / median - 1) <= MAX_HEIGHT_DEVIATION]
         counts["staves_skipped_height_off_page_median"] += len(staves) - len(kept)
+        skipped += [b for b in staves if b not in kept]
         staves = kept
     staves.sort(key=lambda b: (b[1], b[0]))
     counts["staves_used"] += len(staves)
     symbols = task["symbols"]  # (ann_id, name, box, rel_position or None)
     noteheads = [s for s in symbols if s[3] is not None]
-    owners: dict[str, list[int]] = {s[0]: [] for s in noteheads}
-    for si, staff in enumerate(staves):
-        for ann_id, _, box, rel in noteheads:
-            if geometric_position(staff, box) == rel:
-                owners[ann_id].append(si)
+    owner = owners(noteheads, staves)
 
     stem = task["filename"].removesuffix(".png")
     out_dir = Path(task["out_dir"])
@@ -244,8 +315,7 @@ def convert_page(task: dict) -> dict:
         counts["staff_space_px_" + str(round((staff[3] - staff[1]) / 4))] += 1
         full = render_strip(page, m)
         strip_symbols = [(s, m.to_strip(s[2])) for s in symbols]
-        for wi, off in enumerate(window_offsets(m.width)):
-            ww = min(MAX_WIDTH, m.width)
+        for wi, (off, ww) in enumerate(windows(m.width)):
             labels = []
             for (ann_id, name, _, rel), sbox in strip_symbols:
                 wbox = (sbox[0] - off, sbox[1], sbox[2] - off, sbox[3])
@@ -255,32 +325,39 @@ def convert_page(task: dict) -> dict:
                 if clipped is None:
                     drops["under_1px"] += 1
                     continue
-                if kept < MIN_KEPT_AREA:
+                if kept < min_kept_area:
                     drops["kept_area_below_30pct"] += 1
                     continue
                 if rel is None:
                     labels.append((name, name, "other", clipped))
                     continue
-                kind = notehead_kind(si in owners[ann_id], rel)
+                kind = notehead_kind(si in owner[ann_id], rel)
                 if kind == "notehead_other_staff":
                     labelled_other.add(ann_id)
-                labels.append((name, position_class_name(notehead_type(name), kind, rel),
-                               kind, clipped))
+                labels.append(
+                    (name, position_class_name(notehead_type(name), kind, rel), kind, clipped)
+                )
             strip = f"{stem}__s{si:02d}_w{wi:02d}"
             full.crop((off, 0, off + ww, STRIP_HEIGHT)).save(out_dir / f"{strip}.png")
-            strips.append({"name": strip, "width": ww, "labels": labels})
+            strips.append({"name": strip, "width": ww, "offset": off, "labels": labels})
 
-    n_owners = Counter(len(v) for v in owners.values())
-    unowned = [a for a, v in owners.items() if not v]
+    n_owners = Counter(len(v) for v in owner.values())
     counts["noteheads"] += len(noteheads)
     counts["noteheads_owned_by_one_staff"] += n_owners.get(1, 0)
     counts["noteheads_owned_by_several_staves"] += sum(c for k, c in n_owners.items() if k > 1)
-    counts["noteheads_owned_by_no_staff"] += len(unowned)
-    counts["noteheads_owned_by_no_staff_labelled_other_staff"] += sum(
-        a in labelled_other for a in unowned)
-    return {"filename": task["filename"], "split": task["split"], "strips": strips,
-            "counts": counts, "drops": drops,
-            "several": [f"{task['filename']}:{a}" for a, v in owners.items() if len(v) > 1]}
+    for ann_id, _, box, rel in noteheads:
+        if not owner[ann_id]:
+            counts["noteheads_owned_by_no_staff"] += 1
+            seen = "labelled_other_staff" if ann_id in labelled_other else "in_no_strip"
+            counts[f"noteheads_unowned_{unowned_cause(box, rel, skipped)}_{seen}"] += 1
+    return {
+        "filename": task["filename"],
+        "split": task["split"],
+        "strips": strips,
+        "counts": counts,
+        "drops": drops,
+        "several": [f"{task['filename']}:{a}" for a, v in owner.items() if len(v) > 1],
+    }
 
 
 # ---------------------------------------------------------------- whole dataset
@@ -295,8 +372,11 @@ def load_pages(source: Path) -> tuple[list[dict], dict[str, int], Counter]:
     for official in ("train", "test"):
         with open(source / f"deepscores_{official}.json") as f:
             data = json.load(f)
-        cats = {k: v["name"] for k, v in data["categories"].items()
-                if v["annotation_set"] == "deepscores"}
+        cats = {
+            k: v["name"]
+            for k, v in data["categories"].items()
+            if v["annotation_set"] == "deepscores"
+        }
         for k, name in cats.items():
             order.setdefault(name, int(k))
         anns = data["annotations"]
@@ -326,9 +406,16 @@ def load_pages(source: Path) -> tuple[list[dict], dict[str, int], Counter]:
                 else:
                     rel = None
                 symbols.append((ann_id, name, box, rel))
-            pages.append({"filename": filename, "official": official,
-                          "width": image["width"], "height": image["height"],
-                          "staves": staves, "symbols": symbols})
+            pages.append(
+                {
+                    "filename": filename,
+                    "official": official,
+                    "width": image["width"],
+                    "height": image["height"],
+                    "staves": staves,
+                    "symbols": symbols,
+                }
+            )
         del data, anns
     return pages, order, counts
 
@@ -337,8 +424,10 @@ def position_class_order(names, ds_order: dict[str, int]) -> list[str]:
     """Other classes in DeepScores order, then per notehead type: p-12..p+12, below, above,
     otherStaff."""
     others = sorted((n for n in names if "_" not in n), key=lambda n: ds_order[n])
-    types = sorted({n.split("_")[0] for n in names if "_" in n},
-                   key=lambda p: min(v for k, v in ds_order.items() if k.startswith(p)))
+    types = sorted(
+        {n.split("_")[0] for n in names if "_" in n},
+        key=lambda p: min(v for k, v in ds_order.items() if notehead_type(k) == prefix_type(p)),
+    )
     ranked = []
     for prefix in types:
         ranked += [f"{prefix}_p{p:+03d}" for p in range(-CLAMP, CLAMP + 1)]
@@ -346,50 +435,72 @@ def position_class_order(names, ds_order: dict[str, int]) -> list[str]:
     return others + [n for n in ranked if n in names]
 
 
+def prefix_type(prefix: str) -> str:
+    """'noteheadHalfSmall' -> 'halfSmall' (inverse of type_prefix)."""
+    base = prefix.removeprefix("notehead")
+    return base[0].lower() + base[1:]
+
+
 def kind_of(name: str) -> tuple[str, str | None, int | None]:
     """(kind, type, position) of a positions-set class name."""
     if "_" not in name:
         return "other", None, None
     prefix, suffix = name.split("_")
-    base = prefix.removeprefix("notehead")
-    ntype = base[0].lower() + base[1:]
+    ntype = prefix_type(prefix)
     if suffix.startswith("p"):
         return "notehead", ntype, int(suffix[1:])
-    kind = {"below": "notehead_below", "above": "notehead_above",
-            "otherStaff": "notehead_other_staff"}[suffix]
+    kind = {
+        "below": "notehead_below",
+        "above": "notehead_above",
+        "otherStaff": "notehead_other_staff",
+    }[suffix]
     return kind, ntype, None
 
 
 def write_data_yaml(path: Path, dataset_dir: Path, names: list[str]) -> None:
-    lines = [f"path: {json.dumps(str(dataset_dir))}", "train: images/train", "val: images/val",
-             "names:"]
+    lines = [
+        f"path: {json.dumps(str(dataset_dir))}",
+        "train: images/train",
+        "val: images/val",
+        "names:",
+    ]
     lines += [f"  {i}: {json.dumps(n)}" for i, n in enumerate(names)]
     path.write_text("\n".join(lines) + "\n")
 
 
 def convert(args) -> None:
+    """Build into a temporary sibling folder and publish it with one rename.
+
+    An existing destination is never replaced: a new conversion gets a new version name. A lock
+    file next to the destination keeps two builders of the same name apart.
+    """
     t0 = time.time()
     source, out = Path(args.source), Path(args.out)
-    if out.exists() and not args.force:
-        sys.exit(f"{out} exists; pass --force to replace it once the new dataset is complete")
-    tmp = out.parent / f".{out.name}.tmp-{os.getpid()}"
     out.parent.mkdir(parents=True, exist_ok=True)
+    lock = open(out.parent / f".{out.name}.lock", "w")  # held until the process exits
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        sys.exit(f"another conversion into {out} is running")
+    if out.exists():
+        sys.exit(f"{out} exists; datasets are never replaced, give the new one a new name")
+    tmp = out.parent / f".{out.name}.tmp-{os.getpid()}"
     try:
         report = build(source, tmp, out, args.workers)
+        report["seconds"] = round(time.time() - t0, 1)
+        (tmp / "REPORT.json").write_text(json.dumps(report, indent=1) + "\n")
+        if out.exists():  # cannot happen while the lock is held; checked again before the rename
+            raise SystemExit(f"{out} appeared during the conversion; leaving it untouched")
+        tmp.rename(out)
     except BaseException:
         shutil.rmtree(tmp, ignore_errors=True)
         raise
-    report["seconds"] = round(time.time() - t0, 1)
-    (tmp / "REPORT.json").write_text(json.dumps(report, indent=1) + "\n")
-    if out.exists():
-        old = out.parent / f".{out.name}.old-{os.getpid()}"
-        out.rename(old)
-        tmp.rename(out)
-        shutil.rmtree(old)
-    else:
-        tmp.rename(out)
-    print(json.dumps({k: v for k, v in report.items()
-                      if k not in ("labels_per_class", "val_pieces")}, indent=1))
+    print(
+        json.dumps(
+            {k: v for k, v in report.items() if k not in ("labels_per_class", "val_pieces")},
+            indent=1,
+        )
+    )
     print(f"wrote {out} in {report['seconds']} s")
 
 
@@ -403,22 +514,31 @@ def build(source: Path, tmp: Path, final: Path, workers: int) -> dict:
             for kind in ("images", "labels"):
                 (tmp / sub / kind / split).mkdir(parents=True)
     skipped: Counter = Counter()
+    skipped_noteheads: Counter = Counter()  # noteheads on skipped pages, by reason
     for p in pages:
         split = "val" if piece_id(p["filename"]) in val_pieces else "train"
         image = source / "images" / p["filename"]
+        reason = None
         if not p["staves"]:
-            skipped["no_staff_box"] += 1
+            reason = "no_staff_box"
             if any(s[3] is not None for s in p["symbols"]):
                 skipped["no_staff_box_but_noteheads"] += 1
+        elif not any(b[3] > b[1] for b in p["staves"]):
+            reason = "only_zero_height_staves"
+        elif not image.exists():
+            reason = "image_missing"
+        if reason is not None:
+            skipped[reason] += 1
+            skipped_noteheads[reason] += sum(s[3] is not None for s in p["symbols"])
             continue
-        if not any(b[3] > b[1] for b in p["staves"]):
-            skipped["only_zero_height_staves"] += 1
-            continue
-        if not image.exists():
-            skipped["image_missing"] += 1
-            continue
-        tasks.append({**p, "split": split, "image": str(image),
-                      "out_dir": str(tmp / "classes" / "images" / split)})
+        tasks.append(
+            {
+                **p,
+                "split": split,
+                "image": str(image),
+                "out_dir": str(tmp / "classes" / "images" / split),
+            }
+        )
     del pages
 
     results = []
@@ -442,6 +562,15 @@ def build(source: Path, tmp: Path, final: Path, workers: int) -> dict:
             for cls, pos, _, _ in s["labels"]:
                 names["classes"][r["split"]].add(cls)
                 names["positions"][r["split"]].add(pos)
+    label_counts = {k: {s: Counter() for s in ("train", "val")} for k in names}
+    for r in results:
+        for s in r["strips"]:
+            for cls, pos, _, _ in s["labels"]:
+                label_counts["classes"][r["split"]][cls] += 1
+                label_counts["positions"][r["split"]][pos] += 1
+    vocabulary_failures = check_vocabulary(names, label_counts)
+    if vocabulary_failures:
+        raise SystemExit("\n".join(vocabulary_failures))
     ordered = {
         "classes": sorted(names["classes"]["train"], key=lambda n: ds_order[n]),
         "positions": position_class_order(names["positions"]["train"], ds_order),
@@ -460,14 +589,16 @@ def build(source: Path, tmp: Path, final: Path, workers: int) -> dict:
             lines = {"classes": [], "positions": []}
             for cls, pos, kind, box in s["labels"]:
                 for label_set, name in (("classes", cls), ("positions", pos)):
-                    if name not in ids[label_set]:
-                        drops[split][f"class_absent_from_train_{label_set}"] += 1
-                        continue
-                    if not (box[0] >= -1e-6 and box[1] >= -1e-6 and box[2] <= s["width"] + 1e-6
-                            and box[3] <= STRIP_HEIGHT + 1e-6):
+                    if not (
+                        box[0] >= -1e-6
+                        and box[1] >= -1e-6
+                        and box[2] <= s["width"] + 1e-6
+                        and box[3] <= STRIP_HEIGHT + 1e-6
+                    ):
                         failures.append(f"label box outside image: {s['name']} {name} {box}")
                     lines[label_set].append(
-                        yolo_line(ids[label_set][name], box, s["width"], STRIP_HEIGHT))
+                        yolo_line(ids[label_set][name], box, s["width"], STRIP_HEIGHT)
+                    )
                     per_class[label_set][split][name] += 1
                     if label_set == "positions":
                         kinds[split][kind] += 1
@@ -485,8 +616,12 @@ def build(source: Path, tmp: Path, final: Path, workers: int) -> dict:
             for label in (tmp / label_set / "labels" / split).iterdir():
                 if not (tmp / label_set / "images" / split / f"{label.stem}.png").exists():
                     failures.append(f"label file without its image: {label}")
-    train_pieces = {piece_id(r["filename"]) for r in results if r["split"] == "train"}
-    val_used = {piece_id(r["filename"]) for r in results if r["split"] == "val"}
+    if several:
+        failures.append(f"noteheads owned by several staves: {several[:10]}")
+    # pieces with at least one emitted strip
+    emitted = [r for r in results if r["strips"]]
+    train_pieces = {piece_id(r["filename"]) for r in emitted if r["split"] == "train"}
+    val_used = {piece_id(r["filename"]) for r in emitted if r["split"] == "val"}
     if train_pieces & val_used:
         failures.append(f"pieces on both sides: {sorted(train_pieces & val_used)[:10]}")
 
@@ -498,9 +633,23 @@ def build(source: Path, tmp: Path, final: Path, workers: int) -> dict:
         meta.append({"id": i, "name": n, "kind": kind, "type": ntype, "position": position})
     (tmp / "positions" / "meta.json").write_text(json.dumps({"classes": meta}, indent=1) + "\n")
 
-    space_hist = {k.removeprefix("staff_space_px_"): v for k, v in sorted(
-        counts.items(), key=lambda kv: kv[0]) if k.startswith("staff_space_px_")}
-    nh = {k: v for k, v in counts.items() if k.startswith("noteheads")}
+    space_hist = {
+        k.removeprefix("staff_space_px_"): v
+        for k, v in sorted(counts.items(), key=lambda kv: kv[0])
+        if k.startswith("staff_space_px_")
+    }
+    nh = {k: v for k, v in sorted(counts.items()) if k.startswith("noteheads")}
+    overlaps = []  # px shared by neighbouring windows of one staff
+    for r in results:
+        by_staff = defaultdict(list)
+        for s in r["strips"]:
+            by_staff[s["name"].rsplit("_w", 1)[0]].append((s["offset"], s["width"]))
+        for wins in by_staff.values():
+            wins.sort()
+            overlaps += [a[0] + a[1] - b[0] for a, b in zip(wins, wins[1:], strict=False)]
+    window_widths = Counter(
+        "full" if s["width"] == MAX_WIDTH else "narrower" for r in results for s in r["strips"]
+    )
     report = {
         "dataset": NAME,
         "source": "$SCORISTA_DATA/deepscores_v2_dense/ds2_dense (official train and test pooled)",
@@ -509,40 +658,65 @@ def build(source: Path, tmp: Path, final: Path, workers: int) -> dict:
             "used": len(results),
             "used_per_split": dict(Counter(r["split"] for r in results)),
             "used_but_no_usable_staff": sum(not r["strips"] for r in results),
-            "skipped": {"duplicate_file_name": page_counts["pages_skipped_duplicate_file_name"],
-                        **skipped},
+            "skipped": {
+                "duplicate_file_name": page_counts["pages_skipped_duplicate_file_name"],
+                **skipped,
+            },
             "page_size_mismatch": counts["page_size_mismatch"],
             "annotations_beyond_page": page_counts["annotations_beyond_page"],
         },
-        "staves": {"used": counts["staves_used"],
-                   "skipped_zero_height": counts["staves_skipped_zero_height"],
-                   "skipped_single_line": counts["staves_skipped_single_line"],
-                   "skipped_height_off_page_median":
-                       counts["staves_skipped_height_off_page_median"],
-                   "used_per_split": dict(staves_per_split),
-                   "staff_space_px_histogram": space_hist},
+        "staves": {
+            "used": counts["staves_used"],
+            "skipped_zero_height": counts["staves_skipped_zero_height"],
+            "skipped_single_line": counts["staves_skipped_single_line"],
+            "skipped_height_off_page_median": counts["staves_skipped_height_off_page_median"],
+            "used_per_split": dict(staves_per_split),
+            "staff_space_px_histogram": space_hist,
+        },
         "strips_per_split": dict(strips_per_split),
         "classes_per_label_set": {k: len(v) for k, v in ordered.items()},
         "labels_total": {k: {s: sum(c[s].values()) for s in c} for k, c in per_class.items()},
         "positions_kinds_per_split": {s: dict(c) for s, c in kinds.items()},
         "noteheads_on_used_pages": nh,
+        "noteheads_on_skipped_pages": dict(skipped_noteheads),
+        "window_overlap_px": (
+            {
+                "pairs": len(overlaps),
+                "min": min(overlaps),
+                "median": statistics.median(overlaps),
+                "max": max(overlaps),
+            }
+            if overlaps
+            else {"pairs": 0}
+        ),
+        "window_widths": dict(window_widths),
         "noteheads_owned_by_several_staves_ids": several[:50],
         "dropped_labels": {s: dict(c) for s, c in drops.items()},
-        "labels_per_class": {k: {s: dict(c[s].most_common()) for s in c}
-                             for k, c in per_class.items()},
-        "pieces": {"train": len(train_pieces), "val": len(val_used)},
+        "labels_per_class": {
+            k: {s: dict(c[s].most_common()) for s in c} for k, c in per_class.items()
+        },
+        "pieces_with_strips": {"train": len(train_pieces), "val": len(val_used)},
         "val_pieces": sorted(val_pieces),
-        "parameters": {"staff_space_px": STAFF_SPACE, "margin_staff_spaces": MARGIN_SPACES,
-                       "strip_height": STRIP_HEIGHT, "staff_rows": [STAFF_TOP_ROW,
-                                                                    STAFF_BOTTOM_ROW],
-                       "max_width": MAX_WIDTH, "overlap": OVERLAP,
-                       "min_kept_area": MIN_KEPT_AREA,
-                       "min_staff_height_source_px": MIN_STAFF_HEIGHT,
-                       "max_staff_height_deviation_from_page_median": MAX_HEIGHT_DEVIATION,
-                       "position_clamp": CLAMP,
-                       "val_fraction": VAL_FRACTION, "seed": SEED,
-                       "resample": "bicubic", "box": "a_bbox (deepscores annotation set)",
-                       "label_rule": "box centre inside the window, clipped to it"},
+        "parameters": {
+            "staff_space_px": STAFF_SPACE,
+            "margin_staff_spaces": MARGIN_SPACES,
+            "strip_height": STRIP_HEIGHT,
+            "staff_rows": [STAFF_TOP_ROW, STAFF_BOTTOM_ROW],
+            "max_width": MAX_WIDTH,
+            "overlap": OVERLAP,
+            "min_kept_area": MIN_KEPT_AREA,
+            "min_staff_height_source_px": MIN_STAFF_HEIGHT,
+            "max_staff_height_deviation_from_page_median": MAX_HEIGHT_DEVIATION,
+            "position_clamp": CLAMP,
+            "val_fraction": VAL_FRACTION,
+            "seed": SEED,
+            "resample": "bicubic",
+            "box": "a_bbox (deepscores annotation set)",
+            "label_rule": "box centre inside the window, clipped to it",
+            "windows": "start every max_width - overlap px; last one ends at the staff",
+            "ownership": "centre within the staff's horizontal span and geometric "
+            "position equal to rel_position",
+        },
         "failures": failures,
     }
     if failures:
@@ -553,9 +727,13 @@ def build(source: Path, tmp: Path, final: Path, workers: int) -> dict:
 
 # ---------------------------------------------------------------- overlays
 
-COLOURS = {"notehead": (220, 0, 0), "notehead_below": (255, 140, 0),
-           "notehead_above": (255, 140, 0), "notehead_other_staff": (200, 0, 200),
-           "other": (0, 90, 230)}
+COLOURS = {
+    "notehead": (220, 0, 0),
+    "notehead_below": (255, 140, 0),
+    "notehead_above": (255, 140, 0),
+    "notehead_other_staff": (200, 0, 200),
+    "other": (0, 90, 230),
+}
 
 
 def read_labels(path: Path) -> list[tuple[int, float, float, float, float]]:
@@ -588,12 +766,13 @@ def overlays(args) -> None:
             kinds = [meta[c]["kind"] for c, *_ in labels]
             names = [meta[c]["name"] for c, *_ in labels]
             page, s = f.stem.split("__s")
-            far = any(k == "notehead" and abs(meta[c]["position"]) >= 6
-                      for (c, *_), k in zip(labels, kinds, strict=True))
+            far = any(
+                k == "notehead" and abs(meta[c]["position"]) >= 6
+                for (c, *_), k in zip(labels, kinds, strict=True)
+            )
             if far and "ledgerLine" in names:
                 tags["ledger"].append(f)
-            xs = sorted(x for (c, x, *_), k in zip(labels, kinds, strict=True)
-                        if k == "notehead")
+            xs = sorted(x for (c, x, *_), k in zip(labels, kinds, strict=True) if k == "notehead")
             chord = any(b - a < 0.002 for a, b in zip(xs, xs[1:], strict=False))
             if "beam" in names and chord:
                 tags["chordbeam"].append(f)
@@ -603,8 +782,7 @@ def overlays(args) -> None:
                 tags["otherstaff"].append(f)
             tags["any"].append(f)
         chosen = []
-        for tag, n in (("ledger", 2), ("chordbeam", 2), ("edge", 1), ("otherstaff", 1),
-                       ("any", 2)):
+        for tag, n in (("ledger", 2), ("chordbeam", 2), ("edge", 1), ("otherstaff", 1), ("any", 2)):
             pool = [f for f in tags[tag] if f not in [c for _, c in chosen]]
             chosen += [(tag, f) for f in rng.sample(pool, min(n, len(pool)))]
         for k, (tag, f) in enumerate(chosen):
@@ -636,10 +814,7 @@ def main(argv=None) -> None:
     c = sub.add_parser("convert", help="build the strip dataset")
     c.add_argument("--source", default=f"{data}/deepscores_v2_dense/ds2_dense")
     c.add_argument("--out", default=f"{data}/derived/{NAME}")
-    c.add_argument("--workers", type=int,
-                   default=int(os.environ.get("SLURM_CPUS_PER_TASK", "1")))
-    c.add_argument("--force", action="store_true",
-                   help="replace an existing dataset once the new one is complete")
+    c.add_argument("--workers", type=int, default=int(os.environ.get("SLURM_CPUS_PER_TASK", "1")))
     o = sub.add_parser("overlays", help="draw labelled strips for a visual check")
     o.add_argument("--dataset", default=f"{data}/derived/{NAME}")
     o.add_argument("--out", required=True)
