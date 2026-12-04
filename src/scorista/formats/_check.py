@@ -2,8 +2,9 @@
 
 A checker is a function `(value, where, problems) -> bool`. It appends one message per
 problem to `problems` (a list of strings, each starting with `where`) and returns whether
-the value passed. `obj(fields)` checks that a JSON object has exactly the listed keys and
-checks each value with its checker; the field tables built from these are the schemas.
+the value passed. `obj(fields)` checks that a JSON object has exactly the listed keys, in
+the listed order, and checks each value with its checker; the field tables built from these
+are the schemas.
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ from typing import Any
 Checker = Callable[[Any, str, list], bool]
 
 ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
-CLASS_RE = re.compile(r"[A-Za-z][A-Za-z0-9_]*(:[A-Za-z][A-Za-z0-9_]*)?")
+CLASS_RE = re.compile(r"[a-z][a-z0-9]*(\.[a-z0-9]+)*")
 FRACTION_RE = re.compile(r"(0|[1-9][0-9]*)(/([1-9][0-9]*))?")
 SHA256_RE = re.compile(r"[0-9a-f]{64}")
 
@@ -28,6 +29,11 @@ def is_int(v) -> bool:
 
 def is_num(v) -> bool:
     return is_int(v) or (isinstance(v, float) and math.isfinite(v))
+
+
+def is_coord(v) -> bool:
+    """A finite number with at most two decimals (coordinates are written to 0.01 px)."""
+    return is_num(v) and round(v, 2) == v
 
 
 def show(v) -> str:
@@ -61,27 +67,38 @@ def parse_fraction(v) -> Fraction | None:
 
 STR = typed(lambda v: isinstance(v, str), "a string")
 NONEMPTY = typed(lambda v: isinstance(v, str) and v != "", "a non-empty string")
+NORMALISED = typed(
+    lambda v: isinstance(v, str) and v == " ".join(v.split()),
+    "a string without leading, trailing, repeated or non-space whitespace",
+)
 ID = typed(lambda v: isinstance(v, str) and ID_RE.fullmatch(v), "an id (1-64 of A-Z a-z 0-9 _ . -)")
-CLASS = typed(lambda v: isinstance(v, str) and CLASS_RE.fullmatch(v), "a class name")
+CLASS = typed(
+    lambda v: isinstance(v, str) and CLASS_RE.fullmatch(v), "a class name (dot-separated a-z 0-9)"
+)
 INT = typed(is_int, "an integer")
 NUM = typed(is_num, "a finite number")
 POS = typed(lambda v: is_num(v) and v > 0, "a positive number")
-NONNEG = typed(lambda v: is_num(v) and v >= 0, "a number >= 0")
+COORD = typed(is_coord, "a number with at most two decimals")
+COORD_POS = typed(lambda v: is_coord(v) and v > 0, "a positive number with at most two decimals")
+COORD_NONNEG = typed(lambda v: is_coord(v) and v >= 0, "a number >= 0 with at most two decimals")
 BOOL = typed(lambda v: isinstance(v, bool), "true or false")
 FRACTION = typed(lambda v: parse_fraction(v) is not None, 'an exact fraction "p" or "p/q"')
 SHA256 = typed(lambda v: isinstance(v, str) and SHA256_RE.fullmatch(v), "64 lowercase hex digits")
 OBJECT = typed(lambda v: isinstance(v, dict), "a JSON object")
 UNIT = typed(lambda v: is_num(v) and 0 <= v <= 1, "a number from 0 to 1")
-POINT = typed(lambda v: isinstance(v, list) and len(v) == 2 and all(map(is_num, v)), "[x, y]")
+POINT = typed(
+    lambda v: isinstance(v, list) and len(v) == 2 and all(map(is_coord, v)),
+    "[x, y] with at most two decimals",
+)
 BOX = typed(
     lambda v: (
         isinstance(v, list)
         and len(v) == 4
-        and all(map(is_num, v))
+        and all(map(is_coord, v))
         and v[0] <= v[2]
         and v[1] <= v[3]
     ),
-    "a box [x0, y0, x1, y1] with x0 <= x1 and y0 <= y1",
+    "a box [x0, y0, x1, y1] with x0 <= x1, y0 <= y1, at most two decimals",
 )
 
 
@@ -111,7 +128,7 @@ def _label(where: str, i: int, item) -> str:
     return f"{where}[{i}]"
 
 
-def list_of(inner: Checker, n: int | None = None, min_n: int = 0) -> Checker:
+def list_of(inner: Checker, n: int | None = None, min_n: int = 0, max_n: int | None = None):
     def check(v, where, problems):
         if not isinstance(v, list):
             problems.append(f"{where}: expected a list, got {show(v)}")
@@ -119,8 +136,8 @@ def list_of(inner: Checker, n: int | None = None, min_n: int = 0) -> Checker:
         if n is not None and len(v) != n:
             problems.append(f"{where}: expected {n} entries, got {len(v)}")
             return False
-        if len(v) < min_n:
-            problems.append(f"{where}: expected at least {min_n} entries, got {len(v)}")
+        if len(v) < min_n or (max_n is not None and len(v) > max_n):
+            problems.append(f"{where}: expected {min_n} to {max_n or 'any'} entries, got {len(v)}")
             return False
         return all([inner(item, _label(where, i, item), problems) for i, item in enumerate(v)])
 
@@ -142,7 +159,8 @@ def map_of(key: Checker, value: Checker) -> Checker:
 
 
 def obj(fields: dict[str, Checker]) -> Checker:
-    """A JSON object with exactly the keys of `fields`, each value passing its checker."""
+    """A JSON object with exactly the keys of `fields`, in that order, each value passing
+    its checker."""
 
     def check(v, where, problems):
         if not isinstance(v, dict):
@@ -152,6 +170,9 @@ def obj(fields: dict[str, Checker]) -> Checker:
         unknown = [k for k in v if k not in fields]
         if missing or unknown:
             problems.append(f"{where}: missing keys {missing}, unknown keys {unknown}")
+            return False
+        if list(v) != list(fields):
+            problems.append(f"{where}: keys not in the specified order {list(fields)}")
             return False
         return all([fields[k](v[k], f"{where}.{k}", problems) for k in fields])
 
@@ -163,7 +184,7 @@ def tagged(tag_key: str, variants: dict[str, Checker]) -> Checker:
 
     def check(v, where, problems):
         tag = v.get(tag_key) if isinstance(v, dict) else None
-        if tag not in variants:
+        if not isinstance(tag, str) or tag not in variants:
             problems.append(
                 f"{where}.{tag_key}: expected one of {', '.join(variants)}, got {show(tag)}"
             )

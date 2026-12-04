@@ -4,21 +4,23 @@
      Two systems of three bars, three staves each. Covers: instrument names, tempo text,
      dynamics, a hairpin, a slur and a tie across the system break, a tie across a barline
      inside a system, an eighth and two sixteenths under one beam (partial second beam),
-     a chord, two voices on one staff, a clef change inside a bar and one at the start of the
+     a tie and a slur that leave the violin staff together at the break (competing spans),
+     a chord, two voices on one staff, a printed natural that carries to a later note of the
+     bar and is cancelled by the barline, a clef change inside a bar and one at the start of the
      second system (printed as a courtesy clef after the last barline of the first system),
      ledger-line notes above and below the staff, a staccato, a rest, a final barline. -->
   <meiHead><fileDesc><titleStmt><title>Format fixture</title></titleStmt><pubStmt/></fileDesc></meiHead>
   <music><body><mdiv><score>
-    <scoreDef meter.count="3" meter.unit="4" keysig="1s">
-      <staffGrp symbol="bracket" bar.thru="false">
-        <staffDef n="1" lines="5" clef.shape="G" clef.line="2"><label>Violin</label></staffDef>
-        <staffDef n="2" lines="5" clef.shape="C" clef.line="3"><label>Viola</label></staffDef>
-        <staffDef n="3" lines="5" clef.shape="F" clef.line="4"><label>Violoncello</label></staffDef>
+    <scoreDef meter.count="3" meter.unit="4" keysig="1s" xml:id="sd1">
+      <staffGrp symbol="bracket" bar.thru="false" xml:id="sd1g1">
+        <staffDef n="1" lines="5" clef.shape="G" clef.line="2" xml:id="sd1f1"><label xml:id="sd1f1lb">Violin</label></staffDef>
+        <staffDef n="2" lines="5" clef.shape="C" clef.line="3" xml:id="sd1f2"><label xml:id="sd1f2lb">Viola</label></staffDef>
+        <staffDef n="3" lines="5" clef.shape="F" clef.line="4" xml:id="sd1f3"><label xml:id="sd1f3lb">Violoncello</label></staffDef>
       </staffGrp>
     </scoreDef>
-    <section>
-      <measure n="1">
-        <staff n="1"><layer n="1">
+    <section xml:id="sec1">
+      <measure n="1" xml:id="m1">
+        <staff n="1" xml:id="m1s1"><layer n="1" xml:id="m1s1l1">
           <note xml:id="v1a" pname="d" oct="5" dur="4"/>
           <beam xml:id="vbeam1">
             <note xml:id="v1b" pname="g" oct="5" dur="8"/>
@@ -27,94 +29,96 @@
           </beam>
           <note xml:id="v1e" pname="c" oct="6" dur="4"/>
         </layer></staff>
-        <staff n="2"><layer n="1">
-          <note pname="b" oct="3" dur="2"/>
-          <note pname="d" oct="4" dur="4"/>
+        <staff n="2" xml:id="m1s2"><layer n="1" xml:id="m1s2l1">
+          <note pname="b" oct="3" dur="2" xml:id="m1s2l1n1"/>
+          <note pname="d" oct="4" dur="4" xml:id="m1s2l1n2"/>
         </layer></staff>
-        <staff n="3"><layer n="1">
-          <note pname="g" oct="2" dur="2"/>
-          <note pname="d" oct="3" dur="4"/>
+        <staff n="3" xml:id="m1s3"><layer n="1" xml:id="m1s3l1">
+          <note pname="g" oct="2" dur="2" xml:id="m1s3l1n1"/>
+          <note pname="d" oct="3" dur="4" xml:id="m1s3l1n2"/>
         </layer></staff>
-        <tempo staff="1" tstamp="1">Allegro</tempo>
-        <dynam staff="1" tstamp="1">p</dynam>
-        <dynam staff="3" tstamp="1">p</dynam>
+        <tempo staff="1" tstamp="1" xml:id="m1tempo1">Allegro</tempo>
+        <dynam staff="1" tstamp="1" xml:id="m1dynam1">p</dynam>
+        <dynam staff="3" tstamp="1" xml:id="m1dynam2">p</dynam>
       </measure>
-      <measure n="2">
-        <staff n="1"><layer n="1">
-          <chord dur="2"><note pname="g" oct="4"/><note pname="d" oct="5"/><note pname="b" oct="5"/></chord>
-          <rest dur="4"/>
+      <measure n="2" xml:id="m2">
+        <staff n="1" xml:id="m2s1"><layer n="1" xml:id="m2s1l1">
+          <chord dur="2" xml:id="m2s1l1c1"><note pname="g" oct="4" xml:id="m2s1l1n1"/><note pname="d" oct="5" xml:id="m2s1l1n2"/><note pname="b" oct="5" xml:id="m2s1l1n3"/></chord>
+          <rest dur="4" xml:id="m2s1l1r1"/>
         </layer></staff>
-        <staff n="2">
-          <layer n="1"><note pname="e" oct="4" dur="2" stem.dir="up"/><note pname="d" oct="4" dur="4" stem.dir="up"/></layer>
-          <layer n="2"><note pname="c" oct="4" dur="4" stem.dir="down"/><note pname="c" oct="4" dur="4" stem.dir="down"/><note pname="b" oct="3" dur="4" stem.dir="down"/></layer>
+        <staff n="2" xml:id="m2s2">
+          <layer n="1" xml:id="m2s2l1"><note pname="e" oct="4" dur="2" stem.dir="up" xml:id="m2s2l1n1"/><note pname="d" oct="4" dur="4" stem.dir="up" xml:id="m2s2l1n2"/></layer>
+          <layer n="2" xml:id="m2s2l2"><note pname="c" oct="4" dur="4" stem.dir="down" xml:id="m2s2l2n1"/><note pname="c" oct="4" dur="4" stem.dir="down" xml:id="m2s2l2n2"/><note pname="b" oct="3" dur="4" stem.dir="down" xml:id="m2s2l2n3"/></layer>
         </staff>
-        <staff n="3"><layer n="1">
-          <note pname="g" oct="2" dur="4"/>
-          <clef shape="C" line="4"/>
-          <note pname="d" oct="4" dur="4"/>
-          <note pname="e" oct="4" dur="4"/>
+        <staff n="3" xml:id="m2s3"><layer n="1" xml:id="m2s3l1">
+          <note pname="g" oct="2" dur="4" xml:id="m2s3l1n1"/>
+          <clef shape="C" line="4" xml:id="m2s3l1k1"/>
+          <note pname="d" oct="4" dur="4" xml:id="m2s3l1n2"/>
+          <note pname="e" oct="4" dur="4" xml:id="m2s3l1n3"/>
         </layer></staff>
       </measure>
-      <measure n="3">
-        <staff n="1"><layer n="1">
-          <note pname="e" oct="5" dur="4"><artic artic="stacc"/></note>
-          <note pname="f" oct="5" dur="4"/>
-          <note xml:id="vs1" pname="g" oct="5" dur="4"/>
+      <measure n="3" xml:id="m3">
+        <staff n="1" xml:id="m3s1"><layer n="1" xml:id="m3s1l1">
+          <note pname="e" oct="5" dur="4" xml:id="m3s1l1n1"><artic artic="stacc" xml:id="m3s1l1a1"/></note>
+          <note pname="f" oct="5" dur="4" xml:id="m3s1l1n2"/>
+          <chord dur="4" xml:id="m3s1l1c1"><note xml:id="vt1" pname="b" oct="4"/><note xml:id="vs1" pname="g" oct="5"/></chord>
         </layer></staff>
-        <staff n="2"><layer n="1">
-          <note pname="c" oct="4" dur="4"/>
-          <note pname="d" oct="4" dur="4"/>
-          <note pname="e" oct="4" dur="4"/>
+        <staff n="2" xml:id="m3s2"><layer n="1" xml:id="m3s2l1">
+          <note pname="c" oct="4" dur="4" xml:id="m3s2l1n1"/>
+          <note pname="d" oct="4" dur="4" xml:id="m3s2l1n2"/>
+          <note pname="e" oct="4" dur="4" xml:id="m3s2l1n3"/>
         </layer></staff>
-        <staff n="3"><layer n="1">
-          <note pname="e" oct="4" dur="4"/>
+        <staff n="3" xml:id="m3s3"><layer n="1" xml:id="m3s3l1">
+          <note pname="e" oct="4" dur="4" xml:id="m3s3l1n1"/>
           <note xml:id="ct1" pname="d" oct="4" dur="2"/>
         </layer></staff>
         <slur xml:id="vslur" staff="1" startid="#vs1" endid="#vs2" curvedir="above"/>
+        <tie xml:id="vtie" staff="1" startid="#vt1" endid="#vt2" curvedir="below"/>
         <tie xml:id="ctie1" staff="3" startid="#ct1" endid="#ct2"/>
       </measure>
-      <sb/>
-      <scoreDef><staffGrp><staffDef n="3" clef.shape="F" clef.line="4"/></staffGrp></scoreDef>
-      <measure n="4">
-        <staff n="1"><layer n="1">
-          <note xml:id="vs2" pname="a" oct="5" dur="4"/>
-          <beam><note pname="g" oct="5" dur="8"/><note pname="f" oct="5" dur="8"/></beam>
-          <note pname="e" oct="5" dur="4"/>
+      <sb xml:id="sb1"/>
+      <scoreDef xml:id="sd2"><staffGrp xml:id="sd2g1"><staffDef n="3" clef.shape="F" clef.line="4" xml:id="sd2f3"/></staffGrp></scoreDef>
+      <measure n="4" xml:id="m4">
+        <staff n="1" xml:id="m4s1"><layer n="1" xml:id="m4s1l1">
+          <chord dur="4" xml:id="m4s1l1c1"><note xml:id="vt2" pname="b" oct="4"/><note xml:id="vs2" pname="a" oct="5"/></chord>
+          <beam xml:id="m4s1l1b1"><note pname="g" oct="5" dur="8" xml:id="m4s1l1n3"/><note pname="f" oct="5" dur="8" xml:id="m4s1l1n4"/></beam>
+          <note pname="e" oct="5" dur="4" xml:id="m4s1l1n5"/>
         </layer></staff>
-        <staff n="2"><layer n="1">
-          <note pname="d" oct="4" dur="2" dots="1"/>
+        <staff n="2" xml:id="m4s2"><layer n="1" xml:id="m4s2l1">
+          <note pname="d" oct="4" dur="2" dots="1" xml:id="m4s2l1n1"/>
         </layer></staff>
-        <staff n="3"><layer n="1">
+        <staff n="3" xml:id="m4s3"><layer n="1" xml:id="m4s3l1">
           <note xml:id="ct2" pname="d" oct="4" dur="4"/>
-          <note pname="g" oct="2" dur="2"/>
+          <note pname="g" oct="2" dur="2" xml:id="m4s3l1n2"/>
         </layer></staff>
       </measure>
-      <measure n="5">
-        <staff n="1"><layer n="1">
-          <note pname="d" oct="5" dur="2" dots="1"/>
+      <measure n="5" xml:id="m5">
+        <staff n="1" xml:id="m5s1"><layer n="1" xml:id="m5s1l1">
+          <note pname="d" oct="5" dur="2" dots="1" xml:id="m5s1l1n1"/>
         </layer></staff>
-        <staff n="2"><layer n="1">
-          <note pname="d" oct="4" dur="4"/>
-          <note pname="e" oct="4" dur="4"/>
-          <note pname="f" oct="4" dur="4"/>
+        <staff n="2" xml:id="m5s2"><layer n="1" xml:id="m5s2l1">
+          <note pname="d" oct="4" dur="4" xml:id="m5s2l1n1"/>
+          <note pname="f" oct="4" dur="4" accid="n" xml:id="m5s2l1n2"/>
+          <note pname="f" oct="4" dur="4" xml:id="m5s2l1n3"/>
         </layer></staff>
-        <staff n="3"><layer n="1">
+        <staff n="3" xml:id="m5s3"><layer n="1" xml:id="m5s3l1">
           <note xml:id="ct3" pname="e" oct="2" dur="2" dots="1"/>
         </layer></staff>
         <hairpin xml:id="vhair" staff="1" form="cres" tstamp="1" tstamp2="0m+3"/>
         <tie xml:id="ctie2" staff="3" startid="#ct3" endid="#ct4"/>
       </measure>
-      <measure n="6" right="end">
-        <staff n="1"><layer n="1">
-          <note pname="g" oct="4" dur="2" dots="1"/>
+      <measure n="6" right="end" xml:id="m6">
+        <staff n="1" xml:id="m6s1"><layer n="1" xml:id="m6s1l1">
+          <note pname="g" oct="4" dur="2" dots="1" xml:id="m6s1l1n1"/>
         </layer></staff>
-        <staff n="2"><layer n="1">
-          <note pname="b" oct="3" dur="2" dots="1"/>
+        <staff n="2" xml:id="m6s2"><layer n="1" xml:id="m6s2l1">
+          <note pname="f" oct="4" dur="4" xml:id="m6s2l1n1"/>
+          <note pname="b" oct="3" dur="2" xml:id="m6s2l1n2"/>
         </layer></staff>
-        <staff n="3"><layer n="1">
+        <staff n="3" xml:id="m6s3"><layer n="1" xml:id="m6s3l1">
           <note xml:id="ct4" pname="e" oct="2" dur="2" dots="1"/>
         </layer></staff>
-        <dynam staff="1" tstamp="1">f</dynam>
+        <dynam staff="1" tstamp="1" xml:id="m6dynam1">f</dynam>
       </measure>
     </section>
   </score></mdiv></body></music>

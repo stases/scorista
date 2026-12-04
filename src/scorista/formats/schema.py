@@ -1,8 +1,9 @@
 """The field tables of every stage file, format version 1 (docs/formats.md).
 
-Each table lists the keys of one JSON object and the checker of each value. A file that
-passes its table is well formed; the checks across fields, objects and files are in
-`scorista.formats.validate`.
+Each table lists the keys of one JSON object, in their order, and the checker of each value.
+A file that passes its table is well formed; the checks across fields, objects and files
+are in `scorista.formats.validate`. `FAMILIES` says which geometry and which staff position
+the marks of each class family carry.
 """
 
 from __future__ import annotations
@@ -11,11 +12,14 @@ from ._check import (
     BOOL,
     BOX,
     CLASS,
+    COORD,
+    COORD_NONNEG,
+    COORD_POS,
     FRACTION,
     ID,
     INT,
     NONEMPTY,
-    NONNEG,
+    NORMALISED,
     NUM,
     OBJECT,
     POINT,
@@ -59,6 +63,9 @@ IMAGE_NAME = "page.png"
 
 KINDS = ("ground-truth", "prediction")
 AGENT_KINDS = ("generator", "model", "rule", "person")
+# producers allowed for a ground-truth file; a cutter applied to a ground-truth layout is a rule
+GROUND_TRUTH_PRODUCERS = {CELLS: ("generator", "person", "rule")}
+SPLITS = ("render_train", "render_validation", "real_validation", "real_test_sealed")
 BARLINE_KINDS = (
     "start",
     "single",
@@ -87,6 +94,19 @@ CUT_KINDS = ("cell", "cell_margin", "window", "strip")
 SIDES = ("left", "right")
 STEPS = ("C", "D", "E", "F", "G", "A", "B")
 
+# Class families (the part of a class name before the first dot) whose marks are strokes or
+# curves, with the number of straight segments they have, and the families whose marks carry
+# a staff position. Every other family is a glyph: geometry null, position null.
+STROKE_FAMILIES = {"stem": (1, 1), "beam": (1, 1), "ledger": (1, 1), "hairpin": (1, 2)}
+CURVE_FAMILIES = ("curve",)
+POSITION_FAMILIES = ("notehead", "accidental", "clef")
+MEASURED_FAMILIES = ("notehead",)  # ground-truth position measured at the box centre
+
+
+def family(cls: str) -> str:
+    return cls.split(".", 1)[0]
+
+
 BY = enum(*AGENT_KINDS)
 CONFIDENCE = nullable(UNIT)
 NAME_VERSION = obj({"name": NONEMPTY, "version": NONEMPTY})
@@ -94,12 +114,15 @@ PRODUCER = obj({"kind": BY, "name": NONEMPTY, "version": NONEMPTY})
 EDITOR = obj({"kind": BY, "name": NONEMPTY})
 
 
-def stage_header(fmt: str, page_level: bool = True) -> dict:
-    head = {"format": const(fmt), "version": const(VERSION)}
-    if page_level:
-        head["page"] = NONEMPTY
-    head.update({"kind": enum(*KINDS), "producer": PRODUCER, "edited_by": list_of(EDITOR)})
-    return head
+def stage_header(fmt: str, id_key: str = "page") -> dict:
+    return {
+        "format": const(fmt),
+        "version": const(VERSION),
+        id_key: NONEMPTY,
+        "kind": enum(*KINDS),
+        "producer": PRODUCER,
+        "edited_by": list_of(EDITOR),
+    }
 
 
 # ---- page.json ----------------------------------------------------------------------------
@@ -127,7 +150,7 @@ PAGE_FILE = obj(
         "source": enum("render", "scan"),
         "score": nullable(obj({"id": NONEMPTY, "file": NONEMPTY, "sha256": SHA256})),
         "page_number": nullable(int_range(1)),
-        "split": nullable(NONEMPTY),
+        "split": nullable(enum(*SPLITS)),
         "render": nullable(RENDER),
     }
 )
@@ -138,7 +161,7 @@ STAFF = obj(
         "id": ID,
         "part": nullable(ID),
         "lines": list_of(list_of(POINT, min_n=2), n=5),
-        "staff_space": POS,
+        "staff_space": COORD_POS,
         "by": BY,
         "score": CONFIDENCE,
     }
@@ -147,9 +170,9 @@ BARLINE = obj(
     {
         "id": ID,
         "kind": enum(*BARLINE_KINDS),
-        "crossings": list_of(obj({"staff": ID, "x": NUM}), min_n=1),
-        "ink": list_of(list_of(NUM, n=2)),
-        "width": NONNEG,
+        "crossings": list_of(obj({"staff": ID, "x": COORD}), min_n=1),
+        "ink": list_of(list_of(COORD, n=2)),
+        "width": COORD_NONNEG,
         "by": BY,
         "score": CONFIDENCE,
     }
@@ -227,10 +250,10 @@ GEOMETRY = tagged(
             {
                 "kind": const("segments"),
                 "segments": list_of(list_of(POINT, n=2), min_n=1),
-                "width": POS,
+                "offset": POINT,
             }
         ),
-        "curve": obj({"kind": const("curve"), "points": list_of(POINT, n=4), "width": POS}),
+        "curve": obj({"kind": const("curve"), "points": list_of(POINT, n=4), "width": COORD_POS}),
     },
 )
 MARK = obj(
@@ -257,7 +280,7 @@ TEXT_FILE = obj(
             obj(
                 {
                     "block": ID,
-                    "string": STR,
+                    "string": NORMALISED,
                     "role": enum(*TEXT_ROLES),
                     "by": BY,
                     "score": CONFIDENCE,
@@ -357,8 +380,7 @@ CHANGE = tagged(
 )
 SCORE_FILE = obj(
     {
-        **stage_header(SCORE, page_level=False),
-        "score": NONEMPTY,
+        **stage_header(SCORE, id_key="score"),
         "parts": list_of(obj({"id": ID, "name": nullable(STR)}), min_n=1),
         "bars": list_of(obj({"index": int_range(0), "number": nullable(STR)})),
         "measures": list_of(
