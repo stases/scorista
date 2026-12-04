@@ -24,6 +24,15 @@ from collections import deque
 from copy import copy
 from pathlib import Path
 
+from scorista.reader.diagnostics import (
+    PER_CLASS_COLUMNS,
+    class_counts,
+    class_groups,
+    group_scores,
+    per_class_rows,
+    position_bands,
+)
+
 WANDB_ENTITY = "ai_ecg"
 WANDB_PROJECT = "scorista"
 LOG_EVERY = 50  # steps between scalar logs
@@ -94,6 +103,7 @@ def strip_classes():
     from ultralytics.data.dataset import YOLODataset
     from ultralytics.models.yolo.detect import DetectionTrainer, DetectionValidator
     from ultralytics.utils import LOGGER
+    from ultralytics.utils.metrics import smooth
     from ultralytics.utils.torch_utils import unwrap_model
 
     from scorista.reader.train_positions import match_strip
@@ -126,13 +136,34 @@ def strip_classes():
             return im, (h0, w0), (h0, w0)
 
     class StripValidator(DetectionValidator):
-        """Also scores noteheads for the positions label set (see train_positions)."""
+        """Also scores noteheads for the positions label set (see train_positions) and keeps
+        per-class counts (see diagnostics)."""
 
         notehead_meta = None  # {class id: ClassInfo}, set by the logger for the positions set
 
         def init_metrics(self, model):
             super().init_metrics(model)
             self.notehead_results = []
+            self.class_counts = None
+
+        def get_stats(self):
+            stats = self.metrics.stats
+            raw = {k: np.concatenate(stats[k], 0) for k in ("tp", "conf", "pred_cls", "target_cls")}
+            out = super().get_stats()
+            # Per-class true positives, false positives and false negatives under the rule of
+            # Ultralytics' per-class precision and recall: same-class match at IoU 0.5, at the
+            # one confidence that maximises the smoothed class-mean F1 curve.
+            box = self.metrics.box
+            i = smooth(box.f1_curve.mean(0), 0.1).argmax() if len(box.ap_class_index) else 0
+            self.class_counts = class_counts(
+                raw["tp"][:, 0].tolist(),
+                raw["conf"].tolist(),
+                raw["pred_cls"].astype(int).tolist(),
+                raw["target_cls"].astype(int).tolist(),
+                float(box.px[i]),
+                len(self.names),
+            )
+            return out
 
         def update_metrics(self, preds, batch):
             super().update_metrics(preds, batch)
@@ -275,9 +306,12 @@ def training_flags(module) -> list[bool]:
 
 
 class WandbLogger:
-    def __init__(self, run, names: dict[int, str], meta, state_file: Path, state: dict, samples):
+    def __init__(
+        self, run, names: dict[int, str], groups, meta, state_file: Path, state: dict, samples
+    ):
         self.run = run
         self.names = names
+        self.groups = groups  # {class id: symbol group}
         self.meta = meta  # notehead metadata for the positions set, else None
         self.state_file = state_file
         self.state = state
@@ -365,7 +399,9 @@ class WandbLogger:
             return
         if not any(k.startswith("metrics/") for k in trainer.metrics):
             return
-        self.log({**self.val_scalars(trainer), **self.val_tables(trainer)})
+        self.log(
+            {**self.val_scalars(trainer), **self.group_scalars(trainer), **self.val_tables(trainer)}
+        )
 
     # --- pieces ----------------------------------------------------------------------------
 
@@ -395,39 +431,28 @@ class WandbLogger:
             self._positions_summary = s
         return out
 
+    def group_scalars(self, trainer) -> dict:
+        """Section `groups`: F1 and recall per symbol group, position accuracy per band."""
+        out = {}
+        for g, s in group_scores(*trainer.validator.class_counts, self.groups).items():
+            out[f"groups/{g}_F1"] = s["F1"]
+            out[f"groups/{g}_recall"] = s["recall"]
+        if self.meta is not None:
+            bands = position_bands(trainer.validator.notehead_results)
+            for b, (ok, n) in bands.items():
+                out[f"groups/position_accuracy_{b}"] = ok / n if n else float("nan")
+            # Band sizes are fixed by the validation set: summary values, not curves.
+            counts = {f"groups/position_count_{b}": n for b, (_, n) in bands.items()}
+            self.run.summary.update(counts)
+        return out
+
     def val_tables(self, trainer) -> dict:
         import wandb
 
         box = trainer.validator.metrics.box
-        nt = trainer.validator.metrics.nt_per_class
-        row_of = {int(c): k for k, c in enumerate(box.ap_class_index)}
-        table = wandb.Table(
-            columns=[
-                "class_id",
-                "class",
-                "precision",
-                "recall",
-                "F1",
-                "AP50",
-                "AP50-95",
-                "references",
-            ]
-        )
-        for c, name in self.names.items():
-            k = row_of.get(c)
-            vals = (
-                [float("nan")] * 5
-                if k is None
-                else [
-                    float(box.p[k]),
-                    float(box.r[k]),
-                    float(box.f1[k]),
-                    float(box.ap50[k]),
-                    float(box.ap[k]),
-                ]
-            )
-            table.add_data(c, name, *vals, int(nt[c]) if nt is not None and c < len(nt) else 0)
-        out = {"val/per_class": table}
+        ap50 = {int(c): float(box.ap50[k]) for k, c in enumerate(box.ap_class_index)}
+        rows = per_class_rows(self.names, self.groups, *trainer.validator.class_counts, ap50)
+        out = {"val/per_class": wandb.Table(columns=PER_CLASS_COLUMNS, data=rows)}
         if self.meta is not None:
             s = self._positions_summary
             pos = wandb.Table(columns=["position", "correct", "references", "accuracy"])
@@ -573,6 +598,7 @@ def main(argv=None):
     names = (
         dict(enumerate(names)) if isinstance(names, list) else {int(k): v for k, v in names.items()}
     )
+    groups = class_groups(names)  # fails before training if a class has no symbol group
     meta = None
     if (label_dir / "meta.json").exists():
         from scorista.reader.train_positions import load_meta
@@ -652,7 +678,7 @@ def main(argv=None):
             {"resumed_by_slurm_job": os.environ.get("SLURM_JOB_ID")}, allow_val_change=True
         )
 
-    logger = WandbLogger(run, names, meta, state_file, state, samples)
+    logger = WandbLogger(run, names, groups, meta, state_file, state, samples)
     logger.max_steps = args.max_steps
 
     def request_stop(signum, frame):  # sent by the job script before the time limit

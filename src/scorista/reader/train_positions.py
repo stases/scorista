@@ -9,8 +9,11 @@ staff position) is scored against the detections of the same strip:
   reference with the highest IoU, if that IoU is at least `iou_min`.
 
 Notehead-kind means any class whose kind starts with `notehead` (`notehead`, `notehead_below`,
-`notehead_above`, `notehead_other_staff`). References of the other notehead kinds take part in
+`notehead_above`, `notehead_other_staff`). References of kind `notehead_other_staff` take part in
 the matching, so that a detection on them cannot be credited to a neighbour, but are not scored.
+References beyond the clamped range (`notehead_below`, `notehead_above`) are scored too (correct:
+matched detection of the same kind and type) for the position bands of `diagnostics`; `summarize`
+uses only those of kind `notehead`.
 """
 
 from __future__ import annotations
@@ -58,12 +61,13 @@ def iou(a: Box, b: Box) -> float:
 
 @dataclass(frozen=True)
 class NoteheadResult:
-    """One reference notehead of kind `notehead` and how the detections treated it."""
+    """One reference notehead and how the detections treated it (position None beyond range)."""
 
     type: str
-    position: int
+    position: int | None
     recalled: bool
     correct: bool
+    kind: str = "notehead"
 
 
 def match_strip(
@@ -76,7 +80,7 @@ def match_strip(
     iou_min: float = 0.5,
     score_min: float = 0.25,
 ) -> list[NoteheadResult]:
-    """Score every reference of kind `notehead` in one strip (see the module docstring)."""
+    """Score every owned reference notehead in one strip (see the module docstring)."""
     refs = [(b, meta[c]) for b, c in zip(ref_boxes, ref_classes, strict=True)]
     ref_idx = [i for i, (_, info) in enumerate(refs) if is_notehead_kind(info)]
     dets = [
@@ -101,16 +105,16 @@ def match_strip(
     out = []
     for k, i in enumerate(ref_idx):
         info = refs[i][1]
-        if info.kind != "notehead":
+        if info.kind == "notehead_other_staff":
             continue
         det = matched.get(k)
         correct = (
             det is not None
-            and det.kind == "notehead"
+            and det.kind == info.kind
             and det.type == info.type
             and det.position == info.position
         )
-        out.append(NoteheadResult(info.type, info.position, recalled[k], correct))
+        out.append(NoteheadResult(info.type, info.position, recalled[k], correct, info.kind))
     return out
 
 
@@ -119,13 +123,13 @@ def _share(hits: int, n: int) -> float:
 
 
 def summarize(results: Iterable[NoteheadResult]) -> dict:
-    """Aggregate per-reference results over strips.
+    """Aggregate per-reference results of kind `notehead` over strips.
 
     Returns `recall`, `position_accuracy`, `ledger_position_accuracy` (|position| >= 6),
     `in_staff_position_accuracy` (|position| <= 5), the counts behind them, and per-position and
     per-type tables as {key: (correct, total)}.
     """
-    results = list(results)
+    results = [r for r in results if r.kind == "notehead"]
     ledger = [r for r in results if abs(r.position) >= LEDGER_MIN]
     staff = [r for r in results if abs(r.position) < LEDGER_MIN]
     by_position: dict[int, list[int]] = {}
