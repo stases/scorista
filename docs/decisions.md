@@ -67,3 +67,7 @@ Open on this date: whether the reader's input is one bar or a staff strip, and w
 
 - The first layout training run is without scan damage ("layout run should be without damage please"). Random rescaling of pages stays, since it is resolution and not damage. Damage stays available as an option for later runs.
 - First goal for the app: see the models' predicted boxes in the app, on test or validation pages that are reasonably close to the training data ("not some random ugly scan"), and also on a real scan, so that both can be compared ("maybe we can show both"). A MusicXML export is not the first goal.
+
+## 2026-12-04, first end-to-end look
+
+- Before further analysis, run both models (layout model and symbol reader) on pages and show the result in the app against the correct labels, with the correct labels as a layer that can be switched on and off ("GT should be toggleable so I can see that against"). Real scans have no box labels; for them the app shows the clean engraving of the same page from the dataset as a reference picture.

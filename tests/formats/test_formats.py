@@ -500,7 +500,7 @@ BROKEN = [
     ("truth row missing", _drop_truth_row, "do not match the marks of symbols.json one to one"),
     ("truth event", _truth_unknown_event, "are not events or notes of events.json"),
     ("mark id is a source id", _source_as_id, "equal score source ids"),
-    ("beam without events", _beam_without_events, "its family links to two or more events"),
+    ("beam without events", _beam_without_events, "its family links to one or more events"),
     ("clef with a level", _clef_with_level, "level 3 on a clef"),
     ("head linked to an event", _head_linked_to_event, "its family links to one note"),
     ("head linked to another cell", _head_linked_elsewhere, "linked to events of cells"),
@@ -598,10 +598,6 @@ def test_score_set_catches_mismatches(tmp_path):
             c for c in score["measures"][0]["changes"] if c["kind"] != "time"
         ]
 
-    def impossible_tie(score, layout, out):
-        last = [m for m in score["measures"] if m["part"] == "P1"][-1]
-        last["events"][-1]["notes"][0]["tie"] = True
-
     def pitch(score, layout, out):
         score["measures"][0]["events"][0]["notes"][0]["octave"] += 1
 
@@ -611,7 +607,6 @@ def test_score_set_catches_mismatches(tmp_path):
     cases = [
         (printed_number, "differs from score.json's"),
         (initial_state, "a complete score states clef, key and time"),
-        (impossible_tie, "tied, but the next event of its voice"),
         (pitch, "events differ from score.json"),
         (folder_name, "named by its page number"),
     ]
@@ -848,3 +843,90 @@ def test_builder_reproduces_fixture(tmp_path):
     for rel in names:
         if rel.suffix == ".json":
             assert (out / rel).read_text() == (FIXTURE / rel).read_text(), rel
+
+
+# ---- revision 2026-12-04: cases the quartet corpus needs --------------------------------------
+def test_tie_without_a_target_is_valid(tmp_path):
+    """A tie flag records that a tie starts; its end may be in another voice, spelled
+    enharmonically or missing (tie_to is a gap of section 12)."""
+
+    def dangling(score, layout, out):
+        last = [m for m in score["measures"] if m["part"] == "P1"][-1]
+        last["events"][-1]["notes"][0]["tie"] = True
+        page = formats.load(out / "pages/0001/events.json")
+        cell = [c for c in page["cells"] if c["cell"] in _last_cells(layout, "P1")][-1]
+        cell["events"][-1]["notes"][0]["tie"] = True
+        formats.dump(page, out / "pages/0001/events.json")
+
+    assert _score_mutation(tmp_path, dangling) == []
+
+
+def _last_cells(layout, part):
+    idx = formats.LayoutIndex(layout)
+    return [c["id"] for c in layout["cells"] if idx.staves[c["staff"]]["part"] == part]
+
+
+def test_unison_lists_a_pitch_twice(tmp_path):
+    f = read_all()
+    cell, ev = next(
+        (c, e) for c in f["events"]["cells"] for e in c["events"] if e["kind"] == "note"
+    )
+    f["truth"]["cells"][cell["cell"]]["chord"] = True
+    ev["notes"].append({**ev["notes"][-1], "id": "n9999"})
+    ev["notes"].sort(key=lambda n: ("CDEFGAB".index(n["step"]) + 7 * n["octave"], n["alter"]))
+    f["truth"]["sources"]["n9999"] = f["truth"]["sources"][ev["notes"][0]["id"]]
+    assert formats.validate_page_set(write_copy(tmp_path, f)) == []
+
+
+def test_beam_hook_links_one_event(tmp_path):
+    f = read_all()
+    beam = next(m for m in marks_of(f, "beam") if len(f["truth"]["marks"][m["id"]]["events"]) == 2)
+    row = f["truth"]["marks"][beam["id"]]
+    row["events"] = row["events"][:1]
+    assert formats.validate_page_set(write_copy(tmp_path, f)) == []
+
+
+def test_grace_events_share_an_onset_under_a_beam(tmp_path):
+    f = read_all()
+    beam = next(m for m in marks_of(f, "beam") if len(f["truth"]["marks"][m["id"]]["events"]) == 3)
+    first, second, _ = f["truth"]["marks"][beam["id"]]["events"]
+    events = {e["id"]: e for c in f["events"]["cells"] for e in c["events"]}
+    events[first]["onset"] = events[second]["onset"]
+    problems = formats.validate_page_set(write_copy(tmp_path / "a", f))
+    assert any("beam events not listed left to right" in p for p in problems)
+    events[first]["grace"] = True  # a grace note takes the onset of the note it precedes
+    problems = formats.validate_page_set(write_copy(tmp_path / "b", f))
+    assert not any("beam events" in p for p in problems), problems
+
+
+def test_accidental_over_an_ornament_has_no_position(tmp_path):
+    f = read_all()
+    mark(f, "accidental")["position"] = None
+    assert formats.validate_page_set(write_copy(tmp_path, f)) == []
+    f["symbols"]["marks"][0]["position"] = None
+    for m in marks_of(f, "notehead")[:1]:
+        m["position"] = None
+    problems = formats.validate_page_set(write_copy(tmp_path / "b", f))
+    assert any("position None on a notehead" in p for p in problems), problems
+
+
+def test_repeat_start_after_leading_material(tmp_path):
+    """A repeat start after a system's clef and key opens its first cell; the stretch from the
+    start line to it is a leading region of no cell."""
+    f = read_all()
+    system = f["layout"]["systems"][1]
+    start, first = system["barlines"][0], system["barlines"][1]
+    staves = [st["id"] for st in system["staves"]]
+    cells = [c for c in f["layout"]["cells"] if c["staff"] in staves and c["left"] == start["id"]]
+    x = round((start["crossings"][0]["x"] + first["crossings"][0]["x"]) / 2 - 40, 2)
+    ink = [list(i) for i in first["ink"]]
+    opened = {**first, "id": "b99", "kind": "repeat_start", "ink": ink}
+    opened["crossings"] = [{**c, "x": x} for c in first["crossings"]]
+    system["barlines"].insert(1, opened)
+    for c in cells:
+        c["left"] = "b99"
+    problems = formats.validate_page_set(write_copy(tmp_path, f))
+    assert not any("tile" in p or "repeat start" in p for p in problems), problems
+    opened["kind"] = "single"
+    problems = formats.validate_page_set(write_copy(tmp_path / "b", f))
+    assert any("do not tile" in p for p in problems), problems

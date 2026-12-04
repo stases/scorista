@@ -12,4 +12,6 @@ Scripts are submitted from the repository root and start with `cd "$SLURM_SUBMIT
 
 The slow generator tests (`pytest -m slow`) read five test scores under `$SCORISTA_DATA/test_scores/`, so they run only on `delta`: `sbatch -o "$SCORISTA_LOGS/%x-%j.out" jobs/test_slow.sbatch`. The fast tests of `make test` need no data and run anywhere.
 
+`jobs/render_scores.sbatch` renders a list of quartet scores into `$SCORISTA_DATA/rendered/<set>/` as score folders of stage files (`scorista.generator.batch`); its header has the submission line. It runs two array tasks of 8 CPUs, so it stays within 16 CPUs and two of the user's running jobs on `delta`. Sealed-test and excluded scores are always refused, real-validation scores only with `REAL_VALIDATION=1` and into a set of their own.
+
 `jobs/predict_reader.sbatch <module> [arguments]` runs the models' inference (`scorista.reader.predict`, `scorista.layout.predict`, `scorista.viewer.samples`) on one `delta` GPU in the training environment of the checkout. Checkpoints of a live training run are copied to `$SCORISTA_DATA/weights/` first and read from there.

@@ -787,8 +787,8 @@ def choose_samples(image_dir: Path, n: int = N_SAMPLES, seed: int = SAMPLE_SEED)
     return [images[i] for i in sorted(random.Random(seed).sample(pool, min(n, len(pool))))]
 
 
-def eval_inference(model, images, end2end: bool, max_det: int):
-    """Detections (score >= SAMPLE_SCORE_MIN) of `model` in eval mode on RGB uint8 strips.
+def eval_inference(model, images, end2end: bool, max_det: int, conf: float = SAMPLE_SCORE_MIN):
+    """Detections (score >= `conf`) of `model` in eval mode on RGB uint8 strips.
 
     The strips are padded at the bottom/right to one stride-aligned shape, so the boxes are in
     each strip's own pixel frame. Every module's training flag is restored afterwards.
@@ -812,7 +812,7 @@ def eval_inference(model, images, end2end: bool, max_det: int):
     try:
         with torch.no_grad(), torch.autocast(device.type, enabled=device.type == "cuda"):
             preds = model(x)
-        out = non_max_suppression(preds, SAMPLE_SCORE_MIN, 0.7, max_det=max_det, end2end=end2end)
+        out = non_max_suppression(preds, conf, 0.7, max_det=max_det, end2end=end2end)
     finally:
         for m, f in zip(model.modules(), flags, strict=True):
             m.training = f

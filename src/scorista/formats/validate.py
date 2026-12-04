@@ -29,6 +29,7 @@ from .schema import (
     IMAGE_NAME,
     LAYOUT,
     MEASURED_FAMILIES,
+    OPTIONAL_POSITION_FAMILIES,
     PAGE,
     POSITION_FAMILIES,
     SCHEMAS,
@@ -456,18 +457,35 @@ def _check_cells(o: dict, idx: geo.LayoutIndex, name: str, p: list) -> None:
             f"{name}: cells not in canonical order (by staff top to bottom, then left to right)"
         )
 
-    # the cells of a staff tile it from its first border to its last barline
+    # the cells of a staff tile it from its first border to its last barline; a repeat start
+    # may open a cell right of the previous border, leaving the stretch between to no cell
     for s in o["systems"]:
         for st in s["staves"]:
             w = f"{name} staff {st['id']}"
             crossing = [b for b in s["barlines"] if idx.crossing_x(b["id"], st["id"]) is not None]
             first = crossing[0]["id"] if crossing and crossing[0]["kind"] == "start" else None
-            rights = [b["id"] for b in crossing if b["kind"] != "start"]
             cells = [idx.cells[c] for c in idx.staff_cells.get(st["id"], [])]
             got_r = [c["right"] for c in cells]
             if got_r and got_r[-1] is None:
                 got_r = got_r[:-1]
             lefts = [first] + [c["right"] for c in cells[:-1]]
+            opened = {
+                c["left"]
+                for c, want in zip(cells, lefts, strict=False)
+                if c["left"] != want
+                and idx.barlines.get(c["left"], {}).get("kind") == "repeat_start"
+            }
+            lefts = [
+                c["left"] if c["left"] in opened else want
+                for c, want in zip(cells, lefts, strict=False)
+            ]
+            for a, b in itertools.pairwise(cells):
+                if (
+                    b["left"] in opened
+                    and idx.cell_x_range(b["id"])[0] < idx.cell_x_range(a["id"])[1]
+                ):
+                    p.append(f"{w}: repeat start {b['left']} lies left of the border before it")
+            rights = [b["id"] for b in crossing if b["kind"] != "start" and b["id"] not in opened]
             if not cells:
                 p.append(f"{w}: has no cells")
             elif got_r != rights or [c["left"] for c in cells] != lefts:
@@ -593,7 +611,9 @@ def _check_symbols(o: dict, name: str, p: list) -> None:
             p.append(f"{w}: has cell {m['cell']} but no staff")
         if m["position"] is not None and m["staff"] is None:
             p.append(f"{w}: a position needs a staff")
-        elif (m["position"] is not None) != (fam in POSITION_FAMILIES and m["staff"] is not None):
+        elif (m["position"] is not None) != (
+            fam in POSITION_FAMILIES and m["staff"] is not None
+        ) and not (m["position"] is None and fam in OPTIONAL_POSITION_FAMILIES):
             p.append(
                 f"{w}: position {m['position']} on a {m['cls']} mark; marks of the families "
                 f"{', '.join(POSITION_FAMILIES)} on a staff carry one, others none"
@@ -620,8 +640,8 @@ def _check_event_list(events: list, where: str, kind: str, p: list) -> None:
         if kind == "prediction" and not e["visible"]:
             p.append(f"{w}: a predicted event is always visible")
         notes = [_note_key(n) for n in e["notes"]]
-        if notes != sorted(notes) or len(set(notes)) != len(notes):
-            p.append(f"{w}: notes not listed once each, low to high")
+        if notes != sorted(notes):  # a unison (two strings, one pitch) lists the pitch twice
+            p.append(f"{w}: notes not listed low to high")
         keys.append((parse_fraction(e["onset"]), e["voice"], not e["grace"]))
     if keys != sorted(keys):
         p.append(f"{where}: events not ordered by onset, voice, grace first")
@@ -661,31 +681,6 @@ def _check_score(o: dict, name: str, p: list) -> None:
                     f"{name} part {m['part']}: the first bar states {sorted(stated)} at "
                     f"onset 0; a complete score states clef, key and time"
                 )
-    for part in parts:  # every tie reaches the next note of the same pitch in its voice
-        evs = [
-            (m["bar"], parse_fraction(e["onset"]), e)
-            for m in o["measures"]
-            if m["part"] == part
-            for e in m["events"]
-            if not e["grace"]
-        ]
-        for i, (bar, onset, e) in enumerate(evs):
-            for n in e["notes"]:
-                if not n["tie"]:
-                    continue
-                nxt = next(
-                    (
-                        x
-                        for x in evs[i + 1 :]
-                        if x[2]["voice"] == e["voice"] and (x[0], x[1]) > (bar, onset)
-                    ),
-                    None,
-                )
-                if nxt is None or all(_note_key(k) != _note_key(n) for k in nxt[2]["notes"]):
-                    p.append(
-                        f"{name} note {n['id']}: tied, but the next event of its voice has "
-                        f"no note of the same pitch"
-                    )
 
 
 def _check_cuts(o: dict, name: str, p: list) -> None:
@@ -972,7 +967,7 @@ def _truth_rule(fam: str):
         "artic": ("one event", False),
         "accidental": ("at most one note", False),
         "dot": ("at most one", False),
-        "beam": ("two or more events", True),
+        "beam": ("one or more events", True),
         "curve": ("at most two notes", True),
         "hairpin": ("none", True),
     }.get(fam, ("none", False))
@@ -993,6 +988,7 @@ def _cross_truth(truth: dict, files: dict, idx: geo.LayoutIndex, page: dict, p: 
     event_cell = {e["id"]: c["cell"] for c in ev["cells"] for e in c["events"]}
     note_cell = {n["id"]: c["cell"] for c in ev["cells"] for e in c["events"] for n in e["notes"]}
     onset = {e["id"]: parse_fraction(e["onset"]) for c in ev["cells"] for e in c["events"]}
+    grace = {e["id"]: e["grace"] for c in ev["cells"] for e in c["events"]}
     sources = set(truth["sources"].values()) | {r["source"] for r in truth["marks"].values()}
     leaked = sorted(set(marks) & sources)
     if leaked:
@@ -1013,7 +1009,7 @@ def _cross_truth(truth: dict, files: dict, idx: geo.LayoutIndex, page: dict, p: 
             "one event": len(evs) == 1 and events,
             "at most one note": len(evs) <= 1 and len(notes) == len(evs),
             "at most one": len(evs) <= 1,
-            "two or more events": len(evs) >= 2 and len(events) == len(evs),
+            "one or more events": len(evs) >= 1 and len(events) == len(evs),
             "at most two notes": len(evs) <= 2 and len(notes) == len(evs),
             "none": not evs,
         }[rule]
@@ -1048,7 +1044,13 @@ def _cross_truth(truth: dict, files: dict, idx: geo.LayoutIndex, page: dict, p: 
                 f"but the mark is in cell {m['cell']}"
             )
         if fam == "beam" and len(events) == len(evs) and len({event_cell[e] for e in evs}) == 1:
-            if [onset[e] for e in evs] != sorted(set(onset[e] for e in evs)):
+            # left to right: onsets never fall, and only grace events share an onset with the
+            # event after them (grace notes take the onset of the note they precede)
+            keys = [onset[e] for e in evs]
+            if len(set(evs)) != len(evs) or any(
+                b < a or (b == a and not grace[e])
+                for a, b, e in zip(keys, keys[1:], evs, strict=False)
+            ):
                 p.append(f"{w}: beam events not listed left to right, each once")
     for src, ks in frags.items():
         if sorted(ks) != list(range(min(ks), min(ks) + len(ks))):
