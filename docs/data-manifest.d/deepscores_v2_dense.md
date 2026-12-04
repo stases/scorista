@@ -1,0 +1,14 @@
+- **Name** — DeepScoresV2 dense (`deepscores_v2_dense`)
+- **What it contains** — Rendered sheet-music pages, oriented and axis-aligned symbol boxes in the original train and test JSON, and per-page instance and semantic segmentation masks.
+- **Source URL** — [Zenodo release](https://zenodo.org/records/4012193) · [dense archive](https://zenodo.org/records/4012193/files/ds2_dense.tar.gz)
+- **Version or revision** — 2.0, Zenodo record 4012193.
+- **SHA-256 of archive** — `ds2_dense.tar.gz` · `b08d7a9d34e62ad4854ddfbabc21a758c4bd2d93ff818457cc64e630602fc64e`. The archive also matches Zenodo’s published MD5, `7237318e381e6e0848ec30eb82decb83`.
+- **Licence** — “Creative Commons Attribution 4.0 International” under Rights → License on the [Zenodo record](https://zenodo.org/records/4012193).
+- **Date fetched (UTC)** — 2026-12-04.
+- **Size on disk** — 1,837,603,162 apparent bytes for the archive and extracted regular files, including the 741,814,529-byte archive. This excludes directories and fetch metadata.
+- **Path under SCORISTA_DATA** — `$SCORISTA_DATA/deepscores_v2_dense`
+- **Counts** — 1,714 page images (1,362 train, 352 test), 1,714 instance masks and 1,714 semantic masks. The 2 annotation JSON files contain 1,134,168 annotations (889,833 train, 244,335 test). The data declares 136 DeepScores category IDs, 115 of which appear in the annotations. The Zenodo record says 135. Counts use the DeepScores category for each symbol and exclude its alternate MUSCIMA++ mapping. None of the “Small” (cue or grace) notehead classes occur.
+- **Notehead staff position** — All 356,686 notehead annotations carry an integer `rel_position` in `comments`. Train has 280,424, ranging from −40 to +31. Test has 76,262, ranging from −21 to +31. No other annotations carry the field.
+- **Staff-position convention** — Zero is the middle staff line. Each line or space upwards adds 1. Across all noteheads, staff-box geometry gives exact agreement for 97.7% in train and 97.3% in test. Even positions are on lines and odd positions are in spaces, with 0 class mismatches. Missing staff boxes account for the geometric disagreements. In train, 18 pages have noteheads but no staff box, as do 6 pages in test. There are 48 zero-height staff boxes and 223 train pages with staves that lack a staff box.
+- **Evaluation split** — 197 of the 209 test source pieces also appear in train in other fonts or on other pages. Split by source piece for evaluation to avoid leakage.
+- **Image verification** — Checked every page filename and header dimension against the JSON, matched both mask filename sets, and decoded three page/mask triplets. Pixel-level annotation accuracy remains unaudited.

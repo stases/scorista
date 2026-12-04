@@ -10,6 +10,16 @@ dependencies = []
 dev = [
     "pytest>=8",
     "ruff>=0.11",
+    {include-group = "fetch"},
+]
+# What the dataset fetch scripts in scripts/fetch/ import; each script also declares its own.
+fetch = [
+    "huggingface-hub>=0.34,<1",
+    "requests>=2",
+    "pyarrow>=17,<25",
+    "Pillow>=11,<14",
+    "PyYAML==6.0.3",
+    "pypdf>=5,<7",
 ]
 
 [build-system]
