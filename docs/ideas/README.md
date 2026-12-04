@@ -61,3 +61,15 @@ Milestone M1 must record, for every rendered cell, all generator settings that p
 3. Three continuations of one checkpoint at equal compute: more plain data, fixed class and position balancing, slice-ranked data; about 18 GPU-hours. If slice-ranked data does not beat fixed balancing on the worst tenth of slices, the loop is dropped.
 
 The two studies propose more tests than these three, about 170 and 70 GPU-hours in total. All GPU figures rest on assumptions nobody has measured yet (8 GPU-hours for one base training run in one study, 500 cells per second of training in the other). The first detector run on DeepScoresV2 will give that number.
+
+## Addendum, 2026-12-04: where scan damage runs
+
+The owner decided that scan damage runs on the fly in the data loader. Two analyses followed: a design with measurements ([augmentation-on-the-fly-design.md](augmentation-on-the-fly-design.md)) and a critical review ([augmentation-on-the-fly-risks.md](augmentation-on-the-fly-risks.md)). They agree on more than they differ.
+
+Agreed. Damage is sampled per sample as a scan of the page, not as a distortion of the model's input: geometry on the page, blur, noise and JPEG at the scan's own resolution, then the resize to the model input with the inference code. Rotating or blurring a cut after it has been straightened and rescaled produces pictures no real cut shows. Validation sets are baked once with the same code and versioned with the damage ranges. Each sample is seeded from the run seed, the epoch and the sample index. Ultralytics' own training transforms are replaced, not tuned, because one of them drops every box 2 px or less wide even when all augmentation settings are zero.
+
+Measured (one CPU core). The existing library takes about 0.5 s per page; the same geometry as one OpenCV remap takes about 16 ms. A full page view for the layout model costs 22 to 84 ms depending on scan size, a reader cut 5 to 29 ms, so 3 to 8 loader workers feed one GPU and no GPU implementation is needed. The print effects of old engravings (ink spread, binarisation, blots) cost 3 to 31 s per page in their first, unoptimised form.
+
+The open point. Whether those print effects can be made fast enough for the loader, or should be baked in a few versions per clean page. The design proposes computing them only on the region the model sees; the critic proposes baking about four versions per page until an experiment shows that fresh draws beat a few fixed ones. The experiment that settles it trains the same model at equal steps on 2,000 pages with 30 draws each, 4 draws each, 1 draw each, and on 8,000 pages with 1 draw each, and scores all four on the 70 real validation pages; about 4 GPU-hours.
+
+Safeguards required before an on-the-fly run counts as evidence: a dump of samples exactly as the model receives them, with boxes, opened by a person or an agent; a parity test against the reference library; BatchNorm re-estimation on damaged samples; counts of targets per class before and after the transform chain.
