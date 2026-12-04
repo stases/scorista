@@ -1,0 +1,11 @@
+- **Name** `legato_lieder`
+- **What it contains** OpenScore Lieder pages with the piano part isolated. Each Parquet row pairs the scan (`image_imslp`) and MuseScore render (`image_mscore`) with that page’s `musicxml` string and original `filename` string. Both image columns are structs with binary `bytes` and string `path`. The extracted page index records the original shard, row, filename and all three output paths. [/home/thadziv/data/scorista/legato_lieder/pages.jsonl](/home/thadziv/data/scorista/legato_lieder/pages.jsonl)
+- **Source URL** [Hugging Face dataset](https://huggingface.co/datasets/guang-yang/OpenScore-Lieder) · [pinned Parquet shard](https://huggingface.co/datasets/guang-yang/OpenScore-Lieder/resolve/23aeec1819f459e22fc27e1950b19a8e5187fc33/data/train-00000-of-00001.parquet)
+- **Revision** `23aeec1819f459e22fc27e1950b19a8e5187fc33`
+- **SHA-256** `1fd1bbcbc28065d5cba779a4f163fdfe1f9884614a270f7086dc5250f572b398` for [/home/thadziv/data/scorista/legato_lieder/archives/data/train-00000-of-00001.parquet](/home/thadziv/data/scorista/legato_lieder/archives/data/train-00000-of-00001.parquet). Matched the Hub’s published Git LFS SHA-256.
+- **Licence** CC BY 4.0. The dataset card declares `license: cc-by-4.0`. [Pinned dataset card](https://huggingface.co/datasets/guang-yang/OpenScore-Lieder/blob/23aeec1819f459e22fc27e1950b19a8e5187fc33/README.md)
+- **Date fetched (UTC)** 2026-12-04T07:23:48.369996+00:00
+- **Size on disk** 76,710,912 allocated bytes for the whole directory, including Hub metadata and fetch reports. The shard, extracted page files and index contain 79,156,989 logical bytes.
+- **Path under `$SCORISTA_DATA`** [/home/thadziv/data/scorista/legato_lieder](/home/thadziv/data/scorista/legato_lieder)
+- **Counts** 64 pages with distinct filenames, 64 scan PNGs, 64 render PNGs, 64 MusicXML files, one Parquet shard and one JSONL index. Each extracted image and MusicXML matched its original row byte for byte. All MusicXML files parsed as scores.
+- **Anything not verified** Musical transcription accuracy and visual alignment. Sample PNGs were decoded. The fetch used the existing login.

@@ -1,0 +1,11 @@
+- **Name** `legato_quartets`
+- **What it contains** OpenScore string quartet pages. Each Parquet row pairs the scan (`image_imslp`) and MuseScore render (`image_mscore`) with that page’s `musicxml` string and original `filename` string. Both image columns are structs with binary `bytes` and string `path`. The extracted page index records the original shard, row, filename and all three output paths. [/home/thadziv/data/scorista/legato_quartets/pages.jsonl](/home/thadziv/data/scorista/legato_quartets/pages.jsonl)
+- **Source URL** [Hugging Face dataset](https://huggingface.co/datasets/guang-yang/OpenScore-StringQuartets) · [pinned Parquet shard](https://huggingface.co/datasets/guang-yang/OpenScore-StringQuartets/resolve/c5b16c487329bb5af9236b723d8a2a00389a3512/data/train-00000-of-00001.parquet)
+- **Revision** `c5b16c487329bb5af9236b723d8a2a00389a3512`
+- **SHA-256** `fa4aca6dfd5e2058efc464ea72c6ebd3b38b28a5a92b6e88b81670cc159e209c` for [/home/thadziv/data/scorista/legato_quartets/archives/data/train-00000-of-00001.parquet](/home/thadziv/data/scorista/legato_quartets/archives/data/train-00000-of-00001.parquet). Matched the Hub’s published Git LFS SHA-256.
+- **Licence** CC BY 4.0. The dataset card declares `license: cc-by-4.0`. [Pinned dataset card](https://huggingface.co/datasets/guang-yang/OpenScore-StringQuartets/blob/c5b16c487329bb5af9236b723d8a2a00389a3512/README.md)
+- **Date fetched (UTC)** 2026-12-04T07:21:08.924556+00:00
+- **Size on disk** 508,306,432 allocated bytes for the whole directory, including Hub metadata and fetch reports. The shard, extracted page files and index contain 533,363,150 logical bytes.
+- **Path under `$SCORISTA_DATA`** [/home/thadziv/data/scorista/legato_quartets](/home/thadziv/data/scorista/legato_quartets)
+- **Counts** 252 pages with distinct filenames, 252 scan PNGs, 252 render PNGs, 252 MusicXML files, one Parquet shard and one JSONL index. Each extracted image and MusicXML matched its original row byte for byte. All MusicXML files parsed as scores.
+- **Anything not verified** Musical transcription accuracy and visual alignment. Sample PNGs were decoded. The fetch used the existing login.
