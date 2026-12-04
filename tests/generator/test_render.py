@@ -27,8 +27,9 @@ CONTAINER = """<?xml version="1.0" encoding="UTF-8"?>
 
 
 def stress_page(options=None):
-    tk = render.load(render.make_toolkit("Leipzig", {**SEED, **(options or {})}),
-                     DATA / "stress.mei")
+    tk = render.load(
+        render.make_toolkit("Leipzig", {**SEED, **(options or {})}), DATA / "stress.mei"
+    )
     svg, zoom = render.render_page(tk, 1)
     return svglabels.parse_page(svg, zoom), zoom
 
@@ -63,7 +64,7 @@ def test_load_compressed_musicxml(tmp_path):
     tk = render.load(render.make_toolkit("Leipzig"), path)
     svg, zoom = render.render_page(tk, 1)
     labels = svglabels.parse_page(svg, zoom).labels
-    assert [lab.glyph for lab in labels if lab.cls == "notehead"] == ["E0A2"]   # whole note
+    assert [lab.glyph for lab in labels if lab.cls == "notehead"] == ["E0A2"]  # whole note
 
 
 def test_ink_box_leaves_the_page_unchanged():

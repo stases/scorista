@@ -89,7 +89,7 @@ def blank_labels(img: Image.Image, page, threshold: int = 128) -> list:
     out = []
     for lab in page.labels:
         x0, y0, x1, y1 = lab.box
-        crop = grey[max(0, math.floor(y0)):math.ceil(y1), max(0, math.floor(x0)):math.ceil(x1)]
+        crop = grey[max(0, math.floor(y0)) : math.ceil(y1), max(0, math.floor(x0)) : math.ceil(x1)]
         if crop.size == 0 or crop.min() >= threshold:
             out.append(lab)
     return out

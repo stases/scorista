@@ -1,7 +1,0 @@
-# scorista.generator; exact pins (the SVG structure the labels rely on is Verovio 6.4.1's)
-verovio==6.4.1
-resvg_py==0.5.0
-svgelements==1.9.6
-lxml==6.2.1
-numpy==2.5.5
-pillow==13.0.0

@@ -10,11 +10,21 @@ from __future__ import annotations
 from PIL import Image, ImageDraw, ImageFont
 
 COLOURS = {
-    "notehead": (220, 30, 30), "rest": (0, 150, 0), "accidental": (230, 120, 0),
-    "keyAccidental": (180, 90, 0), "keySig": (120, 60, 0), "clef": (140, 0, 200),
-    "timeSig": (0, 120, 200), "barline": (0, 170, 170), "stem": (60, 60, 255),
-    "beam": (0, 90, 160), "flag": (200, 0, 140), "dot": (255, 0, 255),
-    "tie": (100, 160, 0), "slur": (0, 160, 90), "ledgerLine": (255, 140, 140),
+    "notehead": (220, 30, 30),
+    "rest": (0, 150, 0),
+    "accidental": (230, 120, 0),
+    "keyAccidental": (180, 90, 0),
+    "keySig": (120, 60, 0),
+    "clef": (140, 0, 200),
+    "timeSig": (0, 120, 200),
+    "barline": (0, 170, 170),
+    "stem": (60, 60, 255),
+    "beam": (0, 90, 160),
+    "flag": (200, 0, 140),
+    "dot": (255, 0, 255),
+    "tie": (100, 160, 0),
+    "slur": (0, 160, 90),
+    "ledgerLine": (255, 140, 140),
 }
 OTHER = (150, 150, 150)
 

@@ -7,7 +7,8 @@ HERE = Path(__file__).parent
 
 def pytest_configure(config):
     config.addinivalue_line(
-        "markers", "slow: full label check over all test scores and fonts (run with -m slow)")
+        "markers", "slow: full label check over all test scores and fonts (run with -m slow)"
+    )
 
 
 def pytest_collection_modifyitems(config, items):

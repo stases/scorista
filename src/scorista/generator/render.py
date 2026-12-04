@@ -35,8 +35,10 @@ VRV_OPTIONS = {
     "breaks": "auto",
 }
 SERIF_SETTINGS = ({}, {"serif_family": "Nimbus Roman"})  # tried in this order
-_PROBE = ('<svg xmlns="http://www.w3.org/2000/svg" width="120px" height="60px">'
-          '<text x="5" y="45" font-family="Times, serif" font-size="40px">Ag</text></svg>')
+_PROBE = (
+    '<svg xmlns="http://www.w3.org/2000/svg" width="120px" height="60px">'
+    '<text x="5" y="45" font-family="Times, serif" font-size="40px">Ag</text></svg>'
+)
 
 
 @functools.cache
@@ -50,7 +52,8 @@ def resvg_fonts() -> dict:
         "resvg draws no text for Verovio's font-family 'Times, serif'; tried "
         + ", ".join(str(s or "resvg's default serif") for s in SERIF_SETTINGS)
         + ". Install Times, Liberation Serif (package liberation-serif-fonts or "
-        "fonts-liberation) or Nimbus Roman (package urw-base35-fonts or fonts-urw-base35).")
+        "fonts-liberation) or Nimbus Roman (package urw-base35-fonts or fonts-urw-base35)."
+    )
 
 
 def make_toolkit(font: str, options: dict | None = None) -> verovio.toolkit:
@@ -84,12 +87,12 @@ def pixel_size(width: float, height: float, zoom: float) -> tuple[int, int]:
     is rounded up to whole pixels, then scaled in 32-bit floats and rounded half away
     from zero (tiny-skia's `IntSize::scale_by`)."""
     z = np.float32(zoom)
-    return tuple(math.floor(float(np.float32(math.ceil(np.float32(v))) * z) + 0.5)
-                 for v in (width, height))
+    return tuple(
+        math.floor(float(np.float32(math.ceil(np.float32(v))) * z) + 0.5) for v in (width, height)
+    )
 
 
 def rasterise(svg_text: str, zoom: float) -> Image.Image:
     """Rasterise a cleaned page SVG (`Page.svg()`) on white."""
-    png = resvg_py.svg_to_bytes(svg_string=svg_text, zoom=zoom, background="white",
-                                **resvg_fonts())
+    png = resvg_py.svg_to_bytes(svg_string=svg_text, zoom=zoom, background="white", **resvg_fonts())
     return Image.open(io.BytesIO(bytes(png))).convert("RGB")

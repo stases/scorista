@@ -73,34 +73,52 @@ RUNS = {
     "7 scores x Leipzig/Bravura/Leland": (ALL_SCORES, ["Leipzig", "Bravura", "Leland"], 5175),
     "3 scores x Petaluma/Gootville": (
         ["stress.mei", "Bach_Invention_No_1_BVW.772.xml", "Schubert_Lindenbaum.mei"],
-        ["Petaluma", "Gootville"], 1708),
+        ["Petaluma", "Gootville"],
+        1708,
+    ),
     "other 4 scores x Petaluma/Gootville": (
         ["Accidentals.xml", "Notations.xml", "schoenberg_op19_2.xml", "mazurka06-2.krn"],
-        ["Petaluma", "Gootville"], 1728),
+        ["Petaluma", "Gootville"],
+        1728,
+    ),
 }
 
 # stress.mei, Leipzig, xmlIdSeed 1: every label of measure 1 in order, with the
 # notehead positions from pitch and clef (0 = bottom line).  Treble clef: E4 = 0,
 # so G4 = 2, A5 = 10, C6 = 12, E6 = 14.  Bass clef: G2 = 0, so A2 = 1, E3 = 5, C4 = 10.
 STRESS_MEASURE_1 = [
-    ("clef", "q8kt53j", None), ("keySig", "rapdi2a", None),
-    ("keyAccidental", "scjmehr", None), ("keyAccidental", "t1rmores", None),
-    ("keyAccidental", "u1fnttnl", None), ("timeSig", "vr90ud3", None),
+    ("clef", "q8kt53j", None),
+    ("keySig", "rapdi2a", None),
+    ("keyAccidental", "scjmehr", None),
+    ("keyAccidental", "t1rmores", None),
+    ("keyAccidental", "u1fnttnl", None),
+    ("timeSig", "vr90ud3", None),
     *[("ledgerLine", f"va734np-ledger{i}", None) for i in range(8, 14)],
     ("beam", "x15wwqth", None),
-    ("notehead", "yv3lqdm-head", 10), ("stem", "dxvimeh", None),          # A5
-    ("notehead", "z2gqwr3-head", 12), ("stem", "er631e3", None),          # C6
-    ("notehead", "a1pfogn4-head", 14), ("dot", "g1gv1amb", None),         # E6.
+    ("notehead", "yv3lqdm-head", 10),
+    ("stem", "dxvimeh", None),  # A5
+    ("notehead", "z2gqwr3-head", 12),
+    ("stem", "er631e3", None),  # C6
+    ("notehead", "a1pfogn4-head", 14),
+    ("dot", "g1gv1amb", None),  # E6.
     ("stem", "frvbxh6", None),
-    ("notehead", "b8j2ung-head", 2), ("stem", "hpvbxwl", None),           # G4
-    ("flag", "i1yz9fdu", None), ("accidental", "c1ahluu1", None),
-    ("clef", "w8re4ka", None), ("keySig", "xfke4ut", None),
-    ("keyAccidental", "y1uxmz7w", None), ("keyAccidental", "z1xnru6g", None),
-    ("keyAccidental", "a397pa4", None), ("timeSig", "b11f58t1", None),
-    ("ledgerLine", "d1iiegxs-ledger32", None), ("stem", "j16qode7", None),
-    ("notehead", "g14xmp24-head", 1), ("notehead", "hju2rxn-head", 5),   # A2, E3
-    ("notehead", "izodm98-head", 10),                                     # C4
-    ("rest", "j1mj6nxn", None), ("barline", "ushell2", None),
+    ("notehead", "b8j2ung-head", 2),
+    ("stem", "hpvbxwl", None),  # G4
+    ("flag", "i1yz9fdu", None),
+    ("accidental", "c1ahluu1", None),
+    ("clef", "w8re4ka", None),
+    ("keySig", "xfke4ut", None),
+    ("keyAccidental", "y1uxmz7w", None),
+    ("keyAccidental", "z1xnru6g", None),
+    ("keyAccidental", "a397pa4", None),
+    ("timeSig", "b11f58t1", None),
+    ("ledgerLine", "d1iiegxs-ledger32", None),
+    ("stem", "j16qode7", None),
+    ("notehead", "g14xmp24-head", 1),
+    ("notehead", "hju2rxn-head", 5),  # A2, E3
+    ("notehead", "izodm98-head", 10),  # C4
+    ("rest", "j1mj6nxn", None),
+    ("barline", "ushell2", None),
 ]
 
 
@@ -117,8 +135,9 @@ def render_first_page(name, font, options=None):
     mei = tk.getMEI()
     svg, zoom = render.render_page(tk, 1)
     page = svglabels.parse_page(svg, zoom)
-    rows = staffpos.note_positions(page, staffpos.symbolic_positions(mei),
-                                   staffpos.staff_ids_by_n(mei))
+    rows = staffpos.note_positions(
+        page, staffpos.symbolic_positions(mei), staffpos.staff_ids_by_n(mei)
+    )
     return page, zoom, rows
 
 
@@ -127,8 +146,16 @@ def check_score(name, font, pixel_per_class=PIXEL_PER_CLASS):
     tk = render.load(render.make_toolkit(font, SEED), score_path(name))
     mei = tk.getMEI()
     sym, staff_n_of = staffpos.symbolic_positions(mei), staffpos.staff_ids_by_n(mei)
-    res = {"labels": collections.Counter(), "positions": [], "errors": [], "missing": [],
-           "unlabelled": [], "blank": [], "off_page": [], "duplicate_ids": []}
+    res = {
+        "labels": collections.Counter(),
+        "positions": [],
+        "errors": [],
+        "missing": [],
+        "unlabelled": [],
+        "blank": [],
+        "off_page": [],
+        "duplicate_ids": [],
+    }
     rng = random.Random(f"{name}/{font}")
     for pno in range(1, min(tk.getPageCount(), MAX_PAGES) + 1):
         svg, zoom = render.render_page(tk, pno)
@@ -140,7 +167,7 @@ def check_score(name, font, pixel_per_class=PIXEL_PER_CLASS):
         ids = collections.Counter(lab.id for lab in page.labels)
         res["duplicate_ids"] += [i for i, n in ids.items() if n > 1]
         heads = [lab.note_id for lab in page.labels if lab.cls == "notehead"]
-        assert sorted(r["id"] for r in rows) == sorted(heads)   # one position per notehead
+        assert sorted(r["id"] for r in rows) == sorted(heads)  # one position per notehead
         img = render.rasterise(page.svg(), zoom)
         assert img.size == (page.width, page.height)
         res["blank"] += [(pno, lab.cls, lab.id) for lab in pixelcheck.blank_labels(img, page)]
@@ -177,8 +204,10 @@ def box_stats(errors):
 
 def assert_boxes(errors, missing, mean_max=MEAN_EDGE_ERROR_PX, within_min=WITHIN_1PX):
     mean, within, outside, loose = box_stats(errors)
-    print(f"pixel check: n={len(errors)} mean|err|={mean:.3f} px within 1 px={within:.4f} "
-          f"max ink outside={outside:.2f} px max looseness={loose:.2f} px")
+    print(
+        f"pixel check: n={len(errors)} mean|err|={mean:.3f} px within 1 px={within:.4f} "
+        f"max ink outside={outside:.2f} px max looseness={loose:.2f} px"
+    )
     assert not missing
     assert round(mean, 2) <= mean_max
     assert round(within, 3) >= within_min
@@ -189,8 +218,9 @@ def assert_boxes(errors, missing, mean_max=MEAN_EDGE_ERROR_PX, within_min=WITHIN
 def assert_positions(rows):
     wrong = [r for r in rows if r["sym"] != r["geo"]]
     residual = max(abs(r["raw"] - r["geo"]) for r in rows)
-    print(f"staff positions: noteheads={len(rows)} disagree={len(wrong)} "
-          f"max residual={residual:.3f}")
+    print(
+        f"staff positions: noteheads={len(rows)} disagree={len(wrong)} max residual={residual:.3f}"
+    )
     assert not wrong
     assert residual < MAX_POSITION_RESIDUAL
 
@@ -224,8 +254,11 @@ def test_stress_measure_1_symbols():
     page, _, rows = render_first_page("stress.mei", "Leipzig")
     pos = {f"{r['id']}-head": r for r in rows}
     first = next(iter(page.measures))
-    got = [(lab.cls, lab.id, pos[lab.id]["geo"] if lab.cls == "notehead" else None)
-           for lab in page.labels if lab.measure == first]
+    got = [
+        (lab.cls, lab.id, pos[lab.id]["geo"] if lab.cls == "notehead" else None)
+        for lab in page.labels
+        if lab.measure == first
+    ]
     assert got == STRESS_MEASURE_1
     assert all(pos[i]["sym"] == p for _, i, p in STRESS_MEASURE_1 if p is not None)
 
@@ -236,9 +269,11 @@ def test_title_ink_in_page_image():
     img = render.rasterise(page.svg(), zoom)
     assert img.size == (page.width, page.height)
     (title,) = [lab for lab in page.labels if lab.cls == "other:pgHead"]
-    pad = 20   # nothing else is drawn within 20 px of the title
+    pad = 20  # nothing else is drawn within 20 px of the title
     x0, y0 = int(title.box[0]) - pad, int(title.box[1]) - pad
-    region = np.asarray(img.convert("L"))[y0:int(title.box[3]) + pad, x0:int(title.box[2]) + pad]
+    region = np.asarray(img.convert("L"))[
+        y0 : int(title.box[3]) + pad, x0 : int(title.box[2]) + pad
+    ]
     ys, xs = np.nonzero(region < 128)
     ink = (x0 + xs.min(), y0 + ys.min(), x0 + xs.max() + 1, y0 + ys.max() + 1)
     assert all(abs(e) <= 1 for e in pixelcheck.edge_errors(title.box, ink))
@@ -248,8 +283,9 @@ def test_lyrics_and_positions():
     res = check_score("Schubert_Lindenbaum.mei", "Leipzig", pixel_per_class=0)
     assert_page_checks(res)
     assert res["labels"]["other:syl"] > 0
-    assert (sum(res["labels"].values()), len(res["positions"])) == \
-        COUNTS_LEIPZIG["Schubert_Lindenbaum.mei"]
+    assert (sum(res["labels"].values()), len(res["positions"])) == COUNTS_LEIPZIG[
+        "Schubert_Lindenbaum.mei"
+    ]
     assert_positions(res["positions"])
 
 
@@ -261,24 +297,35 @@ def test_edge_cases():
     # (note @staff, exactly at the clef change), chord A4/C5 = 3/5 (@staff on the chord).
     # C5 stays on staff 1 in treble clef: 5.
     expected = {"x1": 5, "x2": 2, "x3a": 3, "x3b": 5, "x4": 3}
-    assert {i: (pos[i]["geo"], pos[i]["sym"]) for i in expected} == \
-        {i: (p, p) for i, p in expected.items()}
+    assert {i: (pos[i]["geo"], pos[i]["sym"]) for i in expected} == {
+        i: (p, p) for i, p in expected.items()
+    }
     assert [pos[i]["cross"] for i in expected] == [False, True, True, True, False]
     # Measures 2-5: one slur over four systems, one label per segment, distinct ids.
     assert len(page.systems) == 5
-    assert [lab.id for lab in page.labels if lab.cls == "slur"] == \
-        ["long", "long-cont", "long-cont-2", "long-cont-3"]
+    assert [lab.id for lab in page.labels if lab.cls == "slur"] == [
+        "long",
+        "long-cont",
+        "long-cont-2",
+        "long-cont-3",
+    ]
     # Measure 6: hidden notes (MEI @visible="false") get no labels; their beam is drawn
     # and labelled.
     hidden = {"h1", "h2", "h3", "h4", "h5"}
-    assert not [lab.id for lab in page.labels if lab._g is not None
-                and any(a.get("id") in hidden for a in lab._g.iterancestors())]
+    assert not [
+        lab.id
+        for lab in page.labels
+        if lab._g is not None and any(a.get("id") in hidden for a in lab._g.iterancestors())
+    ]
     assert {"v1-head", "vb"} <= {lab.id for lab in page.labels}
     assert "v1" in pos and not hidden & set(pos)
     img = render.rasterise(page.svg(), zoom)
     assert pixelcheck.blank_labels(img, page) == []
-    assert [lab.id for lab in page.labels if lab.elems
-            and pixelcheck.ink_on_page(page, lab, zoom, img) < MIN_INK_ON_PAGE] == []
+    assert [
+        lab.id
+        for lab in page.labels
+        if lab.elems and pixelcheck.ink_on_page(page, lab, zoom, img) < MIN_INK_ON_PAGE
+    ] == []
     assert page.unlabelled == []
     assert_positions(rows)
 
@@ -296,8 +343,7 @@ def test_full_run(run):
             missing += res["missing"]
             rows += res["positions"]
             if font == "Leipzig":
-                assert (sum(res["labels"].values()), len(res["positions"])) == \
-                    COUNTS_LEIPZIG[name]
+                assert (sum(res["labels"].values()), len(res["positions"])) == COUNTS_LEIPZIG[name]
     print(run)
     assert_positions(rows)
     assert_boxes(errors, missing)

@@ -54,8 +54,12 @@ def _clef_from(el, prefix=""):
     if shape is None:
         return None
     line = g(prefix + "line") or {"G": "2", "F": "4", "C": "3"}.get(shape, "3")
-    return {"shape": shape, "line": line, "dis": g(prefix + "dis"),
-            "place": g(prefix + "dis.place")}
+    return {
+        "shape": shape,
+        "line": line,
+        "dis": g(prefix + "dis"),
+        "place": g(prefix + "dis.place"),
+    }
 
 
 def _staffdef_clef(sd):
@@ -75,7 +79,7 @@ def _dur(el, ratio):
         return Fraction(0)
     base = Fraction(1, int(d))
     dots = int(el.get("dots", "0"))
-    total = base * (2 - Fraction(1, 2 ** dots))
+    total = base * (2 - Fraction(1, 2**dots))
     return total * ratio
 
 
@@ -85,7 +89,7 @@ def _walk(node, t, ratio, sn, order, changes, notes):
     for ch in node:
         if not isinstance(ch.tag, str):
             continue
-        tg = ch.tag[len(MEI):]
+        tg = ch.tag[len(MEI) :]
         o = next(order)
         if tg == "clef":
             changes.setdefault(sn, []).append((t, o, _clef_from(ch)))
@@ -118,10 +122,10 @@ def symbolic_positions(mei_text: str):
     staff up to and including its onset, wherever that staff is encoded.
     """
     root = etree.fromstring(mei_text.encode())
-    current = {}          # staff n -> clef dict (state at measure start)
+    current = {}  # staff n -> clef dict (state at measure start)
     out = {}
     for el in root.iter(f"{MEI}scoreDef", f"{MEI}staffDef", f"{MEI}measure"):
-        tag = el.tag[len(MEI):]
+        tag = el.tag[len(MEI) :]
         if tag == "staffDef":
             c = _staffdef_clef(el)
             if c is not None and el.get("n"):
@@ -148,10 +152,17 @@ def symbolic_positions(mei_text: str):
             clef = max(cand, key=lambda c: (c[0], c[1]))[2] if cand else None
             pname, octv = nt.get("pname"), nt.get("oct")
             pos = clef_position(clef, pname, octv) if (clef and pname and octv) else None
-            out[nt.get(XMLID)] = {"position": pos, "staff_n": draw_n, "encoded_staff_n": sn,
-                                  "clef": clef, "pname": pname, "oct": octv,
-                                  "oct_ges": nt.get("oct.ges"), "grace": bool(nt.get("grace")),
-                                  "cross": draw_n != sn}
+            out[nt.get(XMLID)] = {
+                "position": pos,
+                "staff_n": draw_n,
+                "encoded_staff_n": sn,
+                "clef": clef,
+                "pname": pname,
+                "oct": octv,
+                "oct_ges": nt.get("oct.ges"),
+                "grace": bool(nt.get("grace")),
+                "cross": draw_n != sn,
+            }
         # clef state carried into the next measure = last change per staff
         for n, lst in changes.items():
             current[n] = max(lst, key=lambda c: (c[0], c[1]))[2]
@@ -188,9 +199,20 @@ def note_positions(page, sym: dict, staff_n_of: dict) -> list[dict]:
         if s.get("cross"):
             drawn = by_measure_n.get((lab.measure, s["staff_n"]), enc)
         geo, raw = geometric_position(lab.box, drawn.line_ys)
-        rows.append({"id": lab.note_id, "geo": geo, "raw": raw, "geo_encoded_staff": geo_enc,
-                     "sym": s.get("position"), "pitch": f"{s.get('pname')}{s.get('oct')}",
-                     "clef": s.get("clef"), "cross": s.get("cross", False),
-                     "grace": s.get("grace", False), "oct_ges": s.get("oct_ges"),
-                     "glyph": lab.glyph, "measure": lab.measure})
+        rows.append(
+            {
+                "id": lab.note_id,
+                "geo": geo,
+                "raw": raw,
+                "geo_encoded_staff": geo_enc,
+                "sym": s.get("position"),
+                "pitch": f"{s.get('pname')}{s.get('oct')}",
+                "clef": s.get("clef"),
+                "cross": s.get("cross", False),
+                "grace": s.get("grace", False),
+                "oct_ges": s.get("oct_ges"),
+                "glyph": lab.glyph,
+                "measure": lab.measure,
+            }
+        )
     return rows
