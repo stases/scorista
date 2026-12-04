@@ -18,8 +18,12 @@ DATASET = "audiolabs_v2"
 REPO = "apacha/OMR-Datasets"
 TAG = "datasets"
 # Locally measured on the pinned release asset. GitHub supplied no digest.
-ARCHIVE = Asset("AudioLabs_v2.zip", 263_569_712,
-                "0b5ffff7503baa77027182054c553eabc8734b1fa32dbb708e81e30181933bfa", 35501139)
+ARCHIVE = Asset(
+    "AudioLabs_v2.zip",
+    263_569_712,
+    "0b5ffff7503baa77027182054c553eabc8734b1fa32dbb708e81e30181933bfa",
+    35501139,
+)
 
 
 def crc32(path):
@@ -32,7 +36,9 @@ def crc32(path):
 
 def unpack(archive, dest):
     dest = dest.resolve()
-    special_dos_types = 0x08 | stat.FILE_ATTRIBUTE_REPARSE_POINT | stat.FILE_ATTRIBUTE_DEVICE  # Volume label, link or device
+    special_dos_types = (
+        0x08 | stat.FILE_ATTRIBUTE_REPARSE_POINT | stat.FILE_ATTRIBUTE_DEVICE
+    )  # Volume label, link or device
     with zipfile.ZipFile(archive) as source:
         for member in source.infolist():
             name = PureWindowsPath(member.filename)
@@ -40,15 +46,23 @@ def unpack(archive, dest):
             kind = stat.S_IFMT(member.external_attr >> 16)
             expected_kind = stat.S_IFDIR if member.is_dir() else stat.S_IFREG
             # ZIPs made on Windows can omit the Unix file type entirely.
-            if (name.anchor or ".." in name.parts or '\\' in member.filename
-                    or kind not in (0, expected_kind) or member.external_attr & special_dos_types
-                    or not path.resolve().is_relative_to(dest)):
+            if (
+                name.anchor
+                or ".." in name.parts
+                or "\\" in member.filename
+                or kind not in (0, expected_kind)
+                or member.external_attr & special_dos_types
+                or not path.resolve().is_relative_to(dest)
+            ):
                 raise ValueError(f"Unsafe archive entry {member.filename!r}")
             if member.is_dir():
                 path.mkdir(parents=True, exist_ok=True)
                 continue
-            if (path.is_file() and path.stat().st_size == member.file_size
-                    and crc32(path) == member.CRC):
+            if (
+                path.is_file()
+                and path.stat().st_size == member.file_size
+                and crc32(path) == member.CRC
+            ):
                 continue
             path.parent.mkdir(parents=True, exist_ok=True)
             pending = path.with_suffix(path.suffix + ".part")
@@ -78,7 +92,9 @@ def annotation_inventory(dest):
         "boxes_per_class": dict(boxes),
         "unique_boxes_per_class": dict(unique_boxes),
         "duplicate_boxes": len(annotations) - len(coordinates),
-        "pages_with_duplicate_boxes": len({image for (image, _, _), count in coordinates.items() if count > 1}),
+        "pages_with_duplicate_boxes": len(
+            {image for (image, _, _), count in coordinates.items() if count > 1}
+        ),
         "boxes_total": sum(boxes.values()),
         "coco_licenses": licenses,
         "image_counts_by_license_id": dict(Counter(i["license"] for i in images)),

@@ -1,11 +1,12 @@
 """Offline checks for pinned Git checkouts and score inventories."""
+
 import hashlib
 import importlib.util
 import json
 import stat
 import subprocess
-from zipfile import ZipFile, ZipInfo
 from pathlib import Path
+from zipfile import ZipFile, ZipInfo
 
 import pytest
 
@@ -38,27 +39,42 @@ def test_resume_batches_and_skip_complete():
 
 
 def test_imslp_file_ids_preserve_padding_and_exclude_work_links():
-    refs = {"song": "#01234\xa0", "quartet": "#3456  ", "work": "https://imslp.org/wiki/Work",
-            "audio": "", "unknown": "#?"}
+    refs = {
+        "song": "#01234\xa0",
+        "quartet": "#3456  ",
+        "work": "https://imslp.org/wiki/Work",
+        "audio": "",
+        "unknown": "#?",
+    }
     assert fetch.catalogue_file_ids(refs) == {"song": "#01234", "quartet": "#3456"}
 
 
-@pytest.mark.parametrize("source,expected", [
-    ("IMSLP #06303", "#06303"),
-    ("https://imslp.org/wiki/Some_work", None),
-    ("https://musescore.com/score/5073154", None),
-])
+@pytest.mark.parametrize(
+    "source,expected",
+    [
+        ("IMSLP #06303", "#06303"),
+        ("https://imslp.org/wiki/Some_work", None),
+        ("https://musescore.com/score/5073154", None),
+    ],
+)
 def test_embedded_orchestra_imslp_id(tmp_path, source, expected):
     path = tmp_path / "movement.mxl"
     with ZipFile(path, "w") as archive:
-        archive.writestr("META-INF/container.xml",
-                         '<container><rootfiles><rootfile full-path="main.xml"/></rootfiles></container>')
-        archive.writestr("main.xml", f"<score-partwise><identification><source>{source}</source>"
-                         "</identification><part-list/><credit>IMSLP #999</credit></score-partwise>")
+        archive.writestr(
+            "META-INF/container.xml",
+            '<container><rootfiles><rootfile full-path="main.xml"/></rootfiles></container>',
+        )
+        archive.writestr(
+            "main.xml",
+            f"<score-partwise><identification><source>{source}</source>"
+            "</identification><part-list/><credit>IMSLP #999</credit></score-partwise>",
+        )
     assert fetch.embedded_imslp_id(path) == expected
 
 
-@pytest.mark.parametrize("name,mode", [("../x", stat.S_IFREG), ("/x", stat.S_IFREG), ("link", stat.S_IFLNK)])
+@pytest.mark.parametrize(
+    "name,mode", [("../x", stat.S_IFREG), ("/x", stat.S_IFREG), ("link", stat.S_IFLNK)]
+)
 def test_reject_unsafe_mxl_member(tmp_path, name, mode):
     path = tmp_path / "unsafe.mxl"
     with ZipFile(path, "w") as archive:
@@ -88,7 +104,11 @@ def upstream(tmp_path):
         revision = fetch.git(repo, "rev-parse", "HEAD").decode().strip()
         tree = fetch.git(repo, "rev-parse", "HEAD^{tree}").decode().strip()
         line = hashlib.sha256(version).hexdigest() + "  scores/work/sq123.mscz\n"
-        pins.append(fetch.Snapshot("fixture", revision, tree, hashlib.sha256(line.encode()).hexdigest(), len(version)))
+        pins.append(
+            fetch.Snapshot(
+                "fixture", revision, tree, hashlib.sha256(line.encode()).hexdigest(), len(version)
+            )
+        )
     return repo, pins
 
 
@@ -124,7 +144,9 @@ def test_pinned_checkout_repair_and_offline_rerun(tmp_path, upstream, monkeypatc
 def test_inventory_musescore_only(upstream, monkeypatch):
     repo, _ = upstream
     # Isolate classification of actual tracked files from the upstream catalogue schema.
-    monkeypatch.setattr(fetch, "score_catalogue", lambda *_: {"on_disk_with_catalogue_imslp_file_id": 0})
+    monkeypatch.setattr(
+        fetch, "score_catalogue", lambda *_: {"on_disk_with_catalogue_imslp_file_id": 0}
+    )
     facts = fetch.inventory(repo)
     assert facts["unique_scores"] == facts["musescore_only"] == 1
     assert facts["direct_musicxml"] == 0
@@ -136,7 +158,9 @@ def test_full_rerun_preserves_date_for_same_pins(tmp_path, upstream, monkeypatch
     monkeypatch.setenv("SCORISTA_DATA", str(tmp_path))
     monkeypatch.setattr(fetch, "CORPORA", {"StringQuartets": first})
     monkeypatch.setattr(fetch, "source_url", lambda _: repo.as_uri())
-    monkeypatch.setattr(fetch, "score_catalogue", lambda *_: {"on_disk_with_catalogue_imslp_file_id": 0})
+    monkeypatch.setattr(
+        fetch, "score_catalogue", lambda *_: {"on_disk_with_catalogue_imslp_file_id": 0}
+    )
     fetch.run("openscore", fetch.fetch_corpora)
     report_path = root / "FETCH_REPORT.json"
     old = json.loads(report_path.read_bytes())
@@ -155,7 +179,9 @@ def test_full_rerun_preserves_date_for_same_pins(tmp_path, upstream, monkeypatch
     assert same["corpora"]["StringQuartets"]["checkout_sha256"] == first.checkout_sha256
     assert same["corpora"]["StringQuartets"]["tree"] == first.tree
     subprocess.run(["sha256sum", "--check", "--status", "SHA256SUMS"], cwd=root, check=True)
-    payload = [p for p in root.rglob("*") if p.is_file() and p not in (report_path, root / ".fetch.lock")]
+    payload = [
+        p for p in root.rglob("*") if p.is_file() and p not in (report_path, root / ".fetch.lock")
+    ]
     assert same["bytes_on_disk"] == sum(p.stat().st_size for p in payload)
     assert sum(same["file_counts_by_type"].values()) == len(payload)
     monkeypatch.setitem(fetch.CORPORA, "StringQuartets", second)
@@ -170,9 +196,14 @@ def test_orchestra_file_ids_use_dataset_relative_paths(tmp_path, monkeypatch):
     score = corpus / "data/composer/work/1/score.mxl"
     score.parent.mkdir(parents=True)
     with ZipFile(score, "w") as archive:
-        archive.writestr("META-INF/container.xml", '<container><rootfile full-path="main.xml"/></container>')
-        archive.writestr("main.xml", "<score-partwise><identification><source>IMSLP #42</source>"
-                         "</identification></score-partwise>")
+        archive.writestr(
+            "META-INF/container.xml", '<container><rootfile full-path="main.xml"/></container>'
+        )
+        archive.writestr(
+            "main.xml",
+            "<score-partwise><identification><source>IMSLP #42</source>"
+            "</identification></score-partwise>",
+        )
     fetch.git(corpus, "init", "-q")
     fetch.git(corpus, "add", "data")
     monkeypatch.setattr(fetch, "score_catalogue", lambda *_: {})

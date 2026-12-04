@@ -1,12 +1,13 @@
 """Offline tests for the pinned DeepScoresV2 dense fetch."""
+
 import hashlib
 import importlib.util
 import io
 import json
 import shutil
+import tarfile
 from datetime import UTC, datetime
 from pathlib import Path
-import tarfile
 
 import pytest
 
@@ -57,8 +58,10 @@ def test_resume_or_restart(tmp_path, monkeypatch, release, status):
         body = release[5:] if status == 206 else release
         response = io.BytesIO(body)
         response.status = status
-        response.headers = {"Content-Length": str(len(body)),
-                            "Content-Range": f"bytes 5-{len(release)-1}/{len(release)}"}
+        response.headers = {
+            "Content-Length": str(len(body)),
+            "Content-Range": f"bytes 5-{len(release) - 1}/{len(release)}",
+        }
         return response
 
     monkeypatch.setattr(fetcher, "urlopen", respond)
@@ -75,7 +78,9 @@ def test_reject_oversized_response(tmp_path, monkeypatch, release, with_length):
     response.status = 200
     response.headers = {"Content-Length": str(len(body))} if with_length else {}
     monkeypatch.setattr(fetcher, "urlopen", lambda *a, **k: response)
-    with pytest.raises(ValueError, match="server announced" if with_length else "exceeds the pinned"):
+    with pytest.raises(
+        ValueError, match="server announced" if with_length else "exceeds the pinned"
+    ):
         fetcher.fetch(tmp_path)
     assert not (tmp_path / fetcher.ARCHIVE).exists()
     part = tmp_path / (fetcher.ARCHIVE + ".part")
@@ -145,11 +150,14 @@ def test_unpack_repairs_truncation_and_skips_complete(tmp_path, monkeypatch):
     assert path.read_bytes() == b"abc"
 
 
-@pytest.mark.parametrize("name, kind, message", [
-    ("../x", tarfile.REGTYPE, "Unsafe archive path"),
-    ("/x", tarfile.REGTYPE, "Unsafe archive path"),
-    ("link", tarfile.SYMTYPE, "Unsupported archive entry"),
-])
+@pytest.mark.parametrize(
+    "name, kind, message",
+    [
+        ("../x", tarfile.REGTYPE, "Unsafe archive path"),
+        ("/x", tarfile.REGTYPE, "Unsafe archive path"),
+        ("link", tarfile.SYMTYPE, "Unsupported archive entry"),
+    ],
+)
 def test_reject_unsafe_members(tmp_path, name, kind, message):
     root = tmp_path / "dataset"
     root.mkdir()
@@ -168,21 +176,34 @@ def test_reject_unsafe_members(tmp_path, name, kind, message):
 
 def test_positions_and_class_mapping(tmp_path):
     path = tmp_path / "split.json"
-    classes = {"1": {"name": "noteheadBlackOnLine", "annotation_set": "deepscores"},
-               "2": {"name": "stem", "annotation_set": "deepscores"},
-               "3": {"name": "rest", "annotation_set": "deepscores"},
-               "4": {"name": "notehead", "annotation_set": "muscima++"}}
-    path.write_text(json.dumps({
-        "annotation_sets": ["muscima++", "deepscores"], "categories": classes,
-        "images": [{"id": 0}], "annotations": {
-            "a": {"cat_id": ["4", "1"], "comments": "instance:#000;rel_position:-3;"},
-            "b": {"cat_id": ["4", "1"], "comments": "instance:#001;"},
-            "c": {"cat_id": ["4", "2"], "comments": "rel_position:0;"},
-        },
-    }))
+    classes = {
+        "1": {"name": "noteheadBlackOnLine", "annotation_set": "deepscores"},
+        "2": {"name": "stem", "annotation_set": "deepscores"},
+        "3": {"name": "rest", "annotation_set": "deepscores"},
+        "4": {"name": "notehead", "annotation_set": "muscima++"},
+    }
+    path.write_text(
+        json.dumps(
+            {
+                "annotation_sets": ["muscima++", "deepscores"],
+                "categories": classes,
+                "images": [{"id": 0}],
+                "annotations": {
+                    "a": {"cat_id": ["4", "1"], "comments": "instance:#000;rel_position:-3;"},
+                    "b": {"cat_id": ["4", "1"], "comments": "instance:#001;"},
+                    "c": {"cat_id": ["4", "2"], "comments": "rel_position:0;"},
+                },
+            }
+        )
+    )
     stats, declared, observed = fetcher.split_stats(path)
     assert set(declared) == {"1", "2", "3"}
     assert observed == {"1", "2"}
-    assert stats == {"image_records": 1, "annotations": 3, "noteheads": 2,
-                     "with_rel_position": 2, "noteheads_with_rel_position": 1,
-                     "rel_position_range": {"all": [-3, 0], "noteheads": [-3, -3]}}
+    assert stats == {
+        "image_records": 1,
+        "annotations": 3,
+        "noteheads": 2,
+        "with_rel_position": 2,
+        "noteheads_with_rel_position": 1,
+        "rel_position_range": {"all": [-3, 0], "noteheads": [-3, -3]},
+    }

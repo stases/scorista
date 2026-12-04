@@ -1,4 +1,5 @@
 """Import the standalone fetch scripts as their uv entry points would."""
+
 import socket
 import sys
 from pathlib import Path

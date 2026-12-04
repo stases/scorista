@@ -43,13 +43,16 @@ def test_resume_partial(tmp_path, monkeypatch):
     assert path.read_bytes() == b"abc"
 
 
-@pytest.mark.parametrize(("name", "kind", "error"), [
-    ("../x", tarfile.REGTYPE, "Unsafe"),
-    ("/x", tarfile.REGTYPE, "Unsafe"),
-    ("link", tarfile.SYMTYPE, "Unsupported"),
-    ("hardlink", tarfile.LNKTYPE, "Unsupported"),
-    ("pipe", tarfile.FIFOTYPE, "Unsupported"),
-])
+@pytest.mark.parametrize(
+    ("name", "kind", "error"),
+    [
+        ("../x", tarfile.REGTYPE, "Unsafe"),
+        ("/x", tarfile.REGTYPE, "Unsafe"),
+        ("link", tarfile.SYMTYPE, "Unsupported"),
+        ("hardlink", tarfile.LNKTYPE, "Unsupported"),
+        ("pipe", tarfile.FIFOTYPE, "Unsupported"),
+    ],
+)
 def test_reject_unsafe_member(tmp_path, name, kind, error):
     archive = tmp_path / "test.tgz"
     with tarfile.open(archive, "w:gz") as tar:
@@ -81,7 +84,9 @@ def test_complete_archives_offline(tmp_path, monkeypatch):
     monkeypatch.setattr(fetch.subprocess, "run", no_network)
     monkeypatch.setattr(fetch, "SIZES", sizes)
     monkeypatch.setattr(fetch, "SHA256", hashes)
-    monkeypatch.setattr(fetch, "survey", lambda root: {"file_counts_by_type": {".txt": 2}, "system_triplets": 0})
+    monkeypatch.setattr(
+        fetch, "survey", lambda root: {"file_counts_by_type": {".txt": 2}, "system_triplets": 0}
+    )
     report_path = Path("FETCH_REPORT.json")
     date = "2024-02-01T10:00:00+00:00"
     report_path.write_text(json.dumps({"date_fetched_utc": date}))

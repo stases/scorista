@@ -8,7 +8,7 @@ import shutil
 import tarfile
 from collections import Counter
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from http.client import HTTPException
 from pathlib import Path
 from urllib.request import Request, urlopen
@@ -44,9 +44,12 @@ def release_metadata(url):
 
 def check_metadata(metadata, asset, url):
     entry = next((item for item in metadata if item["name"] == asset.name), None)
-    if (entry is None or entry["browser_download_url"] != url
-            or entry["size"] != asset.size
-            or (asset.asset_id is not None and asset.asset_id != entry["id"])):
+    if (
+        entry is None
+        or entry["browser_download_url"] != url
+        or entry["size"] != asset.size
+        or (asset.asset_id is not None and asset.asset_id != entry["id"])
+    ):
         raise ValueError(f"Release metadata differs from pin for {asset.name}")
     digest = entry.get("digest")
     if digest and digest != f"sha256:{asset.sha256}":
@@ -108,7 +111,7 @@ def fetch_date(root, *, downloaded=False, marker=".fetch-date"):
     report = root / "FETCH_REPORT.json"
     date = json.loads(report.read_bytes()).get("date_fetched_utc") if report.exists() else None
     if not date and downloaded:
-        date = datetime.now(timezone.utc).isoformat()
+        date = datetime.now(UTC).isoformat()
     if date:
         write_bytes(stamp, (date + "\n").encode())
     return date
@@ -186,13 +189,15 @@ def fetch_assets(root, repo, tag, assets):
                     if asset == assets[0]:
                         published = digest
                 download(path, partial, url, asset)
-            date = datetime.now(timezone.utc).isoformat()
+            date = datetime.now(UTC).isoformat()
         if dates.get(asset.name) is None and date is not None:
             dates[asset.name] = date
             write_bytes(dates_path, (json.dumps(dates, indent=2) + "\n").encode())
 
     checksums = {asset.name: asset.sha256 for asset in assets}
-    write_bytes(root / "SHA256SUMS", "".join(f"{sha}  {name}\n" for name, sha in checksums.items()).encode())
+    write_bytes(
+        root / "SHA256SUMS", "".join(f"{sha}  {name}\n" for name, sha in checksums.items()).encode()
+    )
     return {
         "source_urls": [*urls, metadata_url],
         "release_tag": tag,
@@ -206,12 +211,17 @@ def fetch_assets(root, repo, tag, assets):
 
 
 def write_report(root, report):
-    bookkeeping = {root / name for name in (".fetch.lock", ".fetch-dates.json", "SHA256SUMS", "FETCH_REPORT.json")}
+    bookkeeping = {
+        root / name
+        for name in (".fetch.lock", ".fetch-dates.json", "SHA256SUMS", "FETCH_REPORT.json")
+    }
     files = [p for p in root.rglob("*") if p.is_file() and p not in bookkeeping]
     report.update(
         bytes_on_disk=sum(p.stat().st_size for p in files),
         size_scope="Apparent payload bytes, excluding fetch bookkeeping",
-        file_counts_per_type=dict(sorted(Counter(p.suffix.lower() or "(none)" for p in files).items())),
+        file_counts_per_type=dict(
+            sorted(Counter(p.suffix.lower() or "(none)" for p in files).items())
+        ),
     )
     contents = json.dumps(report, indent=2)
     write_bytes(root / "FETCH_REPORT.json", (contents + "\n").encode())

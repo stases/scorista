@@ -3,6 +3,7 @@
 # dependencies = []
 # ///
 """Fetch the original dense DeepScoresV2 release and inventory its annotations."""
+
 import json
 import os
 import re
@@ -10,7 +11,8 @@ from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
 from urllib.request import Request, urlopen
 
-from _common import CHUNK, check_space, digest, fetch_date, run, unpack_tar as unpack, write_bytes, write_json
+from _common import CHUNK, check_space, digest, fetch_date, run, write_bytes, write_json
+from _common import unpack_tar as unpack
 
 DATASET = "deepscores_v2_dense"
 RECORD = "https://zenodo.org/records/4012193"
@@ -89,10 +91,18 @@ def split_stats(path):
     with path.open("rb") as f:
         data = json.load(f)
     index = data["annotation_sets"].index("deepscores")
-    classes = {key: cat["name"] for key, cat in data["categories"].items()
-               if cat["annotation_set"] == "deepscores"}
-    counts = Counter(annotations=len(data["annotations"]), image_records=len(data["images"]),
-                     noteheads=0, with_rel_position=0, noteheads_with_rel_position=0)
+    classes = {
+        key: cat["name"]
+        for key, cat in data["categories"].items()
+        if cat["annotation_set"] == "deepscores"
+    }
+    counts = Counter(
+        annotations=len(data["annotations"]),
+        image_records=len(data["images"]),
+        noteheads=0,
+        with_rel_position=0,
+        noteheads_with_rel_position=0,
+    )
     positions = set()
     notehead_positions = set()
     used = set()
@@ -108,8 +118,10 @@ def split_stats(path):
             positions.add(position)
             if notehead:
                 notehead_positions.add(position)
-    ranges = {name: [min(values), max(values)] if values else []
-              for name, values in (("all", positions), ("noteheads", notehead_positions))}
+    ranges = {
+        name: [min(values), max(values)] if values else []
+        for name, values in (("all", positions), ("noteheads", notehead_positions))
+    }
     return dict(counts, rel_position_range=ranges), classes, used
 
 
@@ -123,7 +135,9 @@ def write_inventory(root, archive, date):
     if not annotations:
         raise ValueError("Missing annotation JSON")
     with ProcessPoolExecutor(max_workers=2) as pool:
-        for path, (stats, declared, observed) in zip(annotations, pool.map(split_stats, annotations)):
+        for path, (stats, declared, observed) in zip(
+            annotations, pool.map(split_stats, annotations), strict=True
+        ):
             if classes and declared != classes:
                 raise ValueError("Inconsistent class map across annotation files")
             classes = declared
@@ -132,15 +146,21 @@ def write_inventory(root, archive, date):
     payload = [archive, *files]
     apparent_bytes = sum(p.stat().st_size for p in payload)
     report = {
-        "dataset": DATASET, "version": "2.0", "source_urls": [RECORD, archive_url()],
-        "licence": "CC BY 4.0", "published_md5": MD5, "archive_sha256": SHA256,
+        "dataset": DATASET,
+        "version": "2.0",
+        "source_urls": [RECORD, archive_url()],
+        "licence": "CC BY 4.0",
+        "published_md5": MD5,
+        "archive_sha256": SHA256,
         "date_fetched_utc": date,
         "archive_bytes": archive.stat().st_size,
         "size_scope": "archive and extracted regular files",
-        "bytes_on_disk": apparent_bytes, "apparent_bytes": apparent_bytes,
+        "bytes_on_disk": apparent_bytes,
+        "apparent_bytes": apparent_bytes,
         "files_per_type": dict(Counter(".tar.gz" if p == archive else p.suffix for p in payload)),
         "files_per_directory": dict(Counter(str(p.parent.relative_to(root)) for p in files)),
-        "deepscores_classes_declared": len(classes), "deepscores_classes_observed": len(used),
+        "deepscores_classes_declared": len(classes),
+        "deepscores_classes_observed": len(used),
         "annotation_files": splits,
     }
     write_json(root / "FETCH_REPORT.json", report)

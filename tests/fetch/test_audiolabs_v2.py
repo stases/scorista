@@ -2,15 +2,16 @@ import json
 import stat
 import zipfile
 
-import pytest
-
 import _common as common
 import audiolabs_v2 as fetch
+import pytest
 
 
 def test_release_url():
-    assert (f"https://github.com/{fetch.REPO}/releases/download/{fetch.TAG}/{fetch.ARCHIVE.name}"
-            == "https://github.com/apacha/OMR-Datasets/releases/download/datasets/AudioLabs_v2.zip")
+    assert (
+        f"https://github.com/{fetch.REPO}/releases/download/{fetch.TAG}/{fetch.ARCHIVE.name}"
+        == "https://github.com/apacha/OMR-Datasets/releases/download/datasets/AudioLabs_v2.zip"
+    )
 
 
 def test_unpack_repairs_corrupt_member_and_skips_intact_member(tmp_path):
@@ -33,13 +34,17 @@ def test_annotation_inventory_counts_each_coco_box_once(tmp_path):
     img = tmp_path / "score/img"
     img.mkdir(parents=True)
     (img / "page.png").touch()
-    (coco / "all_annotations.json").write_text(json.dumps({
-        "info": {"version": "2.2"},
-        "images": [{"id": 3, "file_name": "page.png", "license": 2}],
-        "categories": [{"id": "1", "name": "stave"}],
-        "licenses": [{"id": "2", "name": "test license"}],
-        "annotations": [{"image_id": 3, "category_id": 1, "bbox": [1, 2, 3, 4]}] * 2,
-    }))
+    (coco / "all_annotations.json").write_text(
+        json.dumps(
+            {
+                "info": {"version": "2.2"},
+                "images": [{"id": 3, "file_name": "page.png", "license": 2}],
+                "categories": [{"id": "1", "name": "stave"}],
+                "licenses": [{"id": "2", "name": "test license"}],
+                "annotations": [{"image_id": 3, "category_id": 1, "bbox": [1, 2, 3, 4]}] * 2,
+            }
+        )
+    )
     inventory = fetch.annotation_inventory(tmp_path)
     assert inventory["page_images"] == inventory["pages_with_boxes"] == 1
     assert inventory["boxes_per_class"] == {"stave": 2}
@@ -51,10 +56,17 @@ def test_annotation_inventory_counts_each_coco_box_once(tmp_path):
         fetch.annotation_inventory(tmp_path)
 
 
-@pytest.mark.parametrize(("name", "mode"), [
-    ("../x", stat.S_IFREG), ("a/../x", stat.S_IFREG), ("absolute", stat.S_IFREG),
-    ("symlink", stat.S_IFLNK), ("fifo", stat.S_IFIFO), ("device", stat.S_IFCHR),
-])
+@pytest.mark.parametrize(
+    ("name", "mode"),
+    [
+        ("../x", stat.S_IFREG),
+        ("a/../x", stat.S_IFREG),
+        ("absolute", stat.S_IFREG),
+        ("symlink", stat.S_IFLNK),
+        ("fifo", stat.S_IFIFO),
+        ("device", stat.S_IFCHR),
+    ],
+)
 def test_reject_unsafe_members(tmp_path, name, mode):
     archive = tmp_path / "release.zip"
     dest = tmp_path / "unpacked"
@@ -75,9 +87,15 @@ def test_complete_archive_fetch_is_offline(tmp_path, monkeypatch):
     root = tmp_path / fetch.DATASET
     root.mkdir()
     archive = root / fetch.ARCHIVE.name
-    inventory = json.dumps({
-        "info": {"version": "2.2"}, "images": [], "categories": [], "annotations": [], "licenses": [],
-    }).encode()
+    inventory = json.dumps(
+        {
+            "info": {"version": "2.2"},
+            "images": [],
+            "categories": [],
+            "annotations": [],
+            "licenses": [],
+        }
+    ).encode()
     with zipfile.ZipFile(archive, "w") as source:
         source.writestr("coco/all_annotations.json", inventory)
     asset = common.Asset(archive.name, archive.stat().st_size, common.digest(archive))

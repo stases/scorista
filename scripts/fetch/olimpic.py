@@ -3,13 +3,15 @@
 # dependencies = ["PyYAML>=6,<7", "pypdf>=5,<7"]
 # ///
 """Fetch the two OLiMPiC scanned release assets, including their alignment."""
+
 import json
 import subprocess
 from collections import Counter
 from urllib.error import URLError
 from urllib.request import urlopen
 
-from _common import check_space, digest, fetch_date, run, unpack_tar as unpack, write_bytes, write_json
+from _common import check_space, digest, fetch_date, run, write_bytes, write_json
+from _common import unpack_tar as unpack
 
 RELEASE = "https://github.com/ufal/olimpic-icdar24/releases/download/datasets"
 API = "https://api.github.com/repos/ufal/olimpic-icdar24/releases/tags/datasets"
@@ -34,8 +36,11 @@ def asset_url(name):
 
 
 def complete(path, size, checks):
-    return (path.is_file() and path.stat().st_size == size
-            and all(digest(path, alg) == value for alg, value in checks.items()))
+    return (
+        path.is_file()
+        and path.stat().st_size == size
+        and all(digest(path, alg) == value for alg, value in checks.items())
+    )
 
 
 def download(path, size, checks):
@@ -46,9 +51,24 @@ def download(path, size, checks):
     if part.exists() and part.stat().st_size >= size and not complete(part, size, checks):
         part.write_bytes(b"")
     if not complete(part, size, checks):
-        subprocess.run(["curl", "-q", "--fail", "--location", "--silent", "--show-error",
-                        "--retry", "3", "--continue-at", "-", "--output", str(part),
-                        asset_url(path.name)], check=True)
+        subprocess.run(
+            [
+                "curl",
+                "-q",
+                "--fail",
+                "--location",
+                "--silent",
+                "--show-error",
+                "--retry",
+                "3",
+                "--continue-at",
+                "-",
+                "--output",
+                str(part),
+                asset_url(path.name),
+            ],
+            check=True,
+        )
     if not complete(part, size, checks):
         raise ValueError(f"Wrong size or checksum for {path.name}")
     part.replace(path)
@@ -60,8 +80,10 @@ def survey(root):
 
     files = [p for p in root.rglob("*") if p.is_file()]
     samples = next(p for p in root.rglob("samples") if p.is_dir())
-    triplets = [{p.relative_to(samples).with_suffix("").as_posix()
-                 for p in samples.rglob("*" + ext)} for ext in (".png", ".lmx", ".musicxml")]
+    triplets = [
+        {p.relative_to(samples).with_suffix("").as_posix() for p in samples.rglob("*" + ext)}
+        for ext in (".png", ".lmx", ".musicxml")
+    ]
     if not triplets[0] or not triplets[0] == triplets[1] == triplets[2]:
         raise ValueError("Incomplete PNG, LMX and MusicXML triplets")
     mappings = {}
@@ -76,13 +98,18 @@ def survey(root):
         with pdf.open("rb") as f:
             pdf_pages += len(PdfReader(f).pages)
     return {
-        "file_counts_by_type": dict(sorted(Counter(p.suffix.lower() or p.name for p in files).items())),
+        "file_counts_by_type": dict(
+            sorted(Counter(p.suffix.lower() or p.name for p in files).items())
+        ),
         "scores_with_triplets": len({k.split("/")[0] for k in triplets[0]}),
-        "system_triplets": len(triplets[0]), "mapping_files": len(mapping_files),
-        "mapped_systems": len(mappings), "mapped_document_pages": len(pages),
+        "system_triplets": len(triplets[0]),
+        "mapping_files": len(mapping_files),
+        "mapped_systems": len(mappings),
+        "mapped_document_pages": len(pages),
         "triplets_with_mapping": len(paired),
         "document_pages_with_triplets": len({(m["imslpDocument"], m["imslpPage"]) for m in paired}),
-        "source_pdfs": len(pdfs), "all_pdf_pages": pdf_pages,
+        "source_pdfs": len(pdfs),
+        "all_pdf_pages": pdf_pages,
     }
 
 
@@ -96,8 +123,11 @@ def release_assets():
 
 
 def fetch(root):
-    missing = [name for name, size in SIZES.items()
-               if not complete(root / name, size, {"sha256": SHA256[name]})]
+    missing = [
+        name
+        for name, size in SIZES.items()
+        if not complete(root / name, size, {"sha256": SHA256[name]})
+    ]
     if missing:
         installed = sum(p.stat().st_size for p in root.rglob("*") if p.is_file())
         check_space(root, max(0, 3 * sum(SIZES.values()) - installed))
@@ -118,7 +148,9 @@ def fetch(root):
     else:
         print("Verified both local archives. No download needed.", flush=True)
     date = fetch_date(root, downloaded=bool(missing))
-    write_bytes(root / "SHA256SUMS", "".join(f"{sha}  {name}\n" for name, sha in SHA256.items()).encode())
+    write_bytes(
+        root / "SHA256SUMS", "".join(f"{sha}  {name}\n" for name, sha in SHA256.items()).encode()
+    )
     extracted = (root / "unpacked").resolve()
     extracted.mkdir(exist_ok=True)
     for name in SIZES:
@@ -128,14 +160,26 @@ def fetch(root):
     counts = report["file_counts_by_type"]
     counts.update({".tar.gz": 1, ".tar.gz.tgz": 1})
     size = sum(SIZES.values()) + sum(p.stat().st_size for p in extracted.rglob("*") if p.is_file())
-    report.update({
-        "version": "OLiMPiC 1.0, 2024-02-12", "source_urls": [asset_url(n) for n in SIZES],
-        "sha256": SHA256, "published_md5": {SCANNED: SCANNED_MD5}, "md5_source": MD5_SOURCE,
-        "date_fetched_utc": date, "bytes_on_disk": size, "payload_file_bytes": size,
-        "size_and_count_scope": "archives and unpacked regular files, excluding fetch bookkeeping",
-    })
+    report.update(
+        {
+            "version": "OLiMPiC 1.0, 2024-02-12",
+            "source_urls": [asset_url(n) for n in SIZES],
+            "sha256": SHA256,
+            "published_md5": {SCANNED: SCANNED_MD5},
+            "md5_source": MD5_SOURCE,
+            "date_fetched_utc": date,
+            "bytes_on_disk": size,
+            "payload_file_bytes": size,
+            "size_and_count_scope": (
+                "archives and unpacked regular files, excluding fetch bookkeeping"
+            ),
+        }
+    )
     write_json(root / "FETCH_REPORT.json", report)
-    print(f"Verified {report['system_triplets']:,} system triplets. Wrote FETCH_REPORT.json ({size:,} payload bytes).")
+    print(
+        f"Verified {report['system_triplets']:,} system triplets. "
+        f"Wrote FETCH_REPORT.json ({size:,} payload bytes)."
+    )
 
 
 if __name__ == "__main__":

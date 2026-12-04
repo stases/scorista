@@ -1,4 +1,5 @@
 """Use the dependencies declared by either LEGATO entry point for these offline tests."""
+
 import io
 import json
 import os
@@ -11,13 +12,18 @@ import pytest
 
 @pytest.fixture(autouse=True)
 def available_space(monkeypatch):
-    monkeypatch.setattr(fetch.shutil, "disk_usage", lambda root: SimpleNamespace(free=100_000_000_000))
+    monkeypatch.setattr(
+        fetch.shutil, "disk_usage", lambda root: SimpleNamespace(free=100_000_000_000)
+    )
 
 
-@pytest.mark.parametrize(("name", "repo", "revision"), [
-    ("legato_lieder", "OpenScore-Lieder", "23aeec1819f459e22fc27e1950b19a8e5187fc33"),
-    ("legato_quartets", "OpenScore-StringQuartets", "c5b16c487329bb5af9236b723d8a2a00389a3512"),
-])
+@pytest.mark.parametrize(
+    ("name", "repo", "revision"),
+    [
+        ("legato_lieder", "OpenScore-Lieder", "23aeec1819f459e22fc27e1950b19a8e5187fc33"),
+        ("legato_quartets", "OpenScore-StringQuartets", "c5b16c487329bb5af9236b723d8a2a00389a3512"),
+    ],
+)
 def test_pinned_url(name, repo, revision):
     dataset = fetch.DATASETS[name]
     assert dataset.file_url("data/a b.parquet") == (
@@ -87,22 +93,36 @@ def tiny_parquet(path, filename):
     png = io.BytesIO()
     Image.new("L", (4, 3)).save(png, format="PNG")
     image = {"bytes": png.getvalue(), "path": None}
-    row = {"filename": filename, "musicxml": "<score/>", "image_imslp": image, "image_mscore": image}
+    row = {
+        "filename": filename,
+        "musicxml": "<score/>",
+        "image_imslp": image,
+        "image_mscore": image,
+    }
     path.parent.mkdir(parents=True)
     pq.write_table(pa.Table.from_pylist([row]), path)
     return png.getvalue()
 
 
-@pytest.mark.parametrize(("name", "filename"), [
-    ("legato_quartets", "IMSLP04047-Schubert_DeathAndTheMaiden 3"),
-    ("legato_lieder", "song page 1"),
-])
+@pytest.mark.parametrize(
+    ("name", "filename"),
+    [
+        ("legato_quartets", "IMSLP04047-Schubert_DeathAndTheMaiden 3"),
+        ("legato_lieder", "song page 1"),
+    ],
+)
 def test_complete_shard_unpacks_offline(tmp_path, monkeypatch, name, filename):
     archive = tmp_path / "archives" / fetch.SHARD
     png = tiny_parquet(archive, filename)
-    dataset = replace(fetch.DATASETS[name], size=archive.stat().st_size, sha256=fetch.digest(archive))
-    monkeypatch.setattr(fetch, "download", lambda *a: pytest.fail("contacted Hub for complete shard"))
-    monkeypatch.setattr(fetch.shutil, "disk_usage", lambda _: pytest.fail("space check for complete shard"))
+    dataset = replace(
+        fetch.DATASETS[name], size=archive.stat().st_size, sha256=fetch.digest(archive)
+    )
+    monkeypatch.setattr(
+        fetch, "download", lambda *a: pytest.fail("contacted Hub for complete shard")
+    )
+    monkeypatch.setattr(
+        fetch.shutil, "disk_usage", lambda _: pytest.fail("space check for complete shard")
+    )
     report_path = tmp_path / "FETCH_REPORT.json"
     old_date = "2024-01-02T03:04:05+00:00"
     report_path.write_text(json.dumps({"date_fetched_utc": old_date}))
@@ -115,14 +135,20 @@ def test_complete_shard_unpacks_offline(tmp_path, monkeypatch, name, filename):
     assert record["shard"] == archive.relative_to(tmp_path).as_posix()
     assert record["filename"] == filename
     assert (tmp_path / record["musicxml"]).read_bytes() == b"<score/>"
-    assert (tmp_path / record["image_imslp"]).read_bytes() == (tmp_path / record["image_mscore"]).read_bytes() == png
+    assert (
+        (tmp_path / record["image_imslp"]).read_bytes()
+        == (tmp_path / record["image_mscore"]).read_bytes()
+        == png
+    )
     assert report["date_fetched_utc"] == old_date
     paths = [archive, tmp_path / "pages.jsonl", *(tmp_path / "pages").glob("*/*")]
     counts = {".jsonl": 1, ".musicxml": 1, ".parquet": 1, ".png": 2}
     if dataset.index_works:
         works = tmp_path / "works.tsv"
         assert works.read_text().splitlines() == [
-            "filename\timslp_file_id\twork", filename + "\tIMSLP04047\tSchubert_DeathAndTheMaiden"]
+            "filename\timslp_file_id\twork",
+            filename + "\tIMSLP04047\tSchubert_DeathAndTheMaiden",
+        ]
         paths.append(works)
         counts[".tsv"] = 1
     assert report["file_counts_by_type"] == counts
@@ -141,6 +167,14 @@ def test_hub_metadata_optional(monkeypatch, tmp_path):
     transfers = []
     monkeypatch.setattr(hub, "hf_hub_download", lambda *a, **k: transfers.append((a, k)))
     fetch.download(dataset, tmp_path)
-    assert transfers == [((dataset.repo, fetch.SHARD), {
-        "repo_type": "dataset", "revision": dataset.revision, "local_dir": tmp_path, "force_download": False,
-    })]
+    assert transfers == [
+        (
+            (dataset.repo, fetch.SHARD),
+            {
+                "repo_type": "dataset",
+                "revision": dataset.revision,
+                "local_dir": tmp_path,
+                "force_download": False,
+            },
+        )
+    ]
