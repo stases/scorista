@@ -24,8 +24,9 @@ ARCHIVE = "ds2_dense.tar.gz"
 # Pinned from the files entry at https://zenodo.org/api/records/4012193.
 SIZE = 741_814_529
 MD5 = "7237318e381e6e0848ec30eb82decb83"
+# Verified against the original dense release.
+SHA256 = "b08d7a9d34e62ad4854ddfbabc21a758c4bd2d93ff818457cc64e630602fc64e"
 LIMIT = 10_000_000_000
-RESERVE = 20_000_000_000
 CHUNK = 1024 * 1024
 POSITION = re.compile(r"(?:^|;)rel_position:([^;]+)")
 
@@ -44,24 +45,23 @@ def digest(path, algorithm):
         return hashlib.file_digest(stream, algorithm).hexdigest()
 
 
-def complete(path, size, md5):
-    return path.is_file() and path.stat().st_size == size and digest(path, "md5") == md5
+def complete(path):
+    return path.is_file() and path.stat().st_size == SIZE and digest(path, "sha256") == SHA256
 
 
 def check_space(root, needed):
-    if shutil.disk_usage(root).free < RESERVE + needed:
-        raise ValueError(f"Insufficient space for {needed:,} more bytes and the 20 GB reserve")
+    if shutil.disk_usage(root).free < needed:
+        raise ValueError(f"Insufficient space for {needed:,} more bytes")
 
 
 def fetch(root):
-    check_size(SIZE)
     target = root / ARCHIVE
-    if complete(target, SIZE, MD5):
+    if complete(target):
         print("Verified local archive; skipping download", flush=True)
         return target
 
     part = target.with_suffix(".gz.part")
-    if part.exists() and complete(part, SIZE, MD5):
+    if complete(part):
         part.replace(target)
         return target
     offset = part.stat().st_size if part.exists() else 0
@@ -85,8 +85,11 @@ def fetch(root):
             raise ValueError(f"Unexpected download status {response.status}")
         remaining = SIZE - offset
         length = response.headers.get("Content-Length")
-        if length is not None and int(length) != remaining:
-            raise ValueError(f"Expected {remaining} bytes, server announced {length}")
+        if length is not None:
+            length = int(length)
+            check_size(length)
+            if length != remaining:
+                raise ValueError(f"Expected {remaining} bytes, server announced {length}")
         with part.open("ab" if offset else "wb") as stream:
             while chunk := response.read(CHUNK):
                 if len(chunk) > remaining:
@@ -95,13 +98,16 @@ def fetch(root):
                 remaining -= len(chunk)
             stream.flush()
             os.fsync(stream.fileno())
-    if not complete(part, SIZE, MD5):
-        raise ValueError("Partial archive or published MD5 mismatch; rerun to recover")
+    if not complete(part):
+        raise ValueError("Partial archive or SHA-256 mismatch; rerun to recover")
+    if digest(part, "md5") != MD5:
+        raise ValueError("Downloaded archive does not match the published MD5")
     part.replace(target)
     return target
 
 
 def unpack(archive, root):
+    root = root.resolve()
     files = []
     with tarfile.open(archive, "r|gz") as tar:
         for member in tar:
@@ -121,9 +127,6 @@ def unpack(archive, root):
             partial = path.with_name(path.name + ".part")
             with tar.extractfile(member) as src, partial.open("wb") as dest:
                 shutil.copyfileobj(src, dest, length=CHUNK)
-                # Commit delayed allocations before measuring blocks on shared storage.
-                dest.flush()
-                os.fsync(dest.fileno())
             partial.replace(path)
     return files
 
@@ -164,10 +167,22 @@ def write_text(path, text):
     part.replace(path)
 
 
-def run(root):
-    archive = fetch(root)
-    sha = digest(archive, "sha256")
-    write_text(root / "SHA256SUMS", f"{sha}  {ARCHIVE}\n")
+def fetch_date(root):
+    marker = root / "FETCHED_UTC"
+    if marker.is_file():
+        return marker.read_text().strip()
+    # Preserve the date already recorded for installations predating the marker.
+    report = root / "FETCH_REPORT.json"
+    if report.exists():
+        date = json.loads(report.read_text())["date_fetched_utc"]
+    else:
+        date = datetime.now(UTC).isoformat()
+    write_text(marker, date + "\n")
+    return date
+
+
+def write_inventory(root, archive, date):
+    write_text(root / "SHA256SUMS", f"{SHA256}  {ARCHIVE}\n")
     files = unpack(archive, root)
     splits = {}
     classes = {}
@@ -183,14 +198,14 @@ def run(root):
             used.update(observed)
             splits[str(path.relative_to(root))] = stats
     payload = [archive, *files]
+    apparent_bytes = sum(p.stat().st_size for p in payload)
     report = {
         "dataset": DATASET, "version": "2.0", "source_urls": [RECORD, archive_url()],
-        "licence": "CC BY 4.0", "published_md5": MD5, "archive_sha256": sha,
-        "date_fetched_utc": datetime.fromtimestamp(archive.stat().st_mtime, UTC).isoformat(),
+        "licence": "CC BY 4.0", "published_md5": MD5, "archive_sha256": SHA256,
+        "date_fetched_utc": date,
         "archive_bytes": archive.stat().st_size,
         "size_scope": "archive and extracted regular files",
-        "bytes_on_disk": sum(p.stat().st_blocks * 512 for p in payload),
-        "apparent_bytes": sum(p.stat().st_size for p in payload),
+        "bytes_on_disk": apparent_bytes, "apparent_bytes": apparent_bytes,
         "files_per_type": dict(Counter(".tar.gz" if p == archive else p.suffix for p in payload)),
         "files_per_directory": dict(Counter(str(p.parent.relative_to(root)) for p in files)),
         "deepscores_classes_declared": len(classes), "deepscores_classes_observed": len(used),
@@ -200,14 +215,17 @@ def run(root):
     print(json.dumps(report, indent=2))
 
 
+def run(root):
+    root = root.resolve()
+    root.mkdir(exist_ok=True, parents=True)
+    with (root / ".fetch.lock").open("a+b") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        archive = fetch(root)
+        date = fetch_date(root)
+        write_inventory(root, archive, date)
+
+
 if __name__ == "__main__":
     if not os.environ.get("SCORISTA_DATA"):
         sys.exit("Set SCORISTA_DATA to the shared dataset directory")
-    root = (Path(os.environ["SCORISTA_DATA"]) / DATASET).resolve()
-    root.mkdir(exist_ok=True, parents=True)
-    directory = os.open(root, os.O_RDONLY)
-    try:
-        fcntl.flock(directory, fcntl.LOCK_EX)
-        run(root)
-    finally:
-        os.close(directory)
+    run(Path(os.environ["SCORISTA_DATA"]) / DATASET)

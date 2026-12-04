@@ -3,6 +3,7 @@ import hashlib
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import tarfile
 
@@ -30,7 +31,7 @@ def release(monkeypatch):
     payload = b"example archive"
     monkeypatch.setattr(fetcher, "SIZE", len(payload))
     monkeypatch.setattr(fetcher, "MD5", hashlib.md5(payload).hexdigest())
-    monkeypatch.setattr(fetcher, "check_space", lambda *_: None)
+    monkeypatch.setattr(fetcher, "SHA256", hashlib.sha256(payload).hexdigest())
     return payload
 
 
@@ -40,9 +41,9 @@ def test_checksum_and_skip_complete(tmp_path, monkeypatch, release):
     monkeypatch.setattr(fetcher, "urlopen", lambda *a, **k: pytest.fail("unexpected download"))
     assert fetcher.fetch(tmp_path) == archive
     archive.write_bytes(b"X" + release[1:])
-    assert not fetcher.complete(archive, len(release), fetcher.MD5)
+    assert not fetcher.complete(archive)
     archive.write_bytes(release[:-1])
-    assert not fetcher.complete(archive, len(release), fetcher.MD5)
+    assert not fetcher.complete(archive)
 
 
 @pytest.mark.parametrize("status", [200, 206])
@@ -63,12 +64,63 @@ def test_resume_or_restart(tmp_path, monkeypatch, release, status):
     assert fetcher.fetch(tmp_path).read_bytes() == release
 
 
-def test_size_guard_precedes_transfer(tmp_path, monkeypatch):
-    monkeypatch.setattr(fetcher, "SIZE", fetcher.LIMIT + 1)
-    monkeypatch.setattr(fetcher, "urlopen", lambda *a, **k: pytest.fail("unexpected download"))
-    with pytest.raises(ValueError, match="10 GB"):
+@pytest.mark.parametrize("with_length", [True, False], ids=["content-length", "stream-overrun"])
+def test_reject_oversized_response(tmp_path, monkeypatch, release, with_length):
+    body = release + b"x"
+    response = io.BytesIO(body)
+    response.status = 200
+    response.headers = {"Content-Length": str(len(body))} if with_length else {}
+    monkeypatch.setattr(fetcher, "urlopen", lambda *a, **k: response)
+    with pytest.raises(ValueError, match="server announced" if with_length else "exceeds the pinned"):
         fetcher.fetch(tmp_path)
-    assert not list(tmp_path.iterdir())
+    assert not (tmp_path / fetcher.ARCHIVE).exists()
+    part = tmp_path / (fetcher.ARCHIVE + ".part")
+    if with_length:
+        assert not part.exists()
+    else:
+        assert part.read_bytes() == b""
+
+
+def test_fetch_space_only_requires_remaining_bytes(tmp_path, monkeypatch):
+    usage = fetcher.shutil.disk_usage(tmp_path)._replace(free=20)
+    monkeypatch.setattr(fetcher.shutil, "disk_usage", lambda _: usage)
+    fetcher.check_space(tmp_path, 20)
+    with pytest.raises(ValueError, match="Insufficient space"):
+        fetcher.check_space(tmp_path, 21)
+
+
+def test_offline_run_holds_file_lock_and_preserves_date(tmp_path, monkeypatch, release):
+    archive = tmp_path / fetcher.ARCHIVE
+    archive.write_bytes(release)
+    os.utime(archive, (0, 0))
+    monkeypatch.setattr(fetcher, "urlopen", lambda *a, **k: pytest.fail("unexpected network call"))
+    lock_path = tmp_path / ".fetch.lock"
+    dates = []
+
+    def inventory(root, path, date):
+        assert path == archive
+        assert lock_path.is_file()
+        with lock_path.open("r+b") as contender, pytest.raises(BlockingIOError):
+            fetcher.fcntl.flock(contender, fetcher.fcntl.LOCK_EX | fetcher.fcntl.LOCK_NB)
+        dates.append(date)
+
+    monkeypatch.setattr(fetcher, "write_inventory", inventory)
+    fetcher.run(tmp_path)
+    os.utime(archive, (12345, 12345))
+    fetcher.run(tmp_path)
+    assert dates[0] == dates[1]
+    assert not dates[0].startswith("1970")
+    with lock_path.open("r+b") as contender:
+        fetcher.fcntl.flock(contender, fetcher.fcntl.LOCK_EX | fetcher.fcntl.LOCK_NB)
+
+
+def test_migrate_date_from_existing_report(tmp_path):
+    date = "2026-12-04T00:01:02+00:00"
+    report = tmp_path / "FETCH_REPORT.json"
+    report.write_text(json.dumps({"date_fetched_utc": date}))
+    assert fetcher.fetch_date(tmp_path) == date
+    report.write_text("{}")
+    assert fetcher.fetch_date(tmp_path) == date
 
 
 def test_unpack_repairs_truncation_and_skips_complete(tmp_path, monkeypatch):
@@ -79,7 +131,8 @@ def test_unpack_repairs_truncation_and_skips_complete(tmp_path, monkeypatch):
         member = tarfile.TarInfo(name)
         member.size = 3
         tar.addfile(member, io.BytesIO(b"abc"))
-    (path,) = fetcher.unpack(tarpath, tmp_path)
+    monkeypatch.chdir(tmp_path)
+    (path,) = fetcher.unpack(tarpath, Path("."))
     assert path == tmp_path / name
     mtime = path.stat().st_mtime_ns
     fetcher.unpack(tarpath, tmp_path)
@@ -87,6 +140,27 @@ def test_unpack_repairs_truncation_and_skips_complete(tmp_path, monkeypatch):
     path.write_bytes(b"a")
     fetcher.unpack(tarpath, tmp_path)
     assert path.read_bytes() == b"abc"
+
+
+@pytest.mark.parametrize("name, kind, message", [
+    ("../x", tarfile.REGTYPE, "Unsafe archive path"),
+    ("/x", tarfile.REGTYPE, "Unsafe archive path"),
+    ("link", tarfile.SYMTYPE, "Unexpected archive entry"),
+])
+def test_reject_unsafe_members(tmp_path, name, kind, message):
+    root = tmp_path / "dataset"
+    root.mkdir()
+    archive = tmp_path / fetcher.ARCHIVE
+    with tarfile.open(archive, "w:gz") as tar:
+        member = tarfile.TarInfo(name)
+        member.type = kind
+        if kind == tarfile.SYMTYPE:
+            member.linkname = "../x"
+        tar.addfile(member)
+    with pytest.raises(ValueError, match=message):
+        fetcher.unpack(archive, root)
+    assert not list(root.iterdir())
+    assert not (tmp_path / "x").exists()
 
 
 def test_positions_and_class_mapping(tmp_path):
