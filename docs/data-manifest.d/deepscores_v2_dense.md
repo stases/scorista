@@ -1,0 +1,12 @@
+- **Name** — DeepScoresV2 dense (`deepscores_v2_dense`)
+- **What it contains** — Rendered sheet-music pages, oriented and axis-aligned symbol boxes in the original train and test JSON, and per-page instance and semantic segmentation masks.
+- **Source URL** — [Zenodo release](https://zenodo.org/records/4012193) · [dense archive](https://zenodo.org/records/4012193/files/ds2_dense.tar.gz)
+- **Version or revision** — 2.0, Zenodo record 4012193.
+- **SHA-256 of archive** — `ds2_dense.tar.gz` · `b08d7a9d34e62ad4854ddfbabc21a758c4bd2d93ff818457cc64e630602fc64e`. The archive also matches Zenodo’s published MD5, `7237318e381e6e0848ec30eb82decb83`.
+- **Licence** — “Creative Commons Attribution 4.0 International” under Rights → License on the [Zenodo record](https://zenodo.org/records/4012193).
+- **Date fetched (UTC)** — 2026-12-04.
+- **Size on disk** — 1,690,726,400 allocated bytes for the archive and extracted regular files, excluding directories and fetch metadata. Their combined file lengths total 1,837,603,162 bytes, including the 741,814,529-byte archive.
+- **Path under SCORISTA_DATA** — [/home/thadziv/data/scorista/deepscores_v2_dense](/home/thadziv/data/scorista/deepscores_v2_dense)
+- **Counts** — 1,714 page images (1,362 train, 352 test), 1,714 instance masks and 1,714 semantic masks. The 2 annotation JSON files contain 1,134,168 annotations (889,833 train, 244,335 test). The DeepScores vocabulary defines 136 classes, of which 115 appear in these annotations. Counts use the DeepScores category for each symbol and exclude its alternate MUSCIMA++ mapping.
+- **Notehead staff position** — All 356,686 notehead annotations carry an integer `rel_position` in `comments`. Train has 280,424, ranging from −40 to +31. Test has 76,262, ranging from −21 to +31. No other annotations carry the field.
+- **Anything not verified** — Checked every page filename and header dimension against the JSON, matched both mask filename sets, and decoded three page/mask triplets. Pixel-level annotation accuracy and the musical interpretation of staff positions were not audited.
