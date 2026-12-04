@@ -50,7 +50,7 @@ ARTICULATIONS = {
     "stop": "stopped",
 }
 DURATIONS = {"long": Fraction(4), "breve": Fraction(2)}
-EVENT_TAGS = ("note", "chord", "rest", "mRest")
+EVENT_TAGS = ("note", "chord", "rest", "mRest", "multiRest")
 # score elements whose meaning events.json and score.json version 1 cannot hold, by the gap
 # of docs/formats.md section 12 they fall under
 GAPS = {
@@ -174,10 +174,21 @@ class StaffBar:
 
 @dataclass
 class Bar:
+    """One MEI measure: one bar, or several under a multi-bar rest (`count`)."""
+
     id: str  # MEI measure id
-    index: int
+    index: int  # running index of its (first) bar
     number: str | None
+    count: int
     staves: dict  # staff @n -> StaffBar
+
+    def numbers(self) -> list:
+        """Number of each bar it stands for: the encoded one, then counted on from it."""
+        n = self.number
+        return [
+            n if k == 0 or n is None or not n.isdigit() else str(int(n) + k)
+            for k in range(self.count)
+        ]
 
 
 @dataclass
@@ -195,12 +206,14 @@ class Score:
         self._by_id = {b.id: b for b in self.bars}
 
 
-def _clef_of(el, prefix="") -> dict | None:
-    c = staffpos._clef_from(el, prefix)
+def _check_clef(c: dict | None, el) -> dict:
     if c is None or c["shape"] not in ("G", "F", "C", "perc"):
-        if c is not None:
-            raise ScoreError(f"clef shape {c['shape']!r} at {el.get(XMLID)}")
+        raise ScoreError(f"clef {c} at {el.get(XMLID)}")
     return c
+
+
+def _clef_of(el) -> dict:
+    return _check_clef(staffpos._clef_from(el), el)
 
 
 def clef_name(c: dict) -> str:
@@ -275,8 +288,9 @@ def _artics(el) -> list:
 class _Layer:
     """Walks one layer of one staff in one bar."""
 
-    def __init__(self, walk, staff_n, voice, bar_len, ppq):
-        self.walk, self.n, self.voice, self.bar_len, self.ppq = walk, staff_n, voice, bar_len, ppq
+    def __init__(self, walk, staff_n, voice, bar_len, visible):
+        self.walk, self.n, self.voice, self.bar_len = walk, staff_n, voice, bar_len
+        self.visible = visible  # False in a staff the score hides in this bar
         self.events, self.clefs = [], []  # clefs: (onset, document order, clef)
 
     def run(self, node, t: Fraction, ratio: Fraction, tremolo: int = 1) -> Fraction:
@@ -289,7 +303,8 @@ class _Layer:
             elif tag in ("space", "mSpace"):
                 t += self.bar_len if tag == "mSpace" else notated(ch, ratio)
             elif tag == "clef":
-                self.clefs.append((t, len(self.clefs), _clef_of(ch)))
+                if ch.get("sameas") is None:  # a sameas clef repeats one of another layer
+                    self.clefs.append((t, len(self.clefs), _clef_of(ch)))
             elif tag == "tuplet":
                 t = self.run(ch, t, ratio * Fraction(int(ch.get("numbase")), int(ch.get("num"))))
             elif tag == "fTrem":
@@ -306,21 +321,14 @@ class _Layer:
 
     def event(self, el, tag, t, ratio, tremolo) -> Fraction:
         grace = el.get("grace") is not None
-        if tag == "mRest":
-            dur = self.bar_len
+        if tag in ("mRest", "multiRest"):  # a whole-bar rest lasts the bar, or the bars
+            dur = self.bar_len * int(el.get("num", "1"))
         else:
             # a grace note has its notated value; the two notes of a fingered tremolo share it
             dur = notated(el, Fraction(1) if grace else ratio) / tremolo
-            ppq = el.get("dur.ppq")
-            if (
-                ppq is not None
-                and not grace
-                and self.ppq
-                and Fraction(int(ppq), 4 * self.ppq) != dur
-            ):
-                self.walk.exceptions["duration differs from the encoded dur.ppq"] += 1
         notes = [el] if tag == "note" else list(el.iter(f"{MEI}note"))
-        visible = el.get("visible") != "false" and all(n.get("visible") != "false" for n in notes)
+        hidden = [el.get("visible"), *(n.get("visible") for n in notes)]
+        visible = self.visible and "false" not in hidden
         self.events.append(
             Event(
                 el.get(XMLID),
@@ -334,13 +342,9 @@ class _Layer:
                 _artics(el),
             )
         )
-        if grace and el.get("grace.time") is None and self._slashed(el):
+        if el.get("grace") == "unacc":  # an acciaccatura, drawn with a slash
             self.walk.gaps["grace slashes"] += 1
         return t if grace else t + dur
-
-    @staticmethod
-    def _slashed(el) -> bool:
-        return el.get("stem.mod") == "1slash" or el.get("grace") == "unacc"
 
 
 class _Walk:
@@ -382,7 +386,6 @@ def walk(mei: str | bytes) -> Score:
     w = _Walk(root)
     clef: dict = {}  # staff n -> clef dict
     meter: dict = {}  # staff n -> (beats, beat type)
-    ppq: dict = {}
     pending: dict = {}  # staff n -> changes at onset 0 of the next bar
     parts, bars = [], []
     counted = Counter()
@@ -409,8 +412,8 @@ def walk(mei: str | bytes) -> Score:
                 name = " ".join("".join(label.itertext()).split()) if label is not None else None
                 parts.append((el.get(XMLID), name or None, n))
             c = staffpos._staffdef_clef(el)
-            if c is not None and (c != clef.get(n)):
-                _clef_of(el.find(f"{MEI}clef") if el.find(f"{MEI}clef") is not None else el, "")
+            if c is not None and c != clef.get(n):
+                _check_clef(c, el)
                 clef[n] = c
                 note_change(n, "clef", c)
             k, m = _key_of(el), _meter_of(el)
@@ -420,10 +423,9 @@ def walk(mei: str | bytes) -> Score:
             if m is not None and m != meter.get(n):
                 meter[n] = m
                 note_change(n, "time", m)
-            if el.get("ppq"):
-                ppq[n] = int(el.get("ppq"))
         else:
-            bars.append(_bar(w, el, len(bars), clef, meter, ppq, pending, first, counted))
+            index = sum(b.count for b in bars)
+            bars.append(_bar(w, el, index, clef, meter, pending, first, counted))
             pending, first = {}, False
     for tag in GAPS:
         if tag not in ("tuplet", "beam", "bTrem", "fTrem"):  # those are counted per layer
@@ -439,7 +441,7 @@ def _part_ids(parts) -> list:
     return [(f"P{n}", name, n) for _, name, n in parts]
 
 
-def _bar(w, el, index, clef, meter, ppq, pending, first, counted) -> Bar:
+def _bar(w, el, index, clef, meter, pending, first, counted) -> Bar:
     staves = {}
     for staff in el.findall(f"{MEI}staff"):
         n = staff.get("n")
@@ -461,7 +463,8 @@ def _bar(w, el, index, clef, meter, ppq, pending, first, counted) -> Bar:
         bar_len = Fraction(*meter[n])
         events, clefs = [], []
         for layer in staff.findall(f"{MEI}layer"):
-            lw = _Layer(w, n, int(layer.get("n", "1")), bar_len, ppq.get(n))
+            visible = staff.get("visible") != "false"
+            lw = _Layer(w, n, int(layer.get("n", "1")), bar_len, visible)
             lw.run(layer, Fraction(0), Fraction(1))
             events += lw.events
             clefs += [(t, i, int(layer.get("n", "1")), c) for t, i, c in lw.clefs]
@@ -474,13 +477,18 @@ def _bar(w, el, index, clef, meter, ppq, pending, first, counted) -> Bar:
                 clef[n] = c
         changes.sort(key=lambda c: Fraction(c["onset"]))
         events.sort(key=lambda e: (e.onset, e.voice, not e.grace))
-        events = _merge_unisons(w, events)
         counted["events"] += len(events)
         counted["notes"] += sum(len(e.notes) for e in events)
+        events = _merge_unisons(w, events)
         if not events:
             events = _empty_staff_bar(w, staff, bar_len)
         staves[n] = StaffBar(names, w.key.get(n, 0), changes, events)
-    return Bar(el.get(XMLID), index, el.get("n"), staves)
+    counts = {int(r.get("num", "1")) for r in el.iter(f"{MEI}multiRest")}
+    if counts and (len(counts) > 1 or len(list(el.iter(f"{MEI}multiRest"))) != len(staves)):
+        raise ScoreError(f"bar {el.get('n')}: a multi-bar rest that not every staff has")
+    if counts:
+        w.gaps["multi-bar rest"] += 1
+    return Bar(el.get(XMLID), index, el.get("n"), counts.pop() if counts else 1, staves)
 
 
 def _change(onset: str, kind: str, v) -> dict:

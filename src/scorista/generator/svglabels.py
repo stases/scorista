@@ -530,7 +530,10 @@ def parse_page(svg_text: str, zoom: float) -> Page:
             if local is not None:
                 box = _map_box(m, local)
         if box is None:
-            if text_only and "".join(el.itertext()).strip():
+            # a text of music-font characters only draws nothing: the rasteriser has no
+            # SMuFL text font (see vocabulary.text)
+            drawn = [c for c in "".join(_lines(el)).strip() if not 0xE000 <= ord(c) <= 0xF8FF]
+            if text_only and "".join(drawn).strip():
                 unlabelled.append(("text-not-measured", tag, None))
             return
 

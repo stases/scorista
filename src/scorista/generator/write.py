@@ -16,6 +16,7 @@ a JSON summary: pages, marks by class, events, named exceptions and gaps.
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import hashlib
 import importlib.metadata
 import json
@@ -30,7 +31,7 @@ from lxml import etree
 
 from scorista import __version__, formats
 
-from . import layout, pagesettings, render, source, stage, svglabels
+from . import layout, pagesettings, render, source, stage, svglabels, warp
 
 GREY_LEVELS = 32
 SPLITS_FILE = Path(__file__).parents[3] / "splits" / "quartets.tsv"
@@ -104,14 +105,24 @@ def score_file(score: source.Score, score_id: str) -> dict:
         counter[prefix] += 1
         return f"{prefix}{counter[prefix]}"
 
-    measures = []
+    measures, bars = [], []
     for bar in score.bars:
-        for pid, _, n in score.parts:
-            sb = bar.staves[n]
-            events = [stage.event_json(e, new_id) for e in sb.events]
-            measures.append(
-                {"part": pid, "bar": bar.index, "changes": sb.changes, "events": events}
-            )
+        for k, number in enumerate(bar.numbers()):
+            bars.append({"index": bar.index + k, "number": number})
+            for pid, _, n in score.parts:
+                sb = bar.staves[n]
+                events = sb.events
+                if bar.count > 1:  # a multi-bar rest: a whole-bar rest in each of its bars
+                    rest = sb.events[0]
+                    events = [dataclasses.replace(rest, duration=rest.duration / bar.count)]
+                measures.append(
+                    {
+                        "part": pid,
+                        "bar": bar.index + k,
+                        "changes": sb.changes if k == 0 else [],
+                        "events": [stage.event_json(e, new_id) for e in events],
+                    }
+                )
     return {
         "format": "scorista-score",
         "version": formats.VERSION,
@@ -120,7 +131,7 @@ def score_file(score: source.Score, score_id: str) -> dict:
         "producer": stage.PRODUCER,
         "edited_by": [],
         "parts": [{"id": pid, "name": name} for pid, name, _ in score.parts],
-        "bars": [{"index": b.index, "number": b.number} for b in score.bars],
+        "bars": bars,
         "measures": measures,
     }
 
@@ -133,12 +144,16 @@ def write_score(
     score_id: str | None = None,
     pages: list | None = None,
     variant: str | None = None,
+    damage: tuple | None = None,
     allow_real_validation: bool = False,
 ) -> dict:
     """Render the score at `score_path` (an MEI with an `xml:id` on every element, as
     `source.prepare` writes it) under `settings` (`pagesettings.sample`) and write the score
     folder `out_dir`. `pages` selects page numbers (all by default). Page ids are
-    `<score id>/<variant>/<page>` (`<score id>/<page>` without a variant). Returns a summary."""
+    `<score id>/<variant>/<page>` (`<score id>/<page>` without a variant). With `damage`, a
+    (preset, seed) pair, every page is damaged (`warp.apply`, the recipe in page.json) and the
+    folder holds only the damaged pages; the clean ones are another variant. Returns a
+    summary."""
     check_split(split, allow_real_validation)
     t0 = time.process_time()
     score_path, out_dir = Path(score_path), Path(out_dir)
@@ -160,6 +175,8 @@ def write_score(
     )
     record = render_record(rendered, settings)
     numbers = pages or list(range(1, len(rendered.svgs) + 1))
+    if not set(numbers) <= set(range(1, len(rendered.svgs) + 1)):
+        raise ValueError(f"pages {numbers}: the score has {len(rendered.svgs)} pages")
     tmp = out_dir.with_name(f".{out_dir.name}.tmp-{os.getpid()}")
     shutil.rmtree(tmp, ignore_errors=True)
     summary = {
@@ -187,11 +204,10 @@ def write_score(
                     f"{page_id}: drawn primitives without a label: {page.unlabelled[:5]}"
                 )
             lay = layout.page_layout(page, rendered.tk.getMEI(), settings)
-            files = stage.PageBuilder(page, lay, rendered.zoom, ctx, page_id).build()
-            folder = tmp / "pages" / f"{number:04d}"
-            folder.mkdir(parents=True)
+            builder = stage.PageBuilder(page, lay, rendered.zoom, ctx, page_id)
+            files = builder.build()
+            summary["exceptions"].update(builder.exceptions)
             image = quantise(render.rasterise(page.svg(), rendered.zoom))
-            image.save(folder / formats.IMAGE_NAME, optimize=True)
             page_json = {
                 "format": "scorista-page",
                 "version": formats.VERSION,
@@ -208,6 +224,15 @@ def write_score(
                 "split": split,
                 "render": record,
             }
+            if damage:
+                preset, seed = damage
+                seed = warp.damage_seed(seed, preset, number)
+                files, page_json, image = warp.apply(
+                    files, page_json, image, preset, seed, summary["exceptions"]
+                )
+            folder = tmp / "pages" / f"{number:04d}"
+            folder.mkdir(parents=True)
+            image.save(folder / formats.IMAGE_NAME, optimize=True)
             formats.dump(page_json, folder / "page.json")
             for fmt, obj in files.items():
                 formats.dump(obj, folder / formats.FILE_NAMES[fmt])

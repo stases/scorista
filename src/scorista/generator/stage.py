@@ -174,7 +174,7 @@ def owner_event(g, cls: str) -> str | None:
     found = None
     for a in [g, *g.iterancestors()]:
         c = (a.get("class") or "").split()[:1]
-        if c and c[0] in ("note", "chord", "rest", "mRest"):
+        if c and c[0] in ("note", "chord", "rest", "mRest", "multiRest"):
             found = found or a.get("id")
             if c[0] == "chord" and cls in ("stem", "flag", "other:artic"):
                 return a.get("id")
@@ -249,6 +249,7 @@ class PageBuilder:
         self.where = page_id
         self.geo = Geometry(page.tree.getroot(), zoom)
         self.counter = Counter()
+        self.exceptions = Counter()  # named exceptions written on this page
         self.by_id, self.staff_n, self.sym = ctx.by_id, ctx.staff_n, ctx.sym
         self.part_of = {n: pid for pid, _, n in ctx.score.parts}
 
@@ -275,6 +276,7 @@ class PageBuilder:
         page, lay = self.page, self.lay
         self.systems, self.rows = [], {}  # rows: system index -> {staff n: staff dict}
         self.barline_id = {}  # layout barline id -> format barline id
+        self.left_barlines = {}  # layout barline id -> Barline written as marks
         cells = []
         self.cell_of = {}  # (measure id, staff n) -> cell id
         instances = {}
@@ -329,16 +331,16 @@ class PageBuilder:
             self.rows[system.index] = rows
             for st in staves:
                 n = next(k for k, v in rows.items() if v is st)
-                for bar in bars_of[system.index]:
+                for bar, left in zip(bars_of[system.index], self.lefts, strict=True):
                     b = self.ctx.score.bar_of(bar.measure)
                     cid = self.new_id("c")
                     cells.append(
                         {
                             "id": cid,
                             "staff": st["id"],
-                            "left": self.barline_id.get(bar.left),
+                            "left": self.barline_id.get(left),
                             "right": self.barline_id[bar.right or f"invisible:{bar.measure}"],
-                            "bar": {"number": b.number, "index": b.index, "count": 1},
+                            "bar": {"number": b.number, "index": b.index, "count": b.count},
                         }
                     )
                     self.cell_of[(bar.measure, str(n))] = cid
@@ -354,9 +356,24 @@ class PageBuilder:
         return self.layout
 
     def _barlines(self, system, staves, bars) -> list:
+        """The barlines of a system. Each bar starts where the bar before it ends (the first at
+        the start line); a barline printed at the left of a bar after that border (a repeat
+        start after the clef and key at a system start, or after a key change) borders no
+        cell of version 1: it is written as marks (`barline_marks`) and counted. `self.lefts`
+        gets the left border of each bar."""
         found = []  # (x, layout id, kind, ink, width)
+        start = next(
+            (b.id for b in self.lay.barlines if b.system == system.index and b.kind == "start"),
+            None,
+        )
+        self.lefts = [start] + [bar.right or f"invisible:{bar.measure}" for bar in bars[:-1]]
+        extra = {bar.left for bar, left in zip(bars, self.lefts, strict=True) if bar.left != left}
         for bl in self.lay.barlines:
             if bl.system != system.index:
+                continue
+            if bl.id in extra:
+                self.left_barlines[bl.id] = bl
+                self.exceptions["barline at the start of a system written as marks"] += 1
                 continue
             if bl.kind not in BARLINE_KINDS:
                 raise self.fail(f"a barline of kind {bl.kind!r}", bl.box)
@@ -381,6 +398,26 @@ class PageBuilder:
                 }
             )
         return out
+
+    def barline_marks(self, lab) -> None:
+        """One mark per staff for a printed barline that is not a border: its strokes and dots
+        within each staff's band, class `barline.<kind>`."""
+        rows = sorted(self.rows[lab.system].values(), key=lambda st: st["lines"][0][0][1])
+        space = rows[0]["staff_space"]
+        kind = layout_mod.barline_kind(lab, space)
+        tops = [st["lines"][0][0][1] for st in rows]
+        bottoms = [st["lines"][4][0][1] for st in rows]
+        for k, st in enumerate(rows):
+            lo = (bottoms[k - 1] + tops[k]) / 2 if k else tops[k] - 2 * space
+            hi = (bottoms[k] + tops[k + 1]) / 2 if k + 1 < len(rows) else bottoms[k] + 2 * space
+            parts = [
+                (b[0], max(b[1], lo), b[2], min(b[3], hi))
+                for b in lab.part_boxes
+                if b[1] < hi and b[3] > lo
+            ]
+            if parts:
+                cls = f"barline.{kind.replace('_', '')}"
+                self._add(lab, cls, st, "line", box=_union(parts))
 
     def staff_for(self, system: int | None, n, box) -> dict:
         """The staff of `system` with staff number `n`, else the staff nearest to `box`."""
@@ -437,7 +474,9 @@ class PageBuilder:
         for run, box in runs:
             role = ROLES.get(run.role, run.role)
             box = [r2(v) for v in box]
-            string = vocabulary.text(run.text, f"{self.where} box {[round(v) for v in box]}")
+            string, undrawn = vocabulary.text(run.text)
+            if undrawn:
+                self.exceptions["music-font character in a text, not drawn"] += undrawn
             blocks.append((box, role, self._text_owner(run, role, box), string))
         blocks.sort(key=lambda b: geo.text_order_key({"box": b[0]}))
         strings = []
@@ -475,6 +514,9 @@ class PageBuilder:
     def build_marks(self) -> list:
         self.marks: list[_Mark] = []
         for lab in self.page.labels:
+            if lab.id in self.left_barlines:
+                self.barline_marks(lab)
+                continue
             if lab.cls in LAYOUT_LABELS or (lab.cls == "barline" and lab.staff is None):
                 continue
             try:
@@ -514,7 +556,7 @@ class PageBuilder:
             hint = self.sym.get(lab.note_id, {}).get("staff_n") or hint
         staff = self.staff_for(lab.system, hint, lab.box)
         space = staff["staff_space"]
-        lines, rows = [], []  # line primitives of a label; the current row of repeated glyphs
+        lines, rows, hairpin = [], [], []  # line boxes; rows of repeated glyphs; hairpin legs
         for el, box in zip(lab.elems, lab.part_boxes, strict=True):
             tag = _local(el)
             if tag == "use":
@@ -559,26 +601,28 @@ class PageBuilder:
                 pts, w = self.geo.curve(el)
                 g = {"kind": "curve", "points": [pt(q) for q in pts], "width": r2(w)}
                 self._add(lab, "curve", staff, "curve", g, extra=_base(lab.id))
-            elif lab.cls == "other:hairpin":
-                segs = [
+            elif lab.cls == "other:hairpin":  # one polyline, or one line per leg
+                hairpin += [
                     sorted([(s.start.x, s.start.y), (s.end.x, s.end.y)])
                     for s in self.geo.segments(el)
                 ]
-                if not 1 <= len(segs) <= 2:
-                    raise StageError(f"a hairpin of {len(segs)} segments")
-                form = self.by_id[_base(lab.id)].get("form")
-                cls = {"cres": "hairpin.cresc", "dim": "hairpin.dim"}[form]
-                g = segments(segs, (0, self.geo.width(el) / 2))
-                self._add(lab, cls, staff, "hairpin", g, extra=_base(lab.id))
+                width = self.geo.width(el)
             elif lab.cls == "other:reh" and tag == "rect":
                 continue  # the frame of a rehearsal mark is part of its text block
             else:
                 lines.append(box)
         for cls, box in rows:
             self._add(lab, cls, staff, "glyph", box=box)
+        if hairpin:
+            if len(hairpin) > 2:
+                raise StageError(f"a hairpin of {len(hairpin)} segments")
+            form = self.by_id[_base(lab.id)].get("form")
+            cls = {"cres": "hairpin.cresc", "dim": "hairpin.dim"}[form]
+            g = segments(hairpin, (0, width / 2))
+            self._add(lab, cls, staff, "hairpin", g, extra=_base(lab.id))
         if lines:
-            if lab.cls == "barline":
-                cls = "barline.inner"
+            if lab.cls == "barline":  # a barline inside a bar (MEI barLine in a layer)
+                cls = f"barline.{layout_mod.barline_kind(lab, space).replace('_', '')}"
             elif lab.cls in vocabulary.LINES:
                 cls = vocabulary.LINES[lab.cls]
             else:
@@ -631,6 +675,7 @@ class PageBuilder:
     # ---- events ----
     def build_events(self) -> dict:
         self.event_of, self.note_of, self.sources = {}, {}, {}
+        self.grace = set()  # ids of grace events
         self.cell_events = {}
         out = []
         for c in self.layout["cells"]:
@@ -639,6 +684,7 @@ class PageBuilder:
             rows = [
                 event_json(e, self.new_id, self.event_of, self.note_of, self.sources) for e in evs
             ]
+            self.grace |= {r["id"] for r in rows if r["grace"]}
             self.cell_events[c["id"]] = rows
             out.append({"cell": c["id"], "events": rows})
         return {**self.head("scorista-events"), "cells": out}
@@ -660,18 +706,7 @@ class PageBuilder:
         }
 
     def build_truth(self) -> dict:
-        stem_x = {}  # MEI note or chord id -> stem (x, top, bottom, staff)
-        for rec in self.marks:
-            if rec.kind == "stem":
-                (top, bottom) = rec.mark["geometry"]["segments"][0]
-                stem_x[owner_event(rec.label._g, "stem")] = (
-                    top[0],
-                    top[1],
-                    bottom[1],
-                    rec.mark["staff"],
-                )
         rows = {}
-        beam_rows = {}  # beam source -> [(rec, row)]
         for rec in self.marks:
             row = {"source": None, "events": [], "fragment": None, "level": None}
             row["position_from_pitch"] = None
@@ -687,8 +722,7 @@ class PageBuilder:
                 if rec.kind == "curve":
                     row["events"] = self.curve_notes(rec)
             elif rec.kind == "beam":
-                row["source"] = _base(lab.id)
-                beam_rows.setdefault(row["source"], []).append((rec, row))
+                row["events"], row["level"] = self.beam_link[id(rec)]
             elif fam in ("dot", "accidental"):  # at most one note (a rest's dot: its event)
                 owner = owner_event(lab._g, lab.cls)
                 if owner in self.note_of:
@@ -708,8 +742,6 @@ class PageBuilder:
                 base = _base(lab.id)
                 row["source"] = base if base in self.ctx.source_ids else None
             rows[rec.mark["id"]] = row
-        for src, recs in beam_rows.items():
-            self.beam_rows(src, recs, stem_x)
         return rows
 
     def curve_notes(self, rec) -> list:
@@ -731,9 +763,42 @@ class PageBuilder:
                 out.append(nid)
         return out
 
-    def beam_rows(self, src, recs, stem_x) -> None:
-        """Events each stroke of one beam spans (by stem x), and its level: 1 for the stroke
-        that spans the most, then by distance from it in units of the smallest stroke gap."""
+    def resolve_beams(self) -> None:
+        """Events each beam stroke spans and its level (`beam_link`). A stroke that links fewer
+        than two events cannot be a `beam` of version 1, which links two or more: a hook (a
+        fractional beam) is written as the box-only class `beamhook`, a stroke over grace notes
+        only as `gracebeam`, and both are counted."""
+        stems = {}  # MEI note or chord id -> stem (x, top, bottom, staff)
+        for rec in self.marks:
+            if rec.kind == "stem":
+                (top, bottom) = rec.mark["geometry"]["segments"][0]
+                owner = owner_event(rec.label._g, "stem")
+                stems[owner] = (top[0], top[1], bottom[1], rec.mark["staff"])
+        beams = {}
+        for rec in self.marks:
+            if rec.kind == "beam":
+                beams.setdefault(_base(rec.label.id), []).append(rec)
+        self.beam_link = {}
+        for src, recs in beams.items():
+            for rec, spanned, level in self.beam_strokes(src, recs, stems):
+                # grace notes share the onset of the note they precede, which the strictly
+                # left-to-right beam events of version 1 refuse: a stroke links its other events
+                events = [e for e in spanned if e not in self.grace]
+                if len(events) >= 2:
+                    self.beam_link[id(rec)] = (events, level)
+                    if len(events) < len(spanned):
+                        self.exceptions["grace note under a beam stroke not linked to it"] += 1
+                    continue
+                cls = "gracebeam" if len(spanned) - len(events) >= 2 else "beamhook"
+                m = rec.mark
+                m["cls"], m["geometry"], rec.kind = cls, None, "line"
+                m["cell"] = self.idx.cell_at(m["staff"], geo.anchor(m)[0])
+                self.exceptions[f"beam stroke written as box-only {cls}"] += 1
+
+    def beam_strokes(self, src, recs, stems):
+        """(stroke, events, level) of each stroke of one beam: the events by stem x; the level
+        1 for the stroke that spans the most, then by distance from it in units of the smallest
+        stroke gap."""
         el = self.by_id.get(src)
         if el is not None and el.tag in (f"{MEI}beam", f"{MEI}fTrem"):
             members = [
@@ -742,10 +807,10 @@ class PageBuilder:
                 if x.getparent().tag != f"{MEI}chord"
             ]
         elif el is not None and el.tag == f"{MEI}beamSpan":  # stems that reach the stroke
-            space = self.idx.staves[recs[0][0].mark["staff"]]["staff_space"]
+            space = self.idx.staves[recs[0].mark["staff"]]["staff_space"]
             members = []
-            for m, (x, top, bottom, staff) in stem_x.items():
-                for rec, _ in recs:
+            for m, (x, top, bottom, staff) in stems.items():
+                for rec in recs:
                     a, b, _ = rec.extra
                     y = geo.line_y([a, b], x)
                     if staff == rec.mark["staff"] and top - space <= y <= bottom + space:
@@ -753,33 +818,27 @@ class PageBuilder:
                         break
         else:
             raise self.fail(f"beam strokes of {src} without a beam element")
-        primary = max(recs, key=lambda t: t[0].extra[1][0] - t[0].extra[0][0])[0].extra
+        primary = max(recs, key=lambda r: r.extra[1][0] - r.extra[0][0]).extra
         gaps = []
-        for rec, _ in recs:
+        for rec in recs:
             a, b, _ = rec.extra
             xm = (a[0] + b[0]) / 2
             gaps.append(abs((a[1] + b[1]) / 2 - geo.line_y([primary[0], primary[1]], xm)))
         unit = min([g for g in gaps if g > 1], default=1.0)
-        tremolo = el.tag == f"{MEI}fTrem"
-        for (rec, row), gap in zip(recs, gaps, strict=True):
+        out = []
+        for rec, gap in zip(recs, gaps, strict=True):
             a, b, _ = rec.extra
-            if tremolo:  # the bars of a fingered tremolo span its two notes or chords
+            if el.tag == f"{MEI}fTrem":  # the bars of a fingered tremolo span its two notes
                 inside = [m for m in members if m in self.event_of]
             else:
                 inside = [
                     m
                     for m in members
-                    if m in stem_x
-                    and m in self.event_of
-                    and a[0] - 1.5 <= stem_x[m][0] <= b[0] + 1.5
+                    if m in stems and m in self.event_of and a[0] - 1.5 <= stems[m][0] <= b[0] + 1.5
                 ]
-                inside.sort(key=lambda m: stem_x[m][0])
-            row["events"] = [self.event_of[m] for m in inside]
-            row["level"] = 1 + round(gap / unit)
-            if len(row["events"]) < 2:
-                raise self.fail(
-                    f"beam stroke of {src} spans {len(row['events'])} events", rec.mark["box"]
-                )
+                inside.sort(key=lambda m: stems[m][0])
+            out.append((rec, [self.event_of[m] for m in inside], 1 + round(gap / unit)))
+        return out
 
     def attributes(self, symbols, events) -> dict:
         out = {}
@@ -830,6 +889,7 @@ class PageBuilder:
         self.build_marks()
         self.span_sides()
         events = self.build_events()
+        self.resolve_beams()
         symbols = self.build_symbols()
         truth = {
             **self.head("scorista-truth"),

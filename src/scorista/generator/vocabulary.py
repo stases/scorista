@@ -10,8 +10,7 @@ the row is one mark (`ROWS`). Ink that is not a glyph has its class from the ele
 draws it (`LINES`): strokes and curves by family (`stem`, `beam`, `ledger`, `hairpin`,
 `curve`), and lines that are not strokes of the format's families as box-only marks.
 
-Music-font glyphs inside text (a dynamic drawn as "p dolce", a metronome mark) are written
-in text.json as letters (`TEXT_GLYPHS`); dynamics are strings, not marks.
+Dynamics are text blocks, not marks (docs/formats.md); their glyphs belong to the block.
 
 A code point without an entry raises `UnknownGlyph`; nothing falls into a catch-all class.
 """
@@ -27,6 +26,7 @@ GLYPHS = {
     "E0A2": "notehead.whole",
     "E0A3": "notehead.half",
     "E0A4": "notehead.black",
+    "E0D9": "notehead.diamond.half",
     # rests
     "E4E2": "rest.doublewhole",
     "E4E3": "rest.whole",
@@ -53,6 +53,8 @@ GLYPHS = {
     "E264": "accidental.doubleflat",
     "E26A": "paren.left",
     "E26B": "paren.right",
+    "E26C": "bracket.left",
+    "E26D": "bracket.right",
     # time signatures: one mark per digit; multi-bar rest numbers use the same digits
     **{f"E08{d}": f"timesig.{d}" for d in range(10)},
     "E08A": "timesig.common",
@@ -95,6 +97,8 @@ GLYPHS = {
     "E568": "ornament.turn.inverted",
     "E56C": "ornament.mordent.short",
     "E56D": "ornament.mordent",
+    "E56E": "ornament.tremblement",
+    "E56F": "ornament.haydn",
     "E59D": "wiggle.trill",
     "E59E": "wiggle.trill",
     "EAA9": "wiggle.arpeggio",
@@ -102,6 +106,9 @@ GLYPHS = {
     "E510": "octave.8",
     "E511": "octave.8va",
     "E512": "octave.8vb",
+    "E514": "octave.15",
+    "E51A": "paren.left",
+    "E51B": "paren.right",
     # tuplet numbers
     **{f"E88{d}": f"tuplet.{d}" for d in range(10)},
     "E88A": "tuplet.colon",
@@ -133,46 +140,6 @@ LINES = {
     "rest": "rest.multi",
 }
 
-# music-font glyphs inside drawn text, as the letters (or symbols) the text means
-TEXT_GLYPHS = {
-    "E520": "p",
-    "E521": "m",
-    "E522": "f",
-    "E523": "r",
-    "E524": "s",
-    "E525": "z",
-    "E526": "n",
-    "E527": "pppppp",
-    "E528": "ppppp",
-    "E529": "pppp",
-    "E52A": "ppp",
-    "E52B": "pp",
-    "E52C": "mp",
-    "E52D": "mf",
-    "E52E": "pf",
-    "E52F": "ff",
-    "E530": "fff",
-    "E531": "ffff",
-    "E532": "fffff",
-    "E533": "ffffff",
-    "E534": "fp",
-    "E535": "fz",
-    "E536": "sf",
-    "E537": "sfp",
-    "E538": "sfpp",
-    "E539": "sfz",
-    "E53A": "sfzp",
-    "E53B": "sffz",
-    "E53C": "rf",
-    "E53D": "rfz",
-    "E1D2": "\U0001d15d",  # whole note
-    "E1D3": "\U0001d15e",  # half note
-    "E1D5": "♩",  # quarter note
-    "E1D7": "♪",  # eighth note
-    "E1D9": "\U0001d161",  # sixteenth note
-    "E1E7": ".",  # augmentation dot of a metronome mark
-}
-
 
 class UnknownGlyph(LookupError):
     def __init__(self, code: str, where: str):
@@ -187,15 +154,10 @@ def glyph_class(code: str, small: bool, where: str) -> str:
     return GLYPHS[code] + (".small" if small else "")
 
 
-def text(string: str, where: str) -> str:
-    """A drawn string with its music-font glyphs written as letters, whitespace normalised."""
-    out = []
-    for ch in string:
-        if 0xE000 <= ord(ch) <= 0xF8FF:
-            code = f"{ord(ch):04X}"
-            if code not in TEXT_GLYPHS:
-                raise UnknownGlyph(code, f"in the text {string!r}, {where}")
-            out.append(TEXT_GLYPHS[code])
-        else:
-            out.append(ch)
-    return " ".join("".join(out).split())
+def text(string: str) -> tuple[str, int]:
+    """A drawn string, whitespace normalised, without its music-font characters (Unicode
+    private use area), and how many it had. Verovio writes a dynamic inside a text ("p dolce")
+    or the note of a metronome mark as a character of the music font; the rasteriser has no
+    SMuFL text font, so those characters are not drawn and are not in the string either."""
+    kept = [ch for ch in string if not 0xE000 <= ord(ch) <= 0xF8FF]
+    return " ".join("".join(kept).split()), len(string) - len(kept)
