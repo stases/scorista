@@ -24,4 +24,4 @@ codex exec -m gpt-6.2-astra -c model_reasoning_effort="high" \
   -o <output-file> - < <brief-file> > <log-file> 2>&1
 ```
 
-`-o` writes the agent's final message; no file is written when a run fails. The flags were checked against `codex exec --help` (codex-cli 0.153.4), but the stdin form and the `workspace-write` sandbox have not been exercised yet, so smoke-test this command first (milestone M0).
+`-o` writes the agent's final message; no file is written when a run fails. This form passed the smoke test on the cluster on 2026-12-04 (codex-cli 0.174.0). The sandbox has no network, cannot write outside the worktree and cannot commit, so real tasks use the extended command in `docs/cluster.md` (network on, `$SCORISTA_DATA` writable, approvals off), and the orchestrating session commits an Astra agent's changes.

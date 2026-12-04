@@ -15,6 +15,7 @@ Numeric targets below are proposals by the planning session, not measured expect
 | Inputs | Flatbed scans and rasterised PDFs first. Phone photos are a later milestone. |
 | Agents | Up to 5 Opus 5.5 (high) and 10 Astra 6.2 (high) at once. |
 | Check-ins | Stop for the owner's approval at the end of each milestone. |
+| Viewer runs on the owner's Mac | Added by the owner on 2026-12-04. The viewer, and later the review tool, must be something the owner can download and run locally on a Mac, to judge the ground-truth overlays, the detections and the interface itself. It therefore reads exported stage files from a local folder and needs no cluster, GPU or training dependencies. |
 | Order of construction | Build the whole pipeline on perfect, generated ground truth first; then replace one perfect stage at a time with a trained model. |
 
 ## 2. Pipeline being built
@@ -153,7 +154,7 @@ Purpose: perfect ground truth for every stage, in the formats the real stages wi
 | Cell cutter and normaliser: page plus layout file in, normalised cell images plus transformed symbol boxes out. | Astra 1 |
 | "Every drawn mark has a label" check and the two-way position check (measured versus pitch-plus-clef) as automated tests over the whole generated set. | Astra 2 |
 | Batch rendering as a SLURM array job, five fonts, with a manifest of what was rendered. | Astra 3 |
-| Read-only web viewer: page with layout, cells, symbols, positions and text roles drawn on it; click a cell to see its crop and symbol list. Before writing it, spend a short time checking whether Label Studio or CVAT could serve instead, and report. | Astra 4 |
+| Read-only web viewer: page with layout, cells, symbols, positions and text roles drawn on it; click a cell to see its crop and symbol list. Before writing it, spend a short time checking whether Label Studio or CVAT could serve instead, and report. It must run locally on the owner's Mac from a downloaded bundle (the app plus a folder of pages and stage files), with one documented command to build that bundle on the cluster and one to start it on the Mac. | Astra 4 |
 | Review of all the above; open overlays for at least 20 varied pages and report what looks wrong. | Opus 4 |
 
 Done when (proposed): about 100 OpenScore quartet scores render to pages with complete stage files that validate; no drawn mark is unlabelled; measured and pitch-derived positions agree on every notehead or each disagreement is explained; the viewer opens any of them.
