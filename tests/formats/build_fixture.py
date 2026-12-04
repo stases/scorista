@@ -18,6 +18,7 @@ import hashlib
 import importlib.metadata
 import itertools
 import math
+import random
 import shutil
 import sys
 import tempfile
@@ -30,6 +31,7 @@ from lxml import etree
 
 from scorista import __version__, formats
 from scorista.formats import geometry as geo
+from scorista.formats.schema import family as geo_family
 from scorista.generator import render, staffpos, svglabels
 
 ROOT = Path(__file__).parents[2]
@@ -40,7 +42,49 @@ FONT = "Leland"
 SEED = 1
 OPTIONS = {"xmlIdSeed": SEED, "breaks": "encoded", "adjustPageHeight": True, "spacingStaff": 8}
 GREY_LEVELS = 32
-VOCABULARY = "generator-0"
+VOCABULARY = "glyph-0"
+# glyph-0: SMuFL code point -> class. One class per glyph shape: the same glyph has the same
+# class wherever it is drawn (a sharp in a key signature and before a note), and glyphs that
+# look different have different classes (docs/formats.md, "Classes").
+GLYPHS = {
+    "E0A0": "notehead.doublewhole",
+    "E0A2": "notehead.whole",
+    "E0A3": "notehead.half",
+    "E0A4": "notehead.black",
+    "E4E2": "rest.doublewhole",
+    "E4E3": "rest.whole",
+    "E4E4": "rest.half",
+    "E4E5": "rest.quarter",
+    "E4E6": "rest.8th",
+    "E4E7": "rest.16th",
+    "E4E8": "rest.32nd",
+    "E050": "clef.g",
+    "E052": "clef.g.8vb",
+    "E053": "clef.g.8va",
+    "E05C": "clef.c",
+    "E062": "clef.f",
+    "E07A": "clef.g.change",
+    "E07B": "clef.c.change",
+    "E07C": "clef.f.change",
+    "E260": "accidental.flat",
+    "E261": "accidental.natural",
+    "E262": "accidental.sharp",
+    "E263": "accidental.doublesharp",
+    "E264": "accidental.doubleflat",
+    **{f"E08{d}": f"timesig.{d}" for d in range(10)},
+    "E08A": "timesig.common",
+    "E08B": "timesig.cut",
+    "E240": "flag.8th.up",
+    "E241": "flag.8th.down",
+    "E242": "flag.16th.up",
+    "E243": "flag.16th.down",
+    "E4A0": "artic.accent",
+    "E4A1": "artic.accent",
+    "E4A2": "artic.staccato",
+    "E4A3": "artic.staccato",
+    "E4A4": "artic.tenuto",
+    "E4A5": "artic.tenuto",
+}
 CUT_SPACE = 20  # px per staff space in the example cuts
 CUT_ROWS = 8  # staff spaces of margin above and below the staff in the example cuts
 CUT_SIDE = 2  # staff spaces of horizontal margin of the cell_margin cut
@@ -174,6 +218,15 @@ def hairpin_segments(label, root, zoom):
     pts = [m.point_in_matrix_space((x, y)) for x, y in zip(nums[0::2], nums[1::2], strict=True)]
     segs = [sorted([(a.x, a.y), (b.x, b.y)]) for a, b in itertools.pairwise(pts)]
     return segs, px_width(el, m)
+
+
+def segments(pairs, offset) -> dict:
+    """Straight strokes (left end first) with one offset vector, rounded to 0.01 px."""
+    return {
+        "kind": "segments",
+        "segments": [[pt(a), pt(b)] for a, b in pairs],
+        "offset": [r2(offset[0]), r2(offset[1])],
+    }
 
 
 def text_string(label) -> str:
@@ -344,6 +397,7 @@ def build(out: Path) -> None:
     mei_text = tk.getMEI()
     mei = etree.fromstring(mei_text.encode())
     by_id = {el.get(XMLID): el for el in mei.iter() if el.get(XMLID)}
+    source_ids = {el.get(XMLID) for el in etree.parse(str(SCORE)).iter() if el.get(XMLID)}
     staff_n_of = staffpos.staff_ids_by_n(mei_text)
     symbolic = staffpos.symbolic_positions(mei_text)
     measure_els = list(mei.iter(f"{MEI}measure"))
@@ -531,78 +585,92 @@ def build(out: Path) -> None:
         )
         strings[tid] = (string, role)
 
-    # ---- symbols ----
+    # ---- symbols: one mark per glyph, stroke or curve ----
+    defs = {
+        g.get("id"): g
+        for g in svg_root.iter(f"{{{svglabels.SVG_NS}}}g")
+        if g.getparent().tag == f"{{{svglabels.SVG_NS}}}defs"
+    }
+    glyph_cache: dict = {}
     fragments: dict = {}  # span source id -> labels in drawing order
     for lab in page.labels:
         if lab.cls in SPANS:
             fragments.setdefault(lab.id.split("-cont")[0], []).append(lab)
-    marks = []  # (mark dict, label, extra) ; extra: beam stroke data
+    marks = []  # (mark dict, label, extra); extra: beam stroke data
     for lab in page.labels:
-        if lab.cls in LAYOUT_CLASSES or lab.cls in TEXT_ROLES:
-            continue
-        if lab.cls in SPANS:
-            src = lab.id.split("-cont")[0]
-            n = by_id[src].get("staff").split()[0]
-            staff = staff_by_n(lab.system, n)
+        if lab.cls in LAYOUT_CLASSES or lab.cls in TEXT_ROLES or lab.cls == "keySig":
+            continue  # a key signature is a group of accidental marks, not a mark itself
+        src = lab.id.split("-cont")[0] if lab.cls in SPANS else None
+        if src is not None:
+            staff = staff_by_n(lab.system, by_id[src].get("staff").split()[0])
         else:
-            src = None
             staff = staff_by_n(lab.system, staff_n_of[lab.staff])
-        shapes = []  # (geometry or None, extra)
+        shapes = []  # (class, geometry, glyph box, position, extra)
         if lab.cls in ("stem", "ledgerLine"):
             (el,) = lab.elems
             a, b, w = line_of(el, svg_root, zoom)
-            shapes.append(
-                ({"kind": "segments", "segments": [[pt(a), pt(b)]], "width": r2(w)}, None)
-            )
+            cls, off = ("stem", (w / 2, 0)) if lab.cls == "stem" else ("ledger", (0, w / 2))
+            shapes.append((cls, segments([(a, b)], off), None, None, None))
         elif lab.cls == "beam":
-            for a, b, w in beam_strokes(lab, svg_root, zoom):
-                shapes.append(
-                    ({"kind": "segments", "segments": [[pt(a), pt(b)]], "width": r2(w)}, (a, b, w))
-                )
-        elif lab.cls in ("slur", "tie"):
+            for a, b, t in beam_strokes(lab, svg_root, zoom):
+                shapes.append(("beam", segments([(a, b)], (0, t / 2)), None, None, (a, b, t)))
+        elif lab.cls in ("slur", "tie"):  # drawn alike; slur or tie is the assembler's call
             pts, w = curve_of(lab, svg_root, zoom)
-            shapes.append(({"kind": "curve", "points": [pt(p) for p in pts], "width": r2(w)}, None))
+            geometry = {"kind": "curve", "points": [pt(q) for q in pts], "width": r2(w)}
+            shapes.append(("curve", geometry, None, None, None))
         elif lab.cls == "other:hairpin":
             segs, w = hairpin_segments(lab, svg_root, zoom)
-            shapes.append(
-                (
-                    {
-                        "kind": "segments",
-                        "segments": [[pt(a), pt(b)] for a, b in segs],
-                        "width": r2(w),
-                    },
-                    None,
-                )
-            )
+            cls = "hairpin." + {"cres": "cresc", "dim": "dim"}[by_id[src].get("form")]
+            shapes.append((cls, segments(segs, (0, w / 2)), None, None, None))
+        elif lab.cls == "dot":  # augmentation dots are drawn as ellipses, one per dot
+            for el in lab.elems:
+                m = element_matrix(el, svg_root, zoom)
+                box = svglabels._map_box(m, svglabels._primitive_box(el))
+                shapes.append(("dot", None, box, None, None))
         else:
-            shapes.append((None, None))
-        for geometry, extra in shapes:
-            box = [r2(v) for v in (geo.derived_box(geometry) if geometry else lab.box)]
+            for el in lab.elems:
+                if local(el.tag) != "use":
+                    raise ValueError(f"fixture builder: {lab.cls} {lab.id} draws a {el.tag}")
+                ref = (el.get(svglabels.XLINK) or el.get("href")).lstrip("#")
+                cls = GLYPHS[ref.split("-")[0]]
+                um = svgelements.Matrix(el.get("transform")) * element_matrix(el, svg_root, zoom)
+                box = svglabels._map_box(um, svglabels._glyph_bbox(defs[ref], glyph_cache))
+                origin = um.point_in_matrix_space((0, 0))
+                position = None
+                if geo_family(cls) in ("accidental", "clef"):  # the line or space it names
+                    position = round(geo.raw_position(idx.staves[staff], origin.x, origin.y))
+                shapes.append((cls, None, box, position, None))
+        for cls, geometry, glyph_box, position, extra in shapes:
+            box = [r2(v) for v in (geo.derived_box(geometry) if geometry else glyph_box)]
             mark = {
                 "id": "",
-                "cls": lab.cls,
+                "cls": cls,
                 "box": box,
                 "geometry": geometry,
                 "open": [],
                 "staff": staff,
                 "cell": None,
-                "position": None,
+                "position": position,
                 "by": "generator",
                 "score": None,
             }
             mark["cell"] = idx.cell_at(staff, geo.anchor(mark)[0])
-            if lab.cls == "notehead":
+            if geo_family(cls) == "notehead":
                 mark["position"] = geo.measured_position(idx.staves[staff], box)
             if src is not None:
                 frags = fragments[src]
                 k = frags.index(lab)
-                mark["open"] = (["left"] if k > 0 else []) + (
-                    ["right"] if k < len(frags) - 1 else []
-                )
+                last = len(frags) - 1
+                mark["open"] = (["left"] if k > 0 else []) + (["right"] if k < last else [])
             marks.append((mark, lab, extra))
     marks.sort(key=lambda t: geo.mark_order_key(t[0]))
+    rng = random.Random(page_id)  # fresh ids that carry nothing, not even the sort rank
+    taken: set = set()
     for mark, _, _ in marks:
-        mark["id"] = new_id("m")
+        while (mid := f"m{rng.getrandbits(32):08x}") in taken:
+            pass
+        taken.add(mid)
+        mark["id"] = mid
     symbols = {
         **head("scorista-symbols"),
         "vocabulary": VOCABULARY,
@@ -724,15 +792,15 @@ def build(out: Path) -> None:
             dy = abs((a[1] + b[1]) / 2 - geo.line_y([p0, p1], xm))
             row["level"] = 1 + round(dy / (0.75 * space))  # beam lines are 0.75 spaces apart
         elif lab.cls in ("stem", "flag", "rest", "other:artic", "dot", "accidental"):
-            row["source"] = lab.id
             owner = owner_event(lab)
+            row["source"] = lab.id if lab.id in source_ids else None
             row["events"] = [
                 note_of[owner]
                 if lab.cls in ("dot", "accidental") and owner in note_of
                 else event_of[owner]
             ]
-        elif lab.cls != "ledgerLine":
-            row["source"] = lab.id
+        else:
+            row["source"] = lab.id if lab.id in source_ids else None
         truth_marks[mark["id"]] = row
 
     attributes = {}
@@ -741,7 +809,7 @@ def build(out: Path) -> None:
         mid = next(m for (m, sid), cid in cell_of.items() if cid == c["id"])
         st = measure_rows[mid]["staves"][idx.staves[c["staff"]]["part"][1:]]
         own = [m for m in symbols["marks"] if m["cell"] == c["id"]]
-        heads = [m["position"] for m in own if m["cls"] == "notehead"]
+        heads = [m["position"] for m in own if geo_family(m["cls"]) == "notehead"]
         evs = event_by_cell[c["id"]]
         attributes[c["id"]] = {
             "classes": dict(sorted(Counter(m["cls"] for m in own).items())),

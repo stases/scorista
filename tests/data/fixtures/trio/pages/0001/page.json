@@ -3,12 +3,12 @@
  "version": 1,
  "id": "fixture_trio/0001",
  "width": 2480,
- "height": 1338,
+ "height": 1337,
  "source": "render",
  "score": {
   "id": "fixture_trio",
   "file": "fixture_trio.mei",
-  "sha256": "f037bf32238f1f934b02e62132ca6fa9c2ede50cefe5d11bcb618db7ae358563"
+  "sha256": "de0b2ccebfa934cd0e404f662e4edf4336990df51bb4cf62c6d12e6fa2f8b986"
  },
  "page_number": 1,
  "split": null,

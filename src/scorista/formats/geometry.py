@@ -2,12 +2,14 @@
 
 All coordinates are pixels of the page image, origin at the top left, x to the right and
 y downwards. The rules here are the ones docs/formats.md states in words: the box derived
-from a mark's geometry, a mark's anchor, a staff's line at a given x, the staff position
-measured from the lines, the borders of a cell, and the affine map of a cut.
+from a mark's geometry, a mark's anchor and canonical order, a staff's line at a given x,
+the staff position measured from the lines, the borders and outline of a cell, and the
+affine map of a cut.
 """
 
 from __future__ import annotations
 
+import json
 import math
 from dataclasses import dataclass, field
 
@@ -40,30 +42,29 @@ def bezier_point(points, t: float) -> Point:
     )
 
 
-def _segment_corners(p, q, w: float) -> list[Point]:
-    """Corners of a stroke of width `w` around the segment p-q. A stroke closer to
-    horizontal has vertical ends and its width measured vertically (a beam, a ledger
-    line); otherwise its ends are horizontal and its width measured horizontally (a stem)."""
-    h = w / 2
-    if abs(q[0] - p[0]) >= abs(q[1] - p[1]):
-        return [(p[0], p[1] - h), (p[0], p[1] + h), (q[0], q[1] - h), (q[0], q[1] + h)]
-    return [(p[0] - h, p[1]), (p[0] + h, p[1]), (q[0] - h, q[1]), (q[0] + h, q[1])]
+def stroke_outline(p, q, offset) -> list[Point]:
+    """The ink of one straight stroke: the quadrilateral p + o, q + o, q - o, p - o, where o
+    is the stroke's offset vector (half its width, from the centre line to one edge)."""
+    ox, oy = offset
+    return [
+        (p[0] + ox, p[1] + oy),
+        (q[0] + ox, q[1] + oy),
+        (q[0] - ox, q[1] - oy),
+        (p[0] - ox, p[1] - oy),
+    ]
 
 
 def derived_box(geometry: dict) -> list[float]:
     """The box [x0, y0, x1, y1] a mark's geometry implies (docs/formats.md, "Geometry")."""
-    w = geometry["width"]
     if geometry["kind"] == "segments":
-        pts = [c for p, q in geometry["segments"] for c in _segment_corners(p, q, w)]
+        pts = [c for p, q in geometry["segments"] for c in stroke_outline(p, q, geometry["offset"])]
     else:
-        ps = geometry["points"]
+        ps, h = geometry["points"], geometry["width"] / 2
         ts = [0.0, 1.0]
         for axis in (0, 1):
             ts += _bezier_extrema(*(p[axis] for p in ps))
         centre = [bezier_point(ps, t) for t in ts]
-        pts = [
-            (x + dx, y + dy) for x, y in centre for dx in (-w / 2, w / 2) for dy in (-w / 2, w / 2)
-        ]
+        pts = [(x + dx, y + dy) for x, y in centre for dx in (-h, h) for dy in (-h, h)]
     xs, ys = [p[0] for p in pts], [p[1] for p in pts]
     return [min(xs), min(ys), max(xs), max(ys)]
 
@@ -84,8 +85,10 @@ def anchor(mark: dict) -> Point:
 
 
 def mark_order_key(mark: dict) -> tuple:
-    """Canonical order of marks in symbols.json: by box, then class."""
-    return (*mark["box"], mark["cls"])
+    """Canonical order of marks in symbols.json: by box, then class, then the mark's other
+    public fields (everything but its id), so that equal boxes never keep a writer's order."""
+    rest = json.dumps({k: v for k, v in mark.items() if k != "id"}, sort_keys=True)
+    return (*mark["box"], mark["cls"], rest)
 
 
 def text_order_key(block: dict) -> tuple:
@@ -121,12 +124,18 @@ def staff_x_range(staff: dict) -> tuple[float, float]:
     return staff["lines"][0][0][0], staff["lines"][0][-1][0]
 
 
+def raw_position(staff: dict, x: float, y: float) -> float:
+    """Staff position of the point (x, y), unrounded: between two lines it is interpolated
+    between those two lines at x; above the top line or below the bottom line it is
+    extrapolated with the outermost gap on that side."""
+    ys = [line_y(line, x) for line in staff["lines"]]  # top to bottom: positions 4, 2, 0, -2, -4
+    k = 0 if y < ys[0] else 3 if y >= ys[4] else next(i for i in range(4) if ys[i] <= y < ys[i + 1])
+    return 4 - 2 * k - 2 * (y - ys[k]) / (ys[k + 1] - ys[k])
+
+
 def measured_position(staff: dict, box) -> int:
-    """Staff position of a mark measured from the lines at the centre of its box: half
-    staff spaces above the bottom line, rounded half to even, minus 4."""
-    x, y = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
-    top, bottom = line_y(staff["lines"][0], x), line_y(staff["lines"][4], x)
-    return round((bottom - y) / ((bottom - top) / 8)) - 4
+    """Staff position of a mark at the centre of its box, rounded half to even."""
+    return round(raw_position(staff, (box[0] + box[2]) / 2, (box[1] + box[3]) / 2))
 
 
 # ---- layout index ---------------------------------------------------------------------------
@@ -188,11 +197,16 @@ class LayoutIndex:
         return None
 
     def cell_region(self, cell_id: str) -> list[Point]:
-        """Corners of a cell on the page: its borders from the top to the bottom line."""
+        """Outline of a cell on the page: its top and bottom line between its borders, with
+        every line sample inside, so that a bowed staff stays inside the outline."""
         cell = self.cells[cell_id]
         lines = self.staves[cell["staff"]]["lines"]
         x0, x1 = self.cell_x_range(cell_id)
-        return [(x, line_y(lines[k], x)) for x in (x0, x1) for k in (0, 4)]
+        out = []
+        for k in (0, 4):
+            xs = [x0] + [p[0] for p in lines[k] if x0 < p[0] < x1] + [x1]
+            out += [(x, line_y(lines[k], x)) for x in xs]
+        return out
 
 
 # ---- cuts -----------------------------------------------------------------------------------
@@ -205,7 +219,7 @@ def invert(m) -> list[list[float]]:
     """Inverse of a 2x3 affine matrix; raises ZeroDivisionError when it is singular."""
     (a, b, c), (d, e, f) = m
     det = a * e - b * d
-    if abs(det) < 1e-12:
+    if det == 0 or not math.isfinite(1 / det):
         raise ZeroDivisionError("singular affine matrix")
     ia, ib, id_, ie = e / det, -b / det, -d / det, a / det
     return [[ia, ib, -(ia * c + ib * f)], [id_, ie, -(id_ * c + ie * f)]]

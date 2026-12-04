@@ -4,6 +4,7 @@
 files of one page folder, each on its own and against each other; `validate_score_set(folder)`
 checks a score folder (score.json and every page folder under pages/). All three return a
 list of problems, empty when everything is valid, and never raise on bad input.
+`load_stage_inputs(folder, stage)` gives a pipeline stage the files it may read and no others.
 """
 
 from __future__ import annotations
@@ -11,7 +12,9 @@ from __future__ import annotations
 import itertools
 import json
 import random
+import re
 import struct
+import zlib
 from collections import Counter
 from pathlib import Path
 
@@ -19,21 +22,28 @@ from . import geometry as geo
 from ._check import parse_fraction, show
 from .schema import (
     CELLS,
+    CURVE_FAMILIES,
     EVENTS,
     FILE_NAMES,
+    GROUND_TRUTH_PRODUCERS,
     IMAGE_NAME,
     LAYOUT,
+    MEASURED_FAMILIES,
     PAGE,
+    POSITION_FAMILIES,
     SCHEMAS,
     SCORE,
+    STEPS,
+    STROKE_FAMILIES,
     SYMBOLS,
     TEXT,
     TRUTH,
     VERSION,
+    family,
 )
 
 TOL = 0.011  # px; stored numbers are rounded to 0.01 px by writers
-PAGE_STAGE_FILES = (LAYOUT, CELLS, SYMBOLS, TEXT, TRUTH, EVENTS)
+PAGE_STAGE_FILES = (LAYOUT, CELLS, SYMBOLS, TEXT, EVENTS, TRUTH)
 # which other files of the page folder each file needs to be checked against
 NEEDS = {
     LAYOUT: (),
@@ -44,17 +54,51 @@ NEEDS = {
     TRUTH: (LAYOUT, SYMBOLS, EVENTS),
 }
 CELL_ROLES = ("tempo", "dynamic", "direction", "lyric")
+# the files each pipeline stage may read (docs/formats.md, section 3); truth.json only the
+# evaluator and the evaluator-side data tools
+STAGE_INPUTS = {
+    "layout": (PAGE,),
+    "cutter": (PAGE, LAYOUT, SYMBOLS),
+    "reader": (PAGE, LAYOUT, CELLS, SYMBOLS),
+    "text": (PAGE, LAYOUT),
+    "assembler": (PAGE, LAYOUT, SYMBOLS),
+    "stitcher": (PAGE, LAYOUT, SYMBOLS, TEXT, EVENTS),
+    "checks": (PAGE, LAYOUT, SYMBOLS, TEXT, EVENTS),
+    "exporter": (PAGE, TEXT),  # and score.json from the score folder
+    "viewer": (PAGE, LAYOUT, CELLS, SYMBOLS, TEXT, EVENTS),
+    "viewer_ground_truth": (PAGE, LAYOUT, CELLS, SYMBOLS, TEXT, EVENTS, TRUTH),
+    "evaluator": (PAGE, LAYOUT, CELLS, SYMBOLS, TEXT, EVENTS, TRUTH),
+}
+PAGE_FOLDER_RE = re.compile(r"[0-9]{4}")
 
 
 # ---- reading and writing ------------------------------------------------------------------
-def load(path) -> dict:
+def _no_duplicates(pairs):
+    keys = [k for k, _ in pairs]
+    twice = sorted(k for k, n in Counter(keys).items() if n > 1)
+    if twice:
+        raise ValueError(f"duplicate keys {twice}")
+    return dict(pairs)
+
+
+def _no_constant(name):
+    raise ValueError(f"{name} is not a JSON number")
+
+
+def loads(text: str):
+    """Parse stage-file JSON: duplicate keys, NaN and Infinity are errors."""
+    return json.loads(text, object_pairs_hook=_no_duplicates, parse_constant=_no_constant)
+
+
+def load(path):
     """Parse a stage file (UTF-8 JSON). Raises OSError or ValueError on unreadable input."""
-    return json.loads(Path(path).read_bytes().decode("utf-8"))
+    return loads(Path(path).read_bytes().decode("utf-8"))
 
 
 def dumps(obj) -> str:
-    """The canonical text of a stage file: UTF-8 JSON, one-space indent, final newline."""
-    return json.dumps(obj, ensure_ascii=False, indent=1) + "\n"
+    """The canonical text of a stage file: UTF-8 JSON, one-space indent, final newline. Keys
+    are written in the order of `obj`; the validator requires the specified order."""
+    return json.dumps(obj, ensure_ascii=False, indent=1, allow_nan=False) + "\n"
 
 
 def dump(obj, path) -> None:
@@ -72,7 +116,7 @@ def relabel_marks(symbols: dict, truth: dict | None = None, seed: int = 0):
     restore canonical order. Returns new dicts; a stage that reads only symbols.json must
     give the same result on them (docs/formats.md, "Ids and order")."""
     rng = random.Random(seed)
-    new_ids = {}
+    new_ids: dict = {}
     for m in symbols["marks"]:
         while (nid := f"r{rng.getrandbits(48):012x}") in new_ids.values():
             pass
@@ -83,19 +127,32 @@ def relabel_marks(symbols: dict, truth: dict | None = None, seed: int = 0):
     if truth is None:
         return out
     rows = {new_ids[k]: v for k, v in truth["marks"].items() if k in new_ids}
-    return out, {
-        **truth,
-        "marks": {m["id"]: rows[m["id"]] for m in out["marks"] if m["id"] in rows},
-    }
+    marks_rows = {m["id"]: rows[m["id"]] for m in out["marks"] if m["id"] in rows}
+    return out, {**truth, "marks": marks_rows}
+
+
+def load_stage_inputs(folder, stage: str) -> dict:
+    """The parsed files of a page folder that `stage` may read, by format name. Files the
+    stage may not read are never opened; raises KeyError for an unknown stage."""
+    folder = Path(folder)
+    out = {}
+    for fmt in STAGE_INPUTS[stage]:
+        path = folder / FILE_NAMES[fmt]
+        if path.exists():
+            out[fmt] = load(path)
+    return out
 
 
 # ---- helpers --------------------------------------------------------------------------------
+_UNREAD = object()
+
+
 def _read(path: Path, problems: list):
     try:
         return load(path)
     except (OSError, ValueError, RecursionError) as e:
         problems.append(f"{path.name}: cannot read: {type(e).__name__}: {e}")
-        return None
+        return _UNREAD
 
 
 def _structure(obj, name: str, expected: str | None = None) -> list[str]:
@@ -103,29 +160,51 @@ def _structure(obj, name: str, expected: str | None = None) -> list[str]:
     if not isinstance(obj, dict):
         return [f"{name}: expected a JSON object, got {show(obj)}"]
     fmt = obj.get("format")
-    if fmt not in SCHEMAS:
+    if not isinstance(fmt, str) or fmt not in SCHEMAS:
         return [f"{name}: format {show(fmt)} is not a stage file format"]
     if expected is not None and fmt != expected:
         return [f"{name}: format is {fmt!r}, expected {expected!r} in a file of this name"]
-    if obj.get("version") != VERSION:
-        return [
-            f"{name}: version {show(obj.get('version'))} is not supported (this reader: {VERSION})"
-        ]
+    if obj.get("version") != VERSION or isinstance(obj.get("version"), bool):
+        v = show(obj.get("version"))
+        return [f"{name}: version {v} is not supported (this reader: {VERSION})"]
     problems: list[str] = []
     SCHEMAS[fmt](obj, name, problems)
     return problems
 
 
-def _png_size(path: Path):
-    """(width, height) from a PNG header, or None when the file is not a PNG."""
+def png_info(path: Path):
+    """(width, height, bit depth, colour type) of a complete, decodable, non-interlaced PNG,
+    or a string that says what is wrong."""
     try:
-        with open(path, "rb") as f:
-            head = f.read(24)
-    except OSError:
-        return None
-    if len(head) < 24 or head[:8] != b"\x89PNG\r\n\x1a\n" or head[12:16] != b"IHDR":
-        return None
-    return struct.unpack(">II", head[16:24])
+        data = Path(path).read_bytes()
+    except OSError as e:
+        return f"cannot read: {e}"
+    if data[:8] != b"\x89PNG\r\n\x1a\n":
+        return "not a PNG file"
+    pos, chunks = 8, []
+    while pos + 12 <= len(data):
+        (n,) = struct.unpack(">I", data[pos : pos + 4])
+        kind, body = data[pos + 4 : pos + 8], data[pos + 8 : pos + 8 + n]
+        if len(body) != n or pos + 12 + n > len(data):
+            return "truncated chunk"
+        (crc,) = struct.unpack(">I", data[pos + 8 + n : pos + 12 + n])
+        if zlib.crc32(kind + body) != crc:
+            return f"bad CRC in chunk {kind!r}"
+        chunks.append((kind, body))
+        pos += 12 + n
+    if not chunks or chunks[0][0] != b"IHDR" or chunks[-1][0] != b"IEND":
+        return "missing IHDR or IEND"
+    w, h, depth, colour, _, _, interlace = struct.unpack(">IIBBBBB", chunks[0][1])
+    channels = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}.get(colour)
+    if channels is None or interlace != 0:
+        return f"unsupported colour type {colour} or interlacing"
+    try:
+        raw = zlib.decompress(b"".join(b for k, b in chunks if k == b"IDAT"))
+    except zlib.error as e:
+        return f"image data does not decompress: {e}"
+    if len(raw) != h * (1 + (w * channels * depth + 7) // 8):
+        return "image data has the wrong size"
+    return w, h, depth, colour
 
 
 def _inside(box, size) -> bool:
@@ -154,21 +233,27 @@ def _check_agents(fmt: str, obj: dict, name: str, p: list) -> None:
     if fmt == TRUTH and obj["kind"] != "ground-truth":
         p.append(f"{name}: kind is {obj['kind']!r}; truth.json is always ground-truth")
     gt = obj["kind"] == "ground-truth"
-    if gt and obj["producer"]["kind"] not in ("generator", "person"):
+    allowed = GROUND_TRUTH_PRODUCERS.get(fmt, ("generator", "person"))
+    if gt and obj["producer"]["kind"] not in allowed:
         p.append(f"{name}: a ground-truth file produced by a {obj['producer']['kind']}")
-    changed = False
+    editors = [(e["kind"], e["name"]) for e in obj["edited_by"]]
+    if len(set(editors)) != len(editors):
+        p.append(f"{name}: edited_by names an editor twice: {editors}")
+    changers = set()
     for where, o in _objects_with_agent(fmt, obj):
         if o["by"] != obj["producer"]["kind"]:
-            changed = True
+            changers.add(o["by"])
         if gt and o["by"] not in ("generator", "person"):
             p.append(f"{name} {where}: by {o['by']!r} in a ground-truth file")
         if o["by"] == "model" and o["score"] is None:
             p.append(f"{name} {where}: made by a model but has no score")
         if o["by"] in ("generator", "person") and o["score"] is not None:
             p.append(f"{name} {where}: score {o['score']} on an object made by a {o['by']}")
-    if changed and not obj["edited_by"]:
+    missing = sorted(changers - {k for k, _ in editors})
+    if missing:
         p.append(
-            f"{name}: objects changed by another agent than the producer, but edited_by is empty"
+            f"{name}: objects last changed by a {', '.join(missing)}, but edited_by names "
+            f"no such editor"
         )
 
 
@@ -178,10 +263,26 @@ def _unique(ids, name: str, p: list) -> None:
         p.append(f"{name}: ids not unique: {twice[:10]}")
 
 
+def _note_key(n: dict) -> tuple:
+    return (n["octave"] * 7 + STEPS.index(n["step"]), n["alter"])
+
+
+def _above(a: dict, b: dict) -> bool:
+    """Staff a lies above staff b: compared where both have lines, else at their starts."""
+    (a0, a1), (b0, b1) = geo.staff_x_range(a), geo.staff_x_range(b)
+    x0, x1 = max(a0, b0), min(a1, b1)
+    if x0 <= x1:
+        x = (x0 + x1) / 2
+        return geo.line_y(a["lines"][4], x) < geo.line_y(b["lines"][0], x)
+    return a["lines"][4][0][1] < b["lines"][0][0][1]
+
+
 # ---- single files ---------------------------------------------------------------------------
 def _check_page(o: dict, name: str, p: list) -> None:
     if (o["source"] == "render") != (o["render"] is not None):
         p.append(f"{name}: render must be set exactly when source is 'render'")
+    if o["render"] is not None and o["score"] is None:
+        p.append(f"{name}: a rendered page names the score it was rendered from")
 
 
 def _check_layout(o: dict, name: str, p: list, size=None) -> None:
@@ -196,87 +297,27 @@ def _check_layout(o: dict, name: str, p: list, size=None) -> None:
     idx = geo.LayoutIndex(o)
     gt = o["kind"] == "ground-truth"
 
-    prev_top = None
     for s in o["systems"]:
         sw = f"{name} system {s['id']}"
-        tops = []
         parts = [st["part"] for st in s["staves"] if st["part"] is not None]
         if len(set(parts)) != len(parts):
             p.append(f"{sw}: a part appears on two staves of one system: {sorted(parts)}")
         for st in s["staves"]:
-            w = f"{name} staff {st['id']}"
-            lines = st["lines"]
-            xs = [pt[0] for pt in lines[0]]
-            if any([pt[0] for pt in line] != xs for line in lines):
-                p.append(f"{w}: the five lines are not sampled at the same x positions")
-                continue
-            if any(a >= b for a, b in itertools.pairwise(xs)):
-                p.append(f"{w}: line samples not strictly increasing in x")
-                continue
-            for i in range(len(xs)):
-                ys = [line[i][1] for line in lines]
-                if any(a >= b for a, b in itertools.pairwise(ys)):
-                    p.append(f"{w}: lines not ordered top to bottom at x = {xs[i]}")
-                    break
-            if size is not None and not all(
-                0 <= x <= size[0] and 0 <= y <= size[1] for line in lines for x, y in line
-            ):
-                p.append(f"{w}: a line point lies outside the {size[0]}x{size[1]} page")
-            if abs(st["staff_space"] - geo.staff_space(st)) > TOL:
+            _check_staff(st, f"{name} staff {st['id']}", gt, size, p)
+    if len(p) > n:
+        return
+    for s in o["systems"]:
+        for a, b in itertools.pairwise(s["staves"]):
+            if not _above(a, b):
                 p.append(
-                    f"{w}: staff_space {st['staff_space']} is not the mean line distance "
-                    f"{geo.staff_space(st):.3f} of its lines"
+                    f"{name} system {s['id']}: staves {a['id']}, {b['id']} "
+                    f"not ordered top to bottom"
                 )
-            if gt and st["part"] is None:
-                p.append(f"{w}: part is null in a ground-truth layout")
-            tops.append(lines[0][0][1])
-        if any(a >= b for a, b in itertools.pairwise(tops)):
-            p.append(f"{sw}: staves not ordered top to bottom")
-        if tops and prev_top is not None and tops[0] <= prev_top:
-            p.append(f"{sw}: systems not ordered top to bottom")
-        prev_top = tops[0] if tops else prev_top
-
-        order = [st["id"] for st in s["staves"]]
-        for b in s["barlines"]:
-            w = f"{name} barline {b['id']}"
-            staves = [c["staff"] for c in b["crossings"]]
-            if any(x not in order for x in staves):
-                p.append(f"{w}: crosses a staff that is not in system {s['id']}")
-                continue
-            if [order.index(x) for x in staves] != sorted({order.index(x) for x in staves}):
-                p.append(f"{w}: crossings not listed once each, top to bottom")
-            for c in b["crossings"]:
-                x0, x1 = geo.staff_x_range(idx.staves[c["staff"]])
-                sp = idx.staves[c["staff"]]["staff_space"]
-                if not x0 - sp <= c["x"] <= x1 + sp:
-                    p.append(f"{w}: x {c['x']} on staff {c['staff']} is off the staff's lines")
-            for y0, y1 in b["ink"]:
-                if not y0 < y1 or (size is not None and not (0 <= y0 and y1 <= size[1])):
-                    p.append(f"{w}: ink interval [{y0}, {y1}] is empty or off the page")
-            if any(a[1] > b2[0] for a, b2 in itertools.pairwise(b["ink"])):
-                p.append(f"{w}: ink intervals not sorted and disjoint")
-            if (b["kind"] == "invisible") != (not b["ink"]):
-                p.append(f"{w}: kind {b['kind']!r} with {len(b['ink'])} ink intervals")
-        for a, b in itertools.pairwise(s["barlines"]):
-            shared = [
-                c["staff"]
-                for c in a["crossings"]
-                if idx.crossing_x(b["id"], c["staff"]) is not None
-            ]
-            if shared and idx.crossing_x(a["id"], shared[0]) >= idx.crossing_x(b["id"], shared[0]):
-                p.append(f"{name} barlines {a['id']}, {b['id']}: not ordered left to right")
-        starts = [b for b in s["barlines"] if b["kind"] == "start"]
-        if starts and s["barlines"][0]["kind"] != "start" or len(starts) > 1:
-            p.append(f"{sw}: a 'start' barline must be the system's first and only one")
-        for g in s["groups"]:
-            pos = [order.index(x) for x in g["staves"] if x in order]
-            if len(pos) != len(g["staves"]) or pos != list(range(pos[0], pos[0] + len(pos))):
-                p.append(
-                    f"{name} group {g['id']}: staves are not consecutive staves of system {s['id']}"
-                )
-            if not _inside(g["box"], size):
-                p.append(f"{name} group {g['id']}: box {g['box']} outside the page")
-
+    for s0, s1 in itertools.pairwise(o["systems"]):
+        if not _above(s0["staves"][-1], s1["staves"][0]):
+            p.append(f"{name}: systems {s0['id']}, {s1['id']} not ordered top to bottom")
+    for s in o["systems"]:
+        _check_barlines(s, idx, name, size, p)
     if len(p) > n:
         return  # cells and text are checked against sound staves and barlines
     _check_cells(o, idx, name, p)
@@ -290,34 +331,104 @@ def _check_layout(o: dict, name: str, p: list, size=None) -> None:
         w = f"{name} text block {t['id']}"
         if not _inside(t["box"], size):
             p.append(f"{w}: box {t['box']} outside the page")
-        own, role = t["owner"], t["role"]
-        level = (
-            "page"
-            if own is None
-            else "system"
-            if own in idx.systems
-            else "staff"
-            if own in idx.staves
-            else "cell"
-            if own in idx.cells
-            else None
+        _check_text_owner(t["role"], t, idx, w, p)
+
+
+def _check_staff(st: dict, w: str, gt: bool, size, p: list) -> None:
+    lines = st["lines"]
+    xs = [pt[0] for pt in lines[0]]
+    if any([pt[0] for pt in line] != xs for line in lines):
+        p.append(f"{w}: the five lines are not sampled at the same x positions")
+        return
+    if any(a >= b for a, b in itertools.pairwise(xs)):
+        p.append(f"{w}: line samples not strictly increasing in x")
+        return
+    for i in range(len(xs)):
+        ys = [line[i][1] for line in lines]
+        if any(a >= b for a, b in itertools.pairwise(ys)):
+            p.append(f"{w}: lines not ordered top to bottom at x = {xs[i]}")
+            return
+    if size is not None and not all(
+        0 <= x <= size[0] and 0 <= y <= size[1] for line in lines for x, y in line
+    ):
+        p.append(f"{w}: a line point lies outside the {size[0]}x{size[1]} page")
+    if abs(st["staff_space"] - geo.staff_space(st)) > TOL:
+        p.append(
+            f"{w}: staff_space {st['staff_space']} is not the mean line distance "
+            f"{geo.staff_space(st):.3f} of its lines"
         )
-        if level is None:
-            p.append(f"{w}: owner {own!r} is not a system, staff or cell of this layout")
+    if gt and st["part"] is None:
+        p.append(f"{w}: part is null in a ground-truth layout")
+
+
+def _check_barlines(s: dict, idx: geo.LayoutIndex, name: str, size, p: list) -> None:
+    order = [st["id"] for st in s["staves"]]
+    for b in s["barlines"]:
+        w = f"{name} barline {b['id']}"
+        staves = [c["staff"] for c in b["crossings"]]
+        if any(x not in order for x in staves):
+            p.append(f"{w}: crosses a staff that is not in system {s['id']}")
             continue
-        allowed = {
-            "title": ("page",),
-            "composer": ("page",),
-            "instrument_name": ("staff",),
-            "bar_number": ("system",),
-        }.get(role, ("cell", "staff") if role in CELL_ROLES else None)
-        if allowed is not None and level not in allowed:
-            p.append(f"{w}: a {role} block owned by a {level}; expected {' or '.join(allowed)}")
-        x = (t["box"][0] + t["box"][2]) / 2
-        if level == "cell" and idx.cell_at(idx.cells[own]["staff"], x) != own:
-            p.append(f"{w}: box centre x {x:.2f} is not inside its cell {own}")
-        if level == "staff" and role in CELL_ROLES and idx.cell_at(own, x) is not None:
-            p.append(f"{w}: owned by staff {own} but its centre lies in cell {idx.cell_at(own, x)}")
+        if [order.index(x) for x in staves] != sorted({order.index(x) for x in staves}):
+            p.append(f"{w}: crossings not listed once each, top to bottom")
+            continue
+        spans = []
+        for c in b["crossings"]:
+            st = idx.staves[c["staff"]]
+            x0, x1 = geo.staff_x_range(st)
+            if not x0 - st["staff_space"] <= c["x"] <= x1 + st["staff_space"]:
+                p.append(f"{w}: x {c['x']} on staff {c['staff']} is off the staff's lines")
+            spans.append((geo.line_y(st["lines"][0], c["x"]), geo.line_y(st["lines"][4], c["x"])))
+        if (b["kind"] == "invisible") != (not b["ink"]) or (b["width"] > 0) != bool(b["ink"]):
+            p.append(
+                f"{w}: kind {b['kind']!r}, width {b['width']} and {len(b['ink'])} ink "
+                f"intervals; printed barlines have ink and width, invisible ones neither"
+            )
+        for y0, y1 in b["ink"]:
+            if not y0 < y1 or (size is not None and not (0 <= y0 and y1 <= size[1])):
+                p.append(f"{w}: ink interval [{y0}, {y1}] is empty or off the page")
+        if any(a[1] > c[0] for a, c in itertools.pairwise(b["ink"])):
+            p.append(f"{w}: ink intervals not sorted and disjoint")
+        if b["ink"]:
+            gap = idx.staves[staves[0]]["staff_space"]
+            lo, hi = spans[0][0] - gap, spans[-1][1] + gap
+            for y0, y1 in b["ink"]:
+                if (
+                    y0 < lo
+                    or y1 > hi
+                    or not any(y0 < sb and y1 > st for st, sb in spans)
+                    and not any(a[1] <= y0 and y1 <= c[0] for a, c in itertools.pairwise(spans))
+                ):
+                    p.append(
+                        f"{w}: ink [{y0}, {y1}] is neither on nor between the staves it crosses"
+                    )
+            for (top, bottom), staff in zip(spans, staves, strict=True):
+                if not any(y0 <= top + 1 and y1 >= bottom - 1 for y0, y1 in b["ink"]):
+                    p.append(
+                        f"{w}: no ink interval covers staff {staff} from its top to its bottom line"
+                    )
+    for a, b in itertools.pairwise(s["barlines"]):
+        for c in a["crossings"]:
+            xb = idx.crossing_x(b["id"], c["staff"]) if b["id"] in idx.barlines else None
+            if xb is not None and c["x"] >= xb:
+                p.append(
+                    f"{name} barlines {a['id']}, {b['id']}: not ordered left to right "
+                    f"on staff {c['staff']}"
+                )
+                break
+    starts = [b for b in s["barlines"] if b["kind"] == "start"]
+    if starts and s["barlines"][0]["kind"] != "start" or len(starts) > 1:
+        p.append(
+            f"{name} system {s['id']}: a 'start' barline must be the system's first and only one"
+        )
+    for g in s["groups"]:
+        pos = [order.index(x) for x in g["staves"] if x in order]
+        if len(pos) != len(g["staves"]) or pos != list(range(pos[0], pos[0] + len(pos))):
+            p.append(
+                f"{name} group {g['id']}: staves are not consecutive staves of system {s['id']}"
+            )
+        if not _inside(g["box"], size):
+            p.append(f"{name} group {g['id']}: box {g['box']} outside the page")
 
 
 def _check_cells(o: dict, idx: geo.LayoutIndex, name: str, p: list) -> None:
@@ -372,16 +483,71 @@ def _check_cells(o: dict, idx: geo.LayoutIndex, name: str, p: list) -> None:
                         f"{w}: bar index {ib} of cell {b['id']} does not follow {ia} "
                         f"(count {a['bar']['count']}) of cell {a['id']}"
                     )
-    columns: dict = {}
-    for c in o["cells"]:
-        if c["right"] is not None:
-            columns.setdefault(c["right"], []).append(c)
-    for b, cells in columns.items():
-        if any(c["bar"] != cells[0]["bar"] for c in cells):
+    # a shared border is one musical boundary: cells ending at one barline end after the same
+    # bar (index + count), cells starting at one barline start with the same bar (index)
+    for side, end in (("right", True), ("left", False)):
+        border: dict = {}
+        for c in o["cells"]:
+            if c[side] is not None and c["bar"]["index"] is not None:
+                b = c["bar"]
+                at = b["index"] + b["count"] if end else b["index"]
+                border.setdefault(c[side], []).append((at, c))
+        for b, rows in border.items():
+            if len({at for at, _ in rows}) > 1:
+                p.append(
+                    f"{name}: cells at barline {b} disagree on the bar boundary there: "
+                    f"{[(c['id'], c['bar']) for _, c in rows]}"
+                )
+    ends = [_system_span(s, idx) for s in o["systems"]]
+    for (_, e0), (s1, _) in itertools.pairwise(ends):
+        if e0 is not None and s1 is not None and s1 != e0:
             p.append(
-                f"{name}: cells ending at barline {b} disagree on their bar: "
-                f"{[(c['id'], c['bar']) for c in cells]}"
+                f"{name}: a system starts at bar index {s1}, but the system before ends at {e0}"
             )
+
+
+def _system_span(s: dict, idx: geo.LayoutIndex):
+    """(first bar index, the index after it ends) of a system's cells, or (None, None). A last
+    cell without a right barline is a bar that continues on the next system."""
+    cells = [idx.cells[c] for st in s["staves"] for c in idx.staff_cells.get(st["id"], [])]
+    known = [c for c in cells if c["bar"]["index"] is not None]
+    if not known:
+        return None, None
+    start = min(c["bar"]["index"] for c in known)
+    open_end = [c["bar"]["index"] for c in known if c["right"] is None]
+    end = min(open_end) if open_end else max(c["bar"]["index"] + c["bar"]["count"] for c in known)
+    return start, end
+
+
+def _check_text_owner(role: str, t: dict, idx: geo.LayoutIndex, w: str, p: list) -> None:
+    own = t["owner"]
+    level = (
+        "page"
+        if own is None
+        else "system"
+        if own in idx.systems
+        else "staff"
+        if own in idx.staves
+        else "cell"
+        if own in idx.cells
+        else None
+    )
+    if level is None:
+        p.append(f"{w}: owner {own!r} is not a system, staff or cell of this layout")
+        return
+    allowed = {
+        "title": ("page",),
+        "composer": ("page",),
+        "instrument_name": ("staff",),
+        "bar_number": ("system",),
+    }.get(role, ("cell", "staff") if role in CELL_ROLES else None)
+    if allowed is not None and level not in allowed:
+        p.append(f"{w}: a {role} block owned by a {level}; expected {' or '.join(allowed)}")
+    x = (t["box"][0] + t["box"][2]) / 2
+    if level == "cell" and idx.cell_at(idx.cells[own]["staff"], x) != own:
+        p.append(f"{w}: box centre x {x:.2f} is not inside its cell {own}")
+    if level == "staff" and role in CELL_ROLES and idx.cell_at(own, x) is not None:
+        p.append(f"{w}: owned by staff {own} but its centre lies in cell {idx.cell_at(own, x)}")
 
 
 def _check_symbols(o: dict, name: str, p: list) -> None:
@@ -394,12 +560,30 @@ def _check_symbols(o: dict, name: str, p: list) -> None:
         )
     for m in o["marks"]:
         w = f"{name} mark {m['id']}"
-        if m["geometry"] is not None:
-            want = geo.derived_box(m["geometry"])
-            if any(abs(a - b) > TOL for a, b in zip(m["box"], want, strict=True)):
+        fam, g = family(m["cls"]), m["geometry"]
+        want = "segments" if fam in STROKE_FAMILIES else "curve" if fam in CURVE_FAMILIES else None
+        if (g["kind"] if g else None) != want:
+            p.append(
+                f"{w}: a {m['cls']} mark has geometry {g['kind'] if g else None}; "
+                f"its family needs {want}"
+            )
+            continue
+        if g is not None and g["kind"] == "segments":
+            lo, hi = STROKE_FAMILIES[fam]
+            if not lo <= len(g["segments"]) <= hi:
+                p.append(f"{w}: {len(g['segments'])} segments; a {fam} has {lo} to {hi}")
+            if any(tuple(a) > tuple(b) for a, b in g["segments"]):
+                p.append(f"{w}: a segment does not start at its left (or top) end")
+            if g["offset"] == [0, 0]:
+                p.append(f"{w}: offset is zero")
+        if g is not None and g["kind"] == "curve" and tuple(g["points"][0]) > tuple(g["points"][3]):
+            p.append(f"{w}: the curve does not start at its left end")
+        if g is not None:
+            derived = geo.derived_box(g)
+            if any(abs(a - b) > TOL for a, b in zip(m["box"], derived, strict=True)):
                 p.append(
                     f"{w}: box {m['box']} is not the box of its geometry "
-                    f"{[round(v, 2) for v in want]}"
+                    f"{[round(v, 2) for v in derived]}"
                 )
         elif m["open"]:
             p.append(f"{w}: open sides {m['open']} on a mark without geometry")
@@ -407,6 +591,13 @@ def _check_symbols(o: dict, name: str, p: list) -> None:
             p.append(f"{w}: open lists a side twice")
         if m["staff"] is None and m["cell"] is not None:
             p.append(f"{w}: has cell {m['cell']} but no staff")
+        if m["position"] is not None and m["staff"] is None:
+            p.append(f"{w}: a position needs a staff")
+        elif (m["position"] is not None) != (fam in POSITION_FAMILIES and m["staff"] is not None):
+            p.append(
+                f"{w}: position {m['position']} on a {m['cls']} mark; marks of the families "
+                f"{', '.join(POSITION_FAMILIES)} on a staff carry one, others none"
+            )
 
 
 def _check_events(o: dict, name: str, p: list) -> None:
@@ -415,10 +606,10 @@ def _check_events(o: dict, name: str, p: list) -> None:
     _unique(ids, name, p)
     _unique([c["cell"] for c in o["cells"]], f"{name} cells", p)
     for c in o["cells"]:
-        _check_event_list(c["events"], f"{name} cell {c['cell']}", p)
+        _check_event_list(c["events"], f"{name} cell {c['cell']}", o["kind"], p)
 
 
-def _check_event_list(events: list, where: str, p: list) -> None:
+def _check_event_list(events: list, where: str, kind: str, p: list) -> None:
     keys = []
     for e in events:
         w = f"{where} event {e['id']}"
@@ -426,6 +617,11 @@ def _check_event_list(events: list, where: str, p: list) -> None:
             p.append(f"{w}: a {e['kind']} with {len(e['notes'])} notes")
         if parse_fraction(e["duration"]) == 0:
             p.append(f"{w}: duration is 0")
+        if kind == "prediction" and not e["visible"]:
+            p.append(f"{w}: a predicted event is always visible")
+        notes = [_note_key(n) for n in e["notes"]]
+        if notes != sorted(notes) or len(set(notes)) != len(notes):
+            p.append(f"{w}: notes not listed once each, low to high")
         keys.append((parse_fraction(e["onset"]), e["voice"], not e["grace"]))
     if keys != sorted(keys):
         p.append(f"{where}: events not ordered by onset, voice, grace first")
@@ -449,31 +645,69 @@ def _check_score(o: dict, name: str, p: list) -> None:
         onsets = [parse_fraction(c["onset"]) for c in m["changes"]]
         if onsets != sorted(onsets):
             p.append(f"{w}: changes not ordered by onset")
-        _check_event_list(m["events"], w, p)
+        _check_event_list(m["events"], w, o["kind"], p)
     if seen != sorted(set(seen)):
         p.append(f"{name}: measures not ordered by bar, then part, each once")
-    if o["kind"] == "ground-truth" and len(set(seen)) != len(parts) * len(o["bars"]):
+    if o["kind"] != "ground-truth" or p:
+        return
+    if len(set(seen)) != len(parts) * len(o["bars"]):
         p.append(f"{name}: a ground-truth score needs a measure for every part and bar")
+        return
+    for m in o["measures"]:
+        if m["bar"] == 0:
+            stated = {c["kind"] for c in m["changes"] if c["onset"] == "0"}
+            if stated != {"clef", "key", "time"}:
+                p.append(
+                    f"{name} part {m['part']}: the first bar states {sorted(stated)} at "
+                    f"onset 0; a complete score states clef, key and time"
+                )
+    for part in parts:  # every tie reaches the next note of the same pitch in its voice
+        evs = [
+            (m["bar"], parse_fraction(e["onset"]), e)
+            for m in o["measures"]
+            if m["part"] == part
+            for e in m["events"]
+            if not e["grace"]
+        ]
+        for i, (bar, onset, e) in enumerate(evs):
+            for n in e["notes"]:
+                if not n["tie"]:
+                    continue
+                nxt = next(
+                    (
+                        x
+                        for x in evs[i + 1 :]
+                        if x[2]["voice"] == e["voice"] and (x[0], x[1]) > (bar, onset)
+                    ),
+                    None,
+                )
+                if nxt is None or all(_note_key(k) != _note_key(n) for k in nxt[2]["notes"]):
+                    p.append(
+                        f"{name} note {n['id']}: tied, but the next event of its voice has "
+                        f"no note of the same pitch"
+                    )
 
 
 def _check_cuts(o: dict, name: str, p: list) -> None:
     _unique([c["id"] for c in o["cuts"]], name, p)
     for c in o["cuts"]:
+        w = f"{name} cut {c['id']}"
         want = {"cell": 1, "cell_margin": 1, "window": 2}.get(c["kind"])
         if want is not None and len(c["cells"]) != want:
-            p.append(
-                f"{name} cut {c['id']}: a {c['kind']} cut answers for {want} cell(s), "
-                f"not {len(c['cells'])}"
-            )
+            p.append(f"{w}: a {c['kind']} cut answers for {want} cell(s), not {len(c['cells'])}")
         try:
             geo.invert(c["to_page"])
         except ZeroDivisionError:
-            p.append(f"{name} cut {c['id']}: to_page is not invertible")
+            p.append(f"{w}: to_page is not invertible")
+        img = c["image"]
+        if img is not None and (img.startswith("/") or "\\" in img or ".." in img.split("/")):
+            p.append(
+                f"{w}: image {img!r} is not a relative '/'-separated path inside the page folder"
+            )
 
 
 SINGLE = {
     PAGE: _check_page,
-    LAYOUT: _check_layout,
     SYMBOLS: _check_symbols,
     EVENTS: _check_events,
     SCORE: _check_score,
@@ -499,34 +733,38 @@ def _check_obj(obj, name: str, expected: str | None = None, size=None) -> list[s
 
 
 def _validate_file(path) -> list[str]:
-    """Check one stage file on its own: format, version, fields, and the rules that need no
-    other file. Returns the problems found."""
     path = Path(path)
     problems: list[str] = []
     obj = _read(path, problems)
-    return problems if obj is None else _check_obj(obj, path.name)
+    return problems if obj is _UNREAD else _check_obj(obj, path.name)
 
 
 # ---- page folders ---------------------------------------------------------------------------
 def _validate_page_set(folder) -> list[str]:
-    """Check a page folder: page.json and page.png, and each stage file present, on its own
-    and against the others (docs/formats.md, "Checks"). Returns the problems found."""
     folder = Path(folder)
-    p: list[str] = []
     if not (folder / FILE_NAMES[PAGE]).exists():
         return [f"{folder.name}: no {FILE_NAMES[PAGE]}"]
+    p: list[str] = []
     page = _read(folder / FILE_NAMES[PAGE], p)
-    if page is None:
+    if page is _UNREAD:
         return p
     p += _check_obj(page, FILE_NAMES[PAGE], PAGE)
     if p:
         return p
     size = (page["width"], page["height"])
-    png = _png_size(folder / IMAGE_NAME)
-    if png is None:
-        p.append(f"{IMAGE_NAME}: missing or not a PNG file")
-    elif png != size:
-        p.append(f"{IMAGE_NAME}: image is {png[0]}x{png[1]}, page.json says {size[0]}x{size[1]}")
+    info = png_info(folder / IMAGE_NAME)
+    if isinstance(info, str):
+        p.append(f"{IMAGE_NAME}: {info}")
+    else:
+        w, h, depth, colour = info
+        modes = ((8, 0),) if page["source"] == "render" else ((8, 0), (8, 2))
+        if (w, h) != size:
+            p.append(f"{IMAGE_NAME}: image is {w}x{h}, page.json says {size[0]}x{size[1]}")
+        if (depth, colour) not in modes:
+            p.append(
+                f"{IMAGE_NAME}: bit depth {depth}, colour type {colour}; a {page['source']} "
+                f"page is 8-bit grey{' or RGB' if page['source'] == 'scan' else ''}"
+            )
 
     files: dict = {}
     for fmt in PAGE_STAGE_FILES:
@@ -537,7 +775,7 @@ def _validate_page_set(folder) -> list[str]:
         if missing:
             p.append(f"{fname}: needs {', '.join(missing)} in the same folder")
         obj = _read(folder / fname, p)
-        if obj is None:
+        if obj is _UNREAD:
             continue
         found = _check_obj(obj, fname, fmt, size)
         if not found and obj["page"] != page["id"]:
@@ -546,6 +784,12 @@ def _validate_page_set(folder) -> list[str]:
         files[fmt] = obj
     if p or LAYOUT not in files:
         return p  # the checks across files need every present file to be well formed
+    if TRUTH in files and any(f["kind"] == "prediction" for f in files.values() if "kind" in f):
+        preds = [FILE_NAMES[k] for k, f in files.items() if f.get("kind") == "prediction"]
+        return [
+            f"{folder.name}: holds truth.json next to predictions {preds}; a run folder "
+            f"never holds truth.json"
+        ]
 
     layout = files[LAYOUT]
     idx = geo.LayoutIndex(layout)
@@ -563,11 +807,11 @@ def _validate_page_set(folder) -> list[str]:
         _cross_cuts(files[CELLS], layout, idx, folder, p)
     if TEXT in files:
         _cross_text(files[TEXT], layout, idx, p)
-    if TRUTH in files:
-        _cross_truth(files[TRUTH], files, idx, p)
     twice = sorted(i for i, k in Counter(ids).items() if k > 1)
     if twice:
         p.append(f"{folder.name}: ids used twice in the page folder: {twice[:10]}")
+    if TRUTH in files and not p:
+        _cross_truth(files[TRUTH], files, idx, page, p)
     return p
 
 
@@ -618,16 +862,13 @@ def _cross_symbols(sym: dict, layout: dict, idx: geo.LayoutIndex, size, p: list)
                     f"{w}: anchor x {x:.2f} lies in cell {want} of staff {st}, "
                     f"but the mark names cell {cell}"
                 )
-        if gt and m["position"] is not None:
-            if st is None:
-                p.append(f"{w}: position set on a mark without a staff")
-            else:
-                got = geo.measured_position(idx.staves[st], m["box"])
-                if got != m["position"]:
-                    p.append(
-                        f"{w}: position {m['position']}, but the staff lines of {st} give "
-                        f"{got} at the mark's centre"
-                    )
+        if gt and m["position"] is not None and family(m["cls"]) in MEASURED_FAMILIES:
+            got = geo.measured_position(idx.staves[st], m["box"])
+            if got != m["position"]:
+                p.append(
+                    f"{w}: position {m['position']}, but the staff lines of {st} give "
+                    f"{got} at the mark's centre"
+                )
 
 
 def _cross_events(ev: dict, layout: dict, idx: geo.LayoutIndex, p: list) -> None:
@@ -640,11 +881,18 @@ def _cross_events(ev: dict, layout: dict, idx: geo.LayoutIndex, p: list) -> None
         return
     if [order.index(c) for c in cells] != sorted(order.index(c) for c in cells):
         p.append(f"{name}: cells not in the layout's cell order")
-    if ev["kind"] == "ground-truth" and set(cells) != set(order):
-        p.append(
-            f"{name}: a ground-truth events file lists every cell; missing "
-            f"{sorted(set(order) - set(cells))[:5]}"
-        )
+    if ev["kind"] == "ground-truth":
+        if set(cells) != set(order):
+            p.append(
+                f"{name}: a ground-truth events file lists every cell; missing "
+                f"{sorted(set(order) - set(cells))[:5]}"
+            )
+        empty = [c["cell"] for c in ev["cells"] if not c["events"]]
+        if empty:
+            p.append(
+                f"{name}: ground-truth cells {empty[:5]} have no events; every bar of a "
+                f"staff holds at least a rest"
+            )
 
 
 def _cross_text(text: dict, layout: dict, idx: geo.LayoutIndex, p: list) -> None:
@@ -652,11 +900,13 @@ def _cross_text(text: dict, layout: dict, idx: geo.LayoutIndex, p: list) -> None
     for b in text["blocks"]:
         if b["block"] not in idx.text_blocks:
             p.append(f"{name}: block {b['block']!r} is not a text block of the layout")
-        elif text["kind"] == "ground-truth" and b["role"] != idx.text_blocks[b["block"]]["role"]:
+            continue
+        t = idx.text_blocks[b["block"]]
+        if text["kind"] == "ground-truth" and b["role"] != t["role"]:
             p.append(
-                f"{name}: block {b['block']} has role {b['role']!r}, the layout says "
-                f"{idx.text_blocks[b['block']]['role']!r}"
+                f"{name}: block {b['block']} has role {b['role']!r}, the layout says {t['role']!r}"
             )
+        _check_text_owner(b["role"], t, idx, f"{name} block {b['block']} (its role)", p)
     if text["kind"] == "ground-truth":
         missing = sorted(set(idx.text_blocks) - {b["block"] for b in text["blocks"]})
         if missing:
@@ -690,16 +940,45 @@ def _cross_cuts(cuts: dict, layout: dict, idx: geo.LayoutIndex, folder: Path, p:
                         f"{c['width']}x{c['height']} cut"
                     )
                     break
+        if c["kind"] != "cell_margin":  # tight cuts end at their borders, to one cut pixel
+            staff = idx.staves[c["staff"]]
+            if c["kind"] == "strip":
+                x0, x1 = geo.staff_x_range(staff)
+            else:
+                x0, x1 = idx.cell_x_range(c["cells"][0])[0], idx.cell_x_range(c["cells"][-1])[1]
+            u0 = geo.apply(to_cut, (x0, geo.line_y(staff["lines"][2], x0)))[0]
+            u1 = geo.apply(to_cut, (x1, geo.line_y(staff["lines"][2], x1)))[0]
+            if abs(u0) > 1 or abs(u1 - c["width"]) > 1:
+                p.append(
+                    f"{w}: a {c['kind']} cut runs from its first border to its last; its "
+                    f"borders map to u = {u0:.1f} and {u1:.1f} of width {c['width']}"
+                )
         if c["image"] is not None:
-            got = _png_size(folder / c["image"]) if "/.." not in "/" + c["image"] else None
-            if got != (c["width"], c["height"]):
+            got = png_info(folder / c["image"])
+            if isinstance(got, str) or got[:2] != (c["width"], c["height"]):
                 p.append(
                     f"{w}: image {c['image']} is missing, not a PNG, or not "
                     f"{c['width']}x{c['height']}"
                 )
 
 
-def _cross_truth(truth: dict, files: dict, idx: geo.LayoutIndex, p: list) -> None:
+# what a truth row of each family links to: (event-list rule, needs source, level, fragment)
+def _truth_rule(fam: str):
+    return {
+        "notehead": ("one note", True),
+        "stem": ("one event", False),
+        "flag": ("one event", False),
+        "rest": ("one event", True),
+        "artic": ("one event", False),
+        "accidental": ("at most one note", False),
+        "dot": ("at most one", False),
+        "beam": ("two or more events", True),
+        "curve": ("at most two notes", True),
+        "hairpin": ("none", True),
+    }.get(fam, ("none", False))
+
+
+def _cross_truth(truth: dict, files: dict, idx: geo.LayoutIndex, page: dict, p: list) -> None:
     name = FILE_NAMES[TRUTH]
     marks = {m["id"]: m for m in files[SYMBOLS]["marks"]}
     if files[SYMBOLS]["kind"] != "ground-truth":
@@ -709,27 +988,74 @@ def _cross_truth(truth: dict, files: dict, idx: geo.LayoutIndex, p: list) -> Non
             f"{name}: marks rows {sorted(set(truth['marks']) ^ set(marks))[:5]} do not "
             f"match the marks of symbols.json one to one"
         )
+        return
     ev = files[EVENTS]
-    known = {e["id"] for c in ev["cells"] for e in c["events"]}
-    known |= {n["id"] for c in ev["cells"] for e in c["events"] for n in e["notes"]}
-    frags = Counter()
+    event_cell = {e["id"]: c["cell"] for c in ev["cells"] for e in c["events"]}
+    note_cell = {n["id"]: c["cell"] for c in ev["cells"] for e in c["events"] for n in e["notes"]}
+    onset = {e["id"]: parse_fraction(e["onset"]) for c in ev["cells"] for e in c["events"]}
+    sources = set(truth["sources"].values()) | {r["source"] for r in truth["marks"].values()}
+    leaked = sorted(set(marks) & sources)
+    if leaked:
+        p.append(f"{name}: mark ids {leaked[:5]} equal score source ids; mark ids must be fresh")
+    frags: dict = {}
     for mid, row in truth["marks"].items():
         w = f"{name} marks[{mid}]"
-        bad = [e for e in row["events"] if e not in known]
+        m, fam = marks[mid], family(marks[mid]["cls"])
+        rule, needs_source = _truth_rule(fam)
+        evs = row["events"]
+        bad = [e for e in evs if e not in event_cell and e not in note_cell]
         if bad:
             p.append(f"{w}: events {bad} are not events or notes of events.json")
-        m = marks.get(mid)
-        if m is None:
             continue
+        notes, events = [e for e in evs if e in note_cell], [e for e in evs if e in event_cell]
+        ok = {
+            "one note": len(evs) == 1 and notes,
+            "one event": len(evs) == 1 and events,
+            "at most one note": len(evs) <= 1 and len(notes) == len(evs),
+            "at most one": len(evs) <= 1,
+            "two or more events": len(evs) >= 2 and len(events) == len(evs),
+            "at most two notes": len(evs) <= 2 and len(notes) == len(evs),
+            "none": not evs,
+        }[rule]
+        if not ok:
+            p.append(f"{w}: a {m['cls']} links to {evs}; its family links to {rule}")
+        if needs_source and row["source"] is None:
+            p.append(f"{w}: a {m['cls']} needs its score source")
+        if (row["level"] is not None) != (fam == "beam"):
+            p.append(
+                f"{w}: level {row['level']} on a {m['cls']}; beam strokes have one, others none"
+            )
+        spans = fam in ("curve", "hairpin")
+        if (row["fragment"] is not None) != spans:
+            p.append(
+                f"{w}: fragment {row['fragment']} on a {m['cls']}; curves and hairpins "
+                f"have one, others none"
+            )
+        if spans and row["fragment"] is not None and row["source"] is not None:
+            frags.setdefault(row["source"], []).append(row["fragment"])
         if row["position_from_pitch"] is not None and m["position"] is None:
             p.append(f"{w}: position_from_pitch set on a mark without a position")
-        if row["fragment"] is not None:
-            if m["geometry"] is None:
-                p.append(f"{w}: fragment set on a mark without geometry")
-            frags[(row["source"], row["fragment"])] += 1
-    twice = [k for k, n in frags.items() if n > 1]
-    if twice:
-        p.append(f"{name}: two fragments with the same source and index: {twice[:5]}")
+        cells = {note_cell.get(e) or event_cell.get(e) for e in evs}
+        if (
+            fam != "beam"
+            and fam != "curve"
+            and m["cell"] is not None
+            and evs
+            and cells != {m["cell"]}
+        ):
+            p.append(
+                f"{w}: linked to events of cells {sorted(cells)}, "
+                f"but the mark is in cell {m['cell']}"
+            )
+        if fam == "beam" and len(events) == len(evs) and len({event_cell[e] for e in evs}) == 1:
+            if [onset[e] for e in evs] != sorted(set(onset[e] for e in evs)):
+                p.append(f"{w}: beam events not listed left to right, each once")
+    for src, ks in frags.items():
+        if sorted(ks) != list(range(min(ks), min(ks) + len(ks))):
+            p.append(
+                f"{name}: fragments of {src} on this page are {sorted(ks)}, not one run of indices"
+            )
+    known = set(event_cell) | set(note_cell)
     if set(truth["sources"]) != known:
         p.append(
             f"{name}: sources must name the score element of every event and note of "
@@ -740,6 +1066,26 @@ def _cross_truth(truth: dict, files: dict, idx: geo.LayoutIndex, p: list) -> Non
             f"{name}: cells rows {sorted(set(truth['cells']) ^ set(idx.cells))[:5]} do not "
             f"match the layout's cells one to one"
         )
+        return
+    by_cell = {c["cell"]: c["events"] for c in ev["cells"]}
+    font = page["render"]["music_font"] if page["render"] else None
+    for cid, row in truth["cells"].items():
+        own = [m for m in marks.values() if m["cell"] == cid]
+        heads = [m["position"] for m in own if family(m["cls"]) == "notehead"]
+        evs = by_cell.get(cid, [])
+        want = {
+            "classes": dict(Counter(m["cls"] for m in own)),
+            "noteheads": len(heads),
+            "position_min": min(heads, default=None),
+            "position_max": max(heads, default=None),
+            "ledger_lines_max": max([max(0, (abs(x) - 4) // 2) for x in heads], default=0),
+            "chord": any(len(e["notes"]) > 1 for e in evs),
+            "second_voice": any(e["voice"] > 1 for e in evs),
+            "font": font,
+        }
+        wrong = [k for k, v in want.items() if row[k] != v]
+        if wrong:
+            p.append(f"{name} cells[{cid}]: {wrong} do not match the marks, events and page")
     for h in truth["hidden"]:
         if h["cell"] is not None and h["cell"] not in idx.cells:
             p.append(f"{name}: hidden element {h['source']} names unknown cell {h['cell']!r}")
@@ -747,63 +1093,104 @@ def _cross_truth(truth: dict, files: dict, idx: geo.LayoutIndex, p: list) -> Non
 
 # ---- score folders --------------------------------------------------------------------------
 def _validate_score_set(folder) -> list[str]:
-    """Check a score folder: score.json, every page folder under pages/, and their
-    agreement (parts, bars, score id). Returns the problems found."""
     folder = Path(folder)
     p: list[str] = []
     score = _read(folder / FILE_NAMES[SCORE], p)
-    if score is None:
+    if score is _UNREAD:
         return p
     found = _check_obj(score, FILE_NAMES[SCORE], SCORE)
     if found:
         return p + found
-    pages = (
-        sorted(d for d in (folder / "pages").iterdir() if d.is_dir())
-        if (folder / "pages").is_dir()
-        else []
-    )
+    pages_dir = folder / "pages"
+    pages = sorted(d for d in pages_dir.iterdir() if d.is_dir()) if pages_dir.is_dir() else []
     if not pages:
         p.append(f"{folder.name}: no page folders under pages/")
     parts = {x["id"] for x in score["parts"]}
-    page_ids = []
+    measures = {(m["part"], m["bar"]): m for m in score["measures"]}
+    page_ids, spans = [], []
     for d in pages:
         sub = _validate_page_set(d)
         p += [f"pages/{d.name}/{x}" for x in sub]
         if sub:
             continue
         page = load(d / FILE_NAMES[PAGE])
+        where = f"pages/{d.name}"
         page_ids.append(page["id"])
+        if not PAGE_FOLDER_RE.fullmatch(d.name) or (
+            page["page_number"] is not None and int(d.name) != page["page_number"]
+        ):
+            p.append(f"{where}: a page folder is named by its page number, four digits")
         if page["score"] is not None and page["score"]["id"] != score["score"]:
             p.append(
-                f"pages/{d.name}/page.json: score id {page['score']['id']!r} "
-                f"is not {score['score']!r}"
+                f"{where}/page.json: score id {page['score']['id']!r} is not {score['score']!r}"
             )
-        if (d / FILE_NAMES[LAYOUT]).exists():
-            layout = load(d / FILE_NAMES[LAYOUT])
-            idx = geo.LayoutIndex(layout)
-            for st in idx.staves.values():
-                if st["part"] is not None and st["part"] not in parts:
-                    p.append(
-                        f"pages/{d.name}/layout.json staff {st['id']}: part {st['part']!r} "
-                        f"is not a part of score.json"
-                    )
-            for c in layout["cells"]:
-                bar = c["bar"]
-                if bar["index"] is None:
-                    continue
-                if bar["index"] + bar["count"] > len(score["bars"]):
-                    p.append(
-                        f"pages/{d.name}/layout.json cell {c['id']}: bar index {bar['index']} "
-                        f"is beyond the score's {len(score['bars'])} bars"
-                    )
-                elif score["bars"][bar["index"]]["number"] != bar["number"]:
-                    p.append(
-                        f"pages/{d.name}/layout.json cell {c['id']}: bar number "
-                        f"{bar['number']!r} differs from score.json's "
-                        f"{score['bars'][bar['index']]['number']!r}"
-                    )
+        if not (d / FILE_NAMES[LAYOUT]).exists():
+            continue
+        layout = load(d / FILE_NAMES[LAYOUT])
+        idx = geo.LayoutIndex(layout)
+        for st in idx.staves.values():
+            if st["part"] is not None and st["part"] not in parts:
+                p.append(
+                    f"{where}/layout.json staff {st['id']}: part {st['part']!r} is not a "
+                    f"part of score.json"
+                )
+        for c in layout["cells"]:
+            bar = c["bar"]
+            if bar["index"] is None:
+                continue
+            if bar["index"] + bar["count"] > len(score["bars"]):
+                p.append(
+                    f"{where}/layout.json cell {c['id']}: bar index {bar['index']} is beyond "
+                    f"the score's {len(score['bars'])} bars"
+                )
+            elif score["bars"][bar["index"]]["number"] != bar["number"]:
+                p.append(
+                    f"{where}/layout.json cell {c['id']}: bar number {bar['number']!r} "
+                    f"differs from score.json's {score['bars'][bar['index']]['number']!r}"
+                )
+        systems = layout["systems"]
+        if systems:
+            spans.append(
+                (
+                    page["page_number"],
+                    _system_span(systems[0], idx)[0],
+                    _system_span(systems[-1], idx)[1],
+                )
+            )
+        events = d / FILE_NAMES[EVENTS]
+        if score["kind"] == "ground-truth" and events.exists():
+            ev = load(events)
+            if ev["kind"] == "ground-truth":
+                _page_against_score(ev, idx, measures, where, p)
+    for (n0, _, e0), (n1, s1, _) in itertools.pairwise(spans):
+        if None not in (n0, n1, e0, s1) and n1 == n0 + 1 and s1 != e0:
+            p.append(f"pages: page {n1} starts at bar index {s1}, but page {n0} ends at {e0}")
     _unique(page_ids, f"{folder.name} page ids", p)
     return p
+
+
+def _strip_ids(events: list) -> list:
+    return [
+        {
+            **{k: v for k, v in e.items() if k not in ("id", "notes")},
+            "notes": [{k: v for k, v in n.items() if k != "id"} for n in e["notes"]],
+        }
+        for e in events
+    ]
+
+
+def _page_against_score(ev: dict, idx: geo.LayoutIndex, measures: dict, where: str, p: list):
+    """A ground-truth page's events equal the score's events of the same part and bar."""
+    for c in ev["cells"]:
+        cell = idx.cells[c["cell"]]
+        part, bar = idx.staves[cell["staff"]]["part"], cell["bar"]
+        if bar["count"] != 1 or (part, bar["index"]) not in measures:
+            continue
+        if _strip_ids(c["events"]) != _strip_ids(measures[(part, bar["index"])]["events"]):
+            p.append(
+                f"{where}/events.json cell {c['cell']}: events differ from score.json "
+                f"part {part} bar {bar['index']}"
+            )
 
 
 def _never_raise(check, arg) -> list[str]:
@@ -827,5 +1214,5 @@ def validate_page_set(folder) -> list[str]:
 
 def validate_score_set(folder) -> list[str]:
     """Check a score folder: score.json, every page folder under pages/, and their
-    agreement (parts, bars, score id). Returns the problems found."""
+    agreement (parts, bars, events, score id). Returns the problems found."""
     return _never_raise(_validate_score_set, folder)
