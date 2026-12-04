@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Written for the layout tests: a voice with lyrics and a two-staff piano, title-page
+     credits with credit-type (title, subtitle, composer, lyricist), part abbreviations,
+     a dynamic and a direction.  No group-barline, as in the OpenScore scores. -->
+<score-partwise version="4.0">
+  <credit page="1"><credit-type>title</credit-type>
+    <credit-words default-x="1000" default-y="2700" justify="center" valign="top">Layout Test Song</credit-words></credit>
+  <credit page="1"><credit-type>subtitle</credit-type>
+    <credit-words default-x="1000" default-y="2620" justify="center" valign="top">Op. 1 No. 1</credit-words></credit>
+  <credit page="1"><credit-type>composer</credit-type>
+    <credit-words default-x="1900" default-y="2540" justify="right" valign="bottom">Test Composer</credit-words></credit>
+  <credit page="1"><credit-type>lyricist</credit-type>
+    <credit-words default-x="100" default-y="2540" justify="left" valign="bottom">Test Poet</credit-words></credit>
+  <part-list>
+    <score-part id="P1"><part-name>Voice</part-name><part-abbreviation>V.</part-abbreviation></score-part>
+    <score-part id="P2"><part-name>Piano</part-name><part-abbreviation>Pno.</part-abbreviation></score-part>
+  </part-list>
+  <part id="P1">
+    <measure number="1">
+      <attributes><divisions>1</divisions><key><fifths>0</fifths></key><time><beats>3</beats><beat-type>4</beat-type></time>
+        <clef><sign>G</sign><line>2</line></clef></attributes>
+      <direction placement="above"><direction-type><words>dolce</words></direction-type></direction>
+      <note><pitch><step>E</step><octave>5</octave></pitch><duration>1</duration><type>quarter</type>
+        <lyric number="1"><syllabic>single</syllabic><text>Am</text></lyric></note>
+      <note><pitch><step>D</step><octave>5</octave></pitch><duration>1</duration><type>quarter</type>
+        <lyric number="1"><syllabic>begin</syllabic><text>Brun</text></lyric></note>
+      <note><pitch><step>C</step><octave>5</octave></pitch><duration>1</duration><type>quarter</type>
+        <lyric number="1"><syllabic>end</syllabic><text>nen</text></lyric></note>
+    </measure>
+    <measure number="2">
+      <note><pitch><step>G</step><octave>4</octave></pitch><duration>3</duration><type>half</type><dot/>
+        <lyric number="1"><syllabic>single</syllabic><text>vor</text></lyric></note>
+      <barline location="right"><bar-style>light-heavy</bar-style></barline>
+    </measure>
+  </part>
+  <part id="P2">
+    <measure number="1">
+      <attributes><divisions>1</divisions><key><fifths>0</fifths></key><time><beats>3</beats><beat-type>4</beat-type></time>
+        <staves>2</staves><clef number="1"><sign>G</sign><line>2</line></clef><clef number="2"><sign>F</sign><line>4</line></clef></attributes>
+      <direction placement="below"><direction-type><dynamics><p/></dynamics></direction-type><staff>1</staff></direction>
+      <note><pitch><step>C</step><octave>4</octave></pitch><duration>3</duration><type>half</type><dot/><staff>1</staff></note>
+      <backup><duration>3</duration></backup>
+      <note><pitch><step>C</step><octave>3</octave></pitch><duration>3</duration><type>half</type><dot/><staff>2</staff></note>
+    </measure>
+    <measure number="2">
+      <note><pitch><step>B</step><octave>3</octave></pitch><duration>3</duration><type>half</type><dot/><staff>1</staff></note>
+      <backup><duration>3</duration></backup>
+      <note><pitch><step>G</step><octave>2</octave></pitch><duration>3</duration><type>half</type><dot/><staff>2</staff></note>
+      <barline location="right"><bar-style>light-heavy</bar-style></barline>
+    </measure>
+  </part>
+</score-partwise>

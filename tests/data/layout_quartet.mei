@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mei xmlns="http://www.music-encoding.org/ns/mei" meiversion="5.1">
+  <!-- Written for the layout tests: a string quartet in one bracketed group of four
+     staves (no @bar.thru, as the OpenScore quartets import), full and abbreviated
+     names, a title block with labelled rends (the composer in two lines), a tempo,
+     dynamics, a direction, a repeat start, a repeat end, a double barline, a dashed barline, a change of metre at a
+     system break (courtesy time signature at the end of system 1), a hairpin across
+     that break and a final barline.
+     Render with breaks "encoded". -->
+  <meiHead><fileDesc>
+    <titleStmt><title>Layout test quartet</title></titleStmt>
+    <pubStmt/>
+  </fileDesc></meiHead>
+  <music><body><mdiv><score>
+    <scoreDef meter.count="4" meter.unit="4" keysig="1s">
+      <pgHead func="first">
+        <rend halign="center" valign="top" label="title"><rend fontsize="x-large">Layout test quartet</rend></rend>
+        <rend halign="right" valign="bottom" label="composer">Test Composer<lb/>(1900)</rend>
+      </pgHead>
+      <staffGrp symbol="bracket">
+        <staffDef xml:id="sd1" n="1" lines="5" clef.shape="G" clef.line="2"><label>Violin I</label><labelAbbr>Vl. I</labelAbbr></staffDef>
+        <staffDef xml:id="sd2" n="2" lines="5" clef.shape="G" clef.line="2"><label>Violin II</label><labelAbbr>Vl. II</labelAbbr></staffDef>
+        <staffDef xml:id="sd3" n="3" lines="5" clef.shape="C" clef.line="3"><label>Viola</label><labelAbbr>Va.</labelAbbr></staffDef>
+        <staffDef xml:id="sd4" n="4" lines="5" clef.shape="F" clef.line="4"><label>Violoncello</label><labelAbbr>Vc.</labelAbbr></staffDef>
+      </staffGrp>
+    </scoreDef>
+    <section>
+      <measure xml:id="m1" n="1">
+        <staff n="1"><layer n="1"><note pname="g" oct="4" dur="4"/><note pname="a" oct="4" dur="4"/><note pname="b" oct="4" dur="4"/><note pname="c" oct="5" dur="4"/></layer></staff>
+        <staff n="2"><layer n="1"><note pname="d" oct="4" dur="2"/><note pname="g" oct="4" dur="2"/></layer></staff>
+        <staff n="3"><layer n="1"><note pname="b" oct="3" dur="1"/></layer></staff>
+        <staff n="4"><layer n="1"><note pname="g" oct="2" dur="1"/></layer></staff>
+        <tempo xml:id="tempo1" staff="1" tstamp="1" place="above">Allegro</tempo>
+        <dynam xml:id="dyn1" staff="1" tstamp="1">p</dynam>
+        <dynam xml:id="dyn2" staff="4" tstamp="1">pp</dynam>
+      </measure>
+      <measure xml:id="m2" n="2" left="rptstart">
+        <staff n="1"><layer n="1"><note pname="d" oct="5" dur="2"/><note pname="b" oct="4" dur="2"/></layer></staff>
+        <staff n="2"><layer n="1"><note pname="g" oct="4" dur="1"/></layer></staff>
+        <staff n="3"><layer n="1"><note pname="d" oct="4" dur="1"/></layer></staff>
+        <staff n="4"><layer n="1"><note pname="g" oct="2" dur="1"/></layer></staff>
+        <dir xml:id="dir1" staff="2" tstamp="1" place="below">dolce</dir>
+      </measure>
+      <measure xml:id="m3" n="3" right="rptend">
+        <staff n="1"><layer n="1"><note pname="c" oct="5" dur="4"/><note pname="b" oct="4" dur="4"/><note pname="a" oct="4" dur="2"/></layer></staff>
+        <staff n="2"><layer n="1"><note pname="e" oct="4" dur="1"/></layer></staff>
+        <staff n="3"><layer n="1"><note pname="c" oct="4" dur="1"/></layer></staff>
+        <staff n="4"><layer n="1"><note pname="a" oct="2" dur="1"/></layer></staff>
+      </measure>
+      <measure xml:id="m4" n="4" right="dbl">
+        <staff n="1"><layer n="1"><note pname="g" oct="4" dur="1"/></layer></staff>
+        <staff n="2"><layer n="1"><note pname="d" oct="4" dur="1"/></layer></staff>
+        <staff n="3"><layer n="1"><note pname="b" oct="3" dur="1"/></layer></staff>
+        <staff n="4"><layer n="1"><note pname="g" oct="2" dur="1"/></layer></staff>
+        <dynam xml:id="dyn3" staff="2" tstamp="1">f</dynam>
+        <hairpin xml:id="hp1" form="cres" staff="3" place="below" tstamp="2" tstamp2="1m+2"/>
+      </measure>
+      <sb/>
+      <scoreDef meter.count="3" meter.unit="4"/>
+      <measure xml:id="m5" n="5" right="dashed">
+        <staff n="1"><layer n="1"><note pname="a" oct="4" dur="2"/><note pname="b" oct="4" dur="4"/></layer></staff>
+        <staff n="2"><layer n="1"><note pname="f" oct="4" dur="2" accid="s"/><note pname="g" oct="4" dur="4"/></layer></staff>
+        <staff n="3"><layer n="1"><note pname="d" oct="4" dur="2" dots="1"/></layer></staff>
+        <staff n="4"><layer n="1"><note pname="d" oct="3" dur="2" dots="1"/></layer></staff>
+      </measure>
+      <measure xml:id="m6" n="6" right="end">
+        <staff n="1"><layer n="1"><note pname="g" oct="4" dur="2" dots="1"/></layer></staff>
+        <staff n="2"><layer n="1"><note pname="d" oct="4" dur="2" dots="1"/></layer></staff>
+        <staff n="3"><layer n="1"><note pname="b" oct="3" dur="2" dots="1"/></layer></staff>
+        <staff n="4"><layer n="1"><note pname="g" oct="2" dur="2" dots="1"/></layer></staff>
+      </measure>
+    </section>
+  </score></mdiv></body></music>
+</mei>
