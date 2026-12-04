@@ -13,6 +13,7 @@ from typing import get_args
 import numpy as np
 from PIL import Image
 
+from .fast import apply_fast as apply_fast
 from .geometry import (
     Bend,
     Crop,
@@ -22,24 +23,46 @@ from .geometry import (
     Scale,
     Spatial,
     Translate,
+    Warp,
     compile_geometry,
 )
 from .pixels import (
     JPEG,
     BleedThrough,
+    Blots,
     Exposure,
+    FieldNoise,
     GaussianBlur,
     MotionBlur,
     Noise,
     Paper,
     Photometric,
     Speckle,
+    Spread,
     ThinStrokes,
     Threshold,
     apply_step,
+    gaussian_kernel,
 )
 
 _STEP_TYPES = {c.__name__: c for c in get_args(Spatial | Photometric)}
+
+
+def tail_radius(kx, ky, level, noise):
+    """Distance (between pixel centres) beyond which non-white pixels, blurred by the
+    separable kernel (kx, ky), can no longer pull a pixel below `level` with additive noise
+    bounded by `noise` grey levels. Infinite if the noise alone can."""
+    allowed = (255 - level - noise - 0.5) / 255
+    if allowed <= 0:
+        return float("inf")
+    weights = np.outer(ky, kx).ravel()
+    ry, rx = len(ky) // 2, len(kx) // 2
+    yy, xx = np.mgrid[-ry : ry + 1, -rx : rx + 1]
+    dist = np.round(np.hypot(yy, xx).ravel(), 9)
+    radii, group = np.unique(dist, return_inverse=True)
+    per_radius = np.bincount(group, weights=weights, minlength=len(radii))
+    tail = np.cumsum(per_radius[::-1])[::-1]  # weight at this distance or farther
+    return float(radii[np.flatnonzero(tail > allowed).max()])
 
 
 @dataclass(frozen=True)
@@ -64,6 +87,83 @@ class Recipe:
         steps = [s for s in self.steps if isinstance(s, Spatial)]
         return compile_geometry(self.size, self.staff_space, steps)
 
+    @cached_property
+    def ink_margin(self) -> float:
+        """Output pixels by which damaged ink (darker than 128) can lie outside the clean label
+        boxes carried by the geometric map: every black output pixel lies within this distance
+        of the mapped box of some label whose clean pixels are non-white near it. Grow mapped
+        boxes by it to get a covering envelope. Infinite for steps it cannot bound.
+
+        Derivation, in the clean page's pixels first. A non-white clean pixel lies within one
+        pixel of its label's box (antialiasing). Blurs (GaussianBlur, MotionBlur) since the last
+        threshold make one discrete kernel K; a pixel all of whose non-white sources lie beyond
+        distance D receives at most 255 times the weight of K beyond D, so with FieldNoise
+        bounded by A (three sigma, the clip) a Threshold at L can turn it black only for D
+        below the radius where that tail weight first exceeds (255 - L - A - 0.5) / 255 (the
+        0.5 for rounding). This holds however many labels surround the pixel. Spread adds its
+        radius; holes (Blots of white) and ThinStrokes only remove ink. The geometric map adds
+        its band-limit filter to K, and bilinear sampling reads source pixels within sqrt(2);
+        the whole source distance is then multiplied by the map's largest stretch
+        (Geometry.lipschitz). An output Threshold, or the end of a grey page, counts as the
+        threshold at 128. Exposure is allowed only as a contrast about mid-grey at the end,
+        which keeps every pixel on its side of 128. Specks (Blots of black, Speckle) are ink
+        that belongs to no label and are not covered. Noise (unbounded), JPEG, Paper and
+        BleedThrough make the margin infinite.
+        """
+        inf = float("inf")
+        kx, ky = np.ones(1), np.ones(1)
+        noise, margin, level_out = 0.0, 1.0, 128
+        geometric = [i for i, s in enumerate(self.steps) if isinstance(s, Spatial)]
+        end_pre = geometric[0] if geometric else len(self.steps)
+        for i, step in enumerate(self.steps):
+            if isinstance(step, Spatial):
+                continue
+            post = i >= end_pre
+            match step:
+                case GaussianBlur(sigma) if not post:
+                    g = gaussian_kernel(sigma)
+                    kx, ky = np.convolve(kx, g), np.convolve(ky, g)
+                case MotionBlur(strength) if not post:
+                    kx = np.convolve(kx, [strength / 2, 1 - strength, strength / 2])
+                case FieldNoise(sigma, _) if not post:
+                    noise += 3 * sigma
+                case Threshold(level) if not post:
+                    margin += tail_radius(kx, ky, level, noise)
+                    kx, ky, noise = np.ones(1), np.ones(1), 0.0
+                case Threshold(level) if post:
+                    level_out = level
+                case Spread(radius) if not post:
+                    margin += max(radius, 0)
+                case Exposure(_, 0, 1) if post and i == len(self.steps) - 1:
+                    pass
+                case Blots() | ThinStrokes() | Speckle():
+                    pass
+                case _:
+                    return inf
+        if not geometric:
+            return margin + tail_radius(kx, ky, level_out, noise)
+        sx, sy = self.geometry.band_limit
+        kx, ky = np.convolve(kx, gaussian_kernel(sx)), np.convolve(ky, gaussian_kernel(sy))
+        source = margin + tail_radius(kx, ky, level_out, noise) + 2**0.5
+        return float(source * self.geometry.lipschitz(self.size))
+
+    def map_label(self, corners):
+        """A label's targets on the damaged page, or None if it left the canvas: `box`, its
+        clean box carried by the map and clipped to the canvas (centre and axes of the drawn
+        symbol); `envelope`, that box grown by ink_margin (None if unbounded), which covers its
+        damaged ink; `cut`, whether part of it fell off the canvas."""
+        mapped = self.geometry.map_label(corners)
+        if mapped is None:
+            return None
+        box, cut = mapped
+        m = self.ink_margin
+        envelope = None
+        if np.isfinite(m):
+            w, h = self.geometry.size
+            x0, y0, x1, y1 = box
+            envelope = (max(x0 - m, 0), max(y0 - m, 0), min(x1 + m, w), min(y1 + m, h))
+        return {"box": box, "envelope": envelope, "cut": cut}
+
     def to_dict(self):
         steps = []
         for step in self.steps:
@@ -85,9 +185,106 @@ class Recipe:
         return cls(tuple(data["size"]), data["staff_space"], tuple(steps))
 
 
+# The engraved presets: a page printed from engraved plates and scanned in black and white, as
+# the real validation scans (docs/scan-look.md has the measurements these ranges
+# were fitted to). Lengths are in staff spaces of the page they apply to; specks and holes per
+# 1000 square staff spaces (holes: of ink).
+ENGRAVED = {
+    "blur": (0.03, 0.06),  # Gaussian sigma before the print threshold
+    "noise": (10.0, 20.0),  # FieldNoise sigma, grey levels
+    "noise_scale": (0.06, 0.15),  # FieldNoise correlation length
+    # print threshold, capped at 230 - 3 noise: no white pixel far from ink flips, and a pixel
+    # turns black only if blur brings it 25 grey levels below white, which bounds the margin
+    "level": (150, 195),
+    # Ink spread in patches, then thinning in other patches: strokes thicken and thin along
+    # their length (staff-line thickness varies by 11-16% on the scans) without a uniform
+    # dilation that would fatten slurs and close small counters.
+    "spread": (0.04, 0.09),  # ink-spread radius
+    "spread_keep": (0.4, 1.0),
+    "spread_patch": (0.4, 0.8),
+    "thin": (0.04, 0.06),  # thinning radius (one pixel at 20-30 px per space)
+    "thin_patch": (0.05, 0.2),
+    "patch_scale": (0.4, 1.0),
+    "holes": (0.0, 25.0),
+    "hole_radius": (0.02, 0.06),
+    "specks": (0.0, 1.0),
+    "speck_radius": (0.02, 0.07),
+    "fan": (0.05, 0.5),  # degrees, random sign
+    "bend": (0.02, 0.10),  # standard deviation of each bow/S coefficient, clipped at 3 sd
+    "bend_modes": 4,
+    "warp_slope": 0.25,  # largest slope bound of the warp (Warp.slope_bound)
+    "skew": (-0.15, 0.15),  # degrees
+    "aspect": (0.99, 1.01),
+    # grey version: contrast about mid-grey after the reduction, which keeps every pixel on
+    # its side of 128 (the ink stays put) and gives the share of pure black of the scans
+    "contrast": (1.0, 1.25),
+}
+ENGRAVED_TARGET = {"engraved_full": (29.0, 34.0), "engraved_low": (6.6, 7.8)}
+
+
+def _engraved(preset, size, staff_space, rng):
+    r = ENGRAVED
+    u = rng.uniform
+    target = u(*ENGRAVED_TARGET[preset])
+    aspect = u(*r["aspect"])
+    width = max(1, round(size[0] * target / staff_space * aspect))
+    height = max(1, round(size[1] * target / staff_space))
+    noise = u(*r["noise"])
+    level = min(u(*r["level"]), 230 - 3 * noise)
+    per_mpx = 1e6 / (1000 * staff_space**2)  # per 1000 square spaces -> per million pixels
+    sd = u(*r["bend"]) * target
+    bends = np.clip(rng.normal(0, sd, 2 * r["bend_modes"]), -3 * sd, 3 * sd)
+    warp = Warp(rng.choice((-1, 1)) * u(*r["fan"]), tuple(bends))
+    # On a short canvas (a strip) the same bends would fold the map: shrink the whole warp
+    # until its slope bound is at most warp_slope, far from folding (1) and the limit (0.5).
+    bound = warp.slope_bound(width, height)
+    if bound > r["warp_slope"]:
+        f = r["warp_slope"] / bound
+        warp = Warp(warp.fan * f, tuple(b * f for b in warp.bends))
+    steps = [
+        # print: ink on paper, in the clean page's pixels
+        GaussianBlur(u(*r["blur"]) * staff_space),
+        FieldNoise(noise, u(*r["noise_scale"]) * staff_space),
+        Threshold(int(level)),
+        Spread(
+            u(*r["spread"]) * staff_space,
+            u(*r["spread_keep"]),
+            u(*r["spread_patch"]),
+            u(*r["patch_scale"]) * staff_space,
+        ),
+        Spread(
+            -u(*r["thin"]) * staff_space,
+            1.0,
+            u(*r["thin_patch"]),
+            u(*r["patch_scale"]) * staff_space,
+        ),
+        Blots(u(*r["holes"]) * per_mpx, u(*r["hole_radius"]) * staff_space, 255),
+        Blots(u(*r["specks"]) * per_mpx, u(*r["speck_radius"]) * staff_space, 0),
+        # scan: one geometric map
+        Scale(target, aspect),
+        warp,
+        Rotate(u(*r["skew"])),
+        Translate(*u(-0.15, 0.15, 2) * target),
+        Crop(*(int(u(0, 0.004) * n) for n in (width, height, width, height))),
+    ]
+    if preset == "engraved_full":
+        steps.append(Threshold(128))  # the bilevel scan
+    else:
+        steps.append(Exposure(u(*r["contrast"])))
+    return Recipe(size, staff_space, tuple(steps))
+
+
 def sample_recipe(preset, size, staff_space, rng, *, bleed_through=False):
-    """Sample concrete parameters. Set bleed_through when a reverse-side page is available."""
+    """Sample concrete parameters. Set bleed_through when a reverse-side page is available.
+
+    Presets: scan_low, scan_full (generic scans, ranges not fitted to real pages) and
+    engraved_full, engraved_low (fitted to the black-and-white validation scans: bilevel at
+    29-34 px per staff space, and that page reduced to grey at about 7 px per space). The
+    engraved presets ignore bleed_through.
+    """
     rng = np.random.default_rng(rng)
+    if preset in ENGRAVED_TARGET:
+        return _engraved(preset, size, staff_space, rng)
     # The 1024 px validation scans have ~7 px per space. Original scans are ~20–33;
     # include 18 px at the lower end to bridge to the ~21 px generator renders.
     lo, hi = {"scan_low": (7, 10), "scan_full": (18, 33)}[preset]

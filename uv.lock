@@ -1882,6 +1882,7 @@ fetch = [
 generator = [
     { name = "lxml" },
     { name = "numpy" },
+    { name = "opencv-python-headless" },
     { name = "pillow" },
     { name = "resvg-py" },
     { name = "svgelements" },
@@ -1928,6 +1929,7 @@ fetch = [
 generator = [
     { name = "lxml", specifier = "==6.2.1" },
     { name = "numpy", specifier = "==2.5.5" },
+    { name = "opencv-python-headless", specifier = "==5.1.0.95" },
     { name = "pillow", specifier = "==13.0.0" },
     { name = "resvg-py", specifier = "==0.5.0" },
     { name = "svgelements", specifier = "==1.9.6" },
