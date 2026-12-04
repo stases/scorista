@@ -1,0 +1,109 @@
+{
+ "format": "scorista-cells",
+ "version": 1,
+ "page": "fixture_trio/0001",
+ "kind": "ground-truth",
+ "producer": {
+  "kind": "generator",
+  "name": "scorista.generator",
+  "version": "0.1.0"
+ },
+ "edited_by": [],
+ "cuts": [
+  {
+   "id": "x1",
+   "kind": "cell",
+   "staff": "st1",
+   "cells": [
+    "c2"
+   ],
+   "width": 554,
+   "height": 400,
+   "to_page": [
+    [
+     1.063,
+     0.0,
+     1180.83
+    ],
+    [
+     0.0,
+     1.063,
+     46.98
+    ]
+   ],
+   "image": null
+  },
+  {
+   "id": "x2",
+   "kind": "cell_margin",
+   "staff": "st1",
+   "cells": [
+    "c2"
+   ],
+   "width": 634,
+   "height": 400,
+   "to_page": [
+    [
+     1.063,
+     0.0,
+     1138.31
+    ],
+    [
+     0.0,
+     1.063,
+     46.98
+    ]
+   ],
+   "image": null
+  },
+  {
+   "id": "x3",
+   "kind": "window",
+   "staff": "st1",
+   "cells": [
+    "c2",
+    "c3"
+   ],
+   "width": 1093,
+   "height": 400,
+   "to_page": [
+    [
+     1.063,
+     0.0,
+     1180.83
+    ],
+    [
+     0.0,
+     1.063,
+     46.98
+    ]
+   ],
+   "image": null
+  },
+  {
+   "id": "x4",
+   "kind": "strip",
+   "staff": "st1",
+   "cells": [
+    "c1",
+    "c2",
+    "c3"
+   ],
+   "width": 1971,
+   "height": 400,
+   "to_page": [
+    [
+     1.063,
+     0.0,
+     325.94
+    ],
+    [
+     0.0,
+     1.063,
+     46.98
+    ]
+   ],
+   "image": null
+  }
+ ]
+}

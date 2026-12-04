@@ -1,0 +1,47 @@
+{
+ "format": "scorista-page",
+ "version": 1,
+ "id": "fixture_trio/0001",
+ "width": 2480,
+ "height": 1338,
+ "source": "render",
+ "score": {
+  "id": "fixture_trio",
+  "file": "fixture_trio.mei",
+  "sha256": "f037bf32238f1f934b02e62132ca6fa9c2ede50cefe5d11bcb618db7ae358563"
+ },
+ "page_number": 1,
+ "split": null,
+ "render": {
+  "generator": {
+   "name": "scorista.generator",
+   "version": "0.1.0"
+  },
+  "renderer": {
+   "name": "verovio",
+   "version": "6.4.1-fbe8f46"
+  },
+  "rasteriser": {
+   "name": "resvg_py",
+   "version": "0.5.0"
+  },
+  "music_font": "Leland",
+  "text_font": "Nimbus Roman",
+  "options": {
+   "pageWidth": 2100,
+   "pageHeight": 2970,
+   "scale": 100,
+   "svgBoundingBoxes": true,
+   "footer": "none",
+   "breaks": "encoded",
+   "font": "Leland",
+   "xmlIdSeed": 1,
+   "adjustPageHeight": true,
+   "spacingStaff": 8
+  },
+  "zoom": 1.180952380952381,
+  "grey_levels": 32,
+  "seed": 1,
+  "damage": null
+ }
+}

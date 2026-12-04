@@ -1,0 +1,77 @@
+{
+ "format": "scorista-text",
+ "version": 1,
+ "page": "fixture_trio/0001",
+ "kind": "ground-truth",
+ "producer": {
+  "kind": "generator",
+  "name": "scorista.generator",
+  "version": "0.1.0"
+ },
+ "edited_by": [],
+ "blocks": [
+  {
+   "block": "t1",
+   "string": "Format fixture",
+   "role": "title",
+   "by": "generator",
+   "score": null
+  },
+  {
+   "block": "t2",
+   "string": "Allegro",
+   "role": "tempo",
+   "by": "generator",
+   "score": null
+  },
+  {
+   "block": "t3",
+   "string": "Violin",
+   "role": "instrument_name",
+   "by": "generator",
+   "score": null
+  },
+  {
+   "block": "t4",
+   "string": "p",
+   "role": "dynamic",
+   "by": "generator",
+   "score": null
+  },
+  {
+   "block": "t5",
+   "string": "Viola",
+   "role": "instrument_name",
+   "by": "generator",
+   "score": null
+  },
+  {
+   "block": "t6",
+   "string": "Violoncello",
+   "role": "instrument_name",
+   "by": "generator",
+   "score": null
+  },
+  {
+   "block": "t7",
+   "string": "p",
+   "role": "dynamic",
+   "by": "generator",
+   "score": null
+  },
+  {
+   "block": "t8",
+   "string": "4",
+   "role": "bar_number",
+   "by": "generator",
+   "score": null
+  },
+  {
+   "block": "t9",
+   "string": "f",
+   "role": "dynamic",
+   "by": "generator",
+   "score": null
+  }
+ ]
+}
