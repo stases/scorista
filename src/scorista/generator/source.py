@@ -221,20 +221,19 @@ def prepare(src: Path, dest: Path) -> Path:
 
     A MusicXML score first gets an id on every <note> (`xn1`, `xn2`, ...) and is kept next to
     `dest` (`<dest stem>.musicxml`); Verovio keeps those ids, so every note, rest and chord
-    member of the MEI is tied to its MusicXML note, whose musical truth `walk` reads. A rest
-    the MusicXML hides becomes an invisible MEI rest (Verovio converts it to a space). The MEI
+    member of the MEI is tied to its MusicXML note, whose musical truth `walk` reads (a rest
+    the MusicXML hides is a space of the MEI with the rest's id, which draws nothing). The MEI
     header records both files with their SHA-256; Verovio's conversion date is left out, so the
     same input gives the same bytes."""
     src, dest = Path(src), Path(dest)
     if src.suffix == ".mei" and has_all_ids(etree.parse(str(src)).getroot()):
         return src
     tk = render.make_toolkit(pagesettings.DEFAULT["font"], {"xmlIdSeed": 1})
-    xml, notes = None, {}
+    xml = None
     if src.suffix in (".mxl", ".xml", ".musicxml"):
         xml = read_musicxml(src)
         for k, n in enumerate(xml.iter("note"), 1):
             n.set("id", f"xn{k}")
-        notes = musicxml_notes(xml)
         xml_bytes = etree.tostring(xml, xml_declaration=True, encoding="UTF-8")
         if not tk.loadData(xml_bytes.decode()):
             raise ScoreError(f"Verovio could not load {src}: {tk.getLog()}")
@@ -245,11 +244,6 @@ def prepare(src: Path, dest: Path) -> Path:
     root = etree.fromstring(mei.encode())
     for app in root.iter(f"{MEI}application"):
         app.attrib.pop("isodate", None)
-    for space in list(root.iter(f"{MEI}space")):
-        info = notes.get(space.get(XMLID))
-        if info is not None and info.rest and not info.visible:
-            space.tag = f"{MEI}rest"
-            space.set("visible", "false")
     if xml is not None:  # notes under an octave line that Verovio printed at their sound
         shifts = octave_shifts(xml)
         for note in root.iter(f"{MEI}note"):
@@ -358,6 +352,7 @@ class Score:
     counted: Counter  # score elements of each kind in the music: events, notes
     gaps: Counter = field(default_factory=Counter)
     exceptions: Counter = field(default_factory=Counter)
+    hidden_rests: set = field(default_factory=set)  # ids of spaces that are hidden rests
 
     def bar_of(self, measure_id: str) -> Bar:
         return self._by_id[measure_id]
@@ -460,6 +455,9 @@ class _Layer:
             tag = _local(ch)
             if tag in EVENT_TAGS:
                 t = self.event(ch, tag, t, ratio, tremolo)
+            elif tag == "space" and _hidden_rest(self.walk.xml.get(ch.get(XMLID))):
+                self.walk.hidden_rests.add(ch.get(XMLID))
+                t = self.event(ch, tag, t, ratio, tremolo)  # an invisible rest of the voice
             elif tag in ("space", "mSpace"):
                 t += self.bar_len if tag == "mSpace" else notated(ch, ratio)
             elif tag == "clef":
@@ -512,6 +510,10 @@ class _Layer:
         return t if grace else t + dur
 
 
+def _hidden_rest(xml: XmlNote | None) -> bool:
+    return xml is not None and xml.rest and not xml.visible
+
+
 def _seen(xml, k) -> list:
     return [a for x in xml[:k] for a in x.articulations]
 
@@ -519,6 +521,7 @@ def _seen(xml, k) -> list:
 class _Walk:
     def __init__(self, root, xml: dict):
         self.root, self.xml = root, xml
+        self.hidden_rests: set = set()  # ids of the spaces that are rests the score hides
         self.gaps, self.exceptions = Counter(), Counter()
         self.tie_starts = set()
         for t in root.iter(f"{MEI}tie"):
@@ -607,7 +610,7 @@ def walk(mei: str | bytes, musicxml: bytes | None = None) -> Score:
     for tag in GAPS:
         if tag not in ("tuplet", "beam", "bTrem", "fTrem"):  # those are counted per layer
             w.gaps[GAPS[tag]] += sum(1 for _ in root.iter(f"{MEI}{tag}"))
-    return Score(_part_ids(parts), bars, counted, w.gaps, w.exceptions)
+    return Score(_part_ids(parts), bars, counted, w.gaps, w.exceptions, w.hidden_rests)
 
 
 def _part_ids(parts) -> list:

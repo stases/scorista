@@ -907,7 +907,10 @@ class PageBuilder:
         measures = {mid for mid, _ in self.cell_of}
         for mid in sorted(measures, key=lambda m: self.ctx.score.bar_of(m).index):
             for el in self.by_id[mid].iter():
-                if not isinstance(el.tag, str) or el.get("visible") != "false":
+                hidden_rest = el.get(XMLID) in self.ctx.score.hidden_rests
+                if not isinstance(el.tag, str) or (
+                    el.get("visible") != "false" and not hidden_rest
+                ):
                     continue
                 staff = next((a for a in el.iterancestors(f"{MEI}staff")), None)
                 if el.tag == f"{MEI}staff":
@@ -916,7 +919,7 @@ class PageBuilder:
                 out.append(
                     {
                         "source": el.get(XMLID),
-                        "element": _local(el),
+                        "element": "rest" if hidden_rest else _local(el),
                         "cell": self.cell_of.get((mid, n)),
                     }
                 )

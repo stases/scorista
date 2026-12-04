@@ -170,6 +170,10 @@ def test_events_against_the_musicxml(cases):
     counts, examples = Counter(), {}
     musicxml_events.compare(want, got, "cases", counts, examples)
     assert set(counts) == {"events compared"}, examples
+    # the hidden rest is an event and is listed hidden, but draws nothing
+    truth = formats.load(out / "pages" / "0001" / "truth.json")
+    hidden = {h["source"] for h in truth["hidden"] if h["element"] == "rest"}
+    assert hidden and not hidden & {r["source"] for r in truth["marks"].values()}
     events = {(k, e["onset"]): e for k, evs in got.items() for e in evs}
     assert any(not e["visible"] and e["kind"] == "rest" for e in events.values())
     bar2 = [e for (k, _), e in events.items() if k == (0, 1)]
