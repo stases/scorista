@@ -10,6 +10,7 @@ Status: planning is done and approved; no pipeline code exists yet. Three small 
 |---|---|
 | [HANDOFF.md](HANDOFF.md) | Everything decided and found so far, and how to resume work on the cluster. Read this first. |
 | [PLAN.md](PLAN.md) | Milestones, tasks, who does what, and what counts as done. |
+| [docs/ideas/](docs/ideas/README.md) | Conclusions on training with generated data: endless random scores, and data aimed at where a model is weak; with the two studies behind them. |
 | [research/](research/) | Fifteen reports: datasets, literature, tools, detector choice, IMSLP, and three hands-on experiments. |
 | [spikes/](spikes/) | Code for the experiments: label extraction from renders, bar detection by a general vision model, and an unfinished baseline evaluation. |
 | [CLAUDE.md](CLAUDE.md), [AGENTS.md](AGENTS.md) | Standing instructions loaded automatically by Claude Code and by `codex`. |
