@@ -10,7 +10,7 @@ dist/
 .ruff_cache/
 
 # Data, weights and run outputs live outside the repo, under $SCORISTA_DATA
-data/
+/data/
 runs/
 outputs/
 wandb/
@@ -28,6 +28,7 @@ wandb/
 *.tar.*
 *.tgz
 *.gz
+!*.xml.gz
 *.bz2
 *.xz
 *.zst

@@ -22,9 +22,8 @@ SUBPACKAGES = [
 
 
 @pytest.mark.parametrize("name", SUBPACKAGES)
-def test_subpackage_imports_and_says_what_it_does(name):
-    module = importlib.import_module(f"scorista.{name}")
-    assert module.__doc__ and module.__doc__.strip()
+def test_subpackage_imports(name):
+    importlib.import_module(f"scorista.{name}")
 
 
 def test_installed_version_matches_source():

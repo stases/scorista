@@ -18,6 +18,6 @@ Each entry has these fields:
 | counts | Number of files, pages or items actually present on disk, counted after unpacking. |
 | not verified | What could not be checked, for example a licence that the source does not state or a count that differs from the paper. |
 
-Entries are written as one file per dataset in `docs/data-manifest.d/*.md` and assembled into this file, in file-name order, below this header.
+Entries are written as one file per dataset in `docs/data-manifest.d/*.md`. The orchestrating session copies them into this file, in file-name order, under "Entries" when it merges a fetch task.
 
 ## Entries

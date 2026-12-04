@@ -22,9 +22,6 @@ path = "src/scorista/__init__.py"
 [tool.hatch.build.targets.wheel]
 packages = ["src/scorista"]
 
-[tool.uv]
-python-preference = "only-managed"
-
 [tool.pytest.ini_options]
 minversion = "8.0"
 testpaths = ["tests"]
