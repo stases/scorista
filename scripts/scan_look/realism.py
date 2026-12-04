@@ -10,7 +10,9 @@
 
 Patches are cut at the pages' own scale (renders are drawn at the staff space of the scans)
 where at least three rows of the patch are mostly ink (staff lines), so both sides show
-notation on staves. Real pages are split by page (alternate pages of each work), renders by
+notation on staves. Accuracy is also given within bins of the patches' ink share, so that how
+much ink a patch holds (a matter of content and layout, not of look) cannot be used. Real
+pages are split by page (alternate pages of each work), renders by
 score (both pages of a score on one side): half train, half test. Two classifiers per render
 variant: a four-layer convolutional network, and logistic regression on run-length and tone
 statistics of the patch. Test accuracy near 50% means the two are hard to tell apart.
@@ -156,6 +158,22 @@ def predict(model, x, device):
         ).numpy()
 
 
+def ink_matched(p, y, x, bins=5):
+    """Balanced accuracy within bins of the patch's ink share (quantiles of the pooled test
+    patches), averaged over bins: how well the classifier does when it cannot use how much
+    ink a patch holds."""
+    ink = (x > 0.5).mean(axis=(1, 2))
+    edges = np.quantile(ink, np.linspace(0, 1, bins + 1))
+    which = np.clip(np.searchsorted(edges, ink, side="right") - 1, 0, bins - 1)
+    scores = []
+    for b in range(bins):
+        sel = which == b
+        real, fake = sel & (y > 0.5), sel & (y < 0.5)
+        if real.sum() >= 20 and fake.sum() >= 20:
+            scores.append(((p[real] > 0.5).mean() + (p[fake] <= 0.5).mean()) / 2)
+    return float(np.mean(scores)) if scores else float("nan")
+
+
 def montage(x: np.ndarray, path: Path, cols: int = 8):
     n = len(x)
     rows = -(-n // cols)
@@ -224,6 +242,7 @@ def main():
             results[variant] = {
                 "cnn": acc_cnn,
                 "logreg": acc_lr,
+                "cnn_ink_matched": ink_matched(p, yte, xte),
                 "train": 2 * n_tr,
                 "test": 2 * n_te,
                 "pages_train": len(f_train),

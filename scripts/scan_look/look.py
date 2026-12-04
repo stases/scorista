@@ -93,12 +93,12 @@ def render_pick(kind, folder: Path):
             score = 1.0 + (meta["page"] > 1)
             where = (max(0, x0 - 3 * space), max(0, y0 - 2 * space))
         else:
-            want = {"beams": {"beam": 1.0}, "slurs": {"slur": 1.0, "tie": 1.0}}[kind]
+            want = {"beams": {"beam": 1.0}, "slurs": {"slur": 3.0, "tie": 3.0}}[kind]
             pts, wts = [], []
             for cls, _, (a, b, c, d) in boxes:
                 weight = want.get(cls, 0.0)
                 if kind == "slurs" and cls in ("other:dynam", "other:hairpin"):
-                    weight = 2.0
+                    weight = 1.0
                 if weight:
                     pts.append(((a + c) / 2, (b + d) / 2))
                     wts.append(weight)
