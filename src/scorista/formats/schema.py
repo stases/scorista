@@ -100,6 +100,9 @@ STEPS = ("C", "D", "E", "F", "G", "A", "B")
 STROKE_FAMILIES = {"stem": (1, 1), "beam": (1, 1), "ledger": (1, 1), "hairpin": (1, 2)}
 CURVE_FAMILIES = ("curve",)
 POSITION_FAMILIES = ("notehead", "accidental", "clef")
+# families whose position may be null: an accidental printed over or under an ornament names
+# no line or space of the staff
+OPTIONAL_POSITION_FAMILIES = ("accidental",)
 MEASURED_FAMILIES = ("notehead",)  # ground-truth position measured at the box centre
 
 

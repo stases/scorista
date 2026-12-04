@@ -92,7 +92,8 @@ def _walk(node, t, ratio, sn, order, changes, notes):
         tg = ch.tag[len(MEI) :]
         o = next(order)
         if tg == "clef":
-            changes.setdefault(sn, []).append((t, o, _clef_from(ch)))
+            if ch.get("sameas") is None:  # a sameas clef repeats one of another layer
+                changes.setdefault(sn, []).append((t, o, _clef_from(ch)))
         elif tg == "note":
             notes.append((ch, sn, t, o))
             t += _dur(ch, ratio)

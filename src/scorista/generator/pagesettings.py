@@ -265,3 +265,28 @@ def render_page(path: str | Path, settings: dict, page_no: int) -> Rendered:
             "staff_spaces_across": round(min(target, PAGE_WIDTH / (2 * UNIT_RANGE[0])), 1),
         }
     return Rendered(tk, page_no, svg, zoom, settings)
+
+
+class RenderedScore(NamedTuple):
+    tk: verovio.toolkit
+    svgs: list  # SVG of every page, page 1 first
+    zoom: float
+    settings: dict
+
+
+def render_score(path: str | Path, settings: dict) -> RenderedScore:
+    """Every page of the score at `path` under `settings`, refitted as `render_page` does, but
+    for the whole score at once: the notation is made smaller until no system of any page
+    overflows, so that all pages come from one layout."""
+    for attempt in range(MAX_REFITS + 1):
+        tk = load(path, settings)
+        pages = [render.render_page(tk, p) for p in range(1, tk.getPageCount() + 1)]
+        over = max(overflow(svg, settings) for svg, _ in pages)
+        if over <= 1 or unit(settings) <= UNIT_RANGE[0] or attempt == MAX_REFITS:
+            break
+        target = settings["staff_spaces_across"] * over * FIT_MARGIN
+        settings = {
+            **settings,
+            "staff_spaces_across": round(min(target, PAGE_WIDTH / (2 * UNIT_RANGE[0])), 1),
+        }
+    return RenderedScore(tk, [svg for svg, _ in pages], pages[0][1], settings)
