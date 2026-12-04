@@ -1,10 +1,15 @@
 import type { CSSProperties } from 'react';
-import type { Layers } from './Marks';
+import type { Layer } from '../shared/bundle';
+import { LAYER_COLOUR, type Layers } from './Marks';
+import type { Show } from './model';
 
 export const LAYERS: { key: keyof Layers; label: string; colour: string }[] = [
-  { key: 'systems', label: 'Systems', colour: 'var(--systems)' },
-  { key: 'bars', label: 'Bars', colour: 'var(--accent)' },
-  { key: 'symbols', label: 'Symbols', colour: 'var(--symbols)' },
+  { key: 'systems', label: 'Systems', colour: LAYER_COLOUR.systems },
+  { key: 'staves', label: 'Staves', colour: LAYER_COLOUR.staves },
+  { key: 'bars', label: 'Bars', colour: LAYER_COLOUR.bars },
+  { key: 'barlines', label: 'Barlines', colour: LAYER_COLOUR.barlines },
+  { key: 'text', label: 'Text', colour: LAYER_COLOUR.text },
+  { key: 'symbols', label: 'Symbols', colour: LAYER_COLOUR.symbols },
   { key: 'positions', label: 'Positions', colour: 'var(--positions)' },
 ];
 
@@ -22,6 +27,17 @@ interface Props {
   onZoom(step: 1 | -1): void;
   dark: boolean;
   onTheme(): void;
+  /** The bundle's layers; the switches appear when it has both. */
+  bundleLayers: Layer[];
+  show: Show;
+  onShow(key: keyof Show): void;
+  /** The score threshold and its lowest value, when the bundle has predictions. */
+  threshold: { value: number; min: number } | null;
+  onThreshold(value: number): void;
+  /** Whether the page has a reference picture, and whether it is shown. */
+  hasReference: boolean;
+  reference: boolean;
+  onReference(reference: boolean): void;
 }
 
 const icon = { 'aria-hidden': true, fill: 'none', stroke: 'currentColor', strokeLinecap: 'round', strokeLinejoin: 'round' } as const;
@@ -43,6 +59,28 @@ export function Toolbar(p: Props) {
         </button>
       </div>
       <div className="spacer" />
+      {p.hasReference && (
+        <div className="segmented" role="group" aria-label="Picture">
+          <button className="seg" aria-pressed={!p.reference} onClick={() => p.onReference(false)}>Scan</button>
+          <button className="seg" aria-pressed={p.reference} onClick={() => p.onReference(true)}>Reference</button>
+        </div>
+      )}
+      {p.bundleLayers.length === 2 && (
+        <div className="segmented" role="group" aria-label="Layers">
+          <button className="seg" aria-pressed={p.show.truth} onClick={() => p.onShow('truth')}>Truth</button>
+          <button className="seg" aria-pressed={p.show.prediction} onClick={() => p.onShow('prediction')}>Prediction</button>
+          <button className="seg" aria-pressed={p.show.compare} disabled={!p.show.truth || !p.show.prediction}
+            onClick={() => p.onShow('compare')}>Compare</button>
+        </div>
+      )}
+      {p.threshold && p.show.prediction && (
+        <label className="threshold">
+          <span>Score</span>
+          <input type="range" min={p.threshold.min} max={1} step={0.01} value={p.threshold.value}
+            onChange={(e) => p.onThreshold(Number(e.target.value))} onKeyDown={(e) => e.stopPropagation()} />
+          <span className="value">{p.threshold.value.toFixed(2)}</span>
+        </label>
+      )}
       <div className="group">
         {LAYERS.map((l) => (
           <button key={l.key} className="tb layer" aria-pressed={p.layers[l.key]} onClick={() => p.onLayer(l.key)}>

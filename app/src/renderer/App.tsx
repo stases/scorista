@@ -1,9 +1,12 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Command, ScoristaApi } from '../shared/api';
 import type { Bundle, LoadResult } from '../shared/bundle';
-import { Inspector } from './Inspector';
+import { Inspector, StatusCounts } from './Inspector';
 import type { Layers } from './Marks';
-import { cellOf, firstCell, modelOf, neighbour, type Direction, type Selection } from './model';
+import {
+  cellOf, display, firstCell, modelOf, neighbour, startShow, startThreshold, statusCounts, viewOf, type Direction,
+  type Selection, type Show,
+} from './model';
 import { PageView } from './PageView';
 import { Toolbar } from './Toolbar';
 
@@ -22,11 +25,16 @@ export function App({ api }: { api: ScoristaApi }) {
   const [pageIndex, setPageIndex] = useState(0);
   const [selection, setSelection] = useState<Selection>(null);
   const [reveal, setReveal] = useState({});
-  const [layers, setLayers] = useState<Layers>({ systems: false, bars: true, symbols: true, positions: false });
+  const [layers, setLayers] = useState<Layers>(
+    { systems: false, staves: false, bars: true, barlines: false, text: false, symbols: true, positions: false },
+  );
   const [width, setWidth] = useState(DEFAULT_WIDTH);
   const [dark, setDark] = useState(() => localStorage.getItem(THEME_KEY) === 'dark');
   // While Space is held, the page shows ink only.
   const [peek, setPeek] = useState(false);
+  const [switches, setSwitches] = useState<Show>({ truth: true, prediction: false, compare: false });
+  const [threshold, setThreshold] = useState(0.25);
+  const [reference, setReference] = useState(false);
 
   const show = useCallback((result: LoadResult | null) => {
     if (result === null) {
@@ -40,6 +48,9 @@ export function App({ api }: { api: ScoristaApi }) {
     setBundle(result.bundle);
     setError(null);
     setPageIndex(0);
+    setSwitches(startShow(result.bundle.layers));
+    setThreshold(startThreshold(result.bundle.models?.scoreMin ?? 0));
+    setReference(false);
     setSelection(firstCell(modelOf(result.bundle.pages[0])));
     document.title = result.bundle.title || 'Scorista';
   }, []);
@@ -59,6 +70,15 @@ export function App({ api }: { api: ScoristaApi }) {
 
   const page = bundle?.pages[pageIndex];
   const model = page && modelOf(page);
+  const view = bundle ? viewOf(switches, bundle.layers) : 'none';
+  const shown = useMemo(() => model && display(model, view, threshold), [model, view, threshold]);
+
+  // A symbol that the view no longer shows gives way to its cell.
+  useEffect(() => {
+    if (!model || !shown || selection?.kind !== 'symbol' || shown.symbols.some((s) => s.id === selection.id)) return;
+    const owner = model.symbol.get(selection.id)?.cell;
+    setSelection(owner ? { kind: 'cell', id: owner } : null);
+  }, [model, shown, selection]);
 
   const goToPage = (index: number) => {
     if (!bundle || index < 0 || index >= bundle.pages.length) return;
@@ -136,7 +156,7 @@ export function App({ api }: { api: ScoristaApi }) {
 
   const inset = api.platform === 'darwin';
   const classes = ['sv', dark ? 't-dark' : 't-light', peek ? 'peek' : ''].join(' ');
-  if (!bundle || !page || !model) {
+  if (!bundle || !page || !model || !shown) {
     return (
       <div className={classes}>
         <div className={inset ? 'toolbar inset' : 'toolbar'} />
@@ -164,18 +184,31 @@ export function App({ api }: { api: ScoristaApi }) {
         onZoom={zoomStep}
         dark={dark}
         onTheme={() => setDark((d) => !d)}
+        bundleLayers={bundle.layers}
+        show={switches}
+        onShow={(key) => setSwitches((v) => ({ ...v, [key]: !v[key] }))}
+        threshold={bundle.models && { value: threshold, min: bundle.models.scoreMin }}
+        onThreshold={setThreshold}
+        hasReference={page.reference !== null}
+        reference={reference}
+        onReference={setReference}
       />
       <div className="body">
-        <PageView model={model} layers={layers} width={width} onZoom={setWidth} selection={selection}
+        <PageView model={model} layers={layers} shown={shown} reference={reference} width={width} onZoom={setWidth} selection={selection}
           onSelect={setSelection} reveal={reveal} />
-        <Inspector model={model} layers={layers} selection={selection} onSelect={setSelection} />
+        <Inspector model={model} layers={layers} shown={shown} selection={selection} onSelect={setSelection} />
       </div>
       <div className="status">
         <span>{page.width} × {page.height} px</span>
         <span>staff space {page.staffSpace.toFixed(1)} px</span>
-        <span>{page.symbols.length} labels</span>
+        {view === 'compare'
+          ? <StatusCounts counts={statusCounts(model, shown.symbols, threshold)} all />
+          : <span>{shown.symbols.length} {view === 'prediction' ? 'predicted' : 'labels'}</span>}
         <span>{page.cells.length} cells</span>
-        <span>{bundle.kind.replace(/-/g, ' ')}</span>
+        {bundle.models && switches.prediction && (
+          <span>{[bundle.models.layout, bundle.models.reader].filter(Boolean).join(' · ')}</span>
+        )}
+        {bundle.version === 0 && <span>{bundle.layers[0] === 'truth' ? 'ground truth' : 'prediction'}</span>}
       </div>
     </div>
   );

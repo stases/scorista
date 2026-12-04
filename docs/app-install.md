@@ -1,10 +1,10 @@
 # Installing the viewer app on a Mac
 
-The viewer is a desktop app, `Scorista.app`, that shows rendered score pages with their labels. It reads bundles: folders of page images and label files made on the cluster (format in [bundle-format.md](bundle-format.md)). The app needs no cluster, GPU or Python on the Mac.
+The viewer is a desktop app, `Scorista.app`, that shows score pages with their labels: the correct labels where they exist, the models' predictions, or both compared. It reads bundles: folders of page images and label files made on the cluster (format in [bundle-format.md](bundle-format.md)). The app needs no cluster, GPU or Python on the Mac.
 
 The app is on the main branch, in the folder `app/`.
 
-What has been tested: on 2026-12-04 the owner reported that the app installed from the branch `app-preview` and started on the owner's Mac, following steps 2 to 4 (clone, `npm install`, `npm run app`, open). Not yet reported from the Mac: zooming with a trackpad pinch, the title bar, opening a bundle by dropping its folder on the window, and the fonts. On the cluster, the bundle command of step 5 was run as written on the `delta` partition on 2026-12-04. The first-launch dialogs of step 4 and the copy of step 6 are written from what macOS and rsync normally do; correct this guide when they turn out otherwise.
+What has been tested: on 2026-12-04 the owner reported that the app installed from the branch `app-preview` and started on the owner's Mac, following steps 2 to 4 (clone, `npm install`, `npm run app`, open). Not yet reported from the Mac: zooming with a trackpad pinch, the title bar, opening a bundle by dropping its folder on the window, and the fonts. On the cluster, the bundle command of step 5 was run as written on the `delta` partition on 2026-12-04. The first-launch dialogs of step 4 and the copy of step 6 are written from what macOS and rsync normally do; correct this guide when they turn out otherwise. The prediction samples of step 7 and their controls were checked in the browser-only entry on the cluster (Chromium through Playwright, 2026-12-04), not yet in the Mac app.
 
 ## 1. What the Mac needs
 
@@ -77,6 +77,16 @@ This makes the folder `~/Documents/scorista-bundles/haydn-op64-6`. `scp -r 'name
 ## 7. Open the bundle
 
 In the app, choose File > Open Bundle… and select the bundle folder (the folder that contains `bundle.json`), or drag that folder onto the app's window. File > Open Recent lists the bundles opened before.
+
+### The prediction samples
+
+The repository carries three bundles in which the two models, the layout detector and the symbol reader, ran on whole pages that they saw for the first time. Open them with File > Open Bundle… from the folder `app/sample/` of your clone (for example `~/scorista/app/sample/rendered-val`):
+
+- `rendered-val`: three pages of string quartets of the validation split (Mozart K. 158, Schumann Op. 41 No. 2, Borodin No. 1), rendered by our generator. The truth is exact for the layout and for the symbols.
+- `deepscores-val`: three DeepScoresV2 pages of the pieces held out from the reader's training, the data closest to it. The truth covers staves and symbols only; predicted systems, bars, barlines and text have nothing to be compared with and are drawn dotted grey in Compare.
+- `scans-val`: one scanned page each of Haydn Op. 76 No. 2 and Dvořák Op. 51, the two works kept for validation. There is no box truth for these pages. Scan / Reference switches the page to the clean engraving of the same music that the LEGATO dataset ships, with the same system breaks; it is a picture to compare by eye, not ground truth, and no label is drawn on it.
+
+Truth and Prediction switch the two layers on and off, together or apart; with both on, the truth is drawn in thin grey outlines and the predictions in the layer colours, lightly filled. Compare, available while both are on, colours every predicted item, and every true item that no prediction found, by its match status: correct, missed (dashed), extra, wrong class, wrong position, and not comparable (dotted grey) for classes that the truth does not cover or that have no counterpart in the other vocabulary. The status bar counts the symbols per status on the page, the inspector those of the selected cell. Score sets the lowest score of the predictions shown; a true item whose prediction falls below it counts as missed. Systems, Staves, Bars, Barlines, Text, Symbols and Positions switch the layers of labels as before. The matching rule is in [bundle-format.md](bundle-format.md), "Match status".
 
 ## 8. Update
 

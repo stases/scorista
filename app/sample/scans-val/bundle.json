@@ -1,0 +1,32 @@
+{
+ "format": "scorista-bundle",
+ "version": 1,
+ "title": "Validation scans",
+ "source": "Haydn_Op76No2 page-002; Dvorak_Op51 page-030; reference: LEGATO engraving of the same page, not box truth",
+ "page_count_total": 2,
+ "pages": [
+  {
+   "image": "pages/0001.png",
+   "labels": "pages/0001.json",
+   "width": 2408,
+   "height": 3381,
+   "reference": "pages/0001-reference.png"
+  },
+  {
+   "image": "pages/0002.png",
+   "labels": "pages/0002.json",
+   "width": 2092,
+   "height": 2966,
+   "reference": "pages/0002-reference.png"
+  }
+ ],
+ "layers": [
+  "prediction"
+ ],
+ "models": {
+  "reader": "ds2-strips-positions-yolo26s-best-final",
+  "layout": "layout-pages-v0-yolo26s-best",
+  "score_min": 0.1
+ },
+ "truth_covers": null
+}

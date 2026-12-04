@@ -1,0 +1,56 @@
+{
+ "format": "scorista-bundle",
+ "version": 1,
+ "title": "OpenScore quartets, validation renders",
+ "source": "Wolfgang Amadeus Mozart, String Quartet No.5 in F major, K.158, p. 1; Robert Schumann, String Quartet No.2, Op.41 No.2, p. 2; Alexander Borodin, String Quartet No.1, p. 3",
+ "page_count_total": 3,
+ "pages": [
+  {
+   "image": "pages/0001.png",
+   "labels": "pages/0001.json",
+   "width": 2480,
+   "height": 3507,
+   "reference": null
+  },
+  {
+   "image": "pages/0002.png",
+   "labels": "pages/0002.json",
+   "width": 2480,
+   "height": 3507,
+   "reference": null
+  },
+  {
+   "image": "pages/0003.png",
+   "labels": "pages/0003.json",
+   "width": 2480,
+   "height": 3507,
+   "reference": null
+  }
+ ],
+ "layers": [
+  "truth",
+  "prediction"
+ ],
+ "models": {
+  "reader": "ds2-strips-positions-yolo26s-best-final",
+  "layout": "layout-pages-v0-yolo26s-best",
+  "score_min": 0.1
+ },
+ "truth_covers": [
+  "system",
+  "staff",
+  "bar",
+  "barline",
+  "bracket",
+  "brace",
+  "text_title",
+  "text_composer",
+  "text_tempo",
+  "text_instrument",
+  "text_expression",
+  "text_lyric",
+  "text_bar_number",
+  "text_other",
+  "symbols"
+ ]
+}

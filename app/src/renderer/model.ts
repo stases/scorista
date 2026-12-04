@@ -2,7 +2,9 @@
 // drawn area is, and whether its noteheads' two positions agree. Pure functions over the page data; everything is
 // addressed by id so that a later editor can change the data underneath without touching the drawing.
 
-import type { Box, Cell, Page, Sym } from '../shared/bundle';
+import {
+  isNoteheadClass, STATUSES, type Box, type Cell, type Layer, type LayoutBox, type Page, type Status, type Sym,
+} from '../shared/bundle';
 
 /** Margin above and below the staff lines of a cell, in staff spaces, when it is drawn or cropped. */
 export const CELL_MARGIN = 1.75;
@@ -25,6 +27,8 @@ export interface PageModel {
   page: Page;
   cell: Map<string, Cell>;
   symbol: Map<string, Sym>;
+  /** Layout boxes of both layers by id. */
+  box: Map<string, LayoutBox>;
   /** Drawn area of each cell: the staff lines with the margin above and below, within the page. */
   rect: Map<string, Rect>;
   /** Symbols of each cell, left to right. */
@@ -65,7 +69,8 @@ function build(page: Page): PageModel {
       .sort((a, b) => middle(a[0].box) - middle(b[0].box))
       .map((row) => row.map((c) => c.id)),
   );
-  return { page, cell, symbol, rect, symbolsOf, staves };
+  const box = new Map(page.layout.map((b) => [b.id, b]));
+  return { page, cell, symbol, box, rect, symbolsOf, staves };
 }
 
 const models = new WeakMap<Page, PageModel>();
@@ -159,13 +164,13 @@ export function cellAt(model: PageModel, x: number, y: number): string | null {
 }
 
 /**
- * The symbol under a point of the page, whatever cell it belongs to, if any: a notehead if there is one (a ledger
- * line through a notehead has the smaller box), otherwise the smallest box.
+ * The symbol under a point of the page among `symbols` (those shown), whatever cell it belongs to, if any: a notehead
+ * if there is one (a ledger line through a notehead has the smaller box), otherwise the smallest box.
  */
-export function symbolAt(model: PageModel, x: number, y: number): string | null {
+export function symbolAt(model: PageModel, x: number, y: number, symbols: Sym[] = model.page.symbols): string | null {
   let best: Sym | null = null;
   let rank = Infinity;
-  for (const s of model.page.symbols) {
+  for (const s of symbols) {
     const [x0, y0, x1, y1] = s.box;
     if (x < x0 || x > x1 || y < y0 || y > y1) continue;
     const r = (isNotehead(s) ? 0 : 1e12) + (x1 - x0) * (y1 - y0);
@@ -174,19 +179,19 @@ export function symbolAt(model: PageModel, x: number, y: number): string | null 
   return best?.id ?? null;
 }
 
-/** What a click selects: a symbol under the pointer when symbols are shown, otherwise the cell under it. */
-export function hit(model: PageModel, x: number, y: number, symbols: boolean): Selection {
-  const symbol = symbols ? symbolAt(model, x, y) : null;
+/** What a click selects: a symbol under the pointer among those shown (none: symbols hidden), else the cell under it. */
+export function hit(model: PageModel, x: number, y: number, symbols: Sym[] | null): Selection {
+  const symbol = symbols ? symbolAt(model, x, y, symbols) : null;
   if (symbol !== null) return { kind: 'symbol', id: symbol };
   const cell = cellAt(model, x, y);
   return cell === null ? null : { kind: 'cell', id: cell };
 }
 
-export const isNotehead = (s: Sym) => s.cls === 'notehead';
+export const isNotehead = (s: Sym) => isNoteheadClass(s.cls);
 
-/** How a notehead's two positions compare; null for a symbol that is not a notehead. */
+/** How a true notehead's two positions compare; null for a symbol that is not a true notehead. */
 export function comparison(s: Sym): 'agree' | 'differ' | 'unknown' | null {
-  if (!isNotehead(s)) return null;
+  if (!isNotehead(s) || s.layer !== 'truth') return null;
   if (s.position === null || s.positionFromPitch === null) return 'unknown';
   return s.position === s.positionFromPitch ? 'agree' : 'differ';
 }
@@ -204,8 +209,19 @@ export function formatPosition(p: number): string {
   return p > 0 ? `+${p}` : p < 0 ? `−${-p}` : '0';
 }
 
-/** A notehead's position as drawn and listed: the position, both where they differ (−3 ≠ −2), a dash if unknown. */
-export function positionLabel(s: Sym): string {
+/**
+ * A notehead's position as drawn and listed. A true notehead: the position, both where they differ (−3 ≠ −2), a dash
+ * if unknown. A predicted one: the position, or the predicted and the true position where they differ (in Compare).
+ */
+export function positionLabel(s: Sym, model?: PageModel, view?: View): string {
+  if (s.layer === 'prediction') {
+    if (!isNotehead(s)) return '';
+    const partner = view === 'compare' && s.status === 'wrong-position' && s.match ? model?.symbol.get(s.match) : undefined;
+    if (s.position === null) return '—';
+    return partner && partner.position !== null
+      ? `${formatPosition(s.position)} ≠ ${formatPosition(partner.position)}`
+      : formatPosition(s.position);
+  }
   switch (comparison(s)) {
     case 'agree':
       return formatPosition(s.position!);
@@ -240,4 +256,132 @@ const NAMES = new Map([
 /** The name of a symbol class as the inspector lists it. */
 export function className(cls: string): string {
   return NAMES.get(cls) ?? (cls.replace(/^other:/, '').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase() || cls);
+}
+
+// ---- layers, views and match status
+
+/** Which layers the switches show; Compare colours by match status when both are shown. */
+export interface Show {
+  truth: boolean;
+  prediction: boolean;
+  compare: boolean;
+}
+
+/** How the page is drawn: one layer, both in their own styles, both compared, or neither. */
+export type View = 'truth' | 'prediction' | 'both' | 'compare' | 'none';
+
+/** The switches at the start: every layer shown, compared when there are two. */
+export const startShow = (layers: Layer[]): Show =>
+  ({ truth: layers.includes('truth'), prediction: layers.includes('prediction'), compare: layers.length === 2 });
+
+export function viewOf(show: Show, layers: Layer[]): View {
+  const truth = show.truth && layers.includes('truth');
+  const prediction = show.prediction && layers.includes('prediction');
+  if (truth && prediction) return show.compare ? 'compare' : 'both';
+  return truth ? 'truth' : prediction ? 'prediction' : 'none';
+}
+
+/** The score threshold to start with: 0.25, or the bundle's lowest score when that is higher. */
+export const startThreshold = (scoreMin: number) => Math.max(0.25, scoreMin);
+
+/** A symbol or a layout box: what the layers, the threshold and the match status apply to alike. */
+type Item = Sym | LayoutBox;
+
+const passes = (s: Item, threshold: number) => s.score === null || s.score >= threshold;
+
+/**
+ * An item's match status at a score threshold. A prediction keeps its status; a true item whose prediction scores
+ * below the threshold is missed. This equals matching again without those predictions, because the writer matches
+ * predictions from the highest score down (docs/bundle-format.md).
+ */
+export function statusAt(model: PageModel, s: Item, threshold: number): Status | null {
+  if (s.layer === 'truth' && s.match !== null) {
+    const partner = model.symbol.get(s.match) ?? model.box.get(s.match);
+    if (partner && !passes(partner, threshold)) return 'missed';
+  }
+  return s.status;
+}
+
+function pick<T extends Item>(model: PageModel, all: T[], view: View, threshold: number): T[] {
+  switch (view) {
+    case 'truth':
+      return all.filter((s) => s.layer === 'truth');
+    case 'prediction':
+      return all.filter((s) => s.layer === 'prediction' && passes(s, threshold));
+    case 'both':
+      return all.filter((s) => s.layer === 'truth' || passes(s, threshold));
+    case 'compare':
+      return all.filter((s) => (s.layer === 'prediction'
+        ? passes(s, threshold)
+        : ['missed', 'not-comparable'].includes(statusAt(model, s, threshold) ?? '')));
+    default:
+      return [];
+  }
+}
+
+const shownCache = new WeakMap<PageModel, Map<string, { symbols: Sym[]; layout: LayoutBox[] }>>();
+
+/**
+ * What a view shows: true items; predictions at or above the threshold; both; or in Compare those predictions plus the
+ * true items without one (missed, or of a class the truth does not cover). The lists keep their identity for the same
+ * model, view and threshold.
+ */
+export function shown(model: PageModel, view: View, threshold: number): { symbols: Sym[]; layout: LayoutBox[] } {
+  let cache = shownCache.get(model);
+  if (!cache) shownCache.set(model, (cache = new Map()));
+  const key = `${view} ${threshold}`;
+  let lists = cache.get(key);
+  if (!lists) {
+    lists = { symbols: pick(model, model.page.symbols, view, threshold), layout: pick(model, model.page.layout, view, threshold) };
+    cache.set(key, lists);
+  }
+  return lists;
+}
+
+/** What the page shows in the current view: the symbols and layout boxes, and in Compare the status of each. */
+export interface Display {
+  view: View;
+  threshold: number;
+  symbols: Sym[];
+  layout: LayoutBox[];
+  statusOf: ((s: Item) => Status | null) | null;
+}
+
+export function display(model: PageModel, view: View, threshold: number): Display {
+  return {
+    view,
+    threshold,
+    ...shown(model, view, threshold),
+    statusOf: view === 'compare' ? (s) => statusAt(model, s, threshold) : null,
+  };
+}
+
+/** Items per match status among `items` as Compare shows them, where a pair is shown once, as its prediction. */
+export function statusCounts(model: PageModel, items: Item[], threshold: number): Record<Status, number> {
+  const counts = Object.fromEntries(STATUSES.map((s) => [s, 0])) as Record<Status, number>;
+  for (const s of items) {
+    const status = statusAt(model, s, threshold);
+    if (status) counts[status] += 1;
+  }
+  return counts;
+}
+
+export const STATUS_NAMES: Record<Status, string> = {
+  correct: 'correct',
+  missed: 'missed',
+  extra: 'extra',
+  'wrong-class': 'wrong class',
+  'wrong-position': 'wrong position',
+  'not-comparable': 'not comparable',
+};
+
+/** The layer switch a layout class belongs to. */
+export type LayoutLayer = 'systems' | 'staves' | 'bars' | 'barlines' | 'text';
+
+export function layoutLayer(cls: string): LayoutLayer {
+  if (cls === 'staff') return 'staves';
+  if (cls === 'bar') return 'bars';
+  if (cls === 'barline') return 'barlines';
+  if (cls.startsWith('text_')) return 'text';
+  return 'systems'; // systems, brackets and braces
 }

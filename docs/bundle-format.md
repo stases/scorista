@@ -1,6 +1,6 @@
-# Bundle format, version 0
+# Bundle format, versions 0 and 1
 
-A bundle is a folder that the viewer app opens. It holds page images and, for each page, the labels to draw on it: systems, cells (one staff in one bar) and symbols.
+A bundle is a folder that the viewer app opens. It holds page images and, for each page, the labels to draw on it: systems, cells (one staff in one bar) and symbols. Version 0, specified first, holds one set of labels per page. Version 1 ("Version 1" at the end) holds the true labels, the models' predictions, or both, compared. The app reads both versions.
 
 This format is provisional. Milestone M1 defines the stage file formats (`src/scorista/formats/`); the bundle will then be derived from those files, and its format will change. Version 0 exists so that the viewer can be built and judged before then.
 
@@ -158,3 +158,40 @@ The page layout is fixed: A4, staff spacing (Verovio `spacingStaff`) 8, which pu
 The same score, font and exporter give byte-identical bundles in the same rendering environment (the pinned Verovio and resvg versions, and the same serif font for text, which `scorista.generator.render` picks once per process). Across machines with other fonts installed, text boxes and text pixels may differ.
 
 The exporter needs the project's `generator` dependency group (`pyproject.toml`) and nothing else.
+
+## Version 1
+
+Version 1 carries two layers of labels per page: `truth` (the correct labels, where they exist) and `prediction` (the output of the layout detector and the symbol reader). Each layer has symbols and layout boxes. When a page has both layers, the writer matches them and stores, for every item, its match and its status. Everything of version 0 not named here holds unchanged; in particular the conventions, the page image and the system and cell entries.
+
+`scorista.viewer.bundle.write_bundle_v1()` writes version 1, and `validate_bundle()` checks both versions. `python -m scorista.viewer.samples` builds the app's three samples with it (see [app-install.md](app-install.md)).
+
+### bundle.json
+
+The keys of version 0, except `kind`, and:
+
+| Key | Type | Meaning |
+|---|---|---|
+| `version` | integer | `1`. |
+| `layers` | array of strings | The layers every page has: `["truth"]`, `["prediction"]` or `["truth", "prediction"]`, in this order. |
+| `models` | object or null | With a prediction layer: `reader` and `layout`, the names of the symbol reader's and the layout detector's checkpoints (each a string, or null when that model did not run), and `score_min`, the lowest score of a prediction kept in the bundle (0 to 1). Null without a prediction layer. |
+| `truth_covers` | array of strings or null | With a truth layer: what the truth covers, as layout classes and `"symbols"`. A predicted item of a class the truth does not cover is not compared. Null without a truth layer. |
+
+A page entry has, besides the keys of version 0, `reference`: the path of another picture of the same page, or null. It is an 8-bit greyscale PNG of any size, shown instead of the page image and without labels; the scan samples use it for the clean engraving of the same music. It is a picture, not truth: no label refers to it.
+
+### Labels file
+
+The keys of version 0, except `symbols`, and four layers, each a list when its layer is in `layers` and null otherwise: `truth` and `prediction` (symbols), `layout_truth` and `layout_prediction` (layout boxes). `cells` may be empty. The writer takes systems and cells from the truth when there is one; on pages without truth they come from the predictions (see `scorista.viewer.samples`).
+
+A true symbol has the keys of a version 0 symbol plus `match` and `status`. A predicted symbol has `id`, `cls`, `box`, `cell`, `position`, `score` (0 to 1), `match` and `status`. In both layers `position` may be set on noteheads only, which in version 1 are `notehead` and the DeepScoresV2 notehead types such as `noteheadBlack` or `noteheadHalfSmall`; for a prediction it is the staff position read from the reader's class. A layout box has `id`, `cls` (one of `system`, `staff`, `bar`, `barline`, `bracket`, `brace`, `text_title`, `text_composer`, `text_tempo`, `text_instrument`, `text_expression`, `text_lyric`, `text_bar_number`, `text_other`, as in `scorista.layout.labels`), `box`, `score` (null in the truth, 0 to 1 in the prediction), `match` and `status`. Ids are unique across all lists of a page.
+
+### Match status
+
+On a page with one layer, `match` and `status` are null. With both layers, the writer matches symbols with symbols and layout boxes with layout boxes (`scorista.viewer.compare`):
+
+1. Each class is mapped to a comparison class. A class without one is `not-comparable` and takes no part in the matching. For symbols of the same vocabulary (DeepScoresV2 truth and prediction) the comparison class is the class itself, restricted to the classes the reader can output. For our generator's classes, the map is `GENERATOR_CLASSES` and `DEEPSCORES_PATTERNS` of `scorista.viewer.compare`: noteheads, rests, accidentals, key accidentals, clefs, stems, beams, flags, augmentation dots, ties, slurs, ledger lines, tremolos, articulations, fermatas, hairpins, tuplet numbers, trills, turns and mordents are compared; barlines (no DeepScoresV2 class), time and key signatures (one box for the whole sign against one box per digit or accidental), dynamics (one box per word against one per letter), text, bar numbers, brackets and system start lines are not. Layout boxes are compared by class, among the classes in `truth_covers`.
+2. Predictions are visited by descending score (ties by id). Each takes, among the true items not taken yet whose box overlaps its own with IoU at least 0.5, first one of the same comparison class and the same position (equal integers, or both null), then one of the same class and another position, then one of another class; between equals the higher IoU, then the earlier true item.
+3. The pair's status is `correct`, `wrong-position` (same class, another staff position; noteheads only) or `wrong-class`, stored on both, each with the other's id in `match`. A prediction left alone is `extra`, a true item left alone `missed`.
+
+Because each prediction's choice depends only on predictions with higher scores, the matching of the predictions at or above any threshold is the part of this matching that involves them. The app filters by score without matching again: a true item whose prediction scores below the threshold counts as missed.
+
+The validator checks the statuses allowed per layer (`missed` only in the truth, `extra` only in the prediction), that a paired status has a match, that matches pair a true and a predicted item both ways with the same status, and the other keys and types above.
