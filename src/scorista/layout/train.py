@@ -12,7 +12,8 @@ page, epoch)), which replaces Ultralytics' augmentation; with `--clean` only its
 space (`p_clean` 1); training batches dumped as received every 1000 steps; `max_det` above the
 most boxes on a dataset page; three count scores (`scorista.layout.counts`) after every
 validation on the rendered validation pages (`main/`) and every `REAL_EVERY` epochs on the 70
-real validation scans (`real/`); samples of 4 rendered and 4 real pages every `SAMPLE_EVERY`
+real validation scans (`real/`), with validation on the damaged view of the validation pages
+(`val_damaged/`); samples of 4 rendered and 4 real pages every `SAMPLE_EVERY`
 steps; no `groups` section.
 """
 
@@ -63,6 +64,8 @@ class LayoutTask(shared.Task):
             )
         self.staff_spaces = meta["staff_space"]
         self.meta = meta
+        self.val_damaged = label_dir / spec["val_damaged"]
+        self.damaged_loader = None
         self.most_boxes = max(report[s]["max_boxes_per_page"] for s in ("train", "val"))
         self.max_det = 100 * math.ceil(MAX_DET_MARGIN * self.most_boxes / 100)
         self.real = real.load(shared.data_root())
@@ -72,30 +75,28 @@ class LayoutTask(shared.Task):
         return {c: "text" if n.startswith("text_") else "structure" for c, n in names.items()}
 
     def samples(self, label_dir: Path, spec: dict) -> dict:
-        """4 fixed rendered validation pages (a clean and a damaged quartet, a song, an
-        orchestral page) and 4 fixed real pages."""
+        """4 fixed rendered validation pages (a quartet, a song and an orchestral page, clean,
+        and a damaged quartet) and 4 fixed real pages."""
         import cv2
 
         pages = self.meta["pages"]
-        folder = label_dir / spec["val"]
-        val = sorted(n for n in pages if (folder / f"{n}.png").exists())
         picks = []
-        for kind, damaged in (
-            ("quartet", False),
-            ("quartet", True),
-            ("song", None),
-            ("orchestra", None),
+        for kind, folder in (
+            ("quartet", spec["val"]),
+            ("song", spec["val"]),
+            ("orchestra", spec["val"]),
+            ("quartet", spec["val_damaged"]),
         ):
-            cands = [
-                n
-                for n in val
-                if pages[n]["kind"] == kind and damaged in (None, pages[n]["damaged"])
-            ]
+            cands = sorted(
+                label_dir / folder / f"{n}.png"
+                for n, p in pages.items()
+                if p["kind"] == kind and (label_dir / folder / f"{n}.png").exists()
+            )
             if cands:
-                picks.append(random.Random(shared.SAMPLE_SEED).choice(cands))
+                picks.append(str(random.Random(shared.SAMPLE_SEED).choice(cands)))
         reals = random.Random(shared.SAMPLE_SEED).sample(self.real, 4)
         return {
-            "rendered": [str(folder / f"{n}.png") for n in picks],
+            "rendered": picks,
             "real": [(name, cv2.cvtColor(g, cv2.COLOR_GRAY2RGB)) for name, g, _ in reals],
         }
 
@@ -106,7 +107,29 @@ class LayoutTask(shared.Task):
         out = {f"main/{k}": v for k, v in counts.count_scores(pred, true).items()}
         if trainer.epoch % REAL_EVERY == 0:
             out |= {f"real/{k}": v for k, v in self.real_scores(trainer).items()}
+            out |= {f"val_damaged/{k}": v for k, v in self.damaged_scores(trainer).items()}
         return out
+
+    def damaged_scores(self, trainer) -> dict:
+        """The training validation on the damaged view of the validation pages."""
+        if self.damaged_loader is None:
+            self.damaged_loader = trainer.get_dataloader(
+                str(self.val_damaged), trainer.batch_size * 2, rank=-1, mode="val"
+            )
+        v = trainer.get_validator()
+        v.dataloader, v.keep_predictions = self.damaged_loader, True
+        m = v(trainer=trainer)
+        p, r = m["metrics/precision(B)"], m["metrics/recall(B)"]
+        pred = [counts.page_counts(d) for d, _ in v.kept]
+        true = [counts.page_counts(t) for _, t in v.kept]
+        return {
+            "mAP50": m["metrics/mAP50(B)"],
+            "mAP50-95": m["metrics/mAP50-95(B)"],
+            "precision": p,
+            "recall": r,
+            "F1": 2 * p * r / (p + r) if p + r > 0 else 0.0,
+            **counts.count_scores(pred, true),
+        }
 
     def real_scores(self, trainer) -> dict:
         import cv2
@@ -127,6 +150,8 @@ class LayoutTask(shared.Task):
     def config(self) -> dict:
         return {
             "dataset_damage": self.meta["damage"],
+            "scan_damage_in_training": self.damage.p_clean < 1,
+            "rescale_staff_space_px": list(self.damage.staff_space),
             "max_det_from": f"{MAX_DET_MARGIN} x the most boxes on a page ({self.most_boxes})",
             "real_pages": len(self.real),
             "real_staff_space_px": real.STAFF_SPACE,

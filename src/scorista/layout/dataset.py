@@ -13,16 +13,17 @@ drawn from the same seed. Red lyrics (the analysis annotations of the Orchestra 
 removed first. Boxes come from `labels.page_boxes`.
 
 Scale and damage. Training pages are stored clean (as PNG, and as raw uint8 arrays in `raw/`
-for the loader), scaled to the largest staff space a loader
-may draw for them (`STAFF_SPACE[1]`, lowered so that the long side stays within `MAX_SIDE`);
-the loader scales them down and damages them (`scorista.scanaug`), moving the boxes with the
-same map. Validation pages are stored as the model sees them: a staff space uniform in
-`STAFF_SPACE` (same cap), half of them clean and half damaged with a recipe drawn from a
-fixed seed, drawn so that no box is cut by the page edge (`ScanDamage.draw_on_page`).
+for the loader), at the largest staff space a loader may draw for them (`STAFF_SPACE[1]`,
+lowered so that the long side stays within `MAX_SIDE`); the loader scales them down and, when
+asked, damages them (`scorista.scanaug`), moving the boxes with the same map. Validation pages
+are stored as the model sees them, at a staff space drawn uniform in `STAFF_SPACE` (same cap),
+twice: clean in `images/val`, and damaged with a recipe from a fixed seed in
+`images/val_damaged` (drawn so that no box is cut by the page edge and every staff and barline
+keeps at least half its ink).
 
-Output: <out>/{data.yaml, meta.json, REPORT.json, scores.tsv, images/{train,val},
-labels/{train,val}, raw/train}, written into a temporary sibling folder that is renamed at the
-end. An existing destination is refused.
+Output: <out>/{data.yaml, meta.json, REPORT.json, scores.tsv, images/{train,val,val_damaged},
+labels/{train,val,val_damaged}, raw/train}, written into a temporary sibling folder that is
+renamed at the end. An existing destination is refused.
 """
 
 from __future__ import annotations
@@ -56,13 +57,12 @@ VAL_SHARE = 0.1
 STAFF_SPACE = (7.0, 12.0)  # px
 MAX_SIDE = 1920  # px; the training image size
 ASPECT_MAX = 1.02  # the damage recipes stretch the width by up to this factor
-VAL_CLEAN = 0.5
 TARGETS = {  # pages per split and kind
     "train": {"quartet": 1500, "song": 750, "orchestra": 750},
     "val": {"quartet": 150, "song": 75, "orchestra": 75},
 }
 SONG_PAGES = 2  # pages per song; quartets and movements share their target over all scores
-VAL_DAMAGE = scanaug.ScanDamage(STAFF_SPACE, VAL_CLEAN, preset="scan_low", seed=SEED)
+VAL_DAMAGE = scanaug.ScanDamage(STAFF_SPACE, p_clean=0.0, preset="scan_low", seed=SEED)
 INK_CHECKED = ("staff", "barline")
 TASK_TIMEOUT = 600  # s; a page that takes longer (or whose worker died) is skipped
 
@@ -201,31 +201,36 @@ def render_job(job: dict, out: Path, quartets: dict) -> dict:
     rng = np.random.default_rng((SEED, job["seed"]))
     short = short_staves(page, space)
     cls, boxes = zip(*page_boxes(lay, short), strict=True)
-    rejected = 0
-    if job["split"] == "train":
-        recipe = Recipe(size, space, (Scale(s_max),))
-        image = scanaug.apply(gray, recipe, rng)
-    else:
-        for _ in range(scanaug.DRAWS):
-            recipe = VAL_DAMAGE.draw_on_page(
-                size, space, boxes, rng, max_staff_space=s_max / ASPECT_MAX
-            )
-            image = scanaug.apply(gray, recipe, rng)
-            if ink_ok(gray, image, recipe, cls, boxes):
-                break
-            rejected += 1
-        else:  # the scale step of the last draw alone
-            recipe = Recipe(size, space, recipe.steps[:1])
-            image = scanaug.apply(gray, recipe, rng)
-    mapped, keep = scanaug.map_boxes(recipe.geometry, boxes)
     stem = path.stem.replace(" ", "_")
     name = f"{job['kind']}_{stem}_k{job['k']}_p{page_no:03d}"
-    h, w = image.shape
-    cv2.imwrite(str(out / "images" / job["split"] / f"{name}.png"), image)
-    if job["split"] == "train":  # what the training loader reads (memory-mapped)
-        np.save(out / "raw" / "train" / f"{name}.npy", image)
-    (out / "labels" / job["split"] / f"{name}.txt").write_text(yolo_lines(mapped, keep, cls, w, h))
-    counts = collections.Counter(CLASSES[c] for c, ok in zip(cls, keep, strict=True) if ok)
+    rejected = 0
+    if job["split"] == "train":
+        views = {"train": Recipe(size, space, (Scale(s_max),))}
+    else:
+        for _ in range(scanaug.DRAWS):
+            damaged = VAL_DAMAGE.draw_on_page(
+                size, space, boxes, rng, max_staff_space=s_max / ASPECT_MAX
+            )
+            image = scanaug.apply(gray, damaged, rng)
+            if ink_ok(gray, image, damaged, cls, boxes):
+                break
+            rejected += 1
+        target = next(s.target_staff_space for s in damaged.steps if isinstance(s, Scale))
+        views = {"val": Recipe(size, space, (Scale(target),))}
+        if rejected < scanaug.DRAWS:
+            views["val_damaged"] = damaged
+    for folder, recipe in views.items():
+        image = scanaug.apply(gray, recipe, rng)
+        mapped, keep = scanaug.map_boxes(recipe.geometry, boxes)
+        h, w = image.shape
+        cv2.imwrite(str(out / "images" / folder / f"{name}.png"), image)
+        (out / "labels" / folder / f"{name}.txt").write_text(yolo_lines(mapped, keep, cls, w, h))
+        if folder == "train":  # what the training loader reads (memory-mapped)
+            np.save(out / "raw" / "train" / f"{name}.npy", image)
+        if folder != "val_damaged":
+            counts = collections.Counter(CLASSES[c] for c, ok in zip(cls, keep, strict=True) if ok)
+            clean = (recipe, w, h, keep)
+    recipe, w, h, keep = clean
     target = next(s.target_staff_space for s in recipe.steps if isinstance(s, Scale))
     return {
         "status": "ok",
@@ -244,8 +249,7 @@ def render_job(job: dict, out: Path, quartets: dict) -> dict:
         "ink_check_rejected_draws": rejected,
         "staff_space_render": space,
         "staff_space": target,
-        "damaged": len(recipe.steps) > 1,
-        "recipe": recipe.to_dict(),
+        "damaged_view": views["val_damaged"].to_dict() if "val_damaged" in views else None,
         "size": [w, h],
         "boxes": int(keep.sum()),
         "boxes_cut": int((~keep).sum()),
@@ -308,7 +312,7 @@ def report(results: list[dict], scores: list[dict], seconds: float) -> dict:
         top = max(rs, key=lambda r: r["boxes"])
         rep[split] = {
             "pages": dict(collections.Counter(r["kind"] for r in rs)),
-            "damaged": sum(r["damaged"] for r in rs),
+            "damaged_views": sum(r["damaged_view"] is not None for r in rs),
             "boxes_per_class": {c: boxes.get(c, 0) for c in CLASSES},
             "boxes_cut_at_page_edge": sum(r["boxes_cut"] for r in rs),
             "max_boxes_per_page": top["boxes"],
@@ -323,7 +327,7 @@ def report(results: list[dict], scores: list[dict], seconds: float) -> dict:
             "refitted": sum(r["refit"] for r in rs),
             "pages_with_short_staves": sum(r["short_staves"] > 0 for r in rs),
             "ink_check_rejected_draws": sum(r["ink_check_rejected_draws"] for r in rs),
-            "ink_check_fell_back_to_clean": sum(
+            "ink_check_no_damaged_view": sum(
                 r["ink_check_rejected_draws"] == scanaug.DRAWS for r in rs
             ),
             "red_lyrics_removed_pages": sum(r["red_lyrics_removed"] > 0 for r in rs),
@@ -346,8 +350,10 @@ def build(out: Path, workers: int, openscore: Path, targets: dict = TARGETS) -> 
     if out.exists():
         raise SystemExit(f"{out} exists; a dataset is never replaced")
     tmp = out.with_name(f"{out.name}.tmp-{os.getpid()}")
-    for sub in ("images/train", "images/val", "labels/train", "labels/val", "raw/train"):
-        (tmp / sub).mkdir(parents=True)
+    for sub in ("train", "val", "val_damaged"):
+        (tmp / "images" / sub).mkdir(parents=True)
+        (tmp / "labels" / sub).mkdir(parents=True)
+    (tmp / "raw" / "train").mkdir(parents=True)
     quartets = read_quartet_splits()
     scores = find_scores(openscore, quartets)
     for s in scores:  # every score is checked before anything is rendered
@@ -377,7 +383,7 @@ def build(out: Path, workers: int, openscore: Path, targets: dict = TARGETS) -> 
             f.write(f"{s['kind']}\t{s['split']}\t{rel}\t{n.get(str(s['path']), 0)}\n")
     names = dict(enumerate(CLASSES))
     (tmp / "data.yaml").write_text(
-        "train: images/train\nval: images/val\nnames:\n"
+        "train: images/train\nval: images/val\nval_damaged: images/val_damaged\nnames:\n"
         + "".join(f"  {i}: {n}\n" for i, n in names.items())
     )
     meta = {
@@ -399,13 +405,15 @@ def build(out: Path, workers: int, openscore: Path, targets: dict = TARGETS) -> 
             "lines, and bars",
             "ending brackets are not labelled (the generator does not return them); their "
             "number is text_other",
-            "validation pages are damaged only when every staff and barline keeps at least "
-            "half its ink (else the draw is repeated, at most 5 times, then the page is clean)",
+            "validation pages are stored clean (images/val, at a drawn staff space) and, at the "
+            "same staff space, damaged (images/val_damaged) when every staff and barline keeps "
+            "at least half its ink (else the draw is repeated, at most 5 times, then the page "
+            "has no damaged view)",
         ],
         "damage": {
             "validation": VAL_DAMAGE.describe(),
             "git_commit": git_commit(),
-            "note": "validation pages are damaged once with this; training pages are stored clean",
+            "note": "images/val_damaged is damaged once with this; training pages are stored clean",
         },
         "staff_space": {r["name"]: r["staff_space"] for r in ok},
         "pages": {

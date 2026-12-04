@@ -73,40 +73,43 @@ def read_yolo(label_file: Path, width: int, height: int) -> list:
 
 
 def choose(meta: dict) -> list[tuple[str, str]]:
-    """(split, page name) of the pages to look at."""
+    """(folder, page name) of the pages to look at."""
     pages = meta["pages"]
     picks = []
 
-    def add(why, cands):
-        cands = sorted(n for n in cands if (pages[n]["split"], n) not in picks)
+    def add(why, folder, cands):
+        cands = sorted(n for n in cands if (folder, n) not in picks)
         if cands:
-            picks.append((pages[cands[0]]["split"], cands[0]))
-            print(why, cands[0])
+            picks.append((folder, cands[0]))
+            print(why, folder, cands[0])
 
     for kind in ("quartet", "song", "orchestra"):
-        for split, damaged in (("train", False), ("val", False), ("val", True)):
-            add(
-                f"{kind} {split} {'damaged' if damaged else 'clean'}",
-                [
-                    n
-                    for n, p in pages.items()
-                    if p["kind"] == kind and p["split"] == split and p["damaged"] == damaged
-                ],
-            )
+        add(
+            kind,
+            "train",
+            [n for n, p in pages.items() if p["kind"] == kind and p["split"] == "train"],
+        )
+        val = [n for n, p in pages.items() if p["kind"] == kind and p["damaged_view"] is not None]
+        add(kind, "val", val)
+        add(kind, "val_damaged", val)
     by_space = sorted(pages, key=lambda n: pages[n]["staff_space"])
-    add("smallest staff space", by_space[:1])
-    add("largest staff space", by_space[-1:])
-    add("most boxes", [max(pages, key=lambda n: pages[n]["boxes"])])
+    add("smallest staff space", pages[by_space[0]]["split"], by_space[:1])
+    add("largest staff space", pages[by_space[-1]]["split"], by_space[-1:])
+    add(
+        "short staves",
+        "train",
+        [n for n, p in pages.items() if p["short_staves"] and p["split"] == "train"][:1],
+    )
     return picks
 
 
 def pages_cmd(data: Path, out: Path) -> None:
     out.mkdir(parents=True, exist_ok=True)
     meta = json.loads((data / "meta.json").read_text())
-    for split, name in choose(meta):
-        image = Image.open(data / "images" / split / f"{name}.png")
-        boxes = read_yolo(data / "labels" / split / f"{name}.txt", *image.size)
-        tag = f"{split}_{name}"
+    for folder, name in choose(meta):
+        image = Image.open(data / "images" / folder / f"{name}.png")
+        boxes = read_yolo(data / "labels" / folder / f"{name}.txt", *image.size)
+        tag = f"{folder}_{name}"
         draw(image, boxes).save(out / f"{tag}.png")
         plain = draw(image, boxes, legend=False)
         systems = sorted((b for c, b in boxes if CLASSES[c] == "system"), key=lambda b: b[1])
@@ -126,11 +129,12 @@ def pages_cmd(data: Path, out: Path) -> None:
                 )
 
 
-def augmented_cmd(data: Path, out: Path, n: int, workers: int, count: int) -> None:
+def augmented_cmd(data: Path, out: Path, n: int, workers: int, count: int, clean: bool) -> None:
     """Dump `n` training samples as the model receives them; count the targets per class in
     the label files and after the whole training transform chain on `count` samples; check
     the staff space of clean draws against the drawn one; time the loader."""
     import collections
+    import dataclasses
     import time
 
     import numpy as np
@@ -143,13 +147,14 @@ def augmented_cmd(data: Path, out: Path, n: int, workers: int, count: int) -> No
     from scorista.layout.dataset import ink_ok
     from scorista.reader.train import label_path, raw_path, strip_classes
 
+    damage = dataclasses.replace(lt.DAMAGE, p_clean=1.0) if clean else lt.DAMAGE
     out.mkdir(parents=True, exist_ok=True)
     args = get_cfg(overrides={"imgsz": lt.IMGSZ, "rect": True, "task": "detect", **lt.AUGMENT})
     spec = check_det_dataset(str(data / "data.yaml"))
     _, _, _, strip_dataset = strip_classes()
     spaces = json.loads((data / "meta.json").read_text())["staff_space"]
     ds = strip_dataset(
-        spec["train"], args, spec, 32, "train", lt.BATCH, damage=lt.DAMAGE, staff_spaces=spaces
+        spec["train"], args, spec, 32, "train", lt.BATCH, damage=damage, staff_spaces=spaces
     )
 
     def boxes_of(item):
@@ -192,8 +197,8 @@ def augmented_cmd(data: Path, out: Path, n: int, workers: int, count: int) -> No
         b = lab["bboxes"] * [w, h, w, h]
         xyxy = np.column_stack([b[:, :2] - b[:, 2:] / 2, b[:, :2] + b[:, 2:] / 2])
         space = spaces[Path(ds.im_files[i]).stem]
-        r = np.random.default_rng([lt.DAMAGE.seed, int(i), 1])
-        recipe = lt.DAMAGE.draw_on_page((w, h), space, xyxy, r, space / 1.02)
+        r = np.random.default_rng([damage.seed, int(i), 1])
+        recipe = damage.draw_on_page((w, h), space, xyxy, r, space / 1.02)
         img = scanaug.apply(raw, recipe, r)
         if len(recipe.steps) > 1:
             damaged += 1
@@ -242,11 +247,12 @@ def main(argv=None) -> None:
     a.add_argument("--n", type=int, default=12)
     a.add_argument("--workers", type=int, default=5)
     a.add_argument("--count", type=int, default=500)
+    a.add_argument("--clean", action="store_true", help="the random staff space only")
     args = ap.parse_args(argv)
     if args.cmd == "pages":
         pages_cmd(args.data, args.out)
     else:
-        augmented_cmd(args.data, args.out, args.n, args.workers, args.count)
+        augmented_cmd(args.data, args.out, args.n, args.workers, args.count, args.clean)
 
 
 if __name__ == "__main__":
