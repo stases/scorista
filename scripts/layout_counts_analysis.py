@@ -30,7 +30,7 @@ from scorista.layout.labels import CLASS_ID, CLASSES
 
 SETS = ("val", "val_damaged", "real")
 STRUCTURE = ("system", "staff", "bar", "barline", "bracket", "brace")
-THRESHOLDS = [round(t, 2) for t in np.arange(0.05, 0.81, 0.05)]
+THRESHOLDS = [0.01, 0.02, 0.03] + [round(t, 2) for t in np.arange(0.05, 0.81, 0.05)]
 
 
 def read_yolo(path: Path, w: int, h: int) -> list:
@@ -124,6 +124,43 @@ def raw_counts(boxes) -> list:
                 )
                 bars[k] += 1
         out.append(bars)
+    return out
+
+
+def rows_from_bars(boxes) -> list:
+    """The counting, with staff rows also taken from bar boxes: a row of bars whose staff box
+    is missing still counts as a staff row."""
+    sid, bid = CLASS_ID["staff"], CLASS_ID["bar"]
+    systems = [b for c, b in boxes if c == CLASS_ID["system"]]
+    extra = []
+    for c, b in boxes:
+        if c == bid:
+            for sb in systems:
+                if counts._inside(b, sb):
+                    extra.append((sid, (sb[0], b[1], sb[2], b[3])))
+                    break
+    return counts.page_counts(boxes + extra)  # staff boxes first: they win the merge
+
+
+def bars_from_barlines(boxes) -> list:
+    """The counting, with the bars of a row counted as the distinct barline boxes crossing
+    the row (the system's start line included) minus one."""
+    out = []
+    lines = [b for c, b in boxes if c == CLASS_ID["barline"]]
+    for sb, rows, _ in structure(boxes):
+        row_bars = []
+        for r in rows:
+            xs = counts._distinct(
+                [
+                    b
+                    for b in lines
+                    if counts._inside(b, sb)
+                    and counts._overlap(b[1], b[3], r[1], r[3]) > counts.SAME
+                ],
+                lambda a, b: counts._overlap(a[0], a[2], b[0], b[2]) > counts.SAME,
+            )
+            row_bars.append(max(len(xs) - 1, 0))
+        out.append(row_bars)
     return out
 
 
@@ -296,6 +333,8 @@ def analyse(out: Path, n_draw: int, data: Path | None) -> None:
         "counting as in training": dict(rule=counts.page_counts, nms=None),
         "every box counts (no merging)": dict(rule=raw_counts, nms=None),
         "per-class NMS 0.5, then counting": dict(rule=counts.page_counts, nms=0.5),
+        "staff rows also from bar boxes": dict(rule=rows_from_bars, nms=None),
+        "bars from barline boxes": dict(rule=bars_from_barlines, nms=None),
     }
     for s, rows in sets.items():
         report["scores"][s] = {
@@ -303,16 +342,15 @@ def analyse(out: Path, n_draw: int, data: Path | None) -> None:
             for v, kw in variants.items()
         }
     # the threshold chosen on the clean rendered validation pages only
-    tab = report["scores"]["val"]["per-class NMS 0.5, then counting"]
-    best_t = max(THRESHOLDS, key=lambda t: sum(tab[str(t)].values()))
-    report["threshold_chosen_on_val"] = best_t
+    chosen = {}
+    for v in variants:
+        tab = report["scores"]["val"][v]
+        chosen[v] = max(THRESHOLDS, key=lambda t, tab=tab: sum(tab[str(t)].values()))
+    report["thresholds_chosen_on_val"] = chosen
+    best_t = chosen["per-class NMS 0.5, then counting"]
     report["summary"] = {
-        s: {
-            "training rule, t=0.25": report["scores"][s]["counting as in training"]["0.25"],
-            f"NMS 0.5 + counting, t={best_t}": report["scores"][s][
-                "per-class NMS 0.5, then counting"
-            ][str(best_t)],
-        }
+        s: {"training rule, t=0.25": report["scores"][s]["counting as in training"]["0.25"]}
+        | {f"{v}, t={chosen[v]}": report["scores"][s][v][str(chosen[v])] for v in variants}
         for s in sets
     }
     report["conditional"] = {
@@ -329,7 +367,10 @@ def analyse(out: Path, n_draw: int, data: Path | None) -> None:
     (out / "analysis.json").write_text(json.dumps(report, indent=1))
     print(
         json.dumps(
-            {k: report[k] for k in ("threshold_chosen_on_val", "summary", "conditional", "causes")},
+            {
+                k: report[k]
+                for k in ("thresholds_chosen_on_val", "summary", "conditional", "causes")
+            },
             indent=1,
         )
     )
