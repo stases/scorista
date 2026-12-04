@@ -84,6 +84,7 @@ GLYPHS = {
     "ED40": "artic.softaccent",
     "ED41": "artic.softaccent",
     "E614": "artic.harmonic",
+    "E5E7": "artic.open",
     "E610": "artic.bow.down",
     "E612": "artic.bow.up",
     # fermatas, breath marks, caesuras
