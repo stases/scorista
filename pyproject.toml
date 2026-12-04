@@ -10,6 +10,8 @@ dependencies = []
 dev = [
     "pytest>=8",
     "ruff>=0.11",
+    # scorista.scanaug and scorista.layout (fast scan damage, page dataset)
+    "opencv-python-headless==5.1.0.95",
     {include-group = "fetch"},
     {include-group = "generator"},
 ]
