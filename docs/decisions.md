@@ -58,3 +58,7 @@ Open on this date: whether the reader's input is one bar or a staff strip, and w
 
 - Slurs and ties are one class, `curve`: the model reports a curved line, and the rules decide which it is (same pitch at both ends is a tie). General rule for classes: two marks that look different have different classes; two that look the same have the same class wherever they occur.
 - The hidden answer file (`truth.json`) may be read by the evaluator, by the data tools that decide which training data to make more of, and by the app when it shows ground truth. No model and no assembly or stitching stage reads it.
+
+## 2026-12-04, training data
+
+- Scan damage is applied on the fly in the data loader, fresh for every sample in every epoch, not baked into the training images ("this should be done MUCH faster, it can be probably done ON the fly as part of dataloader"). Training pages are stored clean. Validation sets stay fixed and baked with a fixed seed, so that curves are comparable. Rendering a page stays an offline step.
