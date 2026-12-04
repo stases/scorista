@@ -1,6 +1,6 @@
 # Layout model study: summary
 
-Date: 2026-12-04. Status: five of six reports are in; the geometry prototype (report 04) is still running, and this summary will be updated with it. No layout model has been trained. Everything below is from the reports in this folder; "measured" means measured by the agent named there, on the data and sample size it states.
+Date: 2026-12-04. Status: all six reports are in. No layout model has been trained. Everything below is from the reports in this folder; "measured" means measured by the agent named there, on the data and sample size it states.
 
 ## The question
 
@@ -21,7 +21,17 @@ Its weakness is position, not counting: on scans its staff boxes sit about 0.2 s
 
 ## Where the reports differ
 
-How to get the exact lines. Report 01 recommends a pixel-level network (a U-Net with outputs at full resolution: staff-line and barline heatmaps) next to a YOLO26 detector for the box-like objects. Reports 02, 05 and 06 recommend a staged pipeline: a detector for coarse boxes, then a line fit, then barlines searched in the straightened staff with a vote across the staves of the system. Report 04, still running, measures how far plain geometry gets without any network; it decides between the two.
+How to get the exact lines. Report 01 recommends a pixel-level network (a U-Net with outputs at full resolution: staff-line and barline heatmaps) next to a YOLO26 detector for the box-like objects. Reports 02, 05 and 06 recommend a staged pipeline: a detector for coarse boxes, then a line fit, then barlines searched in the straightened staff with a vote across the staves of the system. Report 04 measured how far plain geometry gets without any network; see the next section.
+
+## What plain geometry reaches (report 04, measured)
+
+A prototype without any network (staff-line search, grouping into systems, barline search) was run on 39 rendered quartet pages and on the 70 real validation scans. Staves, staff lines and systems are solved on these pages: staff recall and precision 99.6 to 100% on renders; staff-line rows off by 0.03 staff spaces at 300 dpi and 0.07 at 1024 px on average (0.18 at the 95th percentile with a 7 px staff space and damage), well inside the 0.25 the reader needs; 69 of 70 real pages with the right number of systems; 0.25 to 0.6 s per page on one CPU core. Rotation up to 2 degrees, curvature, blur, noise and JPEG cost almost nothing.
+
+The weak point is the barline decision on real scans: 83% of systems (232 of 280) have the right bar count, against 96% on clean renders of the same pages; almost all errors are missed barlines that are 1 px wide, broken, or touched by notes. The published detector counts bars better on the same scans (274 of 276 systems, report 02) but places its boxes worse.
+
+So the two are complementary: geometry gives exact lines and positions, a learned model gives robust counts. The working design is therefore: geometry for staves, lines and systems; a learned decision for barlines (either a small classifier on candidate strokes, as report 04 proposes, or the detector's bar boxes as candidates), confirmed by the vote across the staves of a system; a detector for text blocks and for layouts where geometry fails. The pixel-level network of report 01 is a fallback for pages dense with beams, where the line search locked onto wrong rows (2 of the 5 scans with a wrong staff count).
+
+One convention must be fixed in the layout format: where a courtesy signature is printed after the last barline, the cell border is the printed barline.
 
 ## What the generator needs first (report 03)
 
@@ -46,6 +56,6 @@ The real validation set is two works with about 276 systems; it cannot separate 
 | `01-candidate-networks.md` | Survey of networks; shortlist |
 | `02-existing-detector-measured.md` | The published detector on our pages, measured |
 | `03-training-data-and-labels.md` | What data and labels exist; what the generator gives and lacks |
-| `04-geometry-and-hybrid.md` | Geometry-first prototype (pending) |
+| `04-geometry-and-hybrid.md` | Geometry-first prototype, measured |
 | `05-task-formulation.md` | How to pose the task; required accuracy; metrics |
 | `06-risks-and-experiment-plan.md` | Risks; cost; experiment plan |
