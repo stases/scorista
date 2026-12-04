@@ -1,0 +1,12 @@
+- **Name** — `layout_detector_weights`
+- **What it contains** — One native YOLOv8m layout detector checkpoint and its released training arguments. The checkpoint’s class names are `system_measures`, `stave_measures`, `staves`, `systems`, and `grand_staff`.
+- **Source URL** — [released checkpoint](https://github.com/v-dvorak/omr-layout-analysis/releases/download/ola-v1.0/ola-layout-analysis-1.0-2024-10-10.pt) · [training YAML](https://github.com/v-dvorak/omr-layout-analysis/releases/download/ola-v1.0/ola-layout-analysis-1.0-2024-10-10-args.yaml) · [release metadata](https://api.github.com/repos/v-dvorak/omr-layout-analysis/releases/assets/198243613)
+- **Version or revision** — Release tag `ola-v1.0`, asset `198243613`. Its training arguments specify `model: yolov8m.pt`. [Release and training arguments](https://github.com/v-dvorak/omr-layout-analysis/releases/tag/ola-v1.0)
+- **SHA-256 of checkpoint** — `01db42a05b1ed12807f9b309ec119403c8a0959f2ed477dca64ba55ce2b385a2` (locally measured and rechecked).
+- **SHA-256 of training arguments** — `2ade7f62331d0549322529958f75594f91be503dca756517dfc79c873029d0d7` (locally measured).
+- **Licence and training provenance** — “MIT License”, “Copyright (c) 2024 Vojtech Dvorak”, covers the repository code only. The checkpoint carries its own metadata field, `license`, with the literal value “AGPL-3.0 (https://ultralytics.com/license)” in the internal ZIP member `best/data.pkl`. The release notes give no additional weights-specific terms. According to the source repository documentation, the checkpoint was trained on a combined dataset that includes AudioLabs v2 (CC BY-NC-SA 4.0 annotations). [Tagged dataset documentation](https://github.com/v-dvorak/omr-layout-analysis/blob/ola-v1.0/README.md#dataset-overview) · [Tagged code licence](https://github.com/v-dvorak/omr-layout-analysis/blob/ola-v1.0/LICENSE) · [checkpoint release](https://github.com/v-dvorak/omr-layout-analysis/releases/tag/ola-v1.0)
+- **Date fetched** — 2026-12-04 UTC.
+- **Size on disk** — 52,047,188 apparent payload bytes, comprising the 52,045,697-byte checkpoint and 1,491-byte training YAML.
+- **Path under SCORISTA_DATA** — `$SCORISTA_DATA/layout_detector_weights`
+- **Counts** — 1 checkpoint, 1 training YAML, 0 page images and 0 annotated boxes across all classes.
+- **Verification and limitations** — Verified the SHA-256, internal ZIP member CRCs, and literal class and licence metadata using static inspection of pickle opcodes. Upstream supplied no digest. Inference and model performance were not tested.
