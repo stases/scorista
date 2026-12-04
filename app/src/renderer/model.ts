@@ -2,7 +2,9 @@
 // drawn area is, and whether its noteheads' two positions agree. Pure functions over the page data; everything is
 // addressed by id so that a later editor can change the data underneath without touching the drawing.
 
-import { isNoteheadClass, STATUSES, type Box, type Cell, type Layer, type Page, type Status, type Sym } from '../shared/bundle';
+import {
+  isNoteheadClass, STATUSES, type Box, type Cell, type Layer, type LayoutBox, type Page, type Status, type Sym,
+} from '../shared/bundle';
 
 /** Margin above and below the staff lines of a cell, in staff spaces, when it is drawn or cropped. */
 export const CELL_MARGIN = 1.75;
@@ -25,6 +27,8 @@ export interface PageModel {
   page: Page;
   cell: Map<string, Cell>;
   symbol: Map<string, Sym>;
+  /** Layout boxes of both layers by id. */
+  box: Map<string, LayoutBox>;
   /** Drawn area of each cell: the staff lines with the margin above and below, within the page. */
   rect: Map<string, Rect>;
   /** Symbols of each cell, left to right. */
@@ -65,7 +69,8 @@ function build(page: Page): PageModel {
       .sort((a, b) => middle(a[0].box) - middle(b[0].box))
       .map((row) => row.map((c) => c.id)),
   );
-  return { page, cell, symbol, rect, symbolsOf, staves };
+  const box = new Map(page.layout.map((b) => [b.id, b]));
+  return { page, cell, symbol, box, rect, symbolsOf, staves };
 }
 
 const models = new WeakMap<Page, PageModel>();
@@ -255,81 +260,106 @@ export function className(cls: string): string {
 
 // ---- layers, views and match status
 
-/** What the page shows: the true symbols, the predictions, or both compared. */
-export type View = 'truth' | 'prediction' | 'compare';
+/** Which layers the switches show; Compare colours by match status when both are shown. */
+export interface Show {
+  truth: boolean;
+  prediction: boolean;
+  compare: boolean;
+}
 
-/** The views a bundle with these layers offers, the one to start with first. */
-export function views(layers: Layer[]): View[] {
-  if (layers.length === 2) return ['compare', 'truth', 'prediction'];
-  return [layers[0]];
+/** How the page is drawn: one layer, both in their own styles, both compared, or neither. */
+export type View = 'truth' | 'prediction' | 'both' | 'compare' | 'none';
+
+/** The switches at the start: every layer shown, compared when there are two. */
+export const startShow = (layers: Layer[]): Show =>
+  ({ truth: layers.includes('truth'), prediction: layers.includes('prediction'), compare: layers.length === 2 });
+
+export function viewOf(show: Show, layers: Layer[]): View {
+  const truth = show.truth && layers.includes('truth');
+  const prediction = show.prediction && layers.includes('prediction');
+  if (truth && prediction) return show.compare ? 'compare' : 'both';
+  return truth ? 'truth' : prediction ? 'prediction' : 'none';
 }
 
 /** The score threshold to start with: 0.25, or the bundle's lowest score when that is higher. */
 export const startThreshold = (scoreMin: number) => Math.max(0.25, scoreMin);
 
-const passes = (s: Sym, threshold: number) => s.score === null || s.score >= threshold;
+/** A symbol or a layout box: what the layers, the threshold and the match status apply to alike. */
+type Item = Sym | LayoutBox;
+
+const passes = (s: Item, threshold: number) => s.score === null || s.score >= threshold;
 
 /**
- * A symbol's match status at a score threshold. A prediction keeps its status; a true symbol whose prediction scores
+ * An item's match status at a score threshold. A prediction keeps its status; a true item whose prediction scores
  * below the threshold is missed. This equals matching again without those predictions, because the writer matches
  * predictions from the highest score down (docs/bundle-format.md).
  */
-export function statusAt(model: PageModel, s: Sym, threshold: number): Status | null {
+export function statusAt(model: PageModel, s: Item, threshold: number): Status | null {
   if (s.layer === 'truth' && s.match !== null) {
-    const partner = model.symbol.get(s.match);
+    const partner = model.symbol.get(s.match) ?? model.box.get(s.match);
     if (partner && !passes(partner, threshold)) return 'missed';
   }
   return s.status;
 }
 
-const shownCache = new WeakMap<PageModel, Map<string, Sym[]>>();
+function pick<T extends Item>(model: PageModel, all: T[], view: View, threshold: number): T[] {
+  switch (view) {
+    case 'truth':
+      return all.filter((s) => s.layer === 'truth');
+    case 'prediction':
+      return all.filter((s) => s.layer === 'prediction' && passes(s, threshold));
+    case 'both':
+      return all.filter((s) => s.layer === 'truth' || passes(s, threshold));
+    case 'compare':
+      return all.filter((s) => (s.layer === 'prediction'
+        ? passes(s, threshold)
+        : ['missed', 'not-comparable'].includes(statusAt(model, s, threshold) ?? '')));
+    default:
+      return [];
+  }
+}
+
+const shownCache = new WeakMap<PageModel, Map<string, { symbols: Sym[]; layout: LayoutBox[] }>>();
 
 /**
- * The symbols a view shows: true symbols; predictions at or above the threshold; in Compare those predictions plus
- * the true symbols without one (missed, or of a class the other layer has no counterpart for). The list keeps its
- * identity for the same model, view and threshold.
+ * What a view shows: true items; predictions at or above the threshold; both; or in Compare those predictions plus the
+ * true items without one (missed, or of a class the truth does not cover). The lists keep their identity for the same
+ * model, view and threshold.
  */
-export function shown(model: PageModel, view: View, threshold: number): Sym[] {
+export function shown(model: PageModel, view: View, threshold: number): { symbols: Sym[]; layout: LayoutBox[] } {
   let cache = shownCache.get(model);
   if (!cache) shownCache.set(model, (cache = new Map()));
   const key = `${view} ${threshold}`;
-  let list = cache.get(key);
-  if (!list) {
-    const all = model.page.symbols;
-    if (view === 'truth') list = all.filter((s) => s.layer === 'truth');
-    else if (view === 'prediction') list = all.filter((s) => s.layer === 'prediction' && passes(s, threshold));
-    else {
-      list = all.filter((s) => (s.layer === 'prediction'
-        ? passes(s, threshold)
-        : ['missed', 'not-comparable'].includes(statusAt(model, s, threshold) ?? '')));
-    }
-    cache.set(key, list);
+  let lists = cache.get(key);
+  if (!lists) {
+    lists = { symbols: pick(model, model.page.symbols, view, threshold), layout: pick(model, model.page.layout, view, threshold) };
+    cache.set(key, lists);
   }
-  return list;
+  return lists;
 }
 
-/** What the page shows in the current view: the symbols, and in Compare the status of each. */
+/** What the page shows in the current view: the symbols and layout boxes, and in Compare the status of each. */
 export interface Display {
   view: View;
   threshold: number;
-  /** shown(model, view, threshold) */
   symbols: Sym[];
-  statusOf: ((s: Sym) => Status | null) | null;
+  layout: LayoutBox[];
+  statusOf: ((s: Item) => Status | null) | null;
 }
 
 export function display(model: PageModel, view: View, threshold: number): Display {
   return {
     view,
     threshold,
-    symbols: shown(model, view, threshold),
+    ...shown(model, view, threshold),
     statusOf: view === 'compare' ? (s) => statusAt(model, s, threshold) : null,
   };
 }
 
-/** Symbols per match status among `symbols` as Compare shows them, where a pair is shown once, as its prediction. */
-export function statusCounts(model: PageModel, symbols: Sym[], threshold: number): Record<Status, number> {
+/** Items per match status among `items` as Compare shows them, where a pair is shown once, as its prediction. */
+export function statusCounts(model: PageModel, items: Item[], threshold: number): Record<Status, number> {
   const counts = Object.fromEntries(STATUSES.map((s) => [s, 0])) as Record<Status, number>;
-  for (const s of symbols) {
+  for (const s of items) {
     const status = statusAt(model, s, threshold);
     if (status) counts[status] += 1;
   }
@@ -344,3 +374,14 @@ export const STATUS_NAMES: Record<Status, string> = {
   'wrong-position': 'wrong position',
   'not-comparable': 'not comparable',
 };
+
+/** The layer switch a layout class belongs to. */
+export type LayoutLayer = 'systems' | 'staves' | 'bars' | 'barlines' | 'text';
+
+export function layoutLayer(cls: string): LayoutLayer {
+  if (cls === 'staff') return 'staves';
+  if (cls === 'bar') return 'bars';
+  if (cls === 'barline') return 'barlines';
+  if (cls.startsWith('text_')) return 'text';
+  return 'systems'; // systems, brackets and braces
+}

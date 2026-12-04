@@ -517,7 +517,10 @@ CELL0 = lambda p: p["cells"][0]  # noqa: E731
 # Each breakage: (what it does to a copy of the valid bundle, text expected in a problem).
 BREAKAGES = {
     "wrong version": (_set("version", 2), "version is 2"),
-    "version 1 keys missing": (_set("version", 1), "missing keys ['layers', 'reader']"),
+    "version 1 keys missing": (
+        _set("version", 1),
+        "missing keys ['layers', 'models', 'truth_covers']",
+    ),
     "version as bool": (_set("version", False), "version is False"),
     "unknown kind": (_set("kind", "guess"), "kind 'guess'"),
     "kind as list": (_set("kind", ["ground-truth"]), "kind ['ground-truth']"),

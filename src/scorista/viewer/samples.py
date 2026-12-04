@@ -1,29 +1,38 @@
-"""The app's sample bundles with the reader's predictions (bundle format version 1).
+"""The app's sample bundles: both models on whole pages, with the truth where it exists.
 
-Three kinds of page, each written as one bundle:
+The pipeline (`run_models`) sees only the page image: the layout detector
+(`scorista.layout.predict`) finds systems, staves, bars, barlines, brackets and text; every
+predicted staff box with score >= STAFF_SCORE becomes a staff (five evenly spaced lines inside
+the box, which runs from the top line to the bottom line; on scans the line fit of the
+geometry prototype inside the box where it found that staff); the symbol reader
+(`scorista.reader.predict`) reads strips of those staves. No ground truth enters it.
 
+Three kinds of page, each written as one bundle (format version 1):
+
+- `rendered`: our generator's renders of OpenScore quartets of the validation split. Truth for
+  layout (the layout detector's training labels, `scorista.layout.labels.page_boxes`) and
+  symbols (generator classes, compared through the class map of `scorista.viewer.compare`).
 - `deepscores`: DeepScoresV2 pages of the strip dataset's validation pieces, the data closest
-  to the reader's training. Staves from the annotations; truth and prediction in DeepScoresV2
-  classes, compared class by class.
-- `rendered`: our generator's renders of OpenScore quartets of the validation split. Staves
-  from the generator; truth in generator classes, compared through the class map of
-  `scorista.viewer.compare`.
-- `scans`: real scans of the two validation works. Staves, systems and bars from the
-  geometry prototype of docs/layout/04-geometry-and-hybrid.md; prediction only.
+  to the reader's training. Truth for staves and symbols only.
+- `scans`: real scans of the two validation works. No box truth; the clean engraving of the
+  same page that LEGATO ships is added as a reference picture.
 
-    python -m scorista.viewer.samples deepscores-pages --out PAGES.json
-    python -m scorista.viewer.samples deepscores --weights W.pt --out DIR [--pages 3]
-    python -m scorista.viewer.samples rendered --weights W.pt --out DIR --score S.mxl:PAGE ...
+    python -m scorista.viewer.samples rendered MODELS --out DIR --score S.mxl:PAGE ...
+    python -m scorista.viewer.samples deepscores MODELS --out DIR [--pages 3]
     python -m scorista.viewer.samples scan-staves --out STAVES.json --page IMAGE ...
-    python -m scorista.viewer.samples scans --weights W.pt --staves STAVES.json --out DIR
+    python -m scorista.viewer.samples scans MODELS --staves STAVES.json --out DIR
 
-Every command that writes a bundle also prints the counts per match status over the bundle's
-pages and, for `deepscores`, over all validation pages.
+MODELS is `--reader R.pt --layout L.pt`, the two checkpoints.
+    python -m scorista.viewer.samples deepscores-pages --out PAGES.json
+
+Every command that writes a bundle prints, per page and in total, the counts per match status
+of symbols and layout boxes.
 """
 
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 import os
 import random
@@ -38,10 +47,14 @@ from scorista.reader import deepscores_strips as ds
 
 SEED = 0
 GREY_LEVELS = 32  # as the generator's bundle pages
-SCORE_DEFAULT = 0.25  # the reader's usual working threshold; the bundle keeps lower scores
+SCORE_MIN = 0.1  # lowest score kept in a bundle; the app filters higher
+SCORE_DEFAULT = 0.25  # the app's starting threshold
+STAFF_SCORE = 0.5  # predicted staff boxes the reader reads
+STRUCTURE_SCORE = 0.5  # predicted systems and bars that make a scan page's cells
 QUARTET_PARTS = ("Violin 1", "Violin 2", "Viola", "Cello")
 SCAN_SCALE = 0.5  # scans are shown at half their 600 dpi resolution
 GEOMETRY = Path.home() / ".cache" / "scorista-agents" / "layout" / "geometry" / "frozen_v3"
+WORKS = {"IMSLP28078": "Haydn_Op76No2", "IMSLP407265": "Dvorak_Op51"}  # the only works read
 
 
 def data_root() -> Path:
@@ -65,6 +78,16 @@ def grey(image: Image.Image) -> Image.Image:
     return image.convert("L").point(lambda v: round(round(v / step) * step))
 
 
+def clip(box, width, height) -> list[float]:
+    x0, y0, x1, y1 = box
+    return [
+        min(max(x0, 0), width),
+        min(max(y0, 0), height),
+        min(max(x1, 0), width),
+        min(max(y1, 0), height),
+    ]
+
+
 # ---------------------------------------------------------------- page structure
 
 
@@ -81,15 +104,15 @@ def staff_cells(staves, systems=None, bars=None, names=None) -> tuple[list, list
     for k, idx in enumerate(systems):
         members = [staves[i] for i in idx]
         x0, x1 = min(s.x0 for s in members), max(s.x1 for s in members)
-        edges = sorted({x0, x1, *[x for x in (bars[k] if bars else []) if x0 + 1 < x < x1 - 1]})
-        cell_boxes = []
+        inner = [x for x in (bars[k] if bars else []) if x0 + 1 < x < x1 - 1]
+        edges = sorted({x0, x1, *inner})
+        boxes = []
         for part, (i, staff) in enumerate(zip(idx, members, strict=True), start=1):
             for b, (a, z) in enumerate(zip(edges, edges[1:], strict=False)):
                 a, z = max(a, staff.x0), min(z, staff.x1)
                 if z - a < 1:
                     continue
-                mid = (a + z) / 2
-                ys = r1(staff.line_y(n, mid) for n in range(5))
+                ys = r1(staff.line_y(n, (a + z) / 2) for n in range(5))
                 if any(q <= p for p, q in zip(ys, ys[1:], strict=False)):
                     continue
                 name = names[part - 1] if names and len(idx) == len(names) else f"Staff {i + 1}"
@@ -102,35 +125,47 @@ def staff_cells(staves, systems=None, bars=None, names=None) -> tuple[list, list
                         "system": k,
                         "box": [round(a, 1), ys[0], round(z, 1), ys[4]],
                         "line_ys": ys,
-                        "_staff": i,
                     }
                 )
-                cell_boxes.append(cells[-1]["box"])
-        top = min(b[1] for b in cell_boxes) if cell_boxes else min(s.lines[0][0] for s in members)
-        bottom = (
-            max(b[3] for b in cell_boxes) if cell_boxes else max(s.lines[4][0] for s in members)
+                boxes.append(cells[-1]["box"])
+        if not boxes:
+            boxes = [
+                [x0, min(s.lines[0][0] for s in members), x1, max(s.lines[4][0] for s in members)]
+            ]
+        out_systems.append(
+            {
+                "box": [
+                    min(b[0] for b in boxes),
+                    min(b[1] for b in boxes),
+                    max(b[2] for b in boxes),
+                    max(b[3] for b in boxes),
+                ]
+            }
         )
-        lo = min(b[0] for b in cell_boxes) if cell_boxes else x0
-        hi = max(b[2] for b in cell_boxes) if cell_boxes else x1
-        out_systems.append({"box": [lo, top, hi, bottom]})
     return out_systems, cells
 
 
-def cell_at(cells, staff: int, x: float) -> str | None:
-    """Id of the cell of `staff` whose x range holds x, else of its nearest cell."""
-    own = [c for c in cells if c["_staff"] == staff]
-    if not own:
-        return None
-    return min(own, key=lambda c: max(c["box"][0] - x, x - c["box"][2], 0))["id"]
+def cell_finder(cells, space: float):
+    """A function from a point to the id of the cell whose bar holds its x and whose staff is
+    nearest in y, if that staff is within 6 staff spaces; else None."""
+
+    def find(x: float, y: float) -> str | None:
+        best, distance = None, 6 * space
+        for c in cells:
+            if not c["box"][0] <= x <= c["box"][2]:
+                continue
+            d = max(c["box"][1] - y, y - c["box"][3], 0)
+            if d <= distance:
+                best, distance = c["id"], d
+        return best
+
+    return find
 
 
-def strip_private(cells) -> list[dict]:
-    return [{k: v for k, v in c.items() if not k.startswith("_")} for c in cells]
-
-
-def prediction_symbols(symbols, cells, scale: float = 1.0) -> list[dict]:
-    """Bundle symbols from `predict` output: noteheads named by type (`noteheadBlack`) with
-    the position apart, boxes scaled by `scale`, each in the cell of its staff under it."""
+def prediction_symbols(symbols, find_cell, scale: float = 1.0) -> list[dict]:
+    """Bundle symbols from `scorista.reader.predict` output: noteheads named by type
+    (`noteheadBlack`) with the position apart, boxes scaled by `scale`, each in the cell
+    `find_cell` gives for its centre."""
     out = []
     for k, s in enumerate(symbols):
         box = [v * scale for v in s["box"]]
@@ -140,7 +175,7 @@ def prediction_symbols(symbols, cells, scale: float = 1.0) -> list[dict]:
                 "id": f"p{k + 1}",
                 "cls": cls,
                 "box": r1(box),
-                "cell": cell_at(cells, s["staff"], (box[0] + box[2]) / 2),
+                "cell": find_cell((box[0] + box[2]) / 2, (box[1] + box[3]) / 2),
                 "position": s["position"],
                 "score": s["score"],
             }
@@ -148,14 +183,246 @@ def prediction_symbols(symbols, cells, scale: float = 1.0) -> list[dict]:
     return out
 
 
-def clip(box, width, height) -> list[float]:
-    x0, y0, x1, y1 = box
+def layout_items(boxes, prefix: str, scale: float = 1.0) -> list[dict]:
+    """Bundle layout boxes from (class, box, score or None) triples."""
     return [
-        min(max(x0, 0), width),
-        min(max(y0, 0), height),
-        min(max(x1, 0), width),
-        min(max(y1, 0), height),
+        {"id": f"{prefix}{k + 1}", "cls": cls, "box": r1(v * scale for v in box), "score": score}
+        for k, (cls, box, score) in enumerate(boxes)
     ]
+
+
+# ---------------------------------------------------------------- the two models
+
+
+class Models:
+    """The layout detector and the symbol reader, loaded once."""
+
+    def __init__(self, layout_weights: Path, reader_weights: Path):
+        from scorista.layout.predict import LayoutModel
+        from scorista.reader.predict import Reader
+
+        self.layout = LayoutModel(layout_weights)
+        self.reader = Reader(reader_weights)
+        self.names = {
+            "reader": Path(reader_weights).stem,
+            "layout": Path(layout_weights).stem,
+            "score_min": SCORE_MIN,
+        }
+
+
+def nms(boxes: list[dict], iou_min: float = 0.5) -> list[dict]:
+    from scorista.reader.predict import iou
+
+    kept: list[dict] = []
+    for b in sorted(boxes, key=lambda b: -b["score"]):
+        if all(iou(b["box"], k["box"]) < iou_min for k in kept):
+            kept.append(b)
+    return kept
+
+
+def fitted_lines(box, found) -> object:
+    """The staff of the geometry prototype (`found`, `predict.Staff` in the same pixels) that
+    lies inside a predicted staff box: its middle line inside the box at the box's centre and
+    most of its length over the box; cut to the box's x range. None when there is none."""
+    from scorista.reader.predict import Staff
+
+    x0, y0, x1, y1 = box
+    xc = (x0 + x1) / 2
+    for s in found:
+        overlap = min(s.x1, x1) - max(s.x0, x0)
+        if overlap > 0.5 * (x1 - x0) and y0 <= float(s.line_y(2, xc)) <= y1:
+            return Staff(max(x0, s.x0), min(x1, s.x1), s.xs, s.lines)
+    return None
+
+
+def run_models(models: Models, image: Image.Image, found=None) -> dict:
+    """Both models on one page image: {layout, staves, symbols, space, fitted}. `found`: the
+    geometry prototype's staves on this image; when given, a predicted staff takes its lines
+    from there (`fitted_lines`), else five evenly spaced lines in its box."""
+    from scorista.reader.predict import Staff
+
+    image = image.convert("L")
+    layout, space = models.layout.detect(image, SCORE_MIN)
+    staff_boxes = nms([b for b in layout if b["cls"] == "staff" and b["score"] >= STAFF_SCORE])
+    staff_boxes.sort(key=lambda b: (b["box"][1], b["box"][0]))
+    staves, fitted = [], 0
+    for b in staff_boxes:
+        staff = fitted_lines(b["box"], found) if found else None
+        fitted += staff is not None
+        staves.append(staff or Staff.from_box(b["box"]))
+    symbols = models.reader.read_page(image, staves, SCORE_MIN) if staves else []
+    return {
+        "layout": layout,
+        "staves": staves,
+        "symbols": symbols,
+        "space": space,
+        "fitted": fitted,
+    }
+
+
+def predicted_structure(result: dict, scale: float, width: int, height: int):
+    """(systems, cells) of a page without truth, from the predicted staves, systems (score >=
+    STRUCTURE_SCORE) and bars: a staff belongs to the system box that holds its middle; the
+    edges of a system's bar boxes, joined within one staff space, are its barlines."""
+    staves = [s.scaled(scale) for s in result["staves"]]
+    if not staves:
+        return [], []
+    space = statistics.median(s.space() for s in staves)
+    boxes = [b for b in result["layout"] if b["score"] >= STRUCTURE_SCORE]
+    systems_boxes = sorted(
+        ([v * scale for v in b["box"]] for b in boxes if b["cls"] == "system"), key=lambda b: b[1]
+    )
+    groups: list[list[int]] = [[] for _ in systems_boxes]
+    alone = []
+    for i, s in enumerate(staves):
+        xc = (s.x0 + s.x1) / 2
+        y = float(s.line_y(2, xc))
+        k = next(
+            (k for k, b in enumerate(systems_boxes) if b[1] - space <= y <= b[3] + space), None
+        )
+        (alone if k is None else groups[k]).append(i)
+    groups = [g for g in groups if g] + [[i] for i in alone]
+    bars = []
+    for g in groups:
+        top = min(staves[i].lines[0][0] for i in g) - space
+        bottom = max(staves[i].lines[4][-1] for i in g) + space
+        xs = sorted(
+            v * scale
+            for b in boxes
+            if b["cls"] == "bar" and top <= (b["box"][1] + b["box"][3]) / 2 * scale <= bottom
+            for v in (b["box"][0], b["box"][2])
+        )
+        joined: list[list[float]] = []
+        for x in xs:
+            if joined and x - joined[-1][-1] < space:
+                joined[-1].append(x)
+            else:
+                joined.append([x])
+        bars.append([statistics.mean(j) for j in joined])
+    names = QUARTET_PARTS
+    systems, cells = staff_cells(staves, groups, bars, names)
+    for s in systems:
+        s["box"] = clip(s["box"], width, height)
+    return systems, cells
+
+
+def report_counts(title: str, counts: Counter) -> None:
+    print(f"{title}: " + ", ".join(f"{k} {v}" for k, v in counts.items()), flush=True)
+
+
+def statuses_at(truth, prediction, threshold: float) -> Counter:
+    """Counts per status with predictions below `threshold` left out (a true item whose
+    prediction falls below it counts as missed), from the matching stored in the bundle."""
+    from scorista.viewer import compare
+
+    c = Counter({s: 0 for s in compare.STATUSES})
+    score = {p["id"]: p["score"] for p in prediction}
+    for p in prediction:
+        if p["score"] >= threshold:
+            c[p["status"]] += 1
+    for t in truth:
+        status = t["status"]
+        if t["match"] is not None and score[t["match"]] < threshold:
+            status = "missed"
+        if status in ("missed", "not-comparable"):
+            c[status] += 1
+    return c
+
+
+def report_bundle(folder) -> None:
+    """Per page and in total: items per layer, and per match status at SCORE_DEFAULT, for
+    symbols and layout boxes; then the bundle's size."""
+    folder = Path(folder)
+    meta = json.loads((folder / "bundle.json").read_text())
+    totals = {"symbols": Counter(), "layout": Counter()}
+    for entry in meta["pages"]:
+        labels = json.loads((folder / entry["labels"]).read_text())
+        for kind, t_key, p_key in (
+            ("symbols", "truth", "prediction"),
+            ("layout", "layout_truth", "layout_prediction"),
+        ):
+            truth, pred = labels[t_key], labels[p_key]
+            line = f"{entry['image']} {kind}: {len(truth or [])} true, {len(pred or [])} predicted"
+            shown = sum(p["score"] >= SCORE_DEFAULT for p in pred or [])
+            line += f" ({shown} at score >= {SCORE_DEFAULT})"
+            if truth is not None and pred is not None:
+                c = statuses_at(truth, pred, SCORE_DEFAULT)
+                totals[kind].update(c)
+                line += "; " + ", ".join(f"{k} {v}" for k, v in c.items())
+            else:
+                totals[kind]["predicted"] += shown
+            if kind == "layout" and pred:
+                by_class = Counter(p["cls"] for p in pred if p["score"] >= SCORE_DEFAULT)
+                line += "; predicted " + ", ".join(f"{k} {v}" for k, v in sorted(by_class.items()))
+            print(line)
+    for kind, c in totals.items():
+        report_counts(f"bundle total, {kind}, score >= {SCORE_DEFAULT}", c)
+    size = sum(f.stat().st_size for f in folder.rglob("*") if f.is_file())
+    print(f"{folder}: {len(meta['pages'])} pages, {size / 1e6:.2f} MB", flush=True)
+
+
+# ---------------------------------------------------------------- generator renders
+
+
+def rendered_page(tk, info, page_no: int, models: Models) -> dict:
+    """One rendered page: image, truth (symbols and layout labels) and both models' output."""
+    from scorista.generator import layout, render, svglabels
+    from scorista.layout.labels import CLASSES, page_boxes, short_staves
+    from scorista.viewer.bundle import export_page
+
+    image, truth = export_page(tk, page_no, info)
+    svg, zoom = render.render_page(tk, page_no)
+    page = svglabels.parse_page(svg, zoom)
+    lay = layout.page_layout(page, tk.getMEI())
+    true_layout = [
+        (CLASSES[c], box, None) for c, box in page_boxes(lay, short_staves(page, lay.staff_space))
+    ]
+    result = run_models(models, image)
+    find = cell_finder(truth["cells"], truth["staff_space"])
+    labels = {
+        "width": truth["width"],
+        "height": truth["height"],
+        "staff_space": truth["staff_space"],
+        "systems": truth["systems"],
+        "cells": truth["cells"],
+        "truth": truth["symbols"],
+        "prediction": prediction_symbols(result["symbols"], find),
+        "layout_truth": layout_items(
+            [(c, clip(b, truth["width"], truth["height"]), s) for c, b, s in true_layout], "T"
+        ),
+        "layout_prediction": layout_items(
+            [(b["cls"], b["box"], b["score"]) for b in result["layout"]], "L"
+        ),
+    }
+    print(f"  measured staff space {result['space']:.1f} px, {len(result['staves'])} staves read")
+    return {"image": image, "labels": labels}
+
+
+def cmd_rendered(args) -> None:
+    from scorista.layout.labels import CLASSES
+    from scorista.viewer import compare
+    from scorista.viewer.bundle import open_score, write_bundle_v1
+
+    models = Models(args.layout, args.reader)
+    pages, names = [], []
+    for spec in args.score:
+        path, _, page_no = spec.rpartition(":")
+        tk, info = open_score(Path(path))
+        names.append(f"{info['title']}, p. {page_no}")
+        print(names[-1], flush=True)
+        pages.append({"number": len(pages) + 1, **rendered_page(tk, info, int(page_no), models)})
+    write_bundle_v1(
+        args.out,
+        "OpenScore quartets, validation renders",
+        "; ".join(names),
+        len(pages),
+        pages,
+        models=models.names,
+        truth_covers=[*CLASSES, "symbols"],
+        truth_class=compare.generator_class,
+        prediction_class=compare.deepscores_to_generator,
+    )
+    report_bundle(args.out)
 
 
 # ---------------------------------------------------------------- DeepScoresV2
@@ -178,21 +445,18 @@ def deepscores_val_pages(source: Path) -> list[dict]:
     return out
 
 
-def deepscores_truth(page: dict, staves, cells) -> list[dict]:
+def deepscores_truth(page: dict, find_cell) -> list[dict]:
     """True symbols of a DeepScoresV2 page, noteheads named by type with their position."""
-    from scorista.reader.predict import nearest_staff
-
     out = []
     for ann_id, name, box, rel in page["symbols"]:
         ntype = ds.notehead_type(name)
         box = clip(box, page["width"], page["height"])
-        x, y = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
         out.append(
             {
                 "id": f"t{ann_id}",
                 "cls": ds.type_prefix(ntype) if ntype else name,
                 "box": r1(box),
-                "cell": cell_at(cells, nearest_staff(staves, x, y), x),
+                "cell": find_cell((box[0] + box[2]) / 2, (box[1] + box[3]) / 2),
                 "position": rel if ntype else None,
                 "position_from_pitch": None,
             }
@@ -200,42 +464,57 @@ def deepscores_truth(page: dict, staves, cells) -> list[dict]:
     return out
 
 
-def deepscores_page(page: dict, symbols: list[dict]) -> dict:
+def deepscores_page(page: dict, models: Models) -> dict:
     from scorista.reader.predict import Staff
 
-    staves = [Staff.from_box(b) for b in page["staves"]]
-    systems, cells = staff_cells(staves)
-    return {
+    with Image.open(page["image"]) as im:
+        image = grey(im)
+    true_staves = [Staff.from_box(b) for b in page["staves"]]
+    systems, cells = staff_cells(true_staves)
+    space = round(statistics.median((b[3] - b[1]) / 4 for b in page["staves"]), 2)
+    find = cell_finder(cells, space)
+    result = run_models(models, image)
+    labels = {
         "width": page["width"],
         "height": page["height"],
-        "staff_space": round(statistics.median((b[3] - b[1]) / 4 for b in page["staves"]), 2),
+        "staff_space": space,
         "systems": systems,
-        "cells": strip_private(cells),
-        "truth": deepscores_truth(page, staves, cells),
-        "prediction": prediction_symbols(symbols, cells),
+        "cells": cells,
+        "truth": deepscores_truth(page, find),
+        "prediction": prediction_symbols(result["symbols"], find),
+        "layout_truth": layout_items([("staff", b, None) for b in page["staves"]], "T"),
+        "layout_prediction": layout_items(
+            [(b["cls"], b["box"], b["score"]) for b in result["layout"]], "L"
+        ),
     }
+    print(f"  measured staff space {result['space']:.1f} px, {len(result['staves'])} staves read")
+    return {"image": image, "labels": labels}
 
 
-def reader_vocabulary(names) -> set[str]:
-    """Comparison classes the reader can output: its class names, noteheads by type."""
-    return {n.split("_")[0] for n in names if ds.kind_of(n)[0] != "notehead_other_staff"}
+def cmd_deepscores(args) -> None:
+    from scorista.viewer.bundle import write_bundle_v1
 
-
-def status_counts(labels: list[dict], truth_class, prediction_class, score_min: float) -> Counter:
-    """Counts per match status over pages, with predictions below `score_min` left out."""
-    from scorista.viewer import compare
-
-    total = Counter({s: 0 for s in compare.STATUSES})
-    for page in labels:
-        truth = [dict(t) for t in page["truth"]]
-        pred = [dict(p) for p in page["prediction"] if p["score"] >= score_min]
-        compare.match(truth, pred, truth_class, prediction_class)
-        total.update(compare.counts(truth, pred))
-    return total
-
-
-def print_counts(title: str, counts: Counter) -> None:
-    print(f"{title}: " + ", ".join(f"{k} {v}" for k, v in counts.items()), flush=True)
+    all_pages = deepscores_val_pages(Path(args.source))
+    chosen = sorted(random.Random(SEED).sample(range(len(all_pages)), args.pages))
+    models = Models(args.layout, args.reader)
+    vocab = {n.split("_")[0] for n in models.reader.names.values()}
+    pages = []
+    for i in chosen:
+        print(Path(all_pages[i]["image"]).name, flush=True)
+        pages.append({"number": len(pages) + 1, **deepscores_page(all_pages[i], models)})
+    write_bundle_v1(
+        args.out,
+        "DeepScoresV2 validation pages",
+        "DeepScoresV2 dense, "
+        + ", ".join(Path(all_pages[i]["image"]).stem for i in chosen)
+        + "; truth for staves and symbols only",
+        len(pages),
+        pages,
+        models=models.names,
+        truth_covers=["staff", "symbols"],
+        truth_class=lambda c: c if c in vocab else None,
+    )
+    report_bundle(args.out)
 
 
 def cmd_deepscores_pages(args) -> None:
@@ -245,123 +524,6 @@ def cmd_deepscores_pages(args) -> None:
     ]
     Path(args.out).write_text(json.dumps(listing) + "\n")
     print(f"wrote {len(listing)} pages to {args.out}")
-
-
-def cmd_deepscores(args) -> None:
-    from scorista.reader.predict import Reader, Staff
-    from scorista.viewer.bundle import write_bundle_v1
-
-    pages = deepscores_val_pages(Path(args.source))
-    reader = Reader(args.weights)
-    vocab = reader_vocabulary(reader.names.values())
-    truth_class = lambda c: c if c in vocab else None  # noqa: E731
-    labels = []
-    for p in pages:
-        staves = [Staff.from_box(b) for b in p["staves"]]
-        with Image.open(p["image"]) as im:
-            symbols = reader.read_page(im, staves, args.score_min)
-        labels.append(deepscores_page(p, symbols))
-    print(f"{len(pages)} validation pages, {sum(len(x['truth']) for x in labels)} true symbols")
-    for t in (args.score_min, SCORE_DEFAULT):
-        print_counts(
-            f"all validation pages, score >= {t}",
-            status_counts(labels, truth_class, lambda c: c, t),
-        )
-    chosen = sorted(random.Random(SEED).sample(range(len(pages)), args.pages))
-    out_pages = [
-        {"number": n, "image": grey(Image.open(pages[i]["image"])), "labels": labels[i]}
-        for n, i in enumerate(chosen, start=1)
-    ]
-    print("bundle pages: " + ", ".join(Path(pages[i]["image"]).name for i in chosen))
-    write_bundle_v1(
-        args.out,
-        "DeepScoresV2 validation pages",
-        "DeepScoresV2 dense, " + ", ".join(Path(pages[i]["image"]).stem for i in chosen),
-        len(chosen),
-        out_pages,
-        reader={"name": Path(args.weights).stem, "score_min": args.score_min},
-        truth_class=truth_class,
-    )
-    report_bundle(args.out)
-
-
-# ---------------------------------------------------------------- generator renders
-
-
-def rendered_page(tk, info, page_no: int, reader, score_min: float):
-    """(image, labels) of one rendered page with the reader's predictions."""
-    from scorista.reader.predict import Staff
-    from scorista.viewer.bundle import export_page
-
-    image, truth = export_page(tk, page_no, info)
-    rows: dict = {}
-    for c in truth["cells"]:
-        rows.setdefault((c["system"], c["part"]), []).append(c)
-    staves, staff_of = [], {}
-    for key in sorted(
-        rows, key=lambda k: (k[0], statistics.median(c["line_ys"][2] for c in rows[k]))
-    ):
-        row = rows[key]
-        top = statistics.median(c["line_ys"][0] for c in row)
-        bottom = statistics.median(c["line_ys"][4] for c in row)
-        staff_of.update({c["id"]: len(staves) for c in row})
-        staves.append(
-            Staff.from_box(
-                (min(c["box"][0] for c in row), top, max(c["box"][2] for c in row), bottom)
-            )
-        )
-    cells = [{**c, "_staff": staff_of[c["id"]]} for c in truth["cells"]]
-    symbols = reader.read_page(image, staves, score_min)
-    labels = {
-        "width": truth["width"],
-        "height": truth["height"],
-        "staff_space": truth["staff_space"],
-        "systems": truth["systems"],
-        "cells": truth["cells"],
-        "truth": truth["symbols"],
-        "prediction": prediction_symbols(symbols, cells),
-    }
-    return image, labels
-
-
-def cmd_rendered(args) -> None:
-    from scorista.reader.predict import Reader
-    from scorista.viewer import compare
-    from scorista.viewer.bundle import open_score, write_bundle_v1
-
-    reader = Reader(args.weights)
-    out_pages, names = [], []
-    for spec in args.score:
-        path, _, page_no = spec.rpartition(":")
-        tk, info = open_score(Path(path))
-        image, labels = rendered_page(tk, info, int(page_no), reader, args.score_min)
-        out_pages.append({"number": len(out_pages) + 1, "image": image, "labels": labels})
-        names.append(f"{info['title']}, p. {page_no}")
-        print(
-            f"{names[-1]}: {len(labels['truth'])} true, {len(labels['prediction'])} predicted",
-            flush=True,
-        )
-    for t in (args.score_min, SCORE_DEFAULT):
-        print_counts(
-            f"bundle pages, score >= {t}",
-            status_counts(
-                [p["labels"] for p in out_pages],
-                compare.generator_class,
-                compare.deepscores_to_generator,
-                t,
-            ),
-        )
-    write_bundle_v1(
-        args.out,
-        "OpenScore quartets, validation renders",
-        "; ".join(names),
-        len(out_pages),
-        out_pages,
-        reader={"name": Path(args.weights).stem, "score_min": args.score_min},
-        truth_class=compare.generator_class,
-        prediction_class=compare.deepscores_to_generator,
-    )
-    report_bundle(args.out)
 
 
 # ---------------------------------------------------------------- scans
@@ -379,10 +541,8 @@ def cmd_scan_staves(args) -> None:
     for path in args.page:
         with Image.open(path) as im:
             full = im.convert("L")
-        small = full.resize(
-            (round(full.width * SCAN_SCALE), round(full.height * SCAN_SCALE)),
-            Image.Resampling.LANCZOS,
-        )
+        size = (round(full.width * SCAN_SCALE), round(full.height * SCAN_SCALE))
+        small = full.resize(size, Image.Resampling.LANCZOS)
         result = layout_geo.analyse(np.asarray(small))
         staves = [
             {"x0": s["x0"], "x1": s["x1"], "xs": s["x"], "lines": s["lines"]}
@@ -406,88 +566,87 @@ def cmd_scan_staves(args) -> None:
     Path(args.out).write_text(json.dumps(out) + "\n")
 
 
+def reference_image(data: Path, scan: Path) -> Image.Image:
+    """The clean engraving LEGATO ships for the page of a scan (`image_mscore`), found through
+    `real_pages/validation/pages.tsv`. Only the two validation works are read: rows and LEGATO
+    entries of any other work are refused before a file is opened."""
+    rows = list(csv.DictReader(open(data / "real_pages/validation/pages.tsv"), delimiter="\t"))
+    row = next(r for r in rows if (data / r["image"]).resolve() == scan.resolve())
+    if WORKS.get(row["imslp_file"]) != row["work"] or not row["legato_file"].startswith(
+        f"{row['imslp_file']}_{row['work']} "
+    ):
+        raise ValueError(f"{scan} is not a page of the validation works")
+    legato = data / "legato_quartets"
+    with open(legato / "pages.jsonl") as f:
+        for line in f:
+            if not line.startswith('{"filename": "' + row["legato_file"] + '"'):
+                continue  # other entries are skipped unparsed
+            entry = json.loads(line)
+            if entry["filename"] == row["legato_file"]:
+                return Image.open(legato / entry["image_mscore"]).convert("L")
+    raise ValueError(f"no LEGATO page {row['legato_file']}")
+
+
 def cmd_scans(args) -> None:
-    from scorista.reader.predict import Reader, Staff
+    from scorista.reader.predict import Staff
     from scorista.viewer.bundle import write_bundle_v1
 
-    reader = Reader(args.weights)
-    found = json.loads(Path(args.staves).read_text())
-    out_pages, names = [], []
-    for page in found:
-        staves = [Staff.from_dict(s) for s in page["staves"]]
-        systems, cells = staff_cells(staves, page["systems"], page["bars"], QUARTET_PARTS)
-        with Image.open(page["image"]) as im:
+    models = Models(args.layout, args.reader)
+    found_pages = json.loads(Path(args.staves).read_text())
+    pages, names = [], []
+    for found in found_pages:
+        scan = Path(found["image"])
+        with Image.open(scan) as im:
             full = im.convert("L")
-        k = full.width / page["width"]  # full resolution per bundle pixel
-        symbols = reader.read_page(full, [s.scaled(k) for s in staves], args.score_min)
-        small = full.resize((page["width"], page["height"]), Image.Resampling.LANCZOS)
+        k = full.width / found["width"]  # full-resolution pixels per bundle pixel
+        prototype = [Staff.from_dict(s).scaled(k) for s in found["staves"]]
+        result = run_models(models, full, prototype)
+        width, height = found["width"], found["height"]
+        systems, cells = predicted_structure(result, 1 / k, width, height)
+        space = statistics.median(s.space() for s in result["staves"]) / k
+        find = cell_finder(cells, space)
         labels = {
-            "width": page["width"],
-            "height": page["height"],
-            "staff_space": round(statistics.median(s.space() for s in staves), 2),
+            "width": width,
+            "height": height,
+            "staff_space": round(space, 2),
             "systems": systems,
-            "cells": strip_private(cells),
+            "cells": cells,
             "truth": None,
-            "prediction": prediction_symbols(symbols, cells, 1 / k),
+            "prediction": prediction_symbols(result["symbols"], find, 1 / k),
+            "layout_truth": None,
+            "layout_prediction": layout_items(
+                [
+                    (b["cls"], clip([v / k for v in b["box"]], width, height), b["score"])
+                    for b in result["layout"]
+                ],
+                "L",
+            ),
         }
-        out_pages.append({"number": len(out_pages) + 1, "image": grey(small), "labels": labels})
-        p = Path(page["image"])
-        names.append(f"{p.parent.name} {p.stem}")
+        small = full.resize((width, height), Image.Resampling.LANCZOS)
+        reference = grey(reference_image(data_root(), scan))
+        pages.append(
+            {
+                "number": len(pages) + 1,
+                "image": grey(small),
+                "reference": reference,
+                "labels": labels,
+            }
+        )
+        names.append(f"{scan.parent.name} {scan.stem}")
         print(
-            f"{names[-1]}: {len(staves)} staves, {len(labels['prediction'])} predicted", flush=True
+            f"{names[-1]}: measured staff space {result['space']:.1f} px, "
+            f"{len(result['staves'])} staves read, {result['fitted']} with the prototype's lines",
+            flush=True,
         )
     write_bundle_v1(
         args.out,
         "Validation scans",
-        "; ".join(names),
-        len(out_pages),
-        out_pages,
-        reader={"name": Path(args.weights).stem, "score_min": args.score_min},
+        "; ".join(names) + "; reference: LEGATO engraving of the same page, not box truth",
+        len(pages),
+        pages,
+        models=models.names,
     )
     report_bundle(args.out)
-
-
-# ---------------------------------------------------------------- report
-
-
-def report_bundle(folder) -> None:
-    """Per page and in total: symbols per layer and per status at the bundle's lowest score
-    and at SCORE_DEFAULT (the app's starting threshold), and the bundle's size."""
-    from scorista.viewer import compare
-
-    folder = Path(folder)
-    meta = json.loads((folder / "bundle.json").read_text())
-    total = {t: Counter() for t in ("min", "default")}
-    for entry in meta["pages"]:
-        labels = json.loads((folder / entry["labels"]).read_text())
-        truth, pred = labels["truth"] or [], labels["prediction"] or []
-        line = f"{entry['image']}: {len(truth)} true, {len(pred)} predicted"
-        if labels["truth"] is not None and labels["prediction"] is not None:
-            for t, threshold in (("min", 0.0), ("default", SCORE_DEFAULT)):
-                c = Counter({s: 0 for s in compare.STATUSES})
-                for p in pred:
-                    if p["score"] >= threshold:
-                        c[p["status"]] += 1
-                for s in truth:
-                    status = s["status"]
-                    if s["match"] is not None:
-                        partner = next(p for p in pred if p["id"] == s["match"])
-                        if partner["score"] < threshold:
-                            status = "missed"
-                    if status in ("missed", "not-comparable"):
-                        c[status] += 1
-                total[t].update(c)
-        else:
-            total["default"]["predicted"] += sum(p["score"] >= SCORE_DEFAULT for p in pred)
-            total["min"]["predicted"] += len(pred)
-        print(line)
-    for t, c in total.items():
-        print_counts(
-            f"bundle total at {'the lowest score' if t == 'min' else f'score >= {SCORE_DEFAULT}'}",
-            c,
-        )
-    size = sum(f.stat().st_size for f in folder.rglob("*") if f.is_file())
-    print(f"{folder}: {len(meta['pages'])} pages, {size / 1e6:.2f} MB")
 
 
 # ---------------------------------------------------------------- command line
@@ -498,24 +657,24 @@ def main(argv=None) -> int:
         prog="python -m scorista.viewer.samples", description=__doc__.splitlines()[0]
     )
     sub = ap.add_subparsers(dest="command", required=True)
-    p = sub.add_parser("deepscores-pages", help="staves of the DeepScoresV2 validation pages")
-    p.add_argument("--source", default=None)
-    p.add_argument("--out", required=True)
+    p = sub.add_parser("rendered", help="bundle of rendered validation quartet pages")
+    p.add_argument("--score", action="append", required=True, help="SCORE:PAGE, repeatable")
     p = sub.add_parser("deepscores", help="bundle of DeepScoresV2 validation pages")
     p.add_argument("--source", default=None)
     p.add_argument("--pages", type=int, default=3)
-    p = sub.add_parser("rendered", help="bundle of rendered validation quartet pages")
-    p.add_argument("--score", action="append", required=True, help="SCORE:PAGE, repeatable")
     p = sub.add_parser("scan-staves", help="staves of scan pages from the geometry prototype")
     p.add_argument("--page", action="append", required=True, type=Path)
     p.add_argument("--out", required=True)
-    p = sub.add_parser("scans", help="bundle of scan pages, prediction only")
+    p = sub.add_parser("scans", help="bundle of scan pages, no box truth")
     p.add_argument("--staves", required=True, type=Path)
+    p = sub.add_parser("deepscores-pages", help="staves of the DeepScoresV2 validation pages")
+    p.add_argument("--source", default=None)
+    p.add_argument("--out", required=True)
     for name, sp in sub.choices.items():
         if name in ("deepscores", "rendered", "scans"):
-            sp.add_argument("--weights", required=True, type=Path)
+            sp.add_argument("--reader", required=True, type=Path, help="symbol reader checkpoint")
+            sp.add_argument("--layout", required=True, type=Path, help="layout checkpoint")
             sp.add_argument("--out", required=True, type=Path)
-            sp.add_argument("--score-min", type=float, default=0.1)
     args = ap.parse_args(argv)
     if getattr(args, "source", "") is None:
         args.source = str(deepscores_source())

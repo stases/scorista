@@ -12,6 +12,8 @@ interface Props {
   layers: Layers;
   /** The view, the threshold and the symbols they show; keeps its identity while they stay the same. */
   shown: Display;
+  /** Show the page's reference picture instead of the page, without labels. */
+  reference: boolean;
   /** Displayed page width in CSS pixels. */
   width: number;
   onZoom(width: number): void;
@@ -29,7 +31,7 @@ interface Geometry {
   scrollTop: number;
 }
 
-export function PageView({ model, layers, shown, width, onZoom, selection, onSelect, reveal }: Props) {
+export function PageView({ model, layers, shown, reference, width, onZoom, selection, onSelect, reveal }: Props) {
   const page = model.page;
   const desk = useRef<HTMLDivElement>(null);
   const sheet = useRef<HTMLDivElement>(null);
@@ -121,12 +123,14 @@ export function PageView({ model, layers, shown, width, onZoom, selection, onSel
   };
 
   const click = (e: MouseEvent) => {
+    if (reference) return;
     const { x, y } = toPage(e);
     const target = hit(model, x, y, layers.symbols ? shown.symbols : null);
     if (target !== null) onSelect(target);
   };
 
   const move = (e: MouseEvent) => {
+    if (reference) return;
     const { x, y } = toPage(e);
     const over = (layers.symbols && symbolAt(model, x, y, shown.symbols) !== null) || cellAt(model, x, y) !== null;
     if (over !== pointer) setPointer(over);
@@ -136,12 +140,18 @@ export function PageView({ model, layers, shown, width, onZoom, selection, onSel
     <div className="desk" ref={desk} onScroll={record}>
       <div className="desk-inner">
         <div className={pointer ? 'page on-mark' : 'page'} ref={sheet} style={{ width }} onClick={click} onMouseMove={move}>
-          <img src={page.image} alt="Page" draggable={false} width={page.width} height={page.height} />
-          <svg viewBox={`0 0 ${page.width} ${page.height}`} aria-hidden="true">
-            <Marks model={model} layers={layers} view={shown.view} symbols={shown.symbols} heads={heads}
-              statusOf={shown.statusOf} fontSize={positionSize(width / page.width)} />
-            <SelectionMarks model={model} selection={selection} cell />
-          </svg>
+          {reference && page.reference ? (
+            <img src={page.reference} alt="Reference" draggable={false} />
+          ) : (
+            <>
+              <img src={page.image} alt="Page" draggable={false} width={page.width} height={page.height} />
+              <svg viewBox={`0 0 ${page.width} ${page.height}`} aria-hidden="true">
+                <Marks model={model} layers={layers} shown={shown} symbols={shown.symbols} heads={heads} layout
+                  fontSize={positionSize(width / page.width)} />
+                <SelectionMarks model={model} selection={selection} cell />
+              </svg>
+            </>
+          )}
         </div>
       </div>
     </div>

@@ -20,7 +20,14 @@ def sym(id_, cls, box, position=None, score=None, cell=None):
     return s
 
 
-def labels(truth, prediction):
+def labels(truth, prediction, layout_truth=None, layout_prediction=None):
+    if truth is not None and layout_truth is None:
+        layout_truth = [{"id": "T1", "cls": "staff", "box": [10, 30, 190, 50], "score": None}]
+    if prediction is not None and layout_prediction is None:
+        layout_prediction = [
+            {"id": "L1", "cls": "staff", "box": [10, 30.5, 190, 50], "score": 0.95},
+            {"id": "L2", "cls": "barline", "box": [99, 30, 102, 50], "score": 0.9},
+        ]
     return {
         "width": 200,
         "height": 100,
@@ -39,6 +46,8 @@ def labels(truth, prediction):
         ],
         "truth": truth,
         "prediction": prediction,
+        "layout_truth": layout_truth,
+        "layout_prediction": layout_prediction,
     }
 
 
@@ -65,23 +74,32 @@ VOCAB = {"noteheadBlack", "accidentalSharp", "accidentalFlat", "stem", "slur"}
 IN_VOCAB = lambda c: c if c in VOCAB else None  # noqa: E731
 
 
-def write(tmp_path, pages, name="b", **kw):
+MODELS = {"reader": "reader", "layout": "layout", "score_min": 0.1}
+
+
+def write(tmp_path, pages, name="b", reference=None, **kw):
     image = Image.new("L", (200, 100), 255)
     return bundle.write_bundle_v1(
         tmp_path / name,
         "T",
         "S",
         len(pages),
-        [{"number": i + 1, "image": image, "labels": p} for i, p in enumerate(pages)],
+        [
+            {"number": i + 1, "image": image, "reference": reference, "labels": p}
+            for i, p in enumerate(pages)
+        ],
         **kw,
     )
 
 
 @pytest.fixture
 def both(tmp_path):
-    reader = {"name": "reader", "score_min": 0.1}
     return write(
-        tmp_path, [labels(truth_layer(), prediction_layer())], reader=reader, truth_class=IN_VOCAB
+        tmp_path,
+        [labels(truth_layer(), prediction_layer())],
+        models=MODELS,
+        truth_covers=["staff", "symbols"],
+        truth_class=IN_VOCAB,
     )
 
 
@@ -106,6 +124,15 @@ def test_both_layers_are_matched(both):
         "t5": ("not-comparable", None),
         "p4": ("extra", None),
     }
+    layout = {
+        b["id"]: (b["status"], b["match"]) for b in page["layout_truth"] + page["layout_prediction"]
+    }
+    # staves are covered by the truth, barlines are not
+    assert layout == {
+        "T1": ("correct", "L1"),
+        "L1": ("correct", "T1"),
+        "L2": ("not-comparable", None),
+    }
     assert compare.counts(page["truth"], page["prediction"]) == {
         "correct": 1,
         "missed": 1,
@@ -117,14 +144,18 @@ def test_both_layers_are_matched(both):
 
 
 def test_single_layers(tmp_path):
+    reference = Image.new("L", (50, 70), 200)
     only_pred = write(
-        tmp_path, [labels(None, prediction_layer())], "p", reader={"name": "r", "score_min": 0}
+        tmp_path, [labels(None, prediction_layer())], "p", reference=reference, models=MODELS
     )
-    only_truth = write(tmp_path, [labels(truth_layer(), None)], "t")
+    only_truth = write(tmp_path, [labels(truth_layer(), None)], "t", truth_covers=["symbols"])
     assert bundle.validate_bundle(only_pred) == [] and bundle.validate_bundle(only_truth) == []
-    assert json.loads((only_pred / "bundle.json").read_text())["layers"] == ["prediction"]
+    meta = json.loads((only_pred / "bundle.json").read_text())
+    assert meta["layers"] == ["prediction"] and meta["truth_covers"] is None
+    assert meta["pages"][0]["reference"] == "pages/0001-reference.png"
+    assert Image.open(only_pred / "pages/0001-reference.png").size == (50, 70)
     meta = json.loads((only_truth / "bundle.json").read_text())
-    assert meta["layers"] == ["truth"] and meta["reader"] is None
+    assert meta["layers"] == ["truth"] and meta["models"] is None
     assert all(
         s["status"] is None and s["match"] is None for s in read_page(only_pred)["prediction"]
     )
@@ -136,8 +167,8 @@ def test_pages_must_share_layers(tmp_path):
     assert not (tmp_path / "b").exists()
 
 
-def test_prediction_without_reader_is_refused(tmp_path):
-    with pytest.raises(bundle.BundleError, match="reader needs"):
+def test_prediction_without_models_is_refused(tmp_path):
+    with pytest.raises(bundle.BundleError, match="models needs"):
         write(tmp_path, [labels(None, prediction_layer())])
 
 
@@ -150,6 +181,12 @@ def _change(b, f):
 def _meta(b, key, value):
     meta = json.loads((b / "bundle.json").read_text())
     meta[key] = value
+    (b / "bundle.json").write_text(json.dumps(meta))
+
+
+def _entry(b, key, value):
+    meta = json.loads((b / "bundle.json").read_text())
+    meta["pages"][0][key] = value
     (b / "bundle.json").write_text(json.dumps(meta))
 
 
@@ -192,7 +229,24 @@ BREAKAGES = {
         lambda b: _change(b, lambda p: _pred(p, "p4").__setitem__("id", "t1")),
         "ids not unique",
     ),
-    "reader removed": (lambda b: _meta(b, "reader", None), "reader needs"),
+    "models removed": (lambda b: _meta(b, "models", None), "models needs"),
+    "unknown coverage": (lambda b: _meta(b, "truth_covers", ["staves"]), "truth_covers is not"),
+    "layout class unknown": (
+        lambda b: _change(b, lambda p: p["layout_prediction"][0].__setitem__("cls", "stave")),
+        "is not a layout class",
+    ),
+    "true box with score": (
+        lambda b: _change(b, lambda p: p["layout_truth"][0].__setitem__("score", 0.5)),
+        "score is set on a true box",
+    ),
+    "layout match one-sided": (
+        lambda b: _change(b, lambda p: p["layout_prediction"][0].__setitem__("match", None)),
+        "status correct without a match",
+    ),
+    "missing reference": (
+        lambda b: _entry(b, "reference", "pages/none.png"),
+        "is not a file inside",
+    ),
     "kind of version 0": (lambda b: _meta(b, "kind", "prediction"), "unknown keys ['kind']"),
 }
 
@@ -209,12 +263,12 @@ def test_validator_finds_breakage(both, tmp_path, name):
 
 @pytest.mark.parametrize("junk", [None, [], "x", 1, [{"id": []}], [{"id": "a", "match": {}}]])
 def test_validator_never_raises(both, tmp_path, junk):
-    for key in ("truth", "prediction", "cells"):
+    for key in ("truth", "prediction", "cells", "layout_truth", "layout_prediction"):
         b = tmp_path / f"b_{key}"
         shutil.copytree(both, b)
         _change(b, lambda p, key=key: p.__setitem__(key, junk))
         assert bundle.validate_bundle(b)
-    for key in ("layers", "reader"):
+    for key in ("layers", "models", "truth_covers"):
         b = tmp_path / f"m_{key}"
         shutil.copytree(both, b)
         _meta(b, key, junk)
@@ -298,6 +352,22 @@ def test_vocabulary_maps():
 # ---- sample pages
 
 
+def test_cell_finder_takes_the_nearest_staff_in_the_bar():
+    staves = [Staff.from_box((100, 100 + 60 * k, 900, 140 + 60 * k)) for k in range(2)]
+    _, cells = samples.staff_cells(staves, [[0, 1]], [[500]])
+    find = samples.cell_finder(cells, 10)
+    assert find(200, 95) == cells[0]["id"] and find(600, 145) == cells[1]["id"]
+    assert find(600, 175) == cells[3]["id"] and find(50, 120) is None and find(200, 300) is None
+
+
+def test_fitted_lines_take_the_prototype_staff_inside_the_box():
+    tilted = Staff(0, 1000, (0, 1000), tuple((100 + 10 * k, 110 + 10 * k) for k in range(5)))
+    other = Staff.from_box((0, 300, 1000, 340))
+    got = samples.fitted_lines((50, 98, 950, 152), [other, tilted])
+    assert got.x0 == 50 and got.x1 == 950 and got.lines == tilted.lines
+    assert samples.fitted_lines((50, 500, 950, 540), [other, tilted]) is None
+
+
 def test_staff_cells_from_systems_and_bars():
     staves = [Staff.from_box((100, 100 + 60 * k, 900, 140 + 60 * k)) for k in range(4)]
     systems, cells = samples.staff_cells(
@@ -308,7 +378,6 @@ def test_staff_cells_from_systems_and_bars():
     assert [c["part_name"] for c in cells[::3]] == list(samples.QUARTET_PARTS)
     assert [(c["box"][0], c["box"][2]) for c in cells[:3]] == [(100, 400), (400, 650), (650, 900)]
     assert cells[0]["line_ys"] == [100, 110, 120, 130, 140]
-    assert samples.cell_at(cells, 1, 500) == cells[4]["id"]
     alone, cells = samples.staff_cells(staves)
     assert len(alone) == 4 and [c["part_name"] for c in cells] == [
         f"Staff {k}" for k in range(1, 5)
@@ -318,6 +387,7 @@ def test_staff_cells_from_systems_and_bars():
 def test_prediction_symbols_name_noteheads_by_type():
     staves = [Staff.from_box((0, 0, 100, 40))]
     _, cells = samples.staff_cells(staves)
+    find = samples.cell_finder(cells, 10)
     got = samples.prediction_symbols(
         [
             {
@@ -336,7 +406,7 @@ def test_prediction_symbols_name_noteheads_by_type():
             },
             {"cls": "stem", "box": [50, 2, 52, 30], "score": 0.5, "staff": 0, "position": None},
         ],
-        cells,
+        find,
         scale=0.5,
     )
     assert [(s["id"], s["cls"], s["position"]) for s in got] == [

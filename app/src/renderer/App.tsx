@@ -4,8 +4,8 @@ import type { Bundle, LoadResult } from '../shared/bundle';
 import { Inspector, StatusCounts } from './Inspector';
 import type { Layers } from './Marks';
 import {
-  cellOf, display, firstCell, modelOf, neighbour, startThreshold, statusCounts, views, type Direction, type Selection,
-  type View,
+  cellOf, display, firstCell, modelOf, neighbour, startShow, startThreshold, statusCounts, viewOf, type Direction,
+  type Selection, type Show,
 } from './model';
 import { PageView } from './PageView';
 import { Toolbar } from './Toolbar';
@@ -25,13 +25,16 @@ export function App({ api }: { api: ScoristaApi }) {
   const [pageIndex, setPageIndex] = useState(0);
   const [selection, setSelection] = useState<Selection>(null);
   const [reveal, setReveal] = useState({});
-  const [layers, setLayers] = useState<Layers>({ systems: false, bars: true, symbols: true, positions: false });
+  const [layers, setLayers] = useState<Layers>(
+    { systems: false, staves: false, bars: true, barlines: false, text: false, symbols: true, positions: false },
+  );
   const [width, setWidth] = useState(DEFAULT_WIDTH);
   const [dark, setDark] = useState(() => localStorage.getItem(THEME_KEY) === 'dark');
   // While Space is held, the page shows ink only.
   const [peek, setPeek] = useState(false);
-  const [view, setView] = useState<View>('truth');
+  const [switches, setSwitches] = useState<Show>({ truth: true, prediction: false, compare: false });
   const [threshold, setThreshold] = useState(0.25);
+  const [reference, setReference] = useState(false);
 
   const show = useCallback((result: LoadResult | null) => {
     if (result === null) {
@@ -45,8 +48,9 @@ export function App({ api }: { api: ScoristaApi }) {
     setBundle(result.bundle);
     setError(null);
     setPageIndex(0);
-    setView(views(result.bundle.layers)[0]);
-    setThreshold(startThreshold(result.bundle.reader?.scoreMin ?? 0));
+    setSwitches(startShow(result.bundle.layers));
+    setThreshold(startThreshold(result.bundle.models?.scoreMin ?? 0));
+    setReference(false);
     setSelection(firstCell(modelOf(result.bundle.pages[0])));
     document.title = result.bundle.title || 'Scorista';
   }, []);
@@ -66,6 +70,7 @@ export function App({ api }: { api: ScoristaApi }) {
 
   const page = bundle?.pages[pageIndex];
   const model = page && modelOf(page);
+  const view = bundle ? viewOf(switches, bundle.layers) : 'none';
   const shown = useMemo(() => model && display(model, view, threshold), [model, view, threshold]);
 
   // A symbol that the view no longer shows gives way to its cell.
@@ -179,14 +184,17 @@ export function App({ api }: { api: ScoristaApi }) {
         onZoom={zoomStep}
         dark={dark}
         onTheme={() => setDark((d) => !d)}
-        views={views(bundle.layers)}
-        view={view}
-        onView={setView}
-        threshold={bundle.reader && { value: threshold, min: bundle.reader.scoreMin }}
+        bundleLayers={bundle.layers}
+        show={switches}
+        onShow={(key) => setSwitches((v) => ({ ...v, [key]: !v[key] }))}
+        threshold={bundle.models && { value: threshold, min: bundle.models.scoreMin }}
         onThreshold={setThreshold}
+        hasReference={page.reference !== null}
+        reference={reference}
+        onReference={setReference}
       />
       <div className="body">
-        <PageView model={model} layers={layers} shown={shown} width={width} onZoom={setWidth} selection={selection}
+        <PageView model={model} layers={layers} shown={shown} reference={reference} width={width} onZoom={setWidth} selection={selection}
           onSelect={setSelection} reveal={reveal} />
         <Inspector model={model} layers={layers} shown={shown} selection={selection} onSelect={setSelection} />
       </div>
@@ -197,7 +205,9 @@ export function App({ api }: { api: ScoristaApi }) {
           ? <StatusCounts counts={statusCounts(model, shown.symbols, threshold)} all />
           : <span>{shown.symbols.length} {view === 'prediction' ? 'predicted' : 'labels'}</span>}
         <span>{page.cells.length} cells</span>
-        {bundle.reader && view !== 'truth' && <span>{bundle.reader.name}</span>}
+        {bundle.models && switches.prediction && (
+          <span>{[bundle.models.layout, bundle.models.reader].filter(Boolean).join(' · ')}</span>
+        )}
         {bundle.version === 0 && <span>{bundle.layers[0] === 'truth' ? 'ground truth' : 'prediction'}</span>}
       </div>
     </div>

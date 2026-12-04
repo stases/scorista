@@ -32,15 +32,15 @@ function Crop({ model, layers, shown, selection, rect, label }: Omit<Props, 'onS
     box[2] >= rect.x && box[0] <= rect.x + rect.width && box[3] >= rect.y && box[1] <= rect.y + rect.height,
   ), [shown, rect]);
   const heads = useMemo(() => noteheads(near), [near]);
-  const cropLayers = useMemo(() => ({ ...layers, systems: false, bars: false }), [layers]);
+  const cropLayers = layers;
   return (
     <div className="crop-wrap">
       <div ref={wrap}>
         {rect.width > 0 && rect.height > 0 && (
           <svg className="crop" viewBox={`${rect.x} ${rect.y} ${rect.width} ${rect.height}`} role="img" aria-label={label}>
             <image href={page.image} x={0} y={0} width={page.width} height={page.height} />
-            <Marks model={model} layers={cropLayers} view={shown.view} symbols={near} heads={heads}
-              statusOf={shown.statusOf} fontSize={positionSize((screenWidth || rect.width) / rect.width)} />
+            <Marks model={model} layers={cropLayers} shown={shown} symbols={near} heads={heads} layout={false}
+              fontSize={positionSize((screenWidth || rect.width) / rect.width)} />
             <SelectionMarks model={model} selection={selection} cell={false} />
           </svg>
         )}
@@ -106,11 +106,14 @@ export function Inspector({ model, layers, shown, selection, onSelect }: Props) 
           {symbols.map((s) => {
             const status = shown.statusOf?.(s);
             const flagged = isFlagged(s) || status === 'wrong-position';
+            const mark = status ? swatch(status)
+              : shown.view === 'both' ? ({ '--c': s.layer === 'truth' ? 'var(--truth)' : 'var(--symbols)' }) as CSSProperties
+              : null;
             return (
               <button key={s.id} className={flagged ? 'row flagged' : 'row'} aria-pressed={s.id === symbol?.id}
                 onClick={() => onSelect({ kind: 'symbol', id: s.id })}>
                 <span className="cls">
-                  {status && <span className="swatch on" style={swatch(status)} title={STATUS_NAMES[status]} />}
+                  {mark && <span className="swatch on" style={mark} />}
                   {className(s.cls)}
                 </span>
                 <span className="pos">{positionLabel(s, model, shown.view)}</span>

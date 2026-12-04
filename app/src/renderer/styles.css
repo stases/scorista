@@ -6,6 +6,11 @@
 :root {
   --accent: #2F6FE4;
   --systems: #6B7280;
+  --staves: #0E7C86;
+  --barlines: #6741D9;
+  --text: #2B8A3E;
+  /* The truth when predictions are shown with it: thin and neutral. */
+  --truth: #3F4652;
   --symbols: #D9730D;
   --positions: #B4235A;
   --flag: #E5251B;
@@ -48,7 +53,7 @@ html, body, #root { margin: 0; height: 100%; }
   display: flex;
   flex: none;
   align-items: center;
-  gap: 20px;
+  gap: 14px;
   min-height: 48px;
   padding: 0 16px;
   border-bottom: 1px solid var(--line);
@@ -78,7 +83,7 @@ html, body, #root { margin: 0; height: 100%; }
 .tb:hover { background: var(--hover); }
 .toolbar > .tb { flex: none; }
 .tb:disabled { opacity: 0.35; cursor: default; background: transparent; }
-.tb.layer { gap: 7px; padding: 0 10px; color: var(--muted); }
+.tb.layer { gap: 6px; padding: 0 7px; color: var(--muted); }
 .tb.layer[aria-pressed='true'] { color: var(--ink); }
 .swatch { width: 9px; height: 9px; border-radius: 2px; box-sizing: border-box; border: 1.5px solid var(--c); background: transparent; }
 .tb.layer[aria-pressed='true'] .swatch { background: var(--c); }
@@ -97,6 +102,7 @@ html, body, #root { margin: 0; height: 100%; }
   cursor: pointer;
 }
 .seg[aria-pressed='true'] { background: var(--bg); color: var(--ink); box-shadow: 0 0 0 1px var(--line); }
+.seg:disabled { opacity: 0.4; cursor: default; }
 .threshold { display: flex; flex: none; align-items: center; gap: 8px; color: var(--muted); }
 .threshold input { width: 96px; margin: 0; accent-color: var(--accent); }
 .threshold .value { min-width: 30px; font-variant-numeric: tabular-nums; color: var(--ink); }

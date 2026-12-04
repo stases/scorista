@@ -1,13 +1,23 @@
 // Drawing of the labels, as SVG in page pixels. It reads the page model and the selection by id and changes
 // neither. Lines are one or two screen pixels wide at every zoom, so that a box never covers the ink it labels.
+//
+// One layer alone is drawn in the layer colours. With both layers, the truth is a thin outline in one neutral colour
+// and the predictions are drawn in the layer colours, lightly filled; in Compare every item takes the colour of its
+// match status instead.
 
 import { memo, type SVGProps } from 'react';
-import type { Box, Status, Sym } from '../shared/bundle';
-import { isFlagged, isNotehead, positionLabel, type PageModel, type Rect, type Selection, type View } from './model';
+import type { Box, LayoutBox, Status, Sym } from '../shared/bundle';
+import {
+  isFlagged, isNotehead, layoutLayer, positionLabel, type Display, type LayoutLayer, type PageModel, type Rect,
+  type Selection, type View,
+} from './model';
 
 export interface Layers {
   systems: boolean;
+  staves: boolean;
   bars: boolean;
+  barlines: boolean;
+  text: boolean;
   symbols: boolean;
   positions: boolean;
 }
@@ -26,6 +36,17 @@ export const statusColour = (status: Status) => `var(--st-${status})`;
 /** Missed boxes are dashed and boxes without a counterpart dotted, so that they differ by more than colour. */
 const DASH: Partial<Record<Status, string>> = { missed: '5 3', 'not-comparable': '1.5 2.5' };
 
+/** Colour of each layout layer, and how strongly a prediction is filled when both layers are shown. */
+export const LAYER_COLOUR: Record<LayoutLayer | 'symbols', string> = {
+  systems: 'var(--systems)',
+  staves: 'var(--staves)',
+  bars: 'var(--accent)',
+  barlines: 'var(--barlines)',
+  text: 'var(--text)',
+  symbols: 'var(--symbols)',
+};
+const FILL: Record<LayoutLayer | 'symbols', number> = { systems: 3, staves: 4, bars: 4, barlines: 18, text: 14, symbols: 16 };
+
 function BoxRect({ box, pad = 0, ...rest }: { box: Box; pad?: number } & SVGProps<SVGRectElement>) {
   return <rect x={box[0] - pad} y={box[1] - pad} width={box[2] - box[0] + 2 * pad} height={box[3] - box[1] + 2 * pad} {...rest} />;
 }
@@ -34,38 +55,56 @@ function AreaRect({ rect, ...rest }: { rect: Rect } & SVGProps<SVGRectElement>) 
   return <rect x={rect.x} y={rect.y} width={rect.width} height={rect.height} {...rest} />;
 }
 
-interface BoxesProps {
-  model: PageModel;
-  systems: boolean;
-  bars: boolean;
-  /** The symbols whose boxes are drawn, or none. */
-  symbols: Sym[] | null;
-  /** In Compare, each symbol's match status, which gives its colour. */
-  statusOf: ((s: Sym) => Status | null) | null;
+/** One symbol or layout box in the style of the view. */
+function ItemRect({ item, layer, view, statusOf }: {
+  item: Sym | LayoutBox;
+  layer: LayoutLayer | 'symbols';
+  view: View;
+  statusOf: Display['statusOf'];
+}) {
+  const status = statusOf?.(item);
+  if (status) {
+    return (
+      <BoxRect box={item.box} style={paint(statusColour(status))} strokeDasharray={DASH[status]}
+        strokeWidth={status === 'correct' ? 1 : 1.5} />
+    );
+  }
+  const colour = LAYER_COLOUR[layer];
+  if (view === 'both' && item.layer === 'truth') return <BoxRect box={item.box} style={paint('var(--truth)')} strokeWidth={1} />;
+  if (view === 'both') {
+    return <BoxRect box={item.box} style={paint(colour, `color-mix(in srgb, ${colour} ${FILL[layer]}%, transparent)`)} strokeWidth={1} />;
+  }
+  if (layer === 'systems' && item.cls === 'system') {
+    return <BoxRect box={item.box} style={paint(colour)} strokeWidth={1} strokeDasharray="4 3" />;
+  }
+  const stroke = layer === 'bars' ? `color-mix(in srgb, ${colour} 55%, transparent)` : colour;
+  return <BoxRect box={item.box} style={paint(stroke)} strokeWidth={1} />;
 }
 
-/** Systems, cells and symbol boxes; they do not change with the zoom. */
-const Boxes = memo(function Boxes({ model, systems, bars, symbols, statusOf }: BoxesProps) {
-  const pad = 0.3 * model.page.staffSpace;
+interface BoxesProps {
+  layers: Layers;
+  shown: Display;
+  /** The symbols whose boxes are drawn; the crop passes those near it. */
+  symbols: Sym[];
+  /** Whether to draw layout boxes (the crop does not). */
+  layout: boolean;
+  /** Margin of the box around a notehead whose two positions differ, in page pixels. */
+  flagPad: number;
+}
+
+/** Layout and symbol boxes; they do not change with the zoom. */
+const Boxes = memo(function Boxes({ layers, shown, symbols, layout, flagPad }: BoxesProps) {
   return (
     <>
-      {systems && model.page.systems.map((s, i) => (
-        <BoxRect key={i} box={s.box} style={paint('var(--systems)')} strokeWidth={1} strokeDasharray="4 3" />
-      ))}
-      {bars && model.page.cells.map((c) => (
-        <AreaRect key={c.id} rect={model.rect.get(c.id)!} strokeWidth={1}
-          style={paint('color-mix(in srgb, var(--accent) 55%, transparent)')} />
-      ))}
-      {symbols?.map((s) => {
-        const status = statusOf?.(s);
-        if (!status) return <BoxRect key={s.id} box={s.box} style={paint('var(--symbols)')} strokeWidth={1} />;
-        return (
-          <BoxRect key={s.id} box={s.box} style={paint(statusColour(status))} strokeDasharray={DASH[status]}
-            strokeWidth={status === 'correct' ? 1 : 1.5} />
-        );
+      {layout && shown.layout.map((b) => {
+        const layer = layoutLayer(b.cls);
+        return layers[layer] ? <ItemRect key={b.id} item={b} layer={layer} view={shown.view} statusOf={shown.statusOf} /> : null;
       })}
-      {symbols?.filter(isFlagged).map((s) => (
-        <BoxRect key={s.id} box={s.box} pad={pad} style={paint('var(--flag)')} strokeWidth={2} />
+      {layers.symbols && symbols.map((s) => (
+        <ItemRect key={s.id} item={s} layer="symbols" view={shown.view} statusOf={shown.statusOf} />
+      ))}
+      {layers.symbols && symbols.filter(isFlagged).map((s) => (
+        <BoxRect key={`${s.id}!`} box={s.box} pad={flagPad} style={paint('var(--flag)')} strokeWidth={2} />
       ))}
     </>
   );
@@ -84,9 +123,10 @@ const Positions = memo(function Positions({ model, view, heads, fontSize }: Posi
     <>
       {heads.map((s) => {
         const flagged = isFlagged(s) || (view === 'compare' && s.status === 'wrong-position');
+        const fill = flagged ? 'var(--flag)' : view === 'both' && s.layer === 'truth' ? 'var(--truth)' : 'var(--positions)';
         return (
           <text key={s.id} x={s.box[2] + fontSize / 5} y={s.box[1] - fontSize / 6} fontSize={fontSize} fontWeight={600}
-            style={{ fontFamily: 'var(--mono)', fill: flagged ? 'var(--flag)' : 'var(--positions)' }}>
+            style={{ fontFamily: 'var(--mono)', fill }}>
             {positionLabel(s, model, view)}
           </text>
         );
@@ -98,23 +138,22 @@ const Positions = memo(function Positions({ model, view, heads, fontSize }: Posi
 interface MarksProps {
   model: PageModel;
   layers: Layers;
-  view: View;
+  shown: Display;
   /** The symbols to draw; the inspector's crop passes only those near it. Must keep its identity between renders. */
   symbols: Sym[];
   /** Noteheads among `symbols`, likewise stable. */
   heads: Sym[];
-  /** In Compare, each symbol's status at the current threshold; stable between renders. */
-  statusOf: ((s: Sym) => Status | null) | null;
+  /** Whether to draw layout boxes. */
+  layout: boolean;
   /** Font size of the position numbers, in page pixels. */
   fontSize: number;
 }
 
-export function Marks({ model, layers, view, symbols, heads, statusOf, fontSize }: MarksProps) {
+export function Marks({ model, layers, shown, symbols, heads, layout, fontSize }: MarksProps) {
   return (
     <g className="marks">
-      <Boxes model={model} systems={layers.systems} bars={layers.bars} symbols={layers.symbols ? symbols : null}
-        statusOf={statusOf} />
-      {layers.positions && <Positions model={model} view={view} heads={heads} fontSize={fontSize} />}
+      <Boxes layers={layers} shown={shown} symbols={symbols} layout={layout} flagPad={0.3 * model.page.staffSpace} />
+      {layers.positions && <Positions model={model} view={shown.view} heads={heads} fontSize={fontSize} />}
     </g>
   );
 }

@@ -1,10 +1,11 @@
 import { fileURLToPath } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { loadFolder } from '../src/main/folder';
-import type { Box, Cell, Page, Sym } from '../src/shared/bundle';
+import type { Box, Cell, LayoutBox, Page, Sym } from '../src/shared/bundle';
 import {
   agreement, cellAt, cellOf, className, comparison, display, firstCell, formatPosition, hit, isFlagged, modelOf,
-  neighbour, positionLabel, shown, startThreshold, statusAt, statusCounts, symbolAt, symbolRect, views, type PageModel,
+  layoutLayer, neighbour, positionLabel, shown, startShow, startThreshold, statusAt, statusCounts, symbolAt, symbolRect,
+  viewOf, type PageModel,
 } from '../src/renderer/model';
 
 const SAMPLE = fileURLToPath(new URL('../sample/haydn-op64-6', import.meta.url));
@@ -31,8 +32,8 @@ const sym = (id: string, box: Box, over: Partial<Sym> = {}): Sym => ({
   id, cls: 'stem', box, cell: null, position: null, positionFromPitch: null, layer: 'truth', score: null, match: null,
   status: null, ...over,
 });
-const fixture = (cells: Cell[], symbols: Sym[] = [], height = 400): Page =>
-  ({ image: '', width: 500, height, staffSpace: 10, systems: [], cells, symbols });
+const fixture = (cells: Cell[], symbols: Sym[] = [], height = 400, layout: LayoutBox[] = []): Page =>
+  ({ image: '', reference: null, width: 500, height, staffSpace: 10, systems: [], cells, symbols, layout });
 
 describe('cell neighbours', () => {
   it('orders systems and staves of sample page 1 top to bottom', () => {
@@ -208,7 +209,8 @@ describe('labels', () => {
 });
 
 describe('truth, prediction and compare', () => {
-  // A true notehead read one step too high, a stem the reader missed, a slur it scored low, a brace it cannot read.
+  // A true notehead read one step too high, a stem the reader missed, a slur it scored low, a brace it cannot read;
+  // a staff found, a barline the truth does not cover.
   const page = () => fixture([cell('c', 1, 0, [0, 100, 500, 140])], [
     sym('t1', [10, 110, 20, 118], { cls: 'noteheadBlack', cell: 'c', position: 2, match: 'p1', status: 'wrong-position' }),
     sym('t2', [30, 90, 31, 130], { cell: 'c', status: 'missed' }),
@@ -217,39 +219,57 @@ describe('truth, prediction and compare', () => {
     sym('p1', [10, 110, 20, 118], { cls: 'noteheadBlack', cell: 'c', position: 3, layer: 'prediction', score: 0.9, match: 't1', status: 'wrong-position' }),
     sym('p2', [50, 60, 200, 90], { cls: 'slur', layer: 'prediction', score: 0.15, status: 'extra' }),
     sym('p3', [100, 110, 110, 118], { cls: 'noteheadBlack', cell: 'c', position: 0, layer: 'prediction', score: 0.2, match: 't3', status: 'correct' }),
+  ], 400, [
+    { id: 'T1', cls: 'staff', box: [0, 100, 500, 140], layer: 'truth', score: null, match: 'L1', status: 'correct' },
+    { id: 'L1', cls: 'staff', box: [0, 101, 500, 140], layer: 'prediction', score: 0.2, match: 'T1', status: 'correct' },
+    { id: 'L2', cls: 'barline', box: [249, 100, 251, 140], layer: 'prediction', score: 0.9, match: null, status: 'not-comparable' },
   ]);
 
-  it('offers the views of the layers, Compare first', () => {
-    expect(views(['truth', 'prediction'])).toEqual(['compare', 'truth', 'prediction']);
-    expect(views(['prediction'])).toEqual(['prediction']);
-    expect(views(['truth'])).toEqual(['truth']);
+  it('turns the switches into a view', () => {
+    const both: ('truth' | 'prediction')[] = ['truth', 'prediction'];
+    expect(startShow(both)).toEqual({ truth: true, prediction: true, compare: true });
+    expect(startShow(['prediction'])).toEqual({ truth: false, prediction: true, compare: false });
+    expect(viewOf({ truth: true, prediction: true, compare: true }, both)).toBe('compare');
+    expect(viewOf({ truth: true, prediction: true, compare: false }, both)).toBe('both');
+    expect(viewOf({ truth: false, prediction: true, compare: true }, both)).toBe('prediction');
+    expect(viewOf({ truth: true, prediction: false, compare: true }, both)).toBe('truth');
+    expect(viewOf({ truth: true, prediction: true, compare: true }, ['prediction'])).toBe('prediction');
+    expect(viewOf({ truth: false, prediction: false, compare: false }, both)).toBe('none');
     expect([startThreshold(0.1), startThreshold(0.4)]).toEqual([0.25, 0.4]);
+    expect(['system', 'brace', 'staff', 'bar', 'barline', 'text_tempo'].map(layoutLayer))
+      .toEqual(['systems', 'systems', 'staves', 'bars', 'barlines', 'text']);
   });
 
   it('shows each layer, predictions above the threshold', () => {
     const m = modelOf(page());
-    const ids = (view: 'truth' | 'prediction' | 'compare', t: number) => shown(m, view, t).map((s) => s.id);
-    expect(ids('truth', 0.5)).toEqual(['t1', 't2', 't3', 't4']);
-    expect(ids('prediction', 0.1)).toEqual(['p1', 'p2', 'p3']);
-    expect(ids('prediction', 0.25)).toEqual(['p1']);
-    // Compare: every prediction above the threshold, and the true symbols without one.
-    expect(ids('compare', 0.1)).toEqual(['t2', 't4', 'p1', 'p2', 'p3']);
-    expect(ids('compare', 0.25)).toEqual(['t2', 't3', 't4', 'p1']);
+    const ids = (view: 'truth' | 'prediction' | 'both' | 'compare' | 'none', t: number) => {
+      const s = shown(m, view, t);
+      return [...s.symbols, ...s.layout].map((x) => x.id);
+    };
+    expect(ids('truth', 0.5)).toEqual(['t1', 't2', 't3', 't4', 'T1']);
+    expect(ids('prediction', 0.1)).toEqual(['p1', 'p2', 'p3', 'L1', 'L2']);
+    expect(ids('prediction', 0.25)).toEqual(['p1', 'L2']);
+    expect(ids('both', 0.25)).toEqual(['t1', 't2', 't3', 't4', 'p1', 'T1', 'L2']);
+    // Compare: every prediction above the threshold, and the true items without one.
+    expect(ids('compare', 0.1)).toEqual(['t2', 't4', 'p1', 'p2', 'p3', 'L1', 'L2']);
+    expect(ids('compare', 0.25)).toEqual(['t2', 't3', 't4', 'p1', 'T1', 'L2']);
+    expect(ids('none', 0.1)).toEqual([]);
     expect(shown(m, 'compare', 0.25)).toBe(shown(m, 'compare', 0.25));
   });
 
-  it('turns a true symbol whose prediction falls below the threshold into a miss', () => {
+  it('turns a true item whose prediction falls below the threshold into a miss', () => {
     const m = modelOf(page());
     const t3 = m.symbol.get('t3')!;
     expect([statusAt(m, t3, 0.1), statusAt(m, t3, 0.25)]).toEqual(['correct', 'missed']);
-    expect(statusCounts(m, shown(m, 'compare', 0.1), 0.1)).toEqual(
+    expect(statusAt(m, m.box.get('T1')!, 0.25)).toBe('missed');
+    expect(statusCounts(m, shown(m, 'compare', 0.1).symbols, 0.1)).toEqual(
       { correct: 1, missed: 1, extra: 1, 'wrong-class': 0, 'wrong-position': 1, 'not-comparable': 1 },
     );
-    expect(statusCounts(m, shown(m, 'compare', 0.25), 0.25)).toEqual(
+    expect(statusCounts(m, shown(m, 'compare', 0.25).symbols, 0.25)).toEqual(
       { correct: 0, missed: 2, extra: 0, 'wrong-class': 0, 'wrong-position': 1, 'not-comparable': 1 },
     );
     expect(display(m, 'compare', 0.25).statusOf!(t3)).toBe('missed');
-    expect(display(m, 'prediction', 0.25).statusOf).toBeNull();
+    expect(display(m, 'both', 0.25).statusOf).toBeNull();
   });
 
   it('writes predicted positions, and both where Compare finds them different', () => {
@@ -265,12 +285,21 @@ describe('truth, prediction and compare', () => {
     const { result } = await loadFolder(fileURLToPath(new URL('../sample/deepscores-val', import.meta.url)), String);
     if (!result.ok) throw new Error(result.error);
     const m = modelOf(result.bundle.pages[0]);
-    const lowest = statusCounts(m, shown(m, 'compare', 0), 0);
+    const lowest = statusCounts(m, shown(m, 'compare', 0).symbols, 0);
     const preds = m.page.symbols.filter((s) => s.layer === 'prediction');
     expect(lowest.correct + lowest.extra + lowest['wrong-class'] + lowest['wrong-position']).toBe(
       preds.filter((s) => s.status !== 'not-comparable').length,
     );
-    const strict = statusCounts(m, shown(m, 'compare', 0.9), 0.9);
+    const strict = statusCounts(m, shown(m, 'compare', 0.9).symbols, 0.9);
     expect(strict.missed).toBeGreaterThan(lowest.missed);
+    expect(m.page.layout.some((b) => b.layer === 'prediction' && b.cls === 'staff')).toBe(true);
+  });
+
+  it('reads a version 0 bundle\'s systems and cells as true layout boxes', () => {
+    expect(first.page.layout.filter((b) => b.cls === 'bar')).toHaveLength(first.page.cells.length);
+    const c = first.page.cells[0];
+    const bar = first.page.layout.find((b) => b.id === `${c.id}#bar`)!;
+    const r = first.rect.get(c.id)!;
+    expect(bar.box).toEqual([r.x, r.y, r.x + r.width, r.y + r.height]);
   });
 });
