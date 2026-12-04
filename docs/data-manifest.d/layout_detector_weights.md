@@ -1,0 +1,11 @@
+- **Name** — `layout_detector_weights`
+- **What it contains** — One native YOLOv8m layout detector checkpoint. Its class names are `system_measures`, `stave_measures`, `staves`, `systems`, and `grand_staff`.
+- **Source URL** — [released checkpoint](https://github.com/v-dvorak/omr-layout-analysis/releases/download/ola-v1.0/ola-layout-analysis-1.0-2024-10-10.pt) · [release metadata](https://api.github.com/repos/v-dvorak/omr-layout-analysis/releases/assets/198243613)
+- **Version or revision** — Release tag `ola-v1.0`, asset `198243613`. Its training arguments specify `model: yolov8m.pt`. [Release and training arguments](https://github.com/v-dvorak/omr-layout-analysis/releases/tag/ola-v1.0)
+- **SHA-256 of checkpoint** — `01db42a05b1ed12807f9b309ec119403c8a0959f2ed477dca64ba55ce2b385a2` (locally measured and rechecked).
+- **Licence** — The tagged repository code says “MIT License”, “Copyright (c) 2024 Vojtech Dvorak”. The checkpoint carries its own metadata field, `license`, with the literal value “AGPL-3.0 (https://ultralytics.com/license)” in the internal ZIP member `best/data.pkl`. The release notes give no additional weights-specific terms. [Tagged code licence](https://github.com/v-dvorak/omr-layout-analysis/blob/ola-v1.0/LICENSE) · [checkpoint release](https://github.com/v-dvorak/omr-layout-analysis/releases/tag/ola-v1.0)
+- **Date fetched** — 2026-12-04 UTC.
+- **Size on disk** — 52,045,697 logical payload bytes. The complete directory uses 52,011,520 allocated bytes (GNU du), including checksum and inventory.
+- **Path under SCORISTA_DATA** — [/home/thadziv/data/scorista/layout_detector_weights](/home/thadziv/data/scorista/layout_detector_weights)
+- **Counts** — 1 checkpoint, 0 page images and 0 annotated boxes across all classes.
+- **Verification and limitations** — Verified the SHA-256, internal ZIP member CRCs, and literal class and licence metadata using static inspection of pickle opcodes. Upstream supplied no digest. Inference and model performance were not tested.
