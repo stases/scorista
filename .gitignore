@@ -1,0 +1,35 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+
+# Data, weights and run outputs live outside the repo (see PLAN.md, "Working rules")
+data/
+runs/
+outputs/
+wandb/
+*.pt
+*.onnx
+*.ckpt
+*.safetensors
+*.tar
+*.tar.gz
+*.zip
+
+# Agent worktrees and logs
+.worktrees/
+logs/
+slurm-*.out
+
+# OS and editors
+.DS_Store
+.vscode/
+.idea/
+
+# Secrets
+.env
+*.token
