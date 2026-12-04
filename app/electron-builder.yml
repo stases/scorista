@@ -1,0 +1,19 @@
+appId: org.scorista.viewer
+productName: Scorista
+directories:
+  output: release
+files:
+  - dist/**
+  - dist-electron/**
+  - package.json
+extraResources:
+  - from: sample
+    to: sample
+mac:
+  target:
+    - dir
+  category: public.app-category.productivity
+  # Ad-hoc signature only, so that the app runs on Apple silicon without a developer certificate.
+  identity: '-'
+  hardenedRuntime: false
+  notarize: false
