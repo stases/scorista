@@ -107,7 +107,7 @@ def group_scores(
     return {g: scores(*v) for g, v in pooled.items() if g in groups.values()}
 
 
-PER_CLASS_COLUMNS = ["class", "group", "instances", "precision", "recall", "F1", "AP50"]
+PER_CLASS_COLUMNS = ["class", "group", "instances", "precision", "recall", "F1", "AP50", "AP50-95"]
 
 
 def per_class_rows(
@@ -117,16 +117,18 @@ def per_class_rows(
     fp: Sequence[int],
     fn: Sequence[int],
     ap50: dict[int, float],
+    ap50_95: dict[int, float],
 ) -> list[list]:
     """Rows of PER_CLASS_COLUMNS, lowest recall first; classes without references come last.
 
-    `ap50` maps class id to AP at IoU 0.5 (classes missing from it get NaN).
+    `ap50` and `ap50_95` map class id to AP at IoU 0.5 and averaged over IoU 0.5:0.05:0.95
+    (classes missing from them, those without validation references, get NaN).
     """
     rows = []
     for c, name in names.items():
         s = scores(tp[c], fp[c], fn[c])
         row = [name, groups[c], s["instances"], s["precision"], s["recall"], s["F1"]]
-        rows.append(row + [ap50.get(c, math.nan)])
+        rows.append(row + [ap50.get(c, math.nan), ap50_95.get(c, math.nan)])
     return sorted(rows, key=lambda r: (math.isnan(r[4]), r[4] if not math.isnan(r[4]) else 0))
 
 

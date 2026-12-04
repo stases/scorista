@@ -3,16 +3,18 @@
 # (scorista.reader.diagnose) on one delta GPU.
 # Submit from the repository root:
 #   sbatch -o "$SCORISTA_LOGS/%x-%j.out" jobs/diagnose_reader.sbatch <label set> <checkpoint> [options]
-# <label set> is `classes` or `positions` of $SCORISTA_DATA/derived/deepscores_strips_v0, or the
-# path of a label-set folder; [options] go to scorista.reader.diagnose (--split,
-# --wandb-run-name). The checkpoint is first copied to $SCORISTA_DATA/tmp/, since a live
-# training run rewrites its last.pt.
+# <label set> is `classes` or `positions` of $SCORISTA_DATA/derived/deepscores_strips_v1, or the
+# path of a label-set folder; [options] go to scorista.reader.diagnose (--split, --workers,
+# --wandb-run-name). The checkpoint must belong to that label set (same class names). It is
+# first copied to $SCORISTA_DATA/tmp/, since a live training run replaces its last.pt; the
+# trainer publishes checkpoints with one rename, so the copy is always a complete file.
+# Resources from measured use (job 313074: 1 core on average, 1.25 GiB peak memory).
 #SBATCH -J diagnose_reader
 #SBATCH -p delta
 #SBATCH -A deltausers
 #SBATCH --gres=gpu:1
 #SBATCH -c 4
-#SBATCH --mem=24G
+#SBATCH --mem=8G
 #SBATCH -t 10
 set -euo pipefail
 : "${SCORISTA_DATA:?export SCORISTA_DATA before sbatch}"
@@ -24,7 +26,7 @@ shift 2
 if [[ -d $label_set ]]; then
   data=$label_set
 else
-  data=$SCORISTA_DATA/derived/deepscores_strips_v0/$label_set
+  data=$SCORISTA_DATA/derived/deepscores_strips_v1/$label_set
 fi
 mkdir -p "$SCORISTA_DATA/tmp"
 weights=$SCORISTA_DATA/tmp/diagnose-$SLURM_JOB_ID.pt
@@ -39,6 +41,7 @@ echo "host $(hostname), job $SLURM_JOB_ID, commit $(git rev-parse --short HEAD),
 unset VIRTUAL_ENV
 export UV_PROJECT_ENVIRONMENT="$SCORISTA_DATA/envs/train-$(basename "$PWD")"
 export UV_CACHE_DIR="$SCORISTA_DATA/cache/uv"
+export PYTHONDONTWRITEBYTECODE=1
 "$HOME/.local/bin/uv" sync --locked --group train
 "$HOME/.local/bin/uv" run --locked --group train python -m scorista.reader.diagnose \
   --data "$data" --weights "$weights" "$@"

@@ -2,6 +2,8 @@ import importlib.util
 import subprocess
 import sys
 
+import pytest
+
 from scorista.reader.confusions import count
 from scorista.reader.diagnose import diagnostics_lines, format_report
 
@@ -45,3 +47,20 @@ def test_modules_do_not_import_torch():
     code = "import sys, scorista.reader.diagnose; print('torch' in sys.modules)"
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
     assert out.stdout.strip() == "False"
+
+
+def test_check_names_refuses_another_vocabulary():
+    from scorista.reader.diagnose import check_names
+    from scorista.reader.train_positions import ClassInfo
+
+    check_names({0: "noteheadBlack", 1: "flag8thUp", 2: "accidentalSharp"}, NAMES)
+    check_names({"0": "noteheadBlack", "1": "flag8thUp", "2": "accidentalSharp"}, NAMES)
+    with pytest.raises(ValueError, match="1 classes differently"):
+        check_names({0: "noteheadBlack", 1: "flag8thDown", 2: "accidentalSharp"}, NAMES)
+    with pytest.raises(ValueError):
+        check_names({0: "noteheadBlack", 1: "flag8thUp"}, NAMES)  # fewer classes
+    meta = {i: ClassInfo(n, "other", None, None) for i, n in NAMES.items()}
+    check_names(NAMES, NAMES, meta)
+    meta[2] = ClassInfo("accidentalFlat", "other", None, None)
+    with pytest.raises(ValueError, match="meta.json"):
+        check_names(NAMES, NAMES, meta)

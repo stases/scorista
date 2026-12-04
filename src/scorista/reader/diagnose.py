@@ -1,12 +1,15 @@
 """Run a detector checkpoint over one split and report what it confuses, misses and invents.
 
     python -m scorista.reader.diagnose --data <label-set folder> --weights <checkpoint.pt>
-        [--split val] [--wandb-run-name <name>]
+        [--split val] [--workers 3] [--wandb-run-name <name>]
 
-Strips are run at native resolution as in training (`scorista.reader.train.eval_inference`),
-and predictions are matched to the references as described in `scorista.reader.confusions`.
-With --wandb-run-name the lists are also logged as tables to a new W&B run of job type
-`diagnose`; the run's files live in `$SCORISTA_DATA/runs/diagnose/<name>/`.
+The detections are those of the training validator (`StripValidator` of
+`scorista.reader.train`, run standalone): the same strip dataset with centred padding to one
+fixed shape, the one-to-many head, class-aware multi-label NMS at IoU 0.7 above confidence
+0.001, at most 300 detections per strip. Of these, detections with score >= 0.25 are matched to
+the references as described in `scorista.reader.confusions`. The checkpoint must carry exactly
+the dataset's class names. With --wandb-run-name the lists are also logged as tables to a new
+W&B run of job type `diagnose`; its files live in `$SCORISTA_DATA/runs/diagnose/<name>/`.
 """
 
 from __future__ import annotations
@@ -19,7 +22,6 @@ from scorista.reader.confusions import (
     IOU_MIN,
     SCORE_MIN,
     Counts,
-    match_image,
     most_missed,
     most_spurious,
     overall,
@@ -27,63 +29,88 @@ from scorista.reader.confusions import (
 )
 from scorista.reader.train import (
     IMGSZ,
-    SAMPLE_SCORE_MIN,
     WANDB_ENTITY,
     WANDB_PROJECT,
+    confusion_tables,
     data_root,
-    eval_inference,
     git_commit,
-    label_path,
-    read_labels,
+    read_names,
     setup_environment,
 )
 
-BATCH = 16  # strips per inference batch
+BATCH = 16  # strips per validation batch (the padded shape is fixed, so it does not matter)
+
+WHAT_THIS_MEASURES = [
+    "What this report measures, and how it differs from the training validation (main/ in W&B):",
+    "  Same detections as the training validation, but only those with score >= "
+    f"{SCORE_MIN}, matched to references regardless of class",
+    f"  (greedy by descending score, IoU >= {IOU_MIN}, each reference at most once); counts "
+    "are pooled over all symbols (micro averages).",
+    "  A detection of the wrong class is a confusion here; there it is a false positive of its "
+    "class and a miss of the true one.",
+    "  The training validation matches within each class, sweeps all confidences above 0.001 "
+    "for AP and reports class means of",
+    "  precision and recall at the one confidence that maximises the mean-class F1, so its "
+    "numbers differ from these.",
+    "  Weights run in fp32 here; training validation runs the EMA under fp16 autocast.",
+]
 
 
 def load_spec(label_dir: Path) -> tuple[dict, dict[int, str]]:
     import yaml
 
     spec = yaml.safe_load((label_dir / "data.yaml").read_text())
-    names = spec["names"]
-    names = (
-        dict(enumerate(names)) if isinstance(names, list) else {int(k): v for k, v in names.items()}
+    return spec, read_names(spec)
+
+
+def check_names(model_names, data_names: dict[int, str], meta=None) -> None:
+    """Raise ValueError unless the checkpoint, data.yaml and meta.json name the same classes."""
+    model_names = {int(k): v for k, v in dict(model_names).items()}
+    if model_names != data_names:
+        diff = sorted(
+            (k, model_names.get(k), data_names.get(k))
+            for k in set(model_names) | set(data_names)
+            if model_names.get(k) != data_names.get(k)
+        )
+        raise ValueError(
+            f"checkpoint and dataset name {len(diff)} classes differently "
+            f"(id, checkpoint, dataset): {diff[:10]}"
+        )
+    if meta is not None and {k: m.name for k, m in meta.items()} != data_names:
+        raise ValueError("meta.json and data.yaml name the classes differently")
+
+
+def checkpoint_names(weights: Path) -> dict:
+    from ultralytics.utils.patches import torch_load
+
+    ckpt = torch_load(weights, map_location="cpu")
+    return dict((ckpt.get("ema") or ckpt.get("model")).names)
+
+
+def run_checkpoint(weights: Path, data_yaml: Path, split: str, meta, workers: int, save_dir: Path):
+    """The training validator, standalone, over one split: (its stats, confusion counts,
+    notehead results, number of strips)."""
+    from scorista.reader.train import strip_classes
+
+    _, StripValidator, _, _ = strip_classes()
+    args = dict(
+        model=str(weights),
+        data=str(data_yaml),
+        split=split,
+        task="detect",
+        mode="val",
+        imgsz=IMGSZ,
+        batch=BATCH,
+        rect=True,
+        workers=workers,
+        plots=False,
+        save_json=False,
+        verbose=False,
     )
-    return spec, names
-
-
-def run_checkpoint(weights: Path, image_dir: Path, meta) -> tuple[Counts, list, int]:
-    """Counts over all strips of `image_dir`, notehead results (positions set) and strip count."""
-    import numpy as np
-    import torch
-    from PIL import Image
-    from ultralytics import YOLO
-    from ultralytics.cfg import DEFAULT_CFG
-
-    from scorista.reader.train_positions import match_strip
-
-    model = YOLO(str(weights)).model
-    model.to("cuda" if torch.cuda.is_available() else "cpu")
-    end2end = getattr(model, "end2end", False)
-    max_det = DEFAULT_CFG.max_det  # training leaves it at the Ultralytics default
-
-    paths = sorted(p for p in image_dir.iterdir() if p.suffix.lower() in {".png", ".jpg"})
-    counts, notehead_results = Counts(), []
-    for start in range(0, len(paths), BATCH):
-        batch = paths[start : start + BATCH]
-        images = [np.asarray(Image.open(p).convert("RGB")) for p in batch]
-        for p, im in zip(batch, images, strict=True):
-            if max(im.shape[:2]) > IMGSZ:
-                raise ValueError(f"{p} is larger than the training size {IMGSZ}")
-        dets = eval_inference(model, images, end2end, max_det)
-        for p, im, d in zip(batch, images, dets, strict=True):
-            refs = read_labels(label_path(p), im.shape[1], im.shape[0])
-            ref_boxes, ref_classes = [b for _, b in refs], [c for c, _ in refs]
-            pred = (d[:, :4].tolist(), d[:, 5].astype(int).tolist(), d[:, 4].tolist())
-            match_image(ref_boxes, ref_classes, *pred, counts)
-            if meta is not None:
-                notehead_results += match_strip(ref_boxes, ref_classes, *pred, meta)
-    return counts, notehead_results, len(paths)
+    validator = StripValidator(args=args, save_dir=save_dir)
+    validator.notehead_meta = meta
+    stats = validator()
+    return stats, validator.confusion_counts, validator.notehead_results, validator.seen
 
 
 def diagnostics_lines(counts: Counts, names: dict[int, str], notehead_results) -> list[str]:
@@ -143,26 +170,6 @@ def format_report(counts: Counts, names: dict[int, str], header: str, extra: lis
     return "\n".join(lines)
 
 
-def wandb_tables(counts: Counts, names: dict[int, str]) -> dict:
-    """{"val/top_confusions", "val/most_missed", "val/most_spurious": wandb.Table}."""
-    import wandb
-
-    confusions = wandb.Table(columns=["true", "predicted", "count", "share_of_true"])
-    for r in top_confusions(counts):
-        confusions.add_data(names[r["true"]], names[r["predicted"]], r["count"], r["share"])
-    missed = wandb.Table(columns=["class", "missed", "share_of_references"])
-    for r in most_missed(counts):
-        missed.add_data(names[r["class"]], r["count"], r["share"])
-    spurious = wandb.Table(columns=["class", "spurious", "share_of_predictions"])
-    for r in most_spurious(counts):
-        spurious.add_data(names[r["class"]], r["count"], r["share"])
-    return {
-        "val/top_confusions": confusions,
-        "val/most_missed": missed,
-        "val/most_spurious": spurious,
-    }
-
-
 def parse_args(argv=None):
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -170,17 +177,18 @@ def parse_args(argv=None):
     ap.add_argument("--data", required=True, type=Path, help="label-set folder with data.yaml")
     ap.add_argument("--weights", required=True, type=Path)
     ap.add_argument("--split", default="val")
+    ap.add_argument("--workers", type=int, default=3)
     ap.add_argument("--wandb-run-name", default=None, help="log to a new W&B run of this name")
     return ap.parse_args(argv)
 
 
 def main(argv=None):
     args = parse_args(argv)
-    if SCORE_MIN < SAMPLE_SCORE_MIN:
-        raise ValueError("eval_inference drops predictions below SAMPLE_SCORE_MIN")
     label_dir, weights = args.data.resolve(), args.weights.resolve()
     run_dir = data_root() / "runs" / "diagnose" / (args.wandb_run_name or "local")
     setup_environment(run_dir)  # before importing Ultralytics and W&B
+
+    import yaml
 
     spec, names = load_spec(label_dir)
     meta = None
@@ -188,10 +196,30 @@ def main(argv=None):
         from scorista.reader.train_positions import load_meta
 
         meta = load_meta(label_dir / "meta.json")
-    counts, notehead_results, n_strips = run_checkpoint(weights, label_dir / spec[args.split], meta)
+    try:
+        check_names(checkpoint_names(weights), names, meta)
+    except ValueError as e:
+        raise SystemExit(f"{weights} does not belong to {label_dir}: {e}") from None
+    data_yaml = run_dir / "data.yaml"
+    data_yaml.write_text(yaml.safe_dump({**spec, "path": str(label_dir)}, sort_keys=False))
+    stats, counts, notehead_results, n_strips = run_checkpoint(
+        weights, data_yaml, args.split, meta, args.workers, run_dir / "val"
+    )
 
     header = f"{weights} on {label_dir.name}/{args.split} ({n_strips} strips)"
-    print(format_report(counts, names, header, diagnostics_lines(counts, names, notehead_results)))
+    context = [
+        "Training validator on the same detections: "
+        + ", ".join(
+            f"{k.removeprefix('metrics/').removesuffix('(B)')} {v:.4f}"
+            for k, v in stats.items()
+            if k.startswith("metrics/")
+        ),
+        "",
+        *WHAT_THIS_MEASURES,
+        "",
+        *diagnostics_lines(counts, names, notehead_results),
+    ]
+    print(format_report(counts, names, header, context))
 
     if args.wandb_run_name:
         import wandb
@@ -209,10 +237,11 @@ def main(argv=None):
                 "num_strips": n_strips,
                 "iou_min": IOU_MIN,
                 "score_min": SCORE_MIN,
+                "detections": "training validator (StripValidator), standalone, fp32",
                 "git_commit": git_commit(),
             },
         )
-        run.log(wandb_tables(counts, names))
+        run.log(confusion_tables(counts, names))
         run.summary.update({f"val/{k}": v for k, v in overall(counts).items()})
         print(f"W&B run: {run.url}")
         run.finish()

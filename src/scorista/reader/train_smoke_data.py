@@ -14,6 +14,7 @@ import argparse
 import json
 import os
 import random
+import shutil
 from pathlib import Path
 
 from PIL import Image, ImageDraw
@@ -93,15 +94,33 @@ def yolo_line(cls: int, box, width: int) -> str:
 
 
 def build(out: Path, n_train: int = 200, n_val: int = 40, seed: int = 0) -> None:
+    """Write the dataset into a fresh staging folder next to `out`, then rename it to `out`.
+
+    An existing `out` is refused, so a smaller rerun cannot leave stale strips behind.
+    """
+    if out.exists():
+        raise FileExistsError(f"{out} exists; remove it or choose another folder")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    stage = out.parent / f".{out.name}.tmp-{os.getpid()}"
+    try:
+        _write(stage, out, n_train, n_val, seed)
+        stage.rename(out)
+    except BaseException:
+        shutil.rmtree(stage, ignore_errors=True)
+        raise
+
+
+def _write(out: Path, final: Path, n_train: int, n_val: int, seed: int) -> None:
     classes, positions, meta = class_tables()
     cls_id = {v: k for k, v in classes.items()}
     pos_id = {v: k for k, v in positions.items()}
     rng = random.Random(seed)
     counts = {}
     for label_set, names in (("classes", classes), ("positions", positions)):
-        (out / label_set).mkdir(parents=True, exist_ok=True)
-        spec = f"path: {out / label_set}\ntrain: images/train\nval: images/val\nnames:\n" + "".join(
-            f"  {k}: {v}\n" for k, v in names.items()
+        (out / label_set).mkdir(parents=True)
+        spec = (
+            f"path: {final / label_set}\ntrain: images/train\nval: images/val\nnames:\n"
+            + "".join(f"  {k}: {v}\n" for k, v in names.items())
         )
         (out / label_set / "data.yaml").write_text(spec)
     (out / "positions" / "meta.json").write_text(json.dumps({"classes": meta}, indent=1))
@@ -109,7 +128,7 @@ def build(out: Path, n_train: int = 200, n_val: int = 40, seed: int = 0) -> None
     for split, n in (("train", n_train), ("val", n_val)):
         for ls in ("classes", "positions"):
             for sub in ("images", "labels"):
-                (out / ls / sub / split).mkdir(parents=True, exist_ok=True)
+                (out / ls / sub / split).mkdir(parents=True)
         boxes = 0
         for i in range(n):
             width = 800 if i % 5 == 4 else 1280
@@ -117,9 +136,7 @@ def build(out: Path, n_train: int = 200, n_val: int = 40, seed: int = 0) -> None
             stem = f"smoke_{split}_{i:04d}"
             img = out / "classes" / "images" / split / f"{stem}.png"
             im.save(img)
-            link = out / "positions" / "images" / split / f"{stem}.png"
-            link.unlink(missing_ok=True)
-            os.link(img, link)
+            os.link(img, out / "positions" / "images" / split / f"{stem}.png")
             cls_lines, pos_lines = [], []
             for kind, what, p, *box in symbols:
                 if kind == "notehead":

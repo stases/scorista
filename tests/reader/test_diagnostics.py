@@ -155,13 +155,29 @@ def test_group_scores_pool_counts_not_class_means():
 def test_per_class_rows_weakest_first():
     names = {0: "stem", 1: "beam", 2: "slur", 3: "tie"}
     rows = per_class_rows(
-        names, class_groups(names), [8, 1, 0, 0], [2, 0, 3, 0], [2, 9, 0, 0], {0: 0.7, 1: 0.1}
+        names,
+        class_groups(names),
+        [8, 1, 0, 0],
+        [2, 0, 3, 0],
+        [2, 9, 0, 0],
+        {0: 0.7, 1: 0.1},
+        {0: 0.5, 1: 0.05},
     )
-    assert PER_CLASS_COLUMNS == ["class", "group", "instances", "precision", "recall", "F1", "AP50"]
+    assert PER_CLASS_COLUMNS == [
+        "class",
+        "group",
+        "instances",
+        "precision",
+        "recall",
+        "F1",
+        "AP50",
+        "AP50-95",
+    ]
     assert [r[0] for r in rows] == ["beam", "stem", "slur", "tie"]  # no references: last
     assert rows[0][:6] == ["beam", "stems_beams_flags", 10, 1.0, 0.1, pytest.approx(2 / 11)]
-    assert rows[0][6] == 0.1
+    assert rows[0][6:] == [0.1, 0.05] and rows[1][6:] == [0.7, 0.5]
     assert rows[2][3] == 0.0 and math.isnan(rows[2][4]) and math.isnan(rows[2][6])
+    assert math.isnan(rows[2][7])
 
 
 def test_position_bands():
