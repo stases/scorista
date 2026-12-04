@@ -1,0 +1,1595 @@
+{
+ "format": "scorista-truth",
+ "version": 1,
+ "page": "fixture_trio/0001",
+ "kind": "ground-truth",
+ "producer": {
+  "kind": "generator",
+  "name": "scorista.generator",
+  "version": "0.1.0"
+ },
+ "edited_by": [],
+ "marks": {
+  "m1": {
+   "source": "p1alumos",
+   "events": [],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m2": {
+   "source": "s15sypgc",
+   "events": [],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m3": {
+   "source": "vfk86fm",
+   "events": [],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m4": {
+   "source": "r1qc4nb7",
+   "events": [],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m5": {
+   "source": "qketyg2",
+   "events": [],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m6": {
+   "source": "uhv9odq",
+   "events": [],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m7": {
+   "source": "t3x9m62",
+   "events": [],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m8": {
+   "source": "xy9hgqq",
+   "events": [],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m9": {
+   "source": "wv5tjyx",
+   "events": [],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m10": {
+   "source": "vslur",
+   "events": [
+    "n11",
+    "n29"
+   ],
+   "fragment": 1,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m11": {
+   "source": "ctie1",
+   "events": [
+    "n28",
+    "n40"
+   ],
+   "fragment": 1,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m12": {
+   "source": null,
+   "events": [],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m13": {
+   "source": null,
+   "events": [],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m14": {
+   "source": "vs2",
+   "events": [
+    "n29"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": 6
+  },
+  "m15": {
+   "source": "t14b93oq",
+   "events": [
+    "e28"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m16": {
+   "source": "mixe56f",
+   "events": [
+    "n35"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": 1
+  },
+  "m17": {
+   "source": "x1rqcbn5",
+   "events": [
+    "e34"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m18": {
+   "source": "ct2",
+   "events": [
+    "n40"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": 7
+  },
+  "m19": {
+   "source": "zdhioz2",
+   "events": [
+    "e39"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m20": {
+   "source": "ywmfg7o",
+   "events": [
+    "n35"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m21": {
+   "source": "h1hwlyfa",
+   "events": [
+    "n30"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": 5
+  },
+  "m22": {
+   "source": "u11u8k3z",
+   "events": [
+    "e29"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m23": {
+   "source": "g1wpyvd",
+   "events": [
+    "e29",
+    "e30"
+   ],
+   "fragment": null,
+   "level": 1,
+   "position_from_pitch": null
+  },
+  "m24": {
+   "source": "qqy4i76",
+   "events": [
+    "n41"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": -4
+  },
+  "m25": {
+   "source": "a1vn47bf",
+   "events": [
+    "e40"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m26": {
+   "source": "ipk7z6m",
+   "events": [
+    "n31"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": 4
+  },
+  "m27": {
+   "source": "v1vwdyp",
+   "events": [
+    "e30"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m28": {
+   "source": "x1fmb9fu",
+   "events": [],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m29": {
+   "source": "b5i26kc",
+   "events": [],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m30": {
+   "source": "f197xyvw",
+   "events": [],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m31": {
+   "source": "whrd5pz",
+   "events": [
+    "e31"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m32": {
+   "source": "j1vmyhcz",
+   "events": [
+    "n32"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": 3
+  },
+  "m33": {
+   "source": "z1sq3fqf",
+   "events": [],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m34": {
+   "source": "y1tgzjl9",
+   "events": [],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m35": {
+   "source": "d13oj9em",
+   "events": [],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m36": {
+   "source": "c18hn2x3",
+   "events": [],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m37": {
+   "source": "h19drgrc",
+   "events": [],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m38": {
+   "source": "g1rvnzw0",
+   "events": [],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m39": {
+   "source": "a1hy6xhx",
+   "events": [],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m40": {
+   "source": "ems3lxb",
+   "events": [],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m41": {
+   "source": "i12lx4ae",
+   "events": [],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m42": {
+   "source": null,
+   "events": [],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m43": {
+   "source": "csdt8x1",
+   "events": [
+    "n33"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": 2
+  },
+  "m44": {
+   "source": "vhair",
+   "events": [],
+   "fragment": 0,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m45": {
+   "source": "fuiaea7",
+   "events": [
+    "n36"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": 1
+  },
+  "m46": {
+   "source": "ct3",
+   "events": [
+    "n42"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": -6
+  },
+  "m47": {
+   "source": "b1kz42q6",
+   "events": [
+    "e32"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m48": {
+   "source": "d32l04c",
+   "events": [
+    "e35"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m49": {
+   "source": "gg37udu",
+   "events": [
+    "e41"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m50": {
+   "source": "ctie2",
+   "events": [
+    "n42",
+    "n43"
+   ],
+   "fragment": 0,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m51": {
+   "source": "ccy59xo",
+   "events": [
+    "n33"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m52": {
+   "source": "h1al30pf",
+   "events": [
+    "n42"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m53": {
+   "source": "tbrzaff",
+   "events": [
+    "e1"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m54": {
+   "source": "v1a",
+   "events": [
+    "n1"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": 2
+  },
+  "m55": {
+   "source": "t3elz0m",
+   "events": [
+    "n12"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": -1
+  },
+  "m56": {
+   "source": "xfggj11",
+   "events": [
+    "n22"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": -4
+  },
+  "m57": {
+   "source": "efdh2og",
+   "events": [
+    "e36"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m58": {
+   "source": "gxzwqqc",
+   "events": [
+    "n37"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": 2
+  },
+  "m59": {
+   "source": "yj3q1z9",
+   "events": [
+    "e11"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m60": {
+   "source": "a1jj7l9j",
+   "events": [
+    "e21"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m61": {
+   "source": "h3i55up",
+   "events": [
+    "n38"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": 3
+  },
+  "m62": {
+   "source": "fjakmhx",
+   "events": [
+    "e37"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m63": {
+   "source": "uh31vrx",
+   "events": [
+    "e2"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m64": {
+   "source": "v1b",
+   "events": [
+    "n2"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": 5
+  },
+  "m65": {
+   "source": "vbeam1",
+   "events": [
+    "e2",
+    "e3",
+    "e4"
+   ],
+   "fragment": null,
+   "level": 1,
+   "position_from_pitch": null
+  },
+  "m66": {
+   "source": null,
+   "events": [],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m67": {
+   "source": "yjaxy2q",
+   "events": [
+    "n34"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": -2
+  },
+  "m68": {
+   "source": "bznfzok",
+   "events": [
+    "n39"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": -1
+  },
+  "m69": {
+   "source": "ct4",
+   "events": [
+    "n43"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": -6
+  },
+  "m70": {
+   "source": "i1nb62c3",
+   "events": [
+    "e33"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m71": {
+   "source": "kccwrwf",
+   "events": [
+    "e38"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m72": {
+   "source": "mb06m4d",
+   "events": [
+    "e42"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m73": {
+   "source": "jkg2d2a",
+   "events": [
+    "n34"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m74": {
+   "source": "l1sve6dq",
+   "events": [
+    "n39"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m75": {
+   "source": "n10ahdpa",
+   "events": [
+    "n43"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m76": {
+   "source": null,
+   "events": [],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m77": {
+   "source": "v1aak2lp",
+   "events": [
+    "e3"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m78": {
+   "source": "v1c",
+   "events": [
+    "n3"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": 6
+  },
+  "m79": {
+   "source": "vbeam1",
+   "events": [
+    "e3",
+    "e4"
+   ],
+   "fragment": null,
+   "level": 2,
+   "position_from_pitch": null
+  },
+  "m80": {
+   "source": null,
+   "events": [],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m81": {
+   "source": "v1d",
+   "events": [
+    "n4"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": 7
+  },
+  "m82": {
+   "source": "w5xpaue",
+   "events": [
+    "e4"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m83": {
+   "source": null,
+   "events": [],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m84": {
+   "source": null,
+   "events": [],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m85": {
+   "source": "x1azmn68",
+   "events": [
+    "e5"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m86": {
+   "source": "zymttu",
+   "events": [
+    "e12"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m87": {
+   "source": "bcl6eok",
+   "events": [
+    "e22"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m88": {
+   "source": "v1e",
+   "events": [
+    "n5"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": 8
+  },
+  "m89": {
+   "source": "u1bb0tuc",
+   "events": [
+    "n13"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": 1
+  },
+  "m90": {
+   "source": "y1waypqj",
+   "events": [
+    "n23"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": 0
+  },
+  "m91": {
+   "source": null,
+   "events": [],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m92": {
+   "source": "tmeaduc",
+   "events": [
+    "n8"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": 7
+  },
+  "m93": {
+   "source": "sqqgytg",
+   "events": [
+    "n7"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": 2
+  },
+  "m94": {
+   "source": "r1y47wy7",
+   "events": [
+    "n6"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": -2
+  },
+  "m95": {
+   "source": "x1oxd4nf",
+   "events": [
+    "n14"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": 2
+  },
+  "m96": {
+   "source": "a1n0fw13",
+   "events": [
+    "n15"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": 0
+  },
+  "m97": {
+   "source": "fwigvp2",
+   "events": [
+    "n24"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": -4
+  },
+  "m98": {
+   "source": "c194ijhb",
+   "events": [
+    "e6"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m99": {
+   "source": "f4ez1j9",
+   "events": [
+    "e14"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m100": {
+   "source": "d1mc3yi9",
+   "events": [
+    "e13"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m101": {
+   "source": "i1lorvfs",
+   "events": [
+    "e23"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m102": {
+   "source": "g1ho95rp",
+   "events": [],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m103": {
+   "source": "gfmd4j",
+   "events": [
+    "e15"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m104": {
+   "source": "j1wjncss",
+   "events": [
+    "e24"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m105": {
+   "source": "b13viyd2",
+   "events": [
+    "n16"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": 0
+  },
+  "m106": {
+   "source": "h1wvbc8t",
+   "events": [
+    "n25"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": 3
+  },
+  "m107": {
+   "source": "h18et2sh",
+   "events": [
+    "e17"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m108": {
+   "source": "k1u86xew",
+   "events": [
+    "e25"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m109": {
+   "source": "u4oqxce",
+   "events": [
+    "e7"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m110": {
+   "source": "y23h8om",
+   "events": [
+    "n17"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": 1
+  },
+  "m111": {
+   "source": "c1yevvwh",
+   "events": [
+    "n18"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": -1
+  },
+  "m112": {
+   "source": "i4s4uc4",
+   "events": [
+    "n26"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": 4
+  },
+  "m113": {
+   "source": "e8boech",
+   "events": [
+    "e16"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m114": {
+   "source": "lwj58e8",
+   "events": [
+    "e8"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m115": {
+   "source": "ojdvior",
+   "events": [
+    "e18"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m116": {
+   "source": "r11fu5of",
+   "events": [
+    "e26"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m117": {
+   "source": "u6oscn4",
+   "events": [
+    "n9"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": 3
+  },
+  "m118": {
+   "source": "a1tqy1kq",
+   "events": [
+    "n19"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": 0
+  },
+  "m119": {
+   "source": "fqn9gl2",
+   "events": [
+    "n27"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": 4
+  },
+  "m120": {
+   "source": "vyt4ad",
+   "events": [
+    "e8"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m121": {
+   "source": "m56ze40",
+   "events": [
+    "e9"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m122": {
+   "source": "p1lbogsu",
+   "events": [
+    "e19"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m123": {
+   "source": "s12rtncy",
+   "events": [
+    "e27"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m124": {
+   "source": "w19obtds",
+   "events": [
+    "n10"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": 4
+  },
+  "m125": {
+   "source": "bb8g0u0",
+   "events": [
+    "n20"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": 1
+  },
+  "m126": {
+   "source": "ct1",
+   "events": [
+    "n28"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": 3
+  },
+  "m127": {
+   "source": "ctie1",
+   "events": [
+    "n28",
+    "n40"
+   ],
+   "fragment": 0,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m128": {
+   "source": "vs1",
+   "events": [
+    "n11"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": 5
+  },
+  "m129": {
+   "source": "cfjak8c",
+   "events": [
+    "n21"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": 2
+  },
+  "m130": {
+   "source": "n114aunr",
+   "events": [
+    "e10"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m131": {
+   "source": "q9kef4i",
+   "events": [
+    "e20"
+   ],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m132": {
+   "source": "vslur",
+   "events": [
+    "n11",
+    "n29"
+   ],
+   "fragment": 0,
+   "level": null,
+   "position_from_pitch": null
+  },
+  "m133": {
+   "source": "m1qse7af",
+   "events": [],
+   "fragment": null,
+   "level": null,
+   "position_from_pitch": null
+  }
+ },
+ "sources": {
+  "e1": "v1a",
+  "n1": "v1a",
+  "e2": "v1b",
+  "n2": "v1b",
+  "e3": "v1c",
+  "n3": "v1c",
+  "e4": "v1d",
+  "n4": "v1d",
+  "e5": "v1e",
+  "n5": "v1e",
+  "e6": "qjepdrb",
+  "n6": "r1y47wy7",
+  "n7": "sqqgytg",
+  "n8": "tmeaduc",
+  "e7": "u4oqxce",
+  "e8": "u6oscn4",
+  "n9": "u6oscn4",
+  "e9": "w19obtds",
+  "n10": "w19obtds",
+  "e10": "vs1",
+  "n11": "vs1",
+  "e11": "t3elz0m",
+  "n12": "t3elz0m",
+  "e12": "u1bb0tuc",
+  "n13": "u1bb0tuc",
+  "e13": "x1oxd4nf",
+  "n14": "x1oxd4nf",
+  "e14": "a1n0fw13",
+  "n15": "a1n0fw13",
+  "e15": "b13viyd2",
+  "n16": "b13viyd2",
+  "e16": "y23h8om",
+  "n17": "y23h8om",
+  "e17": "c1yevvwh",
+  "n18": "c1yevvwh",
+  "e18": "a1tqy1kq",
+  "n19": "a1tqy1kq",
+  "e19": "bb8g0u0",
+  "n20": "bb8g0u0",
+  "e20": "cfjak8c",
+  "n21": "cfjak8c",
+  "e21": "xfggj11",
+  "n22": "xfggj11",
+  "e22": "y1waypqj",
+  "n23": "y1waypqj",
+  "e23": "fwigvp2",
+  "n24": "fwigvp2",
+  "e24": "h1wvbc8t",
+  "n25": "h1wvbc8t",
+  "e25": "i4s4uc4",
+  "n26": "i4s4uc4",
+  "e26": "fqn9gl2",
+  "n27": "fqn9gl2",
+  "e27": "ct1",
+  "n28": "ct1",
+  "e28": "vs2",
+  "n29": "vs2",
+  "e29": "h1hwlyfa",
+  "n30": "h1hwlyfa",
+  "e30": "ipk7z6m",
+  "n31": "ipk7z6m",
+  "e31": "j1vmyhcz",
+  "n32": "j1vmyhcz",
+  "e32": "csdt8x1",
+  "n33": "csdt8x1",
+  "e33": "yjaxy2q",
+  "n34": "yjaxy2q",
+  "e34": "mixe56f",
+  "n35": "mixe56f",
+  "e35": "fuiaea7",
+  "n36": "fuiaea7",
+  "e36": "gxzwqqc",
+  "n37": "gxzwqqc",
+  "e37": "h3i55up",
+  "n38": "h3i55up",
+  "e38": "bznfzok",
+  "n39": "bznfzok",
+  "e39": "ct2",
+  "n40": "ct2",
+  "e40": "qqy4i76",
+  "n41": "qqy4i76",
+  "e41": "ct3",
+  "n42": "ct3",
+  "e42": "ct4",
+  "n43": "ct4"
+ },
+ "hidden": [],
+ "cells": {
+  "c1": {
+   "classes": {
+    "beam": 2,
+    "clef": 1,
+    "keyAccidental": 1,
+    "keySig": 1,
+    "ledgerLine": 4,
+    "notehead": 5,
+    "stem": 5,
+    "timeSig": 1
+   },
+   "noteheads": 5,
+   "position_min": 2,
+   "position_max": 8,
+   "ledger_lines_max": 2,
+   "chord": false,
+   "second_voice": false,
+   "clefs": [
+    "G2"
+   ],
+   "key": 1,
+   "font": "Leland"
+  },
+  "c2": {
+   "classes": {
+    "ledgerLine": 1,
+    "notehead": 3,
+    "rest": 1,
+    "stem": 1
+   },
+   "noteheads": 3,
+   "position_min": -2,
+   "position_max": 7,
+   "ledger_lines_max": 1,
+   "chord": true,
+   "second_voice": false,
+   "clefs": [
+    "G2"
+   ],
+   "key": 1,
+   "font": "Leland"
+  },
+  "c3": {
+   "classes": {
+    "notehead": 3,
+    "other:artic": 1,
+    "slur": 1,
+    "stem": 3
+   },
+   "noteheads": 3,
+   "position_min": 3,
+   "position_max": 5,
+   "ledger_lines_max": 0,
+   "chord": false,
+   "second_voice": false,
+   "clefs": [
+    "G2"
+   ],
+   "key": 1,
+   "font": "Leland"
+  },
+  "c4": {
+   "classes": {
+    "clef": 1,
+    "keyAccidental": 1,
+    "keySig": 1,
+    "notehead": 2,
+    "stem": 2,
+    "timeSig": 1
+   },
+   "noteheads": 2,
+   "position_min": -1,
+   "position_max": 1,
+   "ledger_lines_max": 0,
+   "chord": false,
+   "second_voice": false,
+   "clefs": [
+    "C3"
+   ],
+   "key": 1,
+   "font": "Leland"
+  },
+  "c5": {
+   "classes": {
+    "notehead": 5,
+    "stem": 5
+   },
+   "noteheads": 5,
+   "position_min": -1,
+   "position_max": 2,
+   "ledger_lines_max": 0,
+   "chord": false,
+   "second_voice": true,
+   "clefs": [
+    "C3"
+   ],
+   "key": 1,
+   "font": "Leland"
+  },
+  "c6": {
+   "classes": {
+    "notehead": 3,
+    "stem": 3
+   },
+   "noteheads": 3,
+   "position_min": 0,
+   "position_max": 2,
+   "ledger_lines_max": 0,
+   "chord": false,
+   "second_voice": false,
+   "clefs": [
+    "C3"
+   ],
+   "key": 1,
+   "font": "Leland"
+  },
+  "c7": {
+   "classes": {
+    "clef": 1,
+    "keyAccidental": 1,
+    "keySig": 1,
+    "notehead": 2,
+    "stem": 2,
+    "timeSig": 1
+   },
+   "noteheads": 2,
+   "position_min": -4,
+   "position_max": 0,
+   "ledger_lines_max": 0,
+   "chord": false,
+   "second_voice": false,
+   "clefs": [
+    "F4"
+   ],
+   "key": 1,
+   "font": "Leland"
+  },
+  "c8": {
+   "classes": {
+    "clef": 1,
+    "notehead": 3,
+    "stem": 3
+   },
+   "noteheads": 3,
+   "position_min": -4,
+   "position_max": 4,
+   "ledger_lines_max": 0,
+   "chord": false,
+   "second_voice": false,
+   "clefs": [
+    "F4",
+    "C4"
+   ],
+   "key": 1,
+   "font": "Leland"
+  },
+  "c9": {
+   "classes": {
+    "notehead": 2,
+    "stem": 2,
+    "tie": 1
+   },
+   "noteheads": 2,
+   "position_min": 3,
+   "position_max": 4,
+   "ledger_lines_max": 0,
+   "chord": false,
+   "second_voice": false,
+   "clefs": [
+    "C4"
+   ],
+   "key": 1,
+   "font": "Leland"
+  },
+  "c10": {
+   "classes": {
+    "beam": 1,
+    "clef": 1,
+    "keyAccidental": 1,
+    "keySig": 1,
+    "ledgerLine": 1,
+    "notehead": 4,
+    "slur": 1,
+    "stem": 4
+   },
+   "noteheads": 4,
+   "position_min": 3,
+   "position_max": 6,
+   "ledger_lines_max": 1,
+   "chord": false,
+   "second_voice": false,
+   "clefs": [
+    "G2"
+   ],
+   "key": 1,
+   "font": "Leland"
+  },
+  "c11": {
+   "classes": {
+    "dot": 1,
+    "notehead": 1,
+    "other:hairpin": 1,
+    "stem": 1
+   },
+   "noteheads": 1,
+   "position_min": 2,
+   "position_max": 2,
+   "ledger_lines_max": 0,
+   "chord": false,
+   "second_voice": false,
+   "clefs": [
+    "G2"
+   ],
+   "key": 1,
+   "font": "Leland"
+  },
+  "c12": {
+   "classes": {
+    "dot": 1,
+    "notehead": 1,
+    "stem": 1
+   },
+   "noteheads": 1,
+   "position_min": -2,
+   "position_max": -2,
+   "ledger_lines_max": 0,
+   "chord": false,
+   "second_voice": false,
+   "clefs": [
+    "G2"
+   ],
+   "key": 1,
+   "font": "Leland"
+  },
+  "c13": {
+   "classes": {
+    "clef": 1,
+    "dot": 1,
+    "keyAccidental": 1,
+    "keySig": 1,
+    "notehead": 1,
+    "stem": 1
+   },
+   "noteheads": 1,
+   "position_min": 1,
+   "position_max": 1,
+   "ledger_lines_max": 0,
+   "chord": false,
+   "second_voice": false,
+   "clefs": [
+    "C3"
+   ],
+   "key": 1,
+   "font": "Leland"
+  },
+  "c14": {
+   "classes": {
+    "notehead": 3,
+    "stem": 3
+   },
+   "noteheads": 3,
+   "position_min": 1,
+   "position_max": 3,
+   "ledger_lines_max": 0,
+   "chord": false,
+   "second_voice": false,
+   "clefs": [
+    "C3"
+   ],
+   "key": 1,
+   "font": "Leland"
+  },
+  "c15": {
+   "classes": {
+    "dot": 1,
+    "notehead": 1,
+    "stem": 1
+   },
+   "noteheads": 1,
+   "position_min": -1,
+   "position_max": -1,
+   "ledger_lines_max": 0,
+   "chord": false,
+   "second_voice": false,
+   "clefs": [
+    "C3"
+   ],
+   "key": 1,
+   "font": "Leland"
+  },
+  "c16": {
+   "classes": {
+    "clef": 1,
+    "keyAccidental": 1,
+    "keySig": 1,
+    "ledgerLine": 1,
+    "notehead": 2,
+    "stem": 2,
+    "tie": 1
+   },
+   "noteheads": 2,
+   "position_min": -4,
+   "position_max": 7,
+   "ledger_lines_max": 1,
+   "chord": false,
+   "second_voice": false,
+   "clefs": [
+    "F4"
+   ],
+   "key": 1,
+   "font": "Leland"
+  },
+  "c17": {
+   "classes": {
+    "dot": 1,
+    "ledgerLine": 1,
+    "notehead": 1,
+    "stem": 1,
+    "tie": 1
+   },
+   "noteheads": 1,
+   "position_min": -6,
+   "position_max": -6,
+   "ledger_lines_max": 1,
+   "chord": false,
+   "second_voice": false,
+   "clefs": [
+    "F4"
+   ],
+   "key": 1,
+   "font": "Leland"
+  },
+  "c18": {
+   "classes": {
+    "dot": 1,
+    "ledgerLine": 1,
+    "notehead": 1,
+    "stem": 1
+   },
+   "noteheads": 1,
+   "position_min": -6,
+   "position_max": -6,
+   "ledger_lines_max": 1,
+   "chord": false,
+   "second_voice": false,
+   "clefs": [
+    "F4"
+   ],
+   "key": 1,
+   "font": "Leland"
+  }
+ }
+}

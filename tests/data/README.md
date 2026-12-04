@@ -1,11 +1,13 @@
 # Test data
 
-Small scores used by the tests in `tests/generator/`. Only files that are in the
+Small scores used by the tests in `tests/generator/` and `tests/formats/`, and the
+end-to-end fixture `fixtures/trio` built from `fixture_trio.mei`. Only files that are in the
 public domain, or written for this project, are committed here.
 
 | file | source | licence |
 |---|---|---|
 | `stress.mei` | written for this project (copy of `spikes/label_extraction/scores/stress.mei`) | project file |
+| `fixture_trio.mei` | written for this project: the score of the stage file format fixture `fixtures/trio` (see `docs/formats.md`, section 14) | project file |
 | `edge_cases.mei` | written for this project: cross-staff notes at a clef change, a slur over four systems, hidden notes under a visible beam | project file |
 | `Schubert_Lindenbaum.mei` | MEI Sample Collection, via verovio.org: `https://raw.githubusercontent.com/rism-digital/verovio.org/d2da5e50270ff1aacf223a8180add56458b64ac1/examples/downloads/Schubert_Lindenbaum.mei` (SHA-256 `e157030edf3946fe3532ca5b0ea6bdde6e48b10e2bfd94d7393f93c41b8b3516`) | the file's `<availability>` reads: "This encoding is in the public domain. However, the sources used to create it may be under copyright. We believe their use by the MEI project for educational and research purposes is covered by the Fair Use doctrine. However, we will remove any material from the project archive when requested to do so by the copyright owner." Schubert's song (1827) is out of copyright. |
 

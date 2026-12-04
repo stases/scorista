@@ -1,0 +1,121 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mei xmlns="http://www.music-encoding.org/ns/mei" meiversion="5.1">
+  <!-- Written for scorista's stage file format fixture (tests/data/fixtures/trio).
+     Two systems of three bars, three staves each. Covers: instrument names, tempo text,
+     dynamics, a hairpin, a slur and a tie across the system break, a tie across a barline
+     inside a system, an eighth and two sixteenths under one beam (partial second beam),
+     a chord, two voices on one staff, a clef change inside a bar and one at the start of the
+     second system (printed as a courtesy clef after the last barline of the first system),
+     ledger-line notes above and below the staff, a staccato, a rest, a final barline. -->
+  <meiHead><fileDesc><titleStmt><title>Format fixture</title></titleStmt><pubStmt/></fileDesc></meiHead>
+  <music><body><mdiv><score>
+    <scoreDef meter.count="3" meter.unit="4" keysig="1s">
+      <staffGrp symbol="bracket" bar.thru="false">
+        <staffDef n="1" lines="5" clef.shape="G" clef.line="2"><label>Violin</label></staffDef>
+        <staffDef n="2" lines="5" clef.shape="C" clef.line="3"><label>Viola</label></staffDef>
+        <staffDef n="3" lines="5" clef.shape="F" clef.line="4"><label>Violoncello</label></staffDef>
+      </staffGrp>
+    </scoreDef>
+    <section>
+      <measure n="1">
+        <staff n="1"><layer n="1">
+          <note xml:id="v1a" pname="d" oct="5" dur="4"/>
+          <beam xml:id="vbeam1">
+            <note xml:id="v1b" pname="g" oct="5" dur="8"/>
+            <note xml:id="v1c" pname="a" oct="5" dur="16"/>
+            <note xml:id="v1d" pname="b" oct="5" dur="16"/>
+          </beam>
+          <note xml:id="v1e" pname="c" oct="6" dur="4"/>
+        </layer></staff>
+        <staff n="2"><layer n="1">
+          <note pname="b" oct="3" dur="2"/>
+          <note pname="d" oct="4" dur="4"/>
+        </layer></staff>
+        <staff n="3"><layer n="1">
+          <note pname="g" oct="2" dur="2"/>
+          <note pname="d" oct="3" dur="4"/>
+        </layer></staff>
+        <tempo staff="1" tstamp="1">Allegro</tempo>
+        <dynam staff="1" tstamp="1">p</dynam>
+        <dynam staff="3" tstamp="1">p</dynam>
+      </measure>
+      <measure n="2">
+        <staff n="1"><layer n="1">
+          <chord dur="2"><note pname="g" oct="4"/><note pname="d" oct="5"/><note pname="b" oct="5"/></chord>
+          <rest dur="4"/>
+        </layer></staff>
+        <staff n="2">
+          <layer n="1"><note pname="e" oct="4" dur="2" stem.dir="up"/><note pname="d" oct="4" dur="4" stem.dir="up"/></layer>
+          <layer n="2"><note pname="c" oct="4" dur="4" stem.dir="down"/><note pname="c" oct="4" dur="4" stem.dir="down"/><note pname="b" oct="3" dur="4" stem.dir="down"/></layer>
+        </staff>
+        <staff n="3"><layer n="1">
+          <note pname="g" oct="2" dur="4"/>
+          <clef shape="C" line="4"/>
+          <note pname="d" oct="4" dur="4"/>
+          <note pname="e" oct="4" dur="4"/>
+        </layer></staff>
+      </measure>
+      <measure n="3">
+        <staff n="1"><layer n="1">
+          <note pname="e" oct="5" dur="4"><artic artic="stacc"/></note>
+          <note pname="f" oct="5" dur="4"/>
+          <note xml:id="vs1" pname="g" oct="5" dur="4"/>
+        </layer></staff>
+        <staff n="2"><layer n="1">
+          <note pname="c" oct="4" dur="4"/>
+          <note pname="d" oct="4" dur="4"/>
+          <note pname="e" oct="4" dur="4"/>
+        </layer></staff>
+        <staff n="3"><layer n="1">
+          <note pname="e" oct="4" dur="4"/>
+          <note xml:id="ct1" pname="d" oct="4" dur="2"/>
+        </layer></staff>
+        <slur xml:id="vslur" staff="1" startid="#vs1" endid="#vs2" curvedir="above"/>
+        <tie xml:id="ctie1" staff="3" startid="#ct1" endid="#ct2"/>
+      </measure>
+      <sb/>
+      <scoreDef><staffGrp><staffDef n="3" clef.shape="F" clef.line="4"/></staffGrp></scoreDef>
+      <measure n="4">
+        <staff n="1"><layer n="1">
+          <note xml:id="vs2" pname="a" oct="5" dur="4"/>
+          <beam><note pname="g" oct="5" dur="8"/><note pname="f" oct="5" dur="8"/></beam>
+          <note pname="e" oct="5" dur="4"/>
+        </layer></staff>
+        <staff n="2"><layer n="1">
+          <note pname="d" oct="4" dur="2" dots="1"/>
+        </layer></staff>
+        <staff n="3"><layer n="1">
+          <note xml:id="ct2" pname="d" oct="4" dur="4"/>
+          <note pname="g" oct="2" dur="2"/>
+        </layer></staff>
+      </measure>
+      <measure n="5">
+        <staff n="1"><layer n="1">
+          <note pname="d" oct="5" dur="2" dots="1"/>
+        </layer></staff>
+        <staff n="2"><layer n="1">
+          <note pname="d" oct="4" dur="4"/>
+          <note pname="e" oct="4" dur="4"/>
+          <note pname="f" oct="4" dur="4"/>
+        </layer></staff>
+        <staff n="3"><layer n="1">
+          <note xml:id="ct3" pname="e" oct="2" dur="2" dots="1"/>
+        </layer></staff>
+        <hairpin xml:id="vhair" staff="1" form="cres" tstamp="1" tstamp2="0m+3"/>
+        <tie xml:id="ctie2" staff="3" startid="#ct3" endid="#ct4"/>
+      </measure>
+      <measure n="6" right="end">
+        <staff n="1"><layer n="1">
+          <note pname="g" oct="4" dur="2" dots="1"/>
+        </layer></staff>
+        <staff n="2"><layer n="1">
+          <note pname="b" oct="3" dur="2" dots="1"/>
+        </layer></staff>
+        <staff n="3"><layer n="1">
+          <note xml:id="ct4" pname="e" oct="2" dur="2" dots="1"/>
+        </layer></staff>
+        <dynam staff="1" tstamp="1">f</dynam>
+      </measure>
+    </section>
+  </score></mdiv></body></music>
+</mei>
