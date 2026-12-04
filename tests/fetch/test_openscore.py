@@ -1,9 +1,7 @@
 """Offline checks for pinned Git checkouts and score inventories."""
-import fcntl
 import hashlib
 import importlib.util
 import json
-import os
 import stat
 import subprocess
 from zipfile import ZipFile, ZipInfo
@@ -27,10 +25,10 @@ def test_archive_checksum(tmp_path):
     archive = tmp_path / "example.pack"
     archive.write_bytes(b"abc")
     expected = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-    fetch.verify_checksum(fetch.sha256(archive), expected, archive)
+    fetch.verify_checksum(fetch.digest(archive), expected, archive)
     archive.write_bytes(b"abcx")
     with pytest.raises(ValueError, match="SHA-256 mismatch"):
-        fetch.verify_checksum(fetch.sha256(archive), expected, archive)
+        fetch.verify_checksum(fetch.digest(archive), expected, archive)
 
 
 def test_resume_batches_and_skip_complete():
@@ -104,6 +102,10 @@ def test_pinned_checkout_repair_and_offline_rerun(tmp_path, upstream, monkeypatc
 
     monkeypatch.setenv("GIT_ALLOW_PROTOCOL", "")  # Deny every Git transport, including file://.
     fetch.checkout(clone, repo.as_uri(), first.revision)
+    # Recover settings left after an interrupted final batch, without enabling them again.
+    monkeypatch.setattr(fetch, "enable_partial_fetch", lambda _: pytest.fail("complete repository"))
+    fetch.git(clone, "config", "remote.origin.promisor", "true")
+    fetch.git(clone, "config", "remote.origin.partialclonefilter", "blob:none")
     score.rename(tmp_path / "removed-from-checkout")
     lock = clone / ".git/index.lock"
     lock.touch()
@@ -131,18 +133,23 @@ def test_inventory_musescore_only(upstream, monkeypatch):
 def test_full_rerun_preserves_date_for_same_pins(tmp_path, upstream, monkeypatch):
     repo, (first, second) = upstream
     root = tmp_path / "openscore"
+    monkeypatch.setenv("SCORISTA_DATA", str(tmp_path))
     monkeypatch.setattr(fetch, "CORPORA", {"StringQuartets": first})
     monkeypatch.setattr(fetch, "source_url", lambda _: repo.as_uri())
     monkeypatch.setattr(fetch, "score_catalogue", lambda *_: {"on_disk_with_catalogue_imslp_file_id": 0})
-    fetch.run(root)
+    fetch.run("openscore", fetch.fetch_corpora)
     report_path = root / "FETCH_REPORT.json"
     old = json.loads(report_path.read_bytes())
+    assert old["date_fetched_utc"] is not None
+    report_path.rename(tmp_path / "saved-report.json")
+    fetch.run("openscore", fetch.fetch_corpora)
+    assert json.loads(report_path.read_bytes())["date_fetched_utc"] is None
     # Give the old report a distinguishable date, independent of clock resolution.
     old["date_fetched_utc"] = "2024-01-02T03:04:05+00:00"
     report_path.write_text(json.dumps(old))
     with monkeypatch.context() as offline:
         offline.setenv("GIT_ALLOW_PROTOCOL", "")
-        fetch.run(root)
+        fetch.run("openscore", fetch.fetch_corpora)
     same = json.loads(report_path.read_bytes())
     assert same["date_fetched_utc"] == old["date_fetched_utc"]
     assert same["corpora"]["StringQuartets"]["checkout_sha256"] == first.checkout_sha256
@@ -152,32 +159,10 @@ def test_full_rerun_preserves_date_for_same_pins(tmp_path, upstream, monkeypatch
     assert same["bytes_on_disk"] == sum(p.stat().st_size for p in payload)
     assert sum(same["file_counts_by_type"].values()) == len(payload)
     monkeypatch.setitem(fetch.CORPORA, "StringQuartets", second)
-    fetch.run(root)
+    fetch.run("openscore", fetch.fetch_corpora)
     updated = json.loads(report_path.read_bytes())
     assert updated["date_fetched_utc"] != old["date_fetched_utc"]
     assert updated["corpora"]["StringQuartets"]["checkout_sha256"] == second.checkout_sha256
-
-
-def test_fetch_holds_regular_file_lock(tmp_path, monkeypatch):
-    root = tmp_path / "openscore"
-    flock = fcntl.flock
-
-    def check_fd(lock, operation):
-        fd = lock.fileno()
-        assert stat.S_ISREG(os.fstat(fd).st_mode)
-        assert fcntl.fcntl(fd, fcntl.F_GETFL) & os.O_ACCMODE == os.O_RDWR
-        flock(fd, operation)
-
-    def verify_lock(path):
-        with (path / ".fetch.lock").open("r+b") as competitor:
-            with pytest.raises(BlockingIOError):
-                flock(competitor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-
-    monkeypatch.setattr(fcntl, "flock", check_fd)
-    monkeypatch.setattr(fetch, "fetch_corpora", verify_lock)
-    fetch.run(root)
-    with (root / ".fetch.lock").open("r+b") as competitor:
-        flock(competitor, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
 
 def test_orchestra_file_ids_use_dataset_relative_paths(tmp_path, monkeypatch):

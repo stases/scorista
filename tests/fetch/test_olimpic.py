@@ -17,13 +17,6 @@ def test_published_urls():
         fetch.asset_url("unexpected")
 
 
-def test_size_guard():
-    fetch.check_size([1, fetch.LIMIT - 1])
-    for sizes in ([2, fetch.LIMIT - 1], [], [None], [0]):
-        with pytest.raises(ValueError):
-            fetch.check_size(sizes)
-
-
 def test_skip_requires_size_and_checksum(tmp_path, monkeypatch):
     path = tmp_path / fetch.SCANNED
     path.write_bytes(b"abc")
@@ -70,7 +63,6 @@ def test_reject_unsafe_member(tmp_path, name, kind, error):
 
 
 def test_complete_archives_offline(tmp_path, monkeypatch):
-    monkeypatch.setattr(fetch, "space_for", lambda *args: None)
     monkeypatch.chdir(tmp_path)
     sizes, hashes = {}, {}
     for name in fetch.SIZES:

@@ -6,7 +6,7 @@
 #SBATCH -A deltausers
 #SBATCH --gres=gpu:0
 #SBATCH -c 2
-#SBATCH --mem=8G
+#SBATCH --mem=4G
 #SBATCH -t 02:00:00
 set -euo pipefail
 : "${SCORISTA_DATA:?export SCORISTA_DATA before sbatch}"

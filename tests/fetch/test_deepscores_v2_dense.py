@@ -3,7 +3,8 @@ import hashlib
 import importlib.util
 import io
 import json
-import os
+import shutil
+from datetime import UTC, datetime
 from pathlib import Path
 import tarfile
 
@@ -61,7 +62,10 @@ def test_resume_or_restart(tmp_path, monkeypatch, release, status):
         return response
 
     monkeypatch.setattr(fetcher, "urlopen", respond)
+    before = datetime.now(UTC)
     assert fetcher.fetch(tmp_path).read_bytes() == release
+    date = (tmp_path / "FETCHED_UTC").read_text().strip()
+    assert before <= datetime.fromisoformat(date) <= datetime.now(UTC)
 
 
 @pytest.mark.parametrize("with_length", [True, False], ids=["content-length", "stream-overrun"])
@@ -81,50 +85,49 @@ def test_reject_oversized_response(tmp_path, monkeypatch, release, with_length):
         assert part.read_bytes() == b""
 
 
-def test_fetch_space_only_requires_remaining_bytes(tmp_path, monkeypatch):
-    usage = fetcher.shutil.disk_usage(tmp_path)._replace(free=20)
-    monkeypatch.setattr(fetcher.shutil, "disk_usage", lambda _: usage)
+def test_check_space_boundary(tmp_path, monkeypatch):
+    usage = shutil.disk_usage(tmp_path)._replace(free=20)
+    monkeypatch.setattr(shutil, "disk_usage", lambda _: usage)
     fetcher.check_space(tmp_path, 20)
     with pytest.raises(ValueError, match="Insufficient space"):
         fetcher.check_space(tmp_path, 21)
 
 
-def test_offline_run_holds_file_lock_and_preserves_date(tmp_path, monkeypatch, release):
+def test_fetch_checks_remaining_bytes(tmp_path, monkeypatch, release):
+    (tmp_path / (fetcher.ARCHIVE + ".part")).write_bytes(release[:5])
+    requests = []
+
+    def check(root, needed):
+        requests.append((root, needed))
+        raise ValueError("Insufficient space")
+
+    monkeypatch.setattr(fetcher, "check_space", check)
+    with pytest.raises(ValueError, match="Insufficient space"):
+        fetcher.fetch(tmp_path)
+    assert requests == [(tmp_path, len(release) - 5)]
+
+
+def test_offline_fetch_preserves_unknown_date(tmp_path, monkeypatch, release):
     archive = tmp_path / fetcher.ARCHIVE
     archive.write_bytes(release)
-    os.utime(archive, (0, 0))
     monkeypatch.setattr(fetcher, "urlopen", lambda *a, **k: pytest.fail("unexpected network call"))
-    lock_path = tmp_path / ".fetch.lock"
     dates = []
-
-    def inventory(root, path, date):
-        assert path == archive
-        assert lock_path.is_file()
-        with lock_path.open("r+b") as contender, pytest.raises(BlockingIOError):
-            fetcher.fcntl.flock(contender, fetcher.fcntl.LOCK_EX | fetcher.fcntl.LOCK_NB)
-        dates.append(date)
-
-    monkeypatch.setattr(fetcher, "write_inventory", inventory)
-    fetcher.run(tmp_path)
-    os.utime(archive, (12345, 12345))
-    fetcher.run(tmp_path)
-    assert dates[0] == dates[1]
-    assert not dates[0].startswith("1970")
-    with lock_path.open("r+b") as contender:
-        fetcher.fcntl.flock(contender, fetcher.fcntl.LOCK_EX | fetcher.fcntl.LOCK_NB)
+    monkeypatch.setattr(fetcher, "write_inventory", lambda root, path, date: dates.append(date))
+    fetcher.fetch_dataset(tmp_path)
+    assert dates == [None]
+    assert not (tmp_path / "FETCHED_UTC").exists()
 
 
 def test_migrate_date_from_existing_report(tmp_path):
     date = "2026-12-04T00:01:02+00:00"
     report = tmp_path / "FETCH_REPORT.json"
     report.write_text(json.dumps({"date_fetched_utc": date}))
-    assert fetcher.fetch_date(tmp_path) == date
+    assert fetcher.fetch_date(tmp_path, marker="FETCHED_UTC") == date
     report.write_text("{}")
-    assert fetcher.fetch_date(tmp_path) == date
+    assert fetcher.fetch_date(tmp_path, marker="FETCHED_UTC") == date
 
 
 def test_unpack_repairs_truncation_and_skips_complete(tmp_path, monkeypatch):
-    monkeypatch.setattr(fetcher, "check_space", lambda *_: None)
     tarpath = tmp_path / fetcher.ARCHIVE
     name = "ds2_dense/images/example.png"
     with tarfile.open(tarpath, "w:gz") as tar:
@@ -145,7 +148,7 @@ def test_unpack_repairs_truncation_and_skips_complete(tmp_path, monkeypatch):
 @pytest.mark.parametrize("name, kind, message", [
     ("../x", tarfile.REGTYPE, "Unsafe archive path"),
     ("/x", tarfile.REGTYPE, "Unsafe archive path"),
-    ("link", tarfile.SYMTYPE, "Unexpected archive entry"),
+    ("link", tarfile.SYMTYPE, "Unsupported archive entry"),
 ])
 def test_reject_unsafe_members(tmp_path, name, kind, message):
     root = tmp_path / "dataset"

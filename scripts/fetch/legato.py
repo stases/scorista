@@ -11,11 +11,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import quote
 
-from fetch_common import digest, fetch_date, run_locked, write_bytes, write_json
+from _common import digest, fetch_date, run, write_bytes, write_json
 
 SHARD = "data/train-00000-of-00001.parquet"
-LIMIT = 10_000_000_000
-RESERVE = 20_000_000_000
 
 
 @dataclass(frozen=True)
@@ -48,13 +46,6 @@ DATASETS = {
         36_556_934, "1fd1bbcbc28065d5cba779a4f163fdfe1f9884614a270f7086dc5250f572b398",
     ),
 }
-
-
-def check_size(sizes):
-    if not sizes or any(s is None or s <= 0 for s in sizes):
-        raise ValueError("Missing or invalid Parquet shard sizes")
-    if sum(sizes) > LIMIT:
-        raise ValueError(f"Download is {sum(sizes):,} bytes and exceeds 10 GB")
 
 
 def complete(path, size, expected):
@@ -137,17 +128,16 @@ def download(dataset, archives):
 
 
 def fetch(dataset, root):
-    check_size([dataset.size])
     archives = root / "archives"
     archive = archives / SHARD
     missing = not complete(archive, dataset.size, dataset.sha256)
     report = {"revision": dataset.revision, "dataset_page": dataset.page,
               "source_urls": [dataset.file_url(SHARD)], "published_sha256": {SHARD: dataset.sha256},
               "license_from_card": "cc-by-4.0"}
-    installed = sum(p.stat().st_size for p in root.rglob("*") if p.is_file())
-    if shutil.disk_usage(root).free - max(0, 4 * dataset.size - installed) < RESERVE:
-        raise ValueError("Insufficient free space to retain the 20 GB reserve")
     if missing:
+        installed = sum(p.stat().st_size for p in root.rglob("*") if p.is_file())
+        if shutil.disk_usage(root).free < max(0, 4 * dataset.size - installed):
+            raise ValueError("Insufficient free space for the shard and extracted pages")
         from huggingface_hub.errors import HfHubHTTPError
         try:
             download(dataset, archives)
@@ -183,4 +173,4 @@ def fetch(dataset, root):
 
 
 def main(name):
-    run_locked(name, lambda root: fetch(DATASETS[name], root))
+    run(name, lambda root: fetch(DATASETS[name], root))

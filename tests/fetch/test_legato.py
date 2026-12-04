@@ -28,13 +28,6 @@ def test_pinned_url(name, repo, revision):
             dataset.file_url(filename)
 
 
-def test_size_guard():
-    fetch.check_size([1, fetch.LIMIT - 1])
-    for sizes in ([2, fetch.LIMIT - 1], [], [None], [0]):
-        with pytest.raises(ValueError):
-            fetch.check_size(sizes)
-
-
 def test_skip_requires_verified_shard(tmp_path):
     path = tmp_path / "train.parquet"
     sha = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
@@ -109,6 +102,7 @@ def test_complete_shard_unpacks_offline(tmp_path, monkeypatch, name, filename):
     png = tiny_parquet(archive, filename)
     dataset = replace(fetch.DATASETS[name], size=archive.stat().st_size, sha256=fetch.digest(archive))
     monkeypatch.setattr(fetch, "download", lambda *a: pytest.fail("contacted Hub for complete shard"))
+    monkeypatch.setattr(fetch.shutil, "disk_usage", lambda _: pytest.fail("space check for complete shard"))
     report_path = tmp_path / "FETCH_REPORT.json"
     old_date = "2024-01-02T03:04:05+00:00"
     report_path.write_text(json.dumps({"date_fetched_utc": old_date}))

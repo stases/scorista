@@ -4,15 +4,12 @@
 # ///
 """Fetch the two OLiMPiC scanned release assets, including their alignment."""
 import json
-import shutil
 import subprocess
-import tarfile
 from collections import Counter
-from pathlib import Path
 from urllib.error import URLError
 from urllib.request import urlopen
 
-from fetch_common import digest, fetch_date, run_locked, write_bytes, write_json
+from _common import check_space, digest, fetch_date, run, unpack_tar as unpack, write_bytes, write_json
 
 RELEASE = "https://github.com/ufal/olimpic-icdar24/releases/download/datasets"
 API = "https://api.github.com/repos/ufal/olimpic-icdar24/releases/tags/datasets"
@@ -28,26 +25,12 @@ SHA256 = {
     SCANNED: "a84091b50154251b66d37b50806f98d8a6d758b4195d2aa9805d1b9cb78e6993",
     SOURCES: SOURCES_SHA256,
 }
-LIMIT = 10_000_000_000
-RESERVE = 20_000_000_000
 
 
 def asset_url(name):
     if name not in (SCANNED, SOURCES):
         raise ValueError(f"Unknown OLiMPiC asset {name}")
     return f"{RELEASE}/{name}"
-
-
-def check_size(sizes):
-    if not sizes or any(s is None or s <= 0 for s in sizes):
-        raise ValueError("Missing or invalid asset sizes")
-    if sum(sizes) > LIMIT:
-        raise ValueError(f"Download is {sum(sizes):,} bytes and exceeds 10 GB")
-
-
-def space_for(root, additional):
-    if shutil.disk_usage(root).free - additional < RESERVE:
-        raise ValueError("Insufficient free space to retain the 20 GB reserve")
 
 
 def complete(path, size, checks):
@@ -69,29 +52,6 @@ def download(path, size, checks):
     if not complete(part, size, checks):
         raise ValueError(f"Wrong size or checksum for {path.name}")
     part.replace(path)
-
-
-def unpack(archive, root):
-    root = root.resolve()
-    with tarfile.open(archive, "r|gz") as tar:
-        for member in tar:
-            path = root / member.name
-            if (not path.resolve().is_relative_to(root) or Path(member.name).is_absolute()
-                    or ".." in Path(member.name).parts):
-                raise ValueError(f"Unsafe archive path {member.name!r}")
-            if member.isdir():
-                path.mkdir(exist_ok=True, parents=True)
-                continue
-            if member.type not in (tarfile.REGTYPE, tarfile.AREGTYPE):
-                raise ValueError(f"Unsupported member {member.name!r}")
-            if path.is_file() and path.stat().st_size == member.size:
-                continue
-            path.parent.mkdir(exist_ok=True, parents=True)
-            space_for(root, member.size)
-            tmp = path.with_name(path.name + ".part")
-            with tar.extractfile(member) as src, tmp.open("wb") as out:
-                shutil.copyfileobj(src, out, length=1024 * 1024)
-            tmp.replace(path)
 
 
 def survey(root):
@@ -136,12 +96,11 @@ def release_assets():
 
 
 def fetch(root):
-    check_size(list(SIZES.values()))
     missing = [name for name, size in SIZES.items()
                if not complete(root / name, size, {"sha256": SHA256[name]})]
     if missing:
         installed = sum(p.stat().st_size for p in root.rglob("*") if p.is_file())
-        space_for(root, max(0, 3 * sum(SIZES.values()) - installed))
+        check_space(root, max(0, 3 * sum(SIZES.values()) - installed))
         assets = release_assets()
         for name in missing:
             checks = {"sha256": SHA256[name]}
@@ -164,7 +123,7 @@ def fetch(root):
     extracted.mkdir(exist_ok=True)
     for name in SIZES:
         print(f"Unpacking {name}", flush=True)
-        unpack(root / name, extracted)
+        unpack(root / name, extracted, create_dirs=True)
     report = survey(extracted)
     counts = report["file_counts_by_type"]
     counts.update({".tar.gz": 1, ".tar.gz.tgz": 1})
@@ -180,4 +139,4 @@ def fetch(root):
 
 
 if __name__ == "__main__":
-    run_locked("olimpic", fetch)
+    run("olimpic", fetch)

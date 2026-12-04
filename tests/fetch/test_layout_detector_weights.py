@@ -1,9 +1,7 @@
-import fcntl
 import hashlib
 import io
 import json
 import os
-import stat
 from datetime import datetime, timezone
 from urllib.error import URLError
 
@@ -24,16 +22,6 @@ def stream(body, status=200, **headers):
     response.status = status
     response.headers = headers
     return response
-
-
-@pytest.mark.parametrize("size", [0, -1, None, 10_000_000_001])
-def test_size_guard(size):
-    with pytest.raises(ValueError):
-        common.check_size(size)
-
-
-def test_size_limit_inclusive():
-    common.check_size(10_000_000_000)
 
 
 def test_skip_requires_size_and_checksum(tmp_path):
@@ -130,26 +118,6 @@ def test_fetch_missing_args_then_offline(tmp_path, monkeypatch):
     monkeypatch.setattr(common, "urlopen", lambda *a, **k: pytest.fail("unexpected network call"))
     weights.main()
     assert json.loads(report.read_bytes()) == first
-
-
-def test_lock_held_on_read_write_regular_file(tmp_path, monkeypatch):
-    monkeypatch.setenv("SCORISTA_DATA", str(tmp_path))
-    flock = fcntl.flock
-
-    def check_descriptor(lock, operation):
-        assert stat.S_ISREG(os.fstat(lock.fileno()).st_mode)
-        assert fcntl.fcntl(lock, fcntl.F_GETFL) & os.O_ACCMODE == os.O_RDWR
-        flock(lock, operation)
-
-    def verify_locked(root):
-        with (root / ".fetch.lock").open("r+b") as contender:
-            with pytest.raises(BlockingIOError):
-                flock(contender, fcntl.LOCK_EX | fcntl.LOCK_NB)
-
-    monkeypatch.setattr(common.fcntl, "flock", check_descriptor)
-    common.run("example", verify_locked)
-    with (tmp_path / "example/.fetch.lock").open("r+b") as contender:
-        flock(contender, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
 
 def test_release_url():

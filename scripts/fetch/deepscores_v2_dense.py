@@ -3,20 +3,14 @@
 # dependencies = []
 # ///
 """Fetch the original dense DeepScoresV2 release and inventory its annotations."""
-import fcntl
-import hashlib
 import json
 import os
 import re
-import shutil
-import ssl
-import sys
-import tarfile
 from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
-from datetime import UTC, datetime
-from pathlib import Path
 from urllib.request import Request, urlopen
+
+from _common import CHUNK, check_space, digest, fetch_date, run, unpack_tar as unpack, write_bytes, write_json
 
 DATASET = "deepscores_v2_dense"
 RECORD = "https://zenodo.org/records/4012193"
@@ -27,7 +21,6 @@ MD5 = "7237318e381e6e0848ec30eb82decb83"
 # Verified against the original dense release.
 SHA256 = "b08d7a9d34e62ad4854ddfbabc21a758c4bd2d93ff818457cc64e630602fc64e"
 LIMIT = 10_000_000_000
-CHUNK = 1024 * 1024
 POSITION = re.compile(r"(?:^|;)rel_position:([^;]+)")
 
 
@@ -40,18 +33,8 @@ def check_size(total):
         raise ValueError(f"Download size {total:,} bytes is unknown or exceeds the 10 GB limit")
 
 
-def digest(path, algorithm):
-    with path.open("rb") as stream:
-        return hashlib.file_digest(stream, algorithm).hexdigest()
-
-
 def complete(path):
-    return path.is_file() and path.stat().st_size == SIZE and digest(path, "sha256") == SHA256
-
-
-def check_space(root, needed):
-    if shutil.disk_usage(root).free < needed:
-        raise ValueError(f"Insufficient space for {needed:,} more bytes")
+    return path.is_file() and path.stat().st_size == SIZE and digest(path) == SHA256
 
 
 def fetch(root):
@@ -70,12 +53,7 @@ def fetch(root):
     check_space(root, SIZE - offset)
     print(f"Fetching {archive_url()} from byte {offset:,}", flush=True)
     request = Request(archive_url(), headers={"Range": f"bytes={offset}-"} if offset else {})
-    tls = ssl.create_default_context()
-    # uv's managed Python may not discover the cluster's system CA bundle.
-    system_bundle = Path("/etc/pki/tls/certs/ca-bundle.crt")
-    if system_bundle.is_file() and not os.getenv("SSL_CERT_FILE"):
-        tls.load_verify_locations(cafile=system_bundle)
-    with urlopen(request, timeout=120, context=tls) as response:
+    with urlopen(request, timeout=120) as response:
         if response.status == 206:
             if response.headers.get("Content-Range") != f"bytes {offset}-{SIZE - 1}/{SIZE}":
                 raise ValueError("Unexpected Content-Range for dense archive")
@@ -103,32 +81,8 @@ def fetch(root):
     if digest(part, "md5") != MD5:
         raise ValueError("Downloaded archive does not match the published MD5")
     part.replace(target)
+    fetch_date(root, downloaded=True, marker="FETCHED_UTC")
     return target
-
-
-def unpack(archive, root):
-    root = root.resolve()
-    files = []
-    with tarfile.open(archive, "r|gz") as tar:
-        for member in tar:
-            rel = Path(member.name)
-            path = root / rel
-            if rel.is_absolute() or ".." in rel.parts or not path.resolve().is_relative_to(root):
-                raise ValueError(f"Unsafe archive path {rel}")
-            if member.isdir():
-                continue
-            if not member.isfile():
-                raise ValueError(f"Unexpected archive entry {rel}")
-            files.append(path)
-            if path.is_file() and path.stat().st_size == member.size:
-                continue
-            check_space(root, member.size)
-            path.parent.mkdir(parents=True, exist_ok=True)
-            partial = path.with_name(path.name + ".part")
-            with tar.extractfile(member) as src, partial.open("wb") as dest:
-                shutil.copyfileobj(src, dest, length=CHUNK)
-            partial.replace(path)
-    return files
 
 
 def split_stats(path):
@@ -159,30 +113,8 @@ def split_stats(path):
     return dict(counts, rel_position_range=ranges), classes, used
 
 
-def write_text(path, text):
-    if path.exists() and path.read_text() == text:
-        return
-    part = path.with_name(path.name + ".part")
-    part.write_text(text)
-    part.replace(path)
-
-
-def fetch_date(root):
-    marker = root / "FETCHED_UTC"
-    if marker.is_file():
-        return marker.read_text().strip()
-    # Preserve the date already recorded for installations predating the marker.
-    report = root / "FETCH_REPORT.json"
-    if report.exists():
-        date = json.loads(report.read_text())["date_fetched_utc"]
-    else:
-        date = datetime.now(UTC).isoformat()
-    write_text(marker, date + "\n")
-    return date
-
-
 def write_inventory(root, archive, date):
-    write_text(root / "SHA256SUMS", f"{SHA256}  {ARCHIVE}\n")
+    write_bytes(root / "SHA256SUMS", f"{SHA256}  {ARCHIVE}\n".encode())
     files = unpack(archive, root)
     splits = {}
     classes = {}
@@ -211,21 +143,15 @@ def write_inventory(root, archive, date):
         "deepscores_classes_declared": len(classes), "deepscores_classes_observed": len(used),
         "annotation_files": splits,
     }
-    write_text(root / "FETCH_REPORT.json", json.dumps(report, indent=2, sort_keys=True) + "\n")
+    write_json(root / "FETCH_REPORT.json", report)
     print(json.dumps(report, indent=2))
 
 
-def run(root):
-    root = root.resolve()
-    root.mkdir(exist_ok=True, parents=True)
-    with (root / ".fetch.lock").open("a+b") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        archive = fetch(root)
-        date = fetch_date(root)
-        write_inventory(root, archive, date)
+def fetch_dataset(root):
+    archive = fetch(root)
+    date = fetch_date(root, marker="FETCHED_UTC")
+    write_inventory(root, archive, date)
 
 
 if __name__ == "__main__":
-    if not os.environ.get("SCORISTA_DATA"):
-        sys.exit("Set SCORISTA_DATA to the shared dataset directory")
-    run(Path(os.environ["SCORISTA_DATA"]) / DATASET)
+    run(DATASET, fetch_dataset)

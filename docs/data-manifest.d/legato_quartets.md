@@ -8,7 +8,7 @@
 - **Date fetched (UTC)** 2026-12-04T07:21:08.924556+00:00
 - **Size on disk** 533,377,859 apparent bytes. The shard, extracted pages and JSONL index total 533,363,150 bytes, and the work index adds 14,709 bytes.
 - **Path under `$SCORISTA_DATA`** `$SCORISTA_DATA/legato_quartets`
-- **Counts** 252 pages with distinct filenames, 252 scan PNGs, 252 render PNGs, 252 MusicXML files, one Parquet shard and two indexes (one JSONL, one TSV). Each extracted image and MusicXML matched its original row byte for byte. All MusicXML files parsed as scores.
+- **Counts** 252 pages with distinct filenames, 252 scan PNGs, 252 render PNGs, 252 MusicXML files, one Parquet shard and two indexes (one JSONL, one TSV). Each extracted image and MusicXML matched its original row byte for byte. All MusicXML files parsed as well-formed XML.
 - **Anything not verified** Musical transcription accuracy and visual alignment. Sample PNGs were decoded. The fetch used the existing login.
 
 All seven works are complete scores and also appear in the OpenScore String Quartets corpus. Exclude all seven from training renders. Use the per-page work assignments in `$SCORISTA_DATA/legato_quartets/works.tsv` for splitting. Some MusicXML measure numbers are irregular (for example, `X8`). Do not use measure numbers as keys.

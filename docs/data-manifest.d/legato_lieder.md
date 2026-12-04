@@ -9,5 +9,5 @@
 - **Date fetched (UTC)** 2026-12-04T07:23:48.369996+00:00
 - **Size on disk** 79,156,989 apparent bytes for the shard, extracted page files and index.
 - **Path under `$SCORISTA_DATA`** `$SCORISTA_DATA/legato_lieder`
-- **Counts** 64 pages with distinct filenames, 64 scan PNGs, 64 render PNGs, 64 MusicXML files, one Parquet shard and one JSONL index. Each extracted image and MusicXML matched its original row byte for byte. All MusicXML files parsed as scores.
+- **Counts** 64 pages with distinct filenames, 64 scan PNGs, 64 render PNGs, 64 MusicXML files, one Parquet shard and one JSONL index. Each extracted image and MusicXML matched its original row byte for byte. All MusicXML files parsed as well-formed XML.
 - **Anything not verified** Musical transcription accuracy and visual alignment. Sample PNGs were decoded. The fetch used the existing login.

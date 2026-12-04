@@ -80,7 +80,7 @@ def test_complete_archive_fetch_is_offline(tmp_path, monkeypatch):
     }).encode()
     with zipfile.ZipFile(archive, "w") as source:
         source.writestr("coco/all_annotations.json", inventory)
-    asset = common.Asset(archive.name, archive.stat().st_size, common.sha256(archive))
+    asset = common.Asset(archive.name, archive.stat().st_size, common.digest(archive))
     monkeypatch.setattr(fetch, "ARCHIVE", asset)
     monkeypatch.setattr(common, "urlopen", lambda *a, **k: pytest.fail("unexpected network call"))
     fetch.main()

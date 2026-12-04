@@ -4,7 +4,6 @@
 # ///
 """Fetch immutable, depth-one OpenScore repositories. Only GitHub is contacted."""
 import csv
-import fcntl
 import hashlib
 import json
 import os
@@ -18,6 +17,8 @@ from datetime import datetime, timezone
 from pathlib import Path, PureWindowsPath
 from typing import NamedTuple
 from xml.etree import ElementTree
+
+from _common import digest, run, write_bytes
 
 
 class Snapshot(NamedTuple):
@@ -81,6 +82,11 @@ def local_objects(path):
     return set(output.decode().splitlines())
 
 
+def enable_partial_fetch(path):
+    git(path, "config", "remote.origin.promisor", "true")
+    git(path, "config", "remote.origin.partialclonefilter", "blob:none")
+
+
 def checkout(path, url, revision, checkout_bytes=None):
     # init + depth-one fetch targets an exact SHA even after upstream HEAD moves.
     path.mkdir(exist_ok=True)
@@ -92,12 +98,13 @@ def checkout(path, url, revision, checkout_bytes=None):
     except FileNotFoundError:
         pass
     git(path, "config", "remote.origin.url", url)
-    git(path, "config", "remote.origin.promisor", "true")
-    git(path, "config", "remote.origin.partialclonefilter", "blob:none")
     git(path, "config", "gc.auto", "0")
     git(path, "config", "fetch.unpackLimit", "1")
     complete = local_objects(path)
+    downloaded = False
     if revision not in complete:
+        downloaded = True
+        enable_partial_fetch(path)
         git(path, "fetch", "--no-tags", "--depth=1", "--filter=blob:none", "origin", revision)
         # A server may also send blobs in the initial fetch.
         complete = local_objects(path)
@@ -112,12 +119,18 @@ def checkout(path, url, revision, checkout_bytes=None):
             required += checkout_bytes + checkout_bytes // 100 + 32 * 1024**2
         if shutil.disk_usage(path).free < required:
             raise ValueError(f"{path.name}: estimated checkout needs {required:,} additional free bytes")
-    for batch in missing_batches(blobs, complete):
-        git(path, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head",
-            "--recurse-submodules=no", "--stdin", "origin", stdin=("\n".join(batch) + "\n").encode())
+    if not complete.issuperset(blobs):
+        downloaded = True
+        enable_partial_fetch(path)
+        for batch in missing_batches(blobs, complete):
+            git(path, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head",
+                "--recurse-submodules=no", "--stdin", "origin", stdin=("\n".join(batch) + "\n").encode())
     # With all pinned objects present, subsequent checks and consumers operate locally.
-    git(path, "config", "--unset-all", "remote.origin.promisor")
-    git(path, "config", "--unset-all", "remote.origin.partialclonefilter")
+    # Also clear settings left by an interrupted fetch that received its last batch.
+    keys = git(path, "config", "--local", "--name-only", "--list").splitlines()
+    for key in ("remote.origin.promisor", "remote.origin.partialclonefilter"):
+        if key.encode() in keys:
+            git(path, "config", "--unset-all", key)
     if (path / ".git/HEAD").read_text().strip() != revision:
         git(path, "checkout", "--quiet", "--detach", revision)
     # A previous interrupted checkout (or missing file) can leave HEAD valid.
@@ -129,11 +142,7 @@ def checkout(path, url, revision, checkout_bytes=None):
     status = git(path, "status", "--porcelain", "--untracked-files=all")
     if git(path, "rev-parse", "HEAD").decode().strip() != revision or status:
         raise ValueError(f"Incomplete checkout of {url} at {revision}")
-
-
-def sha256(path):
-    with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
+    return downloaded
 
 
 def verify_checksum(digest, expected, name):
@@ -280,20 +289,16 @@ def inventory(path, files=None):
     }
 
 
-def write_atomic(path, content):
-    tmp = path.with_suffix(".tmp")
-    tmp.write_bytes(content)
-    tmp.replace(path)
-
-
 def fetch_corpora(root):
     sums = bytearray()
     corpora = {}
+    downloaded = False
     for name, pin in CORPORA.items():
         print(f"Checking {name} at {pin.revision}", flush=True)
         path = root / name
         url = source_url(pin.repo)
-        checkout(path, url, pin.revision, pin.checkout_bytes)
+        if checkout(path, url, pin.revision, pin.checkout_bytes):
+            downloaded = True
         tree = git(path, "rev-parse", "HEAD^{tree}").decode().strip()
         if tree != pin.tree:
             raise ValueError(f"{name}: expected tree {pin.tree}, found {tree}")
@@ -303,23 +308,25 @@ def fetch_corpora(root):
             raise ValueError(f"{name}: checked-out file sizes differ from the pinned total {pin.checkout_bytes}")
         checksum = hashlib.sha256()
         for file in files:
-            digest = sha256(file)
-            checksum.update(checksum_line(digest, file.relative_to(path)))
-            sums.extend(checksum_line(digest, file.relative_to(root)))
-        digest = checksum.hexdigest()
-        verify_checksum(digest, pin.checkout_sha256, name)
-        corpora[name] = {"source_url": url, "revision": pin.revision, "tree": tree, "checkout_sha256": digest, **facts}
-        print(f"{name}: verified checkout SHA-256 {digest}", flush=True)
+            file_hash = digest(file)
+            checksum.update(checksum_line(file_hash, file.relative_to(path)))
+            sums.extend(checksum_line(file_hash, file.relative_to(root)))
+        checkout_hash = checksum.hexdigest()
+        verify_checksum(checkout_hash, pin.checkout_sha256, name)
+        corpora[name] = {"source_url": url, "revision": pin.revision, "tree": tree, "checkout_sha256": checkout_hash, **facts}
+        print(f"{name}: verified checkout SHA-256 {checkout_hash}", flush=True)
 
-    write_atomic(root / "SHA256SUMS", sums)
+    write_bytes(root / "SHA256SUMS", sums)
     report_path = root / "FETCH_REPORT.json"
-    fetched = datetime.now(timezone.utc).isoformat()
+    fetched = None
     if report_path.exists():
         previous = json.loads(report_path.read_text())
         old_pins = {name: facts["revision"] for name, facts in previous["corpora"].items()}
         if old_pins == {name: pin.revision for name, pin in CORPORA.items()}:
-            fetched = previous["date_fetched_utc"]
-    excluded = {report_path, report_path.with_suffix(".tmp"), root / ".fetch.lock"}
+            fetched = previous.get("date_fetched_utc")
+    if fetched is None and downloaded:
+        fetched = datetime.now(timezone.utc).isoformat()
+    excluded = {report_path, root / "FETCH_REPORT.json.part", report_path.with_suffix(".tmp"), root / ".fetch.lock"}
     files = [p for p in root.rglob("*") if p not in excluded and p.is_file()]
     report = {
         "date_fetched_utc": fetched, "corpora": corpora,
@@ -327,19 +334,10 @@ def fetch_corpora(root):
         "bytes_definition": "Apparent file bytes including Git metadata and SHA256SUMS, excluding FETCH_REPORT.json and .fetch.lock.",
         "file_counts_by_type": dict(sorted(Counter(p.suffix or "(none)" for p in files).items())),
     }
-    write_atomic(report_path, (json.dumps(report, ensure_ascii=False, indent=2) + "\n").encode())
+    write_bytes(report_path, (json.dumps(report, ensure_ascii=False, indent=2) + "\n").encode())
     print(f"Wrote {report_path.name}: {report['bytes_on_disk']:,} apparent bytes, fetched {fetched}.", flush=True)
     print(f"Verified {sum(c['unique_scores'] for c in corpora.values())} scores.", flush=True)
 
 
-def run(root):
-    root.mkdir(parents=True, exist_ok=True)
-    with (root / ".fetch.lock").open("a+b") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        fetch_corpora(root)
-
-
 if __name__ == "__main__":
-    if not os.environ.get("SCORISTA_DATA"):
-        raise SystemExit("Set SCORISTA_DATA to the shared dataset directory.")
-    run(Path(os.environ["SCORISTA_DATA"]) / "openscore")
+    run("openscore", fetch_corpora)

@@ -4,6 +4,8 @@ import fcntl
 import hashlib
 import json
 import os
+import shutil
+import tarfile
 from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -11,7 +13,6 @@ from http.client import HTTPException
 from pathlib import Path
 from urllib.request import Request, urlopen
 
-LIMIT = 10_000_000_000
 CHUNK = 1024 * 1024
 
 
@@ -23,18 +24,13 @@ class Asset:
     asset_id: int | None = None
 
 
-def check_size(size):
-    if type(size) is not int or size <= 0 or size > LIMIT:
-        raise ValueError(f"Invalid download size {size!r} (10 GB limit)")
-
-
-def sha256(path):
+def digest(path, algorithm="sha256"):
     with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
+        return hashlib.file_digest(stream, algorithm).hexdigest()
 
 
-def is_complete(path, size, digest):
-    return path.is_file() and path.stat().st_size == size and sha256(path) == digest
+def is_complete(path, size, expected):
+    return path.is_file() and path.stat().st_size == size and digest(path) == expected
 
 
 def release_metadata(url):
@@ -86,16 +82,68 @@ def download(path, partial, url, asset):
                 remaining -= len(chunk)
     if remaining:
         raise ValueError(f"Incomplete download: {remaining} bytes still needed")
-    if sha256(partial) != asset.sha256:
+    if digest(partial) != asset.sha256:
         raise ValueError(f"SHA-256 mismatch for {path.name}")
     partial.replace(path)
     print(f"Downloaded {path.name} ({asset.size - offset} bytes)")
 
 
-def atomic_text(path, value):
-    pending = path.with_suffix(path.suffix + ".part")
-    pending.write_text(value, encoding="utf-8")
-    pending.replace(path)
+def write_bytes(path, data):
+    if path.is_file() and path.read_bytes() == data:
+        return
+    tmp = path.with_name(path.name + ".part")
+    tmp.write_bytes(data)
+    tmp.replace(path)
+
+
+def write_json(path, data):
+    write_bytes(path, (json.dumps(data, indent=2, sort_keys=True) + "\n").encode())
+
+
+def fetch_date(root, *, downloaded=False, marker=".fetch-date"):
+    """Persist completion before extraction, including dates from legacy reports."""
+    stamp = root / marker
+    if stamp.is_file():
+        return stamp.read_text().strip()
+    report = root / "FETCH_REPORT.json"
+    date = json.loads(report.read_bytes()).get("date_fetched_utc") if report.exists() else None
+    if not date and downloaded:
+        date = datetime.now(timezone.utc).isoformat()
+    if date:
+        write_bytes(stamp, (date + "\n").encode())
+    return date
+
+
+def check_space(root, needed):
+    if shutil.disk_usage(root).free < needed:
+        raise ValueError(f"Insufficient space for {needed:,} more bytes")
+
+
+def unpack_tar(archive, root, *, create_dirs=False):
+    root = root.resolve()
+    files = []
+    with tarfile.open(archive, "r|gz") as tar:
+        for member in tar:
+            rel = Path(member.name)
+            path = root / rel
+            if rel.is_absolute() or ".." in rel.parts or not path.resolve().is_relative_to(root):
+                raise ValueError(f"Unsafe archive path {rel}")
+            if member.isdir():
+                if create_dirs:
+                    path.mkdir(parents=True, exist_ok=True)
+                continue
+            if member.type not in (tarfile.REGTYPE, tarfile.AREGTYPE):
+                raise ValueError(f"Unsupported archive entry {rel}")
+            files.append(path)
+            if path.is_file() and path.stat().st_size == member.size:
+                continue
+            check_space(root, member.size)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            partial = path.with_name(path.name + ".part")
+            with tar.extractfile(member) as src, partial.open("wb") as dest:
+                shutil.copyfileobj(src, dest, length=CHUNK)
+            partial.replace(path)
+    return files
 
 
 def read_json(path):
@@ -112,7 +160,6 @@ def fetch_assets(root, repo, tag, assets):
     dates = read_json(dates_path)
     published = previous.get("published_checksum")
     for asset in assets:
-        check_size(asset.size)
         path = root / asset.name
         partial = path.with_suffix(path.suffix + ".part")
         url = f"https://github.com/{repo}/releases/download/{tag}/{asset.name}"
@@ -142,10 +189,10 @@ def fetch_assets(root, repo, tag, assets):
             date = datetime.now(timezone.utc).isoformat()
         if dates.get(asset.name) is None and date is not None:
             dates[asset.name] = date
-            atomic_text(dates_path, json.dumps(dates, indent=2) + "\n")
+            write_bytes(dates_path, (json.dumps(dates, indent=2) + "\n").encode())
 
     checksums = {asset.name: asset.sha256 for asset in assets}
-    atomic_text(root / "SHA256SUMS", "".join(f"{digest}  {name}\n" for name, digest in checksums.items()))
+    write_bytes(root / "SHA256SUMS", "".join(f"{sha}  {name}\n" for name, sha in checksums.items()).encode())
     return {
         "source_urls": [*urls, metadata_url],
         "release_tag": tag,
@@ -167,7 +214,7 @@ def write_report(root, report):
         file_counts_per_type=dict(sorted(Counter(p.suffix.lower() or "(none)" for p in files).items())),
     )
     contents = json.dumps(report, indent=2)
-    atomic_text(root / "FETCH_REPORT.json", contents + "\n")
+    write_bytes(root / "FETCH_REPORT.json", (contents + "\n").encode())
     print(contents)
 
 
@@ -176,8 +223,9 @@ def run(dataset, fetch):
         raise SystemExit("Set SCORISTA_DATA to the dataset storage directory")
     # uv's standalone Python may not discover the cluster's system CA bundle.
     if Path("/etc/pki/tls/certs/ca-bundle.crt").is_file():
-        os.environ.setdefault("SSL_CERT_FILE", "/etc/pki/tls/certs/ca-bundle.crt")
-    root = Path(os.environ["SCORISTA_DATA"]) / dataset
+        bundle = os.environ.setdefault("SSL_CERT_FILE", "/etc/pki/tls/certs/ca-bundle.crt")
+        os.environ.setdefault("REQUESTS_CA_BUNDLE", bundle)
+    root = (Path(os.environ["SCORISTA_DATA"]) / dataset).resolve()
     root.mkdir(parents=True, exist_ok=True)
     with (root / ".fetch.lock").open("a+b") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
