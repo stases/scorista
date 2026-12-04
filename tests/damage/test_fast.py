@@ -48,11 +48,12 @@ def test_fast_matches_reference(page, preset, seed):
     fast = np.asarray(apply_fast(page, recipe, seed)).astype(int)
     assert fast.shape == ref.shape
     flips = ((ref < 128) != (fast < 128)).sum() / max((ref < 128).sum(), 1)
+    diff = np.abs(ref - fast)
+    print(f"{preset} seed {seed}: flips {flips:.4%}, max diff {diff.max()}, mean {diff.mean():.3f}")
     if preset == "engraved_full":
         assert set(np.unique(fast)) <= {0, 255}
         assert flips <= 0.002, flips
     else:
-        diff = np.abs(ref - fast)
         assert diff.max() <= 16 and diff.mean() <= 0.5 and flips <= 0.02, (diff.max(), flips)
 
 

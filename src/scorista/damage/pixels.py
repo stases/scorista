@@ -332,7 +332,9 @@ def region_step(pixels, step, key, origin=(0, 0)):
             sub = int(hash_uniform(key, [3])[0] * 2**62)
             codes = field_noise(sub, origin[0], origin[1], w, h, max(patch_scale, 1.0))
             limit = 128 + NOISE_UNIT * NormalDist().inv_cdf(min(max(patch, 1e-6), 1 - 1e-6))
-            return np.where(codes < limit, spread, pixels)
+            out = pixels.copy()
+            cv2.copyTo(spread, cv2.compare(codes, float(limit), cv2.CMP_LT), out)
+            return out
         case Blots(per_mpx, radius, value) if per_mpx >= 0 and radius > 0 and 0 <= value <= 255:
             return _blots(pixels, step, key, origin)
     raise ValueError(f"invalid region step: {step}")
