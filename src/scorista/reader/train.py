@@ -133,6 +133,7 @@ class Task:
     keep_predictions = False  # the validator keeps each image's boxes (`StripValidator.kept`)
     received_every: int | None = None  # steps between dumps of training batches as received
     received_count = 16  # images per dump (the first 4 also go to W&B)
+    notehead_positions = True  # a meta.json in the label set describes notehead positions
 
     def setup(self, label_dir: Path, spec: dict) -> None:
         """Called once before training, after the run folder is checked."""
@@ -1429,7 +1430,7 @@ def main(argv=None, task: Task = READER) -> int:
 
     groups = task.groups(names)  # fails before training if a class has no group
     meta = None
-    if (label_dir / "meta.json").exists():
+    if task.notehead_positions and (label_dir / "meta.json").exists():
         from scorista.reader.train_positions import load_meta
 
         meta = load_meta(label_dir / "meta.json")

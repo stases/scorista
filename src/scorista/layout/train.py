@@ -51,6 +51,7 @@ class LayoutTask(shared.Task):
     group_section = False
     damage = DAMAGE
     keep_predictions = True
+    notehead_positions = False
     received_every = 2 * SAMPLE_EVERY
 
     def setup(self, label_dir: Path, spec: dict) -> None:
