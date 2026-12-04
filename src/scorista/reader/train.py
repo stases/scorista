@@ -35,6 +35,10 @@ training strips (validation transforms); validation, the best-checkpoint choice 
 the re-estimated statistics. `val/bn_drift_sd` is the largest distance, in stored running
 standard deviations, between the stored running means and the re-measured ones: an early warning
 for stale statistics.
+
+What differs between detectors trained with this script is a `Task`: `READER` here, the layout
+detector's in `scorista.layout.train`. A task can add scan damage drawn afresh for every
+training image (`Task.damage`, a `scorista.scanaug.ScanDamage`; off for the reader).
 """
 
 from __future__ import annotations
@@ -53,6 +57,7 @@ import time
 from collections import deque
 from copy import copy
 from pathlib import Path
+from typing import ClassVar
 
 from scorista.reader.diagnostics import (
     PER_CLASS_COLUMNS,
@@ -109,6 +114,49 @@ DEFAULT_EPOCHS = 100
 # with momentum 0.9, but warmup then ramps momentum to args.momentum (0.937) while the log says
 # 0.9. Explicit values make the run say what it does; warmup_bias_lr 0.0 keeps auto's bias warmup.
 OPTIMIZER = dict(optimizer="MuSGD", lr0=0.005, momentum=0.9, warmup_bias_lr=0.0)
+
+
+class Task:
+    """What differs between the detectors this script trains; the defaults are the symbol
+    reader's. A subclass may override the attributes and the hooks."""
+
+    run_root = "first-reader"  # runs live in $SCORISTA_DATA/runs/<run_root>/<run name>
+    imgsz = IMGSZ
+    batch = DEFAULT_BATCH
+    augment: ClassVar[dict] = AUGMENT
+    max_det: int | None = None  # None: Ultralytics' default
+    sample_every = SAMPLE_EVERY
+    bn_images = BN_STRIPS
+    group_section = True  # log the `groups` section
+    damage = None  # scorista.scanaug.ScanDamage drawn for every training image, or None
+    staff_spaces: dict | None = None  # {image stem: staff space px}, needed with `damage`
+    keep_predictions = False  # the validator keeps each image's boxes (`StripValidator.kept`)
+    received_every: int | None = None  # steps between dumps of training batches as received
+    received_count = 16  # images per dump (the first 4 also go to W&B)
+
+    def setup(self, label_dir: Path, spec: dict) -> None:
+        """Called once before training, after the run folder is checked."""
+
+    def groups(self, names: dict[int, str]) -> dict[int, str]:
+        return class_groups(names)
+
+    def samples(self, label_dir: Path, spec: dict) -> dict:
+        """{split: [image path, or (caption, RGB uint8 array) without references]}."""
+        return {
+            split: [str(p) for p in choose_samples(label_dir / spec[split])]
+            for split in ("val", "train")
+        }
+
+    def on_validation(self, trainer, logger) -> dict:
+        """Extra scalars to log after each training validation."""
+        return {}
+
+    def config(self) -> dict:
+        """Extra W&B config."""
+        return {}
+
+
+READER = Task()
 
 
 def data_root() -> Path:
@@ -351,7 +399,10 @@ def validation_view(train_dataset, val_dataset):
 
 def strip_classes():
     """Dataset, validator and trainer subclasses (defined here so importing needs no torch)."""
+    from copy import deepcopy
+
     import numpy as np
+    import torch
     from ultralytics.data.dataset import YOLODataset
     from ultralytics.models.yolo.detect import DetectionTrainer, DetectionValidator
     from ultralytics.utils import LOGGER
@@ -379,6 +430,53 @@ def strip_classes():
             self.batch_shapes = np.array([[h, w]])
             self.batch = np.zeros(len(self.labels), dtype=int)
 
+        damage = None  # Task.damage, for the training dataset (and its BatchNorm view)
+        staff_spaces = None  # {image stem: staff space px} of the stored pages, with damage
+        epoch = None  # the epoch of the sample being made, from EpochSampler
+
+        def __init__(self, *args, damage=None, staff_spaces=None, **kwargs):
+            self.damage, self.staff_spaces = damage, staff_spaces
+            super().__init__(*args, **kwargs)
+
+        def build_transforms(self, hyp):
+            """With damage the training transforms are those of validation (padding to the
+            batch shape, never scaling down, then Format): Ultralytics' augmentation would
+            filter thin boxes and rescale pages; the damage step does all of it."""
+            if self.damage is None or not self.augment:
+                return super().build_transforms(hyp)
+            self.augment = False
+            try:
+                return super().build_transforms(hyp)
+            finally:
+                self.augment = True
+
+        def __getitem__(self, index):
+            if isinstance(index, tuple):  # (index, epoch) from EpochSampler
+                index, self.epoch = index
+            return super().__getitem__(index)
+
+        def get_image_and_label(self, index):
+            """With damage: the stored page, read from its raw array (`raw/` next to `images/`,
+            memory-mapped; no cache, no Ultralytics image buffer), scaled and damaged by a
+            recipe drawn from (damage seed, index, epoch) in training and from (damage seed,
+            index) in other views (the BatchNorm re-estimation), its boxes moved by the same
+            map. The batch shape holds the page, so nothing after this step rescales it."""
+            if self.damage is None:
+                return super().get_image_and_label(index)
+            seed = [self.damage.seed, index]
+            if self.augment:
+                if self.epoch is None:
+                    raise RuntimeError("training damage needs the epoch from EpochSampler")
+                seed.append(self.epoch)
+            label = deepcopy(self.labels[index])
+            label.pop("shape", None)
+            raw = np.load(raw_path(Path(self.im_files[index])), mmap_mode="r")
+            stem = Path(self.im_files[index]).stem
+            label = damage_label(label, raw, self.damage, self.staff_spaces[stem], seed)
+            label["rect_shape"] = rect = self.batch_shapes[self.batch[index]]
+            assert label["img"].shape[0] <= rect[0] and label["img"].shape[1] <= rect[1]
+            return self.update_labels_info(label)
+
         def load_image(self, i, rect_mode=True, resize_short=False):
             im = self._load_source(i)
             if im.ndim == 2:
@@ -388,8 +486,12 @@ def strip_classes():
                 raise ValueError(f"{self.im_files[i]} is {w0}x{h0}, larger than imgsz {self.imgsz}")
             return im, (h0, w0), (h0, w0)
 
-    def strip_dataset(img_path, args, data, stride, mode, batch=None, fraction=1.0):
+    def strip_dataset(
+        img_path, args, data, stride, mode, batch=None, fraction=1.0, damage=None, staff_spaces=None
+    ):
         return StripDataset(
+            damage=damage,
+            staff_spaces=staff_spaces,
             img_path=img_path,
             imgsz=args.imgsz,
             batch_size=batch,
@@ -407,6 +509,37 @@ def strip_classes():
             fraction=fraction,
         )
 
+    def damage_label(label, raw, damage, staff_space: float, seed) -> dict:
+        """Fill a YOLO label dict (normalised xywh boxes) with the damaged page and its moved
+        boxes. Recipes never cut a box (`ScanDamage.draw_on_page`) and never enlarge the page
+        beyond its stored size."""
+        import cv2
+
+        from scorista import scanaug
+
+        rng = np.random.default_rng(seed)
+        h, w = raw.shape
+        b = label["bboxes"] * [w, h, w, h]
+        xyxy = np.column_stack([b[:, :2] - b[:, 2:] / 2, b[:, :2] + b[:, 2:] / 2])
+        recipe = damage.draw_on_page((w, h), staff_space, xyxy, rng, staff_space / 1.02)
+        gray = scanaug.apply(np.asarray(raw), recipe, rng)
+        boxes, keep = scanaug.map_boxes(recipe.geometry, xyxy)
+        H, W = gray.shape
+        xywh = np.column_stack([(boxes[:, :2] + boxes[:, 2:]) / 2, boxes[:, 2:] - boxes[:, :2]])
+        label["bboxes"] = (xywh / [W, H, W, H])[keep].astype(np.float32)
+        label["cls"] = label["cls"][keep]
+        label["img"] = cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)
+        label["ori_shape"] = label["resized_shape"] = (H, W)
+        label["ratio_pad"] = (1.0, 1.0)
+        scale = next(s for s in recipe.steps if isinstance(s, scanaug.Scale))
+        label["damage"] = {
+            "seed": list(seed),
+            "staff_space": scale.target_staff_space,
+            "clean": len(recipe.steps) == 1,
+            "boxes_dropped": int((~keep).sum()),
+        }
+        return label
+
     class StripValidator(DetectionValidator):
         """Detection validation on strips, plus: notehead position results for the positions
         label set (see train_positions), per-class counts (see diagnostics) and class-agnostic
@@ -417,6 +550,7 @@ def strip_classes():
         """
 
         notehead_meta = None  # {class id: ClassInfo}, set for the positions set
+        keep_predictions = False  # keep (detections, references) per image in `kept`
 
         def build_dataset(self, img_path, mode="val", batch=None):
             stride = max(int(self.stride.max() if hasattr(self.stride, "max") else self.stride), 32)
@@ -427,6 +561,7 @@ def strip_classes():
             self.notehead_results = []
             self.class_counts = None
             self.confusion_counts = Counts()
+            self.kept = []
 
         def get_stats(self):
             stats = self.metrics.stats
@@ -454,12 +589,25 @@ def strip_classes():
                 refs = (pbatch["bboxes"].tolist(), pbatch["cls"].int().tolist())
                 dets = (pred["bboxes"].tolist(), pred["cls"].int().tolist(), pred["conf"].tolist())
                 match_image(*refs, *dets, self.confusion_counts)
+                if self.keep_predictions:  # [(class, box)], detections by descending score
+                    order = sorted(range(len(dets[2])), key=lambda k: -dets[2][k])
+                    self.kept.append(
+                        (
+                            [
+                                (dets[1][k], dets[0][k])
+                                for k in order
+                                if dets[2][k] >= SAMPLE_SCORE_MIN
+                            ],
+                            [(c, b) for b, c in zip(*refs, strict=True)],
+                        )
+                    )
                 if self.notehead_meta is not None:
                     self.notehead_results += match_strip(*refs, *dets, self.notehead_meta)
 
     class StripTrainer(DetectionTrainer):
         stopped_early = False  # by a stop request or the step limit: last.pt stays resumable
         hooks = None  # the WandbLogger: checkpoint metadata and state file
+        task = READER
         last_batch_len = 0
         bn_drift = float("nan")
 
@@ -471,7 +619,27 @@ def strip_classes():
         def build_dataset(self, img_path, mode="train", batch=None):
             stride = max(int(unwrap_model(self.model).stride.max()), 32)
             fraction = self.args.fraction if mode == "train" else 1.0
-            return strip_dataset(img_path, self.args, self.data, stride, mode, batch, fraction)
+            damage = {}
+            if mode == "train" and self.task.damage is not None:
+                a = self.args  # set off so that the run config says what happens
+                assert not (a.degrees or a.translate or a.scale or a.shear or a.perspective)
+                assert not (a.mosaic or a.mixup or a.cutmix or a.fliplr or a.flipud)
+                assert not (a.cache or a.multi_scale or a.hsv_v or a.close_mosaic)
+                damage = {"damage": self.task.damage, "staff_spaces": self.task.staff_spaces}
+            return strip_dataset(
+                img_path, self.args, self.data, stride, mode, batch, fraction, **damage
+            )
+
+        def get_dataloader(self, dataset_path, batch_size=16, rank=0, mode="train"):
+            loader = super().get_dataloader(dataset_path, batch_size, rank, mode)
+            if mode == "train" and self.task.damage is not None:
+                # The workers start on the loader's first iteration; until then its index
+                # sampler can be replaced by one that hands each sample its epoch.
+                assert loader.iterator is None
+                loader.batch_sampler.sampler.sampler = EpochSampler(
+                    len(loader.dataset), self.task.damage.seed, lambda: self.epoch
+                )
+            return loader
 
         def get_validator(self):
             return StripValidator(
@@ -484,6 +652,7 @@ def strip_classes():
         def preprocess_batch(self, batch):
             batch = super().preprocess_batch(batch)
             self.last_batch_len = batch["img"].shape[0]
+            self.last_batch = batch  # what the model receives (for the dumps)
             return batch
 
         def validate(self):
@@ -494,6 +663,7 @@ def strip_classes():
                 self.ema.ema,
                 validation_view(self.train_loader.dataset, self.test_loader.dataset),
                 self.device,
+                n=self.task.bn_images,
                 batch_size=min(BN_BATCH, self.batch_size),
             )
             return super().validate()
@@ -545,6 +715,24 @@ def strip_classes():
                 self.run_callbacks("on_fit_epoch_end")
                 self.epoch -= 1
 
+    class EpochSampler(torch.utils.data.Sampler):
+        """A permutation per epoch seeded by (seed, epoch), yielding (index, epoch). The first
+        pass is epoch `first_epoch()`, read when the loader starts (after a resume has set
+        it); every further pass is the next epoch. Runs stop only at epoch ends, so a resumed
+        run sees the samples an uninterrupted run would."""
+
+        def __init__(self, n: int, seed: int, first_epoch):
+            self.n, self.seed, self.first_epoch, self.epoch = n, seed, first_epoch, None
+
+        def __len__(self):
+            return self.n
+
+        def __iter__(self):
+            self.epoch = self.first_epoch() if self.epoch is None else self.epoch + 1
+            g = torch.Generator().manual_seed(self.seed * 1_000_003 + self.epoch)
+            for i in torch.randperm(self.n, generator=g).tolist():
+                yield i, self.epoch
+
     def strip_atomically(path: Path, updates: dict | None = None) -> dict:
         tmp = path.with_name(f"{path.name}.tmp-{os.getpid()}")
         out = strip_optimizer(path, s=str(tmp), updates=updates)
@@ -569,6 +757,14 @@ def read_labels(label_file: Path, w: int, h: int) -> list[tuple[int, list[float]
                 cx, cy, bw, bh = float(cx) * w, float(cy) * h, float(bw) * w, float(bh) * h
                 out.append((int(c), [cx - bw / 2, cy - bh / 2, cx + bw / 2, cy + bh / 2]))
     return out
+
+
+def raw_path(image: Path) -> Path:
+    """images/<split>/<name>.png -> raw/<split>/<name>.npy (the stored page as a raw array)."""
+    parts = list(image.parts)
+    i = len(parts) - 1 - parts[::-1].index("images")
+    parts[i] = "raw"
+    return Path(*parts).with_suffix(".npy")
 
 
 def label_path(image: Path) -> Path:
@@ -638,8 +834,20 @@ class WandbLogger:
     continues with the next step.
     """
 
-    def __init__(self, run, names, groups, meta, run_dir: Path, state: dict, samples, start: dict):
+    def __init__(
+        self,
+        run,
+        names,
+        groups,
+        meta,
+        run_dir: Path,
+        state: dict,
+        samples,
+        start: dict,
+        task=READER,
+    ):
         self.run = run
+        self.task = task
         self.names = names
         self.groups = groups  # {class id: symbol group}
         self.meta = meta  # notehead metadata for the positions set, else None
@@ -649,11 +857,12 @@ class WandbLogger:
         self.state = state
         self.step = start["step"]
         self.generation = start["generation"]
-        self.samples = samples  # {"val": [paths], "train": [paths]}
+        self.samples = samples  # Task.samples
         self.max_steps = None
         self.stop_requested = False
         self.stop_reason = None
         self.loss_window: deque = deque(maxlen=LOG_EVERY)
+        self.damage_window: deque = deque(maxlen=LOG_EVERY * 64)  # per-sample damage records
         self.window_images = 0
         self.window_time = 0.0
         self.t_last = None
@@ -698,6 +907,7 @@ class WandbLogger:
 
     def on_pretrain_routine_end(self, trainer):
         trainer.validator.notehead_meta = self.meta
+        trainer.validator.keep_predictions = self.task.keep_predictions
 
     def on_train_start(self, trainer):
         if self.step == 0:
@@ -721,6 +931,10 @@ class WandbLogger:
         self.loss_window.append(
             (trainer.loss.detach() / n, {k: v.detach() for k, v in trainer.loss_items.items()})
         )
+        self.damage_window.extend(trainer.last_batch.get("damage", ()))
+        every = self.task.received_every
+        if every and (self.step == 1 or self.step % every == 0):
+            self.log_received(trainer)
 
         if self.step % LOG_EVERY == 0:
             total = torch.stack([t for t, _ in self.loss_window]).mean().item()
@@ -741,13 +955,16 @@ class WandbLogger:
             }
             if criterion is not None and hasattr(criterion, "o2m"):
                 data["train/o2m_loss_weight"] = criterion.o2m
+            if self.damage_window:
+                data |= damage_scalars(list(self.damage_window))
+                self.damage_window.clear()
             if dev.type == "cuda":
                 data["train/gpu_mem_reserved_gb"] = torch.cuda.memory_reserved(dev) / 2**30
                 data["train/gpu_mem_peak_gb"] = torch.cuda.max_memory_reserved(dev) / 2**30
             self.log(data)
             self.window_images, self.window_time = 0, 0.0
 
-        if self.step % SAMPLE_EVERY == 0:
+        if self.step % self.task.sample_every == 0:
             before = training_flags(trainer.model)
             self.log_samples(trainer, with_predictions=True)
             assert training_flags(trainer.model) == before, (
@@ -785,9 +1002,10 @@ class WandbLogger:
             return
         if not any(k.startswith("metrics/") for k in trainer.metrics):
             return
-        self.log(
-            {**self.val_scalars(trainer), **self.group_scalars(trainer), **self.val_tables(trainer)}
-        )
+        data = {**self.val_scalars(trainer), **self.val_tables(trainer)}
+        if self.task.group_section:
+            data |= self.group_scalars(trainer)
+        self.log(data | self.task.on_validation(trainer, self))
         # mAP50-95 of the re-estimated EMA, compared after this epoch's checkpoint was saved.
         score = trainer.metrics["metrics/mAP50-95(B)"]
         if half_best_stop(score, trainer.best_fitness):
@@ -868,6 +1086,43 @@ class WandbLogger:
             out |= {"val/position_accuracy_table": pos, "val/type_accuracy_table": typ}
         return out
 
+    def log_received(self, trainer):
+        """The training batch exactly as the model received it (after damage, padding and
+        Format), with its boxes: the first `received_count` images as PNGs with a JSON of their
+        damage records under the dump folder, and the first 4 to W&B (`samples/received_k`)."""
+        import numpy as np
+        import wandb
+        from PIL import Image
+
+        batch = trainer.last_batch
+        out = received_dir(self.run_dir) / f"step_{self.step:07d}"
+        out.mkdir(parents=True, exist_ok=True)
+        imgs = (batch["img"][: self.task.received_count] * 255).round().byte().cpu().numpy()
+        idx, cls, xywh = (batch[k].cpu().numpy() for k in ("batch_idx", "cls", "bboxes"))
+        records, data = [], {}
+        class_labels = {int(k): v for k, v in self.names.items()}
+        for k, im in enumerate(imgs):
+            im = np.ascontiguousarray(im.transpose(1, 2, 0)[..., ::-1])  # CHW BGR -> HWC RGB
+            h, w = im.shape[:2]
+            sel = idx == k
+            boxes = [
+                (int(c), [(x - bw / 2) * w, (y - bh / 2) * h, (x + bw / 2) * w, (y + bh / 2) * h])
+                for c, (x, y, bw, bh) in zip(cls[sel].ravel(), xywh[sel], strict=True)
+            ]
+            name = Path(batch["im_file"][k]).stem
+            draw_boxes(Image.fromarray(im), boxes, self.names).save(out / f"{k:02d}_{name}.png")
+            damage = batch["damage"][k] if "damage" in batch else None
+            records.append({"image": name, "boxes": len(boxes), "damage": damage})
+            if k < 4:
+                gt = [box_entry(b, c, self.names[c]) for c, b in boxes]
+                data[f"samples/received_{k}"] = wandb.Image(
+                    im,
+                    boxes={"ground_truth": {"box_data": gt, "class_labels": class_labels}},
+                    caption=f"{name} {json.dumps(damage)}",
+                )
+        (out / "records.json").write_text(json.dumps(records, indent=1))
+        self.log(data)
+
     def log_samples(self, trainer, with_predictions: bool):
         import numpy as np
         import wandb
@@ -875,8 +1130,12 @@ class WandbLogger:
 
         class_labels = {int(k): v for k, v in self.names.items()}
         data = {}
-        for split, paths in self.samples.items():
-            images = [np.asarray(Image.open(p).convert("RGB")) for p in paths]
+        for split, entries in self.samples.items():
+            paths = [e if isinstance(e, str) else None for e in entries]
+            images = [
+                np.asarray(Image.open(e).convert("RGB")) if isinstance(e, str) else e[1]
+                for e in entries
+            ]
             dets = None
             if with_predictions:
                 ema = trainer.ema.ema
@@ -885,19 +1144,83 @@ class WandbLogger:
                 )
             for k, (path, im) in enumerate(zip(paths, images, strict=True)):
                 h, w = im.shape[:2]
-                gt = [
-                    box_entry(b, c, self.names[c])
-                    for c, b in read_labels(label_path(Path(path)), w, h)
-                ]
-                boxes = {"ground_truth": {"box_data": gt, "class_labels": class_labels}}
+                boxes = {}
+                if path is not None:
+                    gt = [
+                        box_entry(b, c, self.names[c])
+                        for c, b in read_labels(label_path(Path(path)), w, h)
+                    ]
+                    boxes["ground_truth"] = {"box_data": gt, "class_labels": class_labels}
                 if dets is not None:
                     pred = [
                         box_entry(d[:4], int(d[5]), f"{self.names[int(d[5])]} {d[4]:.2f}", d[4])
                         for d in dets[k]
                     ]
                     boxes["predictions"] = {"box_data": pred, "class_labels": class_labels}
-                data[f"samples/{split}_{k}"] = wandb.Image(im, boxes=boxes, caption=Path(path).stem)
+                caption = Path(path).stem if path is not None else entries[k][0]
+                data[f"samples/{split}_{k}"] = wandb.Image(im, boxes=boxes or None, caption=caption)
         self.log(data)
+
+
+def received_dir(run_dir: Path) -> Path:
+    """Where training batches are dumped: $SCORISTA_LOGS/received/<run root>/<run name>, so
+    that they can be opened from the login node; else <run folder>/received."""
+    logs = os.environ.get("SCORISTA_LOGS")
+    if logs:
+        return Path(logs) / "received" / run_dir.parent.name / run_dir.name
+    return run_dir / "received"
+
+
+def damage_scalars(records: list[dict]) -> dict:
+    """Section `train`: the damage drawn for the samples since the last log."""
+    import numpy as np
+
+    space = np.array([r["staff_space"] for r in records])
+    return {
+        "train/damage_staff_space_p05": float(np.percentile(space, 5)),
+        "train/damage_staff_space_p50": float(np.percentile(space, 50)),
+        "train/damage_staff_space_p95": float(np.percentile(space, 95)),
+        "train/damage_clean_share": float(np.mean([r["clean"] for r in records])),
+        "train/damage_boxes_dropped": int(sum(r["boxes_dropped"] for r in records)),
+    }
+
+
+PALETTE = [
+    (230, 25, 75),
+    (60, 180, 75),
+    (0, 130, 200),
+    (245, 130, 48),
+    (145, 30, 180),
+    (70, 200, 200),
+    (240, 50, 230),
+    (150, 150, 0),
+    (0, 128, 128),
+    (170, 110, 40),
+    (128, 0, 0),
+    (0, 0, 128),
+    (128, 128, 128),
+    (255, 165, 0),
+    (0, 100, 0),
+]
+
+
+def draw_boxes(image, boxes, names: dict[int, str]):
+    """`image` (PIL) with [(class, xyxy)] drawn, one colour per class, and a legend."""
+    from PIL import Image, ImageDraw
+
+    img = image.convert("RGB")
+    d = ImageDraw.Draw(img)
+    for c, b in boxes:
+        d.rectangle([float(v) for v in b], outline=PALETTE[c % len(PALETTE)], width=1)
+    legend = Image.new("RGB", (200, img.height), "white")
+    ld = ImageDraw.Draw(legend)
+    for i, (c, name) in enumerate(sorted(names.items())):
+        ld.rectangle([6, 8 + 18 * i, 20, 20 + 18 * i], outline=PALETTE[c % len(PALETTE)], width=3)
+        ld.text((26, 8 + 18 * i), name, fill=PALETTE[c % len(PALETTE)])
+    out = Image.new("RGB", (img.width + legend.width, img.height), "white")
+    out.paste(img, (0, 0))
+    out.paste(legend, (img.width, 0))
+    return out
 
 
 def confusion_tables(counts, names: dict[int, str]) -> dict:
@@ -985,7 +1308,7 @@ def parse_args(argv=None):
         default=None,
         help=f"default {DEFAULT_EPOCHS} (fresh runs), or enough for --max-steps",
     )
-    ap.add_argument("--batch", type=int, default=DEFAULT_BATCH, help="fresh runs only")
+    ap.add_argument("--batch", type=int, default=None, help="fresh runs only; default: the task's")
     ap.add_argument("--max-steps", type=int, default=None)
     ap.add_argument("--workers", type=int, default=None, help="default: Slurm CPUs // 3")
     for key, value in OPTIMIZER.items():
@@ -1020,8 +1343,10 @@ def read_checkpoint(path: Path) -> dict:
     }
 
 
-def main(argv=None) -> int:
+def main(argv=None, task: Task = READER) -> int:
     args = parse_args(argv)
+    if args.batch is None:
+        args.batch = task.batch
     try:
         check_run_name(args.run_name)
     except ValueError as e:
@@ -1029,7 +1354,7 @@ def main(argv=None) -> int:
     label_dir = args.data.resolve()
     ul_dir = data_root() / "weights" / "ultralytics"
     model_path = resolve_model(args.model, ul_dir)  # before the working folder changes
-    run_dir = data_root() / "runs" / "first-reader" / args.run_name
+    run_dir = data_root() / "runs" / task.run_root / args.run_name
     run_dir.mkdir(parents=True, exist_ok=True)
     lock = acquire_lock(run_dir)  # noqa: F841 (held until the process exits)
 
@@ -1047,6 +1372,8 @@ def main(argv=None) -> int:
     spec = yaml.safe_load((label_dir / "data.yaml").read_text())
     names = read_names(spec)
     identity = dataset_identity(label_dir, names)
+    if task.damage is not None:  # a resume after a change of the damage code or ranges refuses
+        identity["damage_version_sha256"] = sha256_text(json.dumps(task.damage.version()))
     if state.get("dataset") not in (None, identity):  # checked again in plan_start
         raise SystemExit(f"the run was trained on another dataset ({state['dataset']})")
     commit = git_commit()
@@ -1100,7 +1427,7 @@ def main(argv=None) -> int:
     tmp.write_text(yaml.safe_dump(spec, sort_keys=False))
     publish_file(tmp, data_yaml)
 
-    groups = class_groups(names)  # fails before training if a class has no symbol group
+    groups = task.groups(names)  # fails before training if a class has no group
     meta = None
     if (label_dir / "meta.json").exists():
         from scorista.reader.train_positions import load_meta
@@ -1119,10 +1446,8 @@ def main(argv=None) -> int:
         epochs = DEFAULT_EPOCHS
     workers = args.workers if args.workers is not None else default_workers()
 
-    samples = {
-        split: [str(p) for p in choose_samples(label_dir / spec[split])]
-        for split in ("val", "train")
-    }
+    task.setup(label_dir, spec)
+    samples = task.samples(label_dir, spec)
     gpu = torch.cuda.get_device_name(0) if torch.cuda.is_available() else "cpu"
     config = {
         "dataset": str(label_dir),
@@ -1131,17 +1456,19 @@ def main(argv=None) -> int:
         "label_set": label_dir.name,
         "num_classes": len(names),
         "num_train_strips": n_train,
-        "imgsz": IMGSZ,
+        "imgsz": task.imgsz,
         "batch_shape": "one fixed shape: tallest x widest strip rounded up to stride 32",
         "rect": True,
         "batch": batch,
         "epochs": epochs,
         "max_steps": args.max_steps,
         "workers": workers,
-        "augmentation": AUGMENT,
+        "augmentation": task.augment,
+        "scan_damage": task.damage.describe() if task.damage is not None else None,
+        "max_det": task.max_det,
         "optimizer": {k: getattr(args, k) for k in OPTIMIZER},
-        "bn_reestimation": f"EMA BatchNorm statistics re-estimated on {BN_STRIPS} fixed training "
-        "strips before every validation",
+        "bn_reestimation": f"EMA BatchNorm statistics re-estimated on {task.bn_images} fixed "
+        "training images before every validation",
         "main/train_loss": "backpropagated objective per image (one-to-many and one-to-one "
         f"heads, weighted), mean of the last {LOG_EVERY} steps",
         "model": model_path,
@@ -1151,7 +1478,10 @@ def main(argv=None) -> int:
         "slurm_job_id": os.environ.get("SLURM_JOB_ID"),
         "gpu": gpu,
         "run_dir": str(run_dir),
-        "sample_strips": {k: [Path(p).name for p in v] for k, v in samples.items()},
+        "sample_strips": {
+            k: [Path(e).name if isinstance(e, str) else e[0] for e in v] for k, v in samples.items()
+        },
+        **task.config(),
     }
     run = wandb.init(
         entity=WANDB_ENTITY,
@@ -1181,9 +1511,10 @@ def main(argv=None) -> int:
         ]
         run.config.update({"resumes": resumes}, allow_val_change=True)
 
-    logger = WandbLogger(run, names, groups, meta, run_dir, state, samples, start)
+    logger = WandbLogger(run, names, groups, meta, run_dir, state, samples, start, task)
     logger.max_steps = args.max_steps
     StripTrainer.hooks = logger
+    StripTrainer.task = task
     if (run_dir / STOP_FILE).exists():
         print(f"{run_dir / STOP_FILE} exists: the run stops at the end of its first epoch")
 
@@ -1210,7 +1541,7 @@ def main(argv=None) -> int:
             project=str(run_dir.parent),
             name=args.run_name,
             exist_ok=True,
-            imgsz=IMGSZ,
+            imgsz=task.imgsz,
             rect=True,
             batch=args.batch,
             patience=0,  # no early stopping
@@ -1218,7 +1549,8 @@ def main(argv=None) -> int:
             save_period=-1,  # keep only last.pt and best.pt
             seed=0,
             **{k: getattr(args, k) for k in OPTIMIZER},
-            **AUGMENT,
+            **({"max_det": task.max_det} if task.max_det else {}),
+            **task.augment,
         )
     trainer = yolo.trainer
     if torch.cuda.is_available():
