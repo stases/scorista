@@ -1,5 +1,6 @@
-// Browser-only entry for the Vite dev server (web.html): shows the sample bundle over HTTP, so that the interface
-// can be tried and tested without Electron. Shortcuts that the Electron menu carries are read from the keyboard.
+// Browser-only entry for the Vite dev server (web.html): shows the first bundle under app/sample/ over HTTP, so that
+// the interface can be tried and tested without Electron. Shortcuts that the Electron menu carries are read from the
+// keyboard.
 
 import { createRoot } from 'react-dom/client';
 import type { Command, ScoristaApi } from '../shared/api';
@@ -7,20 +8,22 @@ import { loadBundle } from '../shared/bundle';
 import { App } from './App';
 import './styles.css';
 
-// The first bundle under app/sample/, served by Vite.
-const base = Object.keys(import.meta.glob('/sample/*/bundle.json')).sort()[0].replace(/bundle\.json$/, '');
+const manifest = Object.keys(import.meta.glob('/sample/*/bundle.json')).sort()[0];
+const base = manifest?.replace(/bundle\.json$/, '');
 const KEYS: Record<string, Command> = { '=': 'zoom-in', '+': 'zoom-in', '-': 'zoom-out', '0': 'zoom-actual' };
+const url = (path: string) => base + path.split('/').map(encodeURIComponent).join('/');
 
 const api: ScoristaApi = {
   platform: 'web',
-  initial: () =>
-    loadBundle(base, {
-      text: (path) => fetch(base + path).then((r) => (r.ok ? r.text() : null)),
-      exists: (path) => fetch(base + path, { method: 'HEAD' }).then((r) => r.ok),
-      imageUrl: (path) => base + path,
-    }),
-  openFolder: () => {},
-  pathForFile: () => null,
+  initial: async () =>
+    base === undefined
+      ? null
+      : loadBundle(base, {
+          text: (path) => fetch(url(path)).then((r) => (r.ok ? r.text() : null)),
+          head: (path, bytes) => fetch(url(path)).then(async (r) => (r.ok ? new Uint8Array(await r.arrayBuffer()).slice(0, bytes) : null)),
+          imageUrl: (path) => url(path),
+        }),
+  openDroppedFolder: () => {},
   onBundle: () => () => {},
   onCommand: (listener) => {
     const down = (e: KeyboardEvent) => {

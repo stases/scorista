@@ -1,8 +1,9 @@
-// Builds Scorista.app from this folder and installs it in /Applications (or ~/Applications when /Applications is
-// not writable). macOS only.
+// Builds Scorista.app from this folder and installs it in /Applications, or in ~/Applications when that fails.
+// macOS only. The new copy is made next to the installed one and swapped in by renaming, so an installed app is
+// only replaced by a complete copy, and is put back if the swap fails.
 
 import { execFileSync } from 'node:child_process';
-import { accessSync, constants, existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,31 +17,56 @@ if (process.platform !== 'darwin') {
   process.exit(1);
 }
 
+// A clean output folder, so that the app found below is the one this build made.
+const release = path.join(root, 'release');
+rmSync(release, { recursive: true, force: true });
 run('npm', ['run', 'build']);
 run('npx', ['electron-builder', '--mac', 'dir', '--publish', 'never']);
-
-const release = path.join(root, 'release');
 const built = readdirSync(release)
   .filter((dir) => dir.startsWith('mac'))
   .map((dir) => path.join(release, dir, APP))
-  .filter((app) => existsSync(app))
-  .sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0];
-if (!built) {
-  console.error(`No ${APP} under ${release}.`);
+  .filter((app) => existsSync(app));
+if (built.length !== 1) {
+  console.error(`Expected one ${APP} under ${release}, found ${built.length}.`);
   process.exit(1);
 }
 
-const writable = (dir) => {
+function install(folder) {
+  mkdirSync(folder, { recursive: true });
+  const target = path.join(folder, APP);
+  const fresh = path.join(folder, `.${APP}.new-${process.pid}`);
+  const old = path.join(folder, `.${APP}.old-${process.pid}`);
   try {
-    accessSync(dir, constants.W_OK);
-    return true;
-  } catch {
-    return false;
+    run('ditto', [built[0], fresh]);
+  } catch (error) {
+    rmSync(fresh, { recursive: true, force: true });
+    throw error;
   }
-};
-const folder = writable('/Applications') ? '/Applications' : path.join(homedir(), 'Applications');
-mkdirSync(folder, { recursive: true });
-const target = path.join(folder, APP);
-rmSync(target, { recursive: true, force: true });
-run('ditto', [built, target]);
-console.log(`Scorista is in ${folder}.`);
+  const replacing = existsSync(target);
+  try {
+    if (replacing) renameSync(target, old);
+    renameSync(fresh, target);
+  } catch (error) {
+    if (replacing && !existsSync(target) && existsSync(old)) renameSync(old, target);
+    rmSync(fresh, { recursive: true, force: true });
+    throw error;
+  }
+  if (replacing) rmSync(old, { recursive: true, force: true });
+}
+
+const reason = (error) => (error.status === undefined ? error.message : `ditto exited with status ${error.status}`);
+const system = '/Applications';
+const user = path.join(homedir(), 'Applications');
+try {
+  install(system);
+  console.log(`Scorista is in ${system}.`);
+} catch (error) {
+  console.error(`Could not install in ${system} (${reason(error)}). Any copy there is unchanged.`);
+  try {
+    install(user);
+    console.log(`Scorista is in ${user}.`);
+  } catch (second) {
+    console.error(`Could not install in ${user} either (${reason(second)}). Any copy there is unchanged.`);
+    process.exit(1);
+  }
+}

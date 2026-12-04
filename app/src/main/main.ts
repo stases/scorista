@@ -1,16 +1,18 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, type IpcMainEvent, type IpcMainInvokeEvent, type MenuItemConstructorOptions } from 'electron';
-import { readdir, readFile, writeFile } from 'node:fs/promises';
+import { readdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { CHANNELS, type Command } from '../shared/api';
 import type { LoadResult } from '../shared/bundle';
 import { loadFolder } from './folder';
 
 // The page is served from scorista://app/ and the open bundle's page images from scorista://page/<n>/<index>, so
-// the renderer reaches no file on disk except the images of the bundle it was given.
+// the renderer reaches no file on disk except the checked images of the bundle it was given. One window is the
+// supported case.
 const SCHEME = 'scorista';
+const APP_ORIGIN = `${SCHEME}://app/`;
 const root = path.join(__dirname, '..');
 const dist = path.join(root, 'dist');
-// Whatever bundle app/sample/ holds at build time; the first folder by name.
+// Whatever bundles app/sample/ holds at build time; the app starts with the first folder by name.
 const samples = app.isPackaged ? path.join(process.resourcesPath, 'sample') : path.join(root, 'sample');
 const recentsFile = () => path.join(app.getPath('userData'), 'recent-bundles.json');
 const MAX_RECENTS = 10;
@@ -18,21 +20,21 @@ const mac = process.platform === 'darwin';
 
 let win: BrowserWindow | null = null;
 let recents: string[] = [];
-let generation = 0;
-let images: string[] = [];
+/** Folder chosen with Open while no window was open; the next window starts with it. */
+let pending: string | null = null;
+/** Number of the latest load; only its result is shown. */
+let latest = 0;
+/** The load whose page images are served, and their real paths by page index. */
+let shown = { request: 0, images: [] as string[] };
 
 protocol.registerSchemesAsPrivileged([
   { scheme: SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true } },
 ]);
 
-const TYPES: Record<string, string> = {
-  '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png',
-  '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.svg': 'image/svg+xml', '.json': 'application/json',
-};
+const TYPES: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' };
 
-async function file(absolute: string): Promise<Response> {
+async function file(absolute: string, type: string): Promise<Response> {
   try {
-    const type = TYPES[path.extname(absolute).toLowerCase()] ?? 'application/octet-stream';
     return new Response(await readFile(absolute), { headers: { 'content-type': type } });
   } catch {
     return new Response('Not found', { status: 404 });
@@ -42,13 +44,20 @@ async function file(absolute: string): Promise<Response> {
 function serve(request: Request): Promise<Response> | Response {
   const url = new URL(request.url);
   if (url.host === 'app') {
-    const target = path.normalize(path.join(dist, decodeURIComponent(url.pathname)));
-    if (!target.startsWith(dist + path.sep)) return new Response('Not found', { status: 404 });
-    return file(target);
+    let pathname: string;
+    try {
+      pathname = decodeURIComponent(url.pathname);
+    } catch {
+      return new Response('Bad request', { status: 400 });
+    }
+    const target = path.normalize(path.join(dist, pathname));
+    const type = TYPES[path.extname(target)];
+    if (!target.startsWith(dist + path.sep) || !type) return new Response('Not found', { status: 404 });
+    return file(target, type);
   }
   const match = url.host === 'page' && /^\/(\d+)\/(\d+)$/.exec(url.pathname);
-  if (match && Number(match[1]) === generation && images[Number(match[2])]) return file(images[Number(match[2])]);
-  return new Response('Not found', { status: 404 });
+  const image = match && Number(match[1]) === shown.request ? shown.images[Number(match[2])] : undefined;
+  return image ? file(image, 'image/png') : new Response('Not found', { status: 404 });
 }
 
 async function readRecents(): Promise<string[]> {
@@ -60,52 +69,87 @@ async function readRecents(): Promise<string[]> {
   }
 }
 
+let writing = Promise.resolve();
+
 function setRecents(list: string[]) {
   recents = list.slice(0, MAX_RECENTS);
-  void writeFile(recentsFile(), JSON.stringify(recents, null, 1)).catch(() => {});
+  // One write after another, each to a temporary file that then replaces the list, so the list is never half written.
+  const text = JSON.stringify(recents, null, 1);
+  writing = writing.then(async () => {
+    const temporary = `${recentsFile()}.tmp`;
+    await writeFile(temporary, text);
+    await rename(temporary, recentsFile());
+  }).catch(() => {});
   setMenu();
 }
 
-async function load(folder: string): Promise<LoadResult> {
-  const next = generation + 1;
-  const loaded = await loadFolder(folder, (index) => `${SCHEME}://page/${next}/${index}`);
-  if (loaded.result.ok) {
-    generation = next;
-    images = loaded.images;
-  }
+/**
+ * Loads a folder. The request number is taken before any file is read, and the result is kept, together with its
+ * image table, only if no later load has started meanwhile; otherwise the result is null.
+ */
+async function load(folder: string): Promise<LoadResult | null> {
+  const request = ++latest;
+  const loaded = await loadFolder(folder, (index) => `${SCHEME}://page/${request}/${index}`).catch(
+    (error: unknown): Awaited<ReturnType<typeof loadFolder>> => ({
+      result: { ok: false, folder, error: error instanceof Error ? error.message : 'The folder cannot be read.' },
+      images: [],
+    }),
+  );
+  if (request !== latest) return null;
+  if (loaded.result.ok) shown = { request, images: loaded.images };
   return loaded.result;
+}
+
+function remember(folder: string) {
+  if (path.dirname(folder) !== samples) setRecents([folder, ...recents.filter((p) => p !== folder)]);
+}
+
+async function tell(folder: string, error: string) {
+  const options = { type: 'warning' as const, message: `“${path.basename(folder)}” cannot be opened`, detail: error };
+  await (win ? dialog.showMessageBox(win, options) : dialog.showMessageBox(options));
 }
 
 /** Opens a folder at the user's request: shows it, or says plainly why it cannot. */
 async function open(folder: string) {
   const result = await load(folder);
-  if (!win || win.isDestroyed()) return;
-  if (result.ok) {
-    win.webContents.send(CHANNELS.opened, result);
-    if (path.dirname(folder) !== samples) setRecents([folder, ...recents.filter((p) => p !== folder)]);
-    return;
-  }
-  await dialog.showMessageBox(win, {
-    type: 'warning',
-    message: `“${path.basename(folder)}” cannot be opened`,
-    detail: result.error,
-  });
+  if (result === null) return;
+  if (!result.ok) return tell(folder, result.error);
+  remember(folder);
+  if (win && !win.isDestroyed()) win.webContents.send(CHANNELS.opened, result);
 }
 
-async function initial(): Promise<LoadResult> {
-  if (recents[0]) {
-    const result = await load(recents[0]);
-    if (result.ok) return result;
+async function firstSample(): Promise<string | undefined> {
+  const entries = await readdir(samples, { withFileTypes: true }).catch(() => []);
+  const first = entries.filter((e) => e.isDirectory()).map((e) => e.name).sort()[0];
+  return first === undefined ? undefined : path.join(samples, first);
+}
+
+/** The folder chosen before the window existed, else the last bundle opened, else the sample. */
+async function initial(): Promise<LoadResult | null> {
+  const chosen = pending;
+  pending = null;
+  for (const folder of [chosen, recents[0], await firstSample()]) {
+    if (!folder) continue;
+    const result = await load(folder);
+    // Null: a later open has taken over and is delivered on its own.
+    if (result === null) return null;
+    if (result.ok) {
+      if (folder === chosen) remember(folder);
+      return result;
+    }
+    if (folder === chosen) void tell(folder, result.error);
   }
-  const folders = await readdir(samples, { withFileTypes: true }).catch(() => []);
-  const first = folders.filter((f) => f.isDirectory()).map((f) => f.name).sort()[0];
-  return load(path.join(samples, first ?? ''));
+  return null;
 }
 
 async function chooseFolder() {
-  if (!win) return;
-  const choice = await dialog.showOpenDialog(win, { properties: ['openDirectory'], buttonLabel: 'Open' });
-  if (!choice.canceled && choice.filePaths[0]) await open(choice.filePaths[0]);
+  const options = { properties: ['openDirectory' as const], buttonLabel: 'Open' };
+  const choice = await (win ? dialog.showOpenDialog(win, options) : dialog.showOpenDialog(options));
+  const folder = choice.canceled ? undefined : choice.filePaths[0];
+  if (!folder) return;
+  if (win) return open(folder);
+  pending = folder;
+  createWindow();
 }
 
 const command = (name: Command) => () => win?.webContents.send(CHANNELS.command, name);
@@ -147,7 +191,8 @@ function setMenu() {
 }
 
 function trusted(event: IpcMainEvent | IpcMainInvokeEvent): boolean {
-  return !!win && event.sender === win.webContents && event.senderFrame === win.webContents.mainFrame;
+  return !!win && event.sender === win.webContents && event.senderFrame === win.webContents.mainFrame
+    && !!event.senderFrame?.url.startsWith(APP_ORIGIN);
 }
 
 function createWindow() {
@@ -173,7 +218,7 @@ function createWindow() {
   // The page never navigates; links and dropped files must not replace it.
   win.webContents.on('will-navigate', (event) => event.preventDefault());
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  void win.loadURL(`${SCHEME}://app/index.html`);
+  void win.loadURL(`${APP_ORIGIN}index.html`);
 }
 
 app.whenReady().then(async () => {
@@ -183,7 +228,10 @@ app.whenReady().then(async () => {
     if (!trusted(event)) throw new Error('Untrusted sender');
     return initial();
   });
-  ipcMain.on(CHANNELS.open, (event, folder: unknown) => {
+  ipcMain.on(CHANNELS.choose, (event) => {
+    if (trusted(event)) void chooseFolder();
+  });
+  ipcMain.on(CHANNELS.drop, (event, folder: unknown) => {
     if (trusted(event) && typeof folder === 'string' && folder !== '') void open(folder);
   });
   setMenu();

@@ -10,7 +10,7 @@ export const LAYERS: { key: keyof Layers; label: string; colour: string }[] = [
 
 interface Props {
   title: string;
-  file: string;
+  source: string;
   /** The title bar is hidden and the traffic lights sit in the toolbar (macOS). */
   inset: boolean;
   page: number;
@@ -30,8 +30,8 @@ export function Toolbar(p: Props) {
   return (
     <div className={p.inset ? 'toolbar inset' : 'toolbar'}>
       <div className="title">
-        <span className="name">{p.title}</span>
-        <span className="file">{p.file}</span>
+        <span className="name" title={p.title}>{p.title}</span>
+        <span className="file" title={p.source}>{p.source}</span>
       </div>
       <div className="group">
         <button className="tb" aria-label="Previous page" disabled={p.page === 0} onClick={() => p.onPage(p.page - 1)}>

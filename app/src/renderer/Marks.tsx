@@ -1,9 +1,9 @@
-// Drawing of the labels, as SVG in page pixels. It reads the page data and the selection by id and changes
+// Drawing of the labels, as SVG in page pixels. It reads the page model and the selection by id and changes
 // neither. Lines are one or two screen pixels wide at every zoom, so that a box never covers the ink it labels.
 
-import { memo } from 'react';
-import type { Page, Sym } from '../shared/bundle';
-import { cellRect, isFlagged, isNotehead, positionLabel } from './model';
+import { memo, type SVGProps } from 'react';
+import type { Box, Sym } from '../shared/bundle';
+import { isFlagged, isNotehead, positionLabel, type PageModel, type Rect, type Selection } from './model';
 
 export interface Layers {
   systems: boolean;
@@ -21,70 +21,97 @@ export const positionSize = (screenPerPage: number) => Math.min(POSITION_SIZE, P
 // Colours go through style, not presentation attributes, so that CSS variables apply.
 const paint = (stroke: string, fill = 'none') => ({ stroke, fill, vectorEffect: 'non-scaling-stroke' as const });
 
-interface MarksProps {
-  page: Page;
-  layers: Layers;
-  /** The symbols to draw; the inspector's crop passes only those near its cell. */
-  symbols: Sym[];
-  /** Font size of the position numbers, in page pixels. */
-  fontSize: number;
+function BoxRect({ box, pad = 0, ...rest }: { box: Box; pad?: number } & SVGProps<SVGRectElement>) {
+  return <rect x={box[0] - pad} y={box[1] - pad} width={box[2] - box[0] + 2 * pad} height={box[3] - box[1] + 2 * pad} {...rest} />;
 }
 
-export const Marks = memo(function Marks({ page, layers, symbols, fontSize }: MarksProps) {
-  const pad = 0.3 * page.staffSpace;
-  const heads = symbols.filter(isNotehead);
+function AreaRect({ rect, ...rest }: { rect: Rect } & SVGProps<SVGRectElement>) {
+  return <rect x={rect.x} y={rect.y} width={rect.width} height={rect.height} {...rest} />;
+}
+
+interface BoxesProps {
+  model: PageModel;
+  systems: boolean;
+  bars: boolean;
+  /** The symbols whose boxes are drawn, or none. */
+  symbols: Sym[] | null;
+}
+
+/** Systems, cells and symbol boxes; they do not change with the zoom. */
+const Boxes = memo(function Boxes({ model, systems, bars, symbols }: BoxesProps) {
+  const pad = 0.3 * model.page.staffSpace;
   return (
-    <g className="marks">
-      {layers.systems && page.systems.map((s, i) => (
-        <rect key={i} x={s.box[0]} y={s.box[1]} width={s.box[2] - s.box[0]} height={s.box[3] - s.box[1]}
-          style={paint('var(--systems)')} strokeWidth={1} strokeDasharray="4 3" />
+    <>
+      {systems && model.page.systems.map((s, i) => (
+        <BoxRect key={i} box={s.box} style={paint('var(--systems)')} strokeWidth={1} strokeDasharray="4 3" />
       ))}
-      {layers.bars && page.cells.map((c) => {
-        const r = cellRect(c, page.staffSpace);
-        return (
-          <rect key={c.id} x={r.x} y={r.y} width={r.width} height={r.height} strokeWidth={1}
-            style={paint('color-mix(in srgb, var(--accent) 55%, transparent)')} />
-        );
-      })}
-      {layers.symbols && symbols.map((s) => (
-        <rect key={s.id} x={s.box[0]} y={s.box[1]} width={s.box[2] - s.box[0]} height={s.box[3] - s.box[1]}
-          style={paint('var(--symbols)')} strokeWidth={1} />
+      {bars && model.page.cells.map((c) => (
+        <AreaRect key={c.id} rect={model.rect.get(c.id)!} strokeWidth={1}
+          style={paint('color-mix(in srgb, var(--accent) 55%, transparent)')} />
       ))}
-      {layers.symbols && heads.filter(isFlagged).map((s) => (
-        <rect key={s.id} x={s.box[0] - pad} y={s.box[1] - pad} width={s.box[2] - s.box[0] + 2 * pad}
-          height={s.box[3] - s.box[1] + 2 * pad} style={paint('var(--flag)')} strokeWidth={2} />
+      {symbols?.map((s) => <BoxRect key={s.id} box={s.box} style={paint('var(--symbols)')} strokeWidth={1} />)}
+      {symbols?.filter(isFlagged).map((s) => (
+        <BoxRect key={s.id} box={s.box} pad={pad} style={paint('var(--flag)')} strokeWidth={2} />
       ))}
-      {layers.positions && heads.map((s) => (
+    </>
+  );
+});
+
+/** Position numbers next to the noteheads; their size follows the zoom. */
+const Positions = memo(function Positions({ heads, fontSize }: { heads: Sym[]; fontSize: number }) {
+  return (
+    <>
+      {heads.map((s) => (
         <text key={s.id} x={s.box[2] + fontSize / 5} y={s.box[1] - fontSize / 6} fontSize={fontSize} fontWeight={600}
           style={{ fontFamily: 'var(--mono)', fill: isFlagged(s) ? 'var(--flag)' : 'var(--positions)' }}>
           {positionLabel(s)}
         </text>
       ))}
-    </g>
+    </>
   );
 });
 
+interface MarksProps {
+  model: PageModel;
+  layers: Layers;
+  /** The symbols to draw; the inspector's crop passes only those near it. Must keep its identity between renders. */
+  symbols: Sym[];
+  /** Noteheads among `symbols`, likewise stable. */
+  heads: Sym[];
+  /** Font size of the position numbers, in page pixels. */
+  fontSize: number;
+}
+
+export function Marks({ model, layers, symbols, heads, fontSize }: MarksProps) {
+  return (
+    <g className="marks">
+      <Boxes model={model} systems={layers.systems} bars={layers.bars} symbols={layers.symbols ? symbols : null} />
+      {layers.positions && <Positions heads={heads} fontSize={fontSize} />}
+    </g>
+  );
+}
+
+export const noteheads = (symbols: Sym[]) => symbols.filter(isNotehead);
+
 interface SelectionProps {
-  page: Page;
-  cell: string | null;
-  symbol: string | null;
+  model: PageModel;
+  selection: Selection;
+  /** Whether to draw the cell the selection belongs to (the page does, the crop does not). */
+  cell: boolean;
 }
 
 /** The selected cell and symbol, drawn whatever layers are on. */
-export function Selection({ page, cell, symbol }: SelectionProps) {
-  const c = cell === null ? undefined : page.cells.find((x) => x.id === cell);
-  const s = symbol === null ? undefined : page.symbols.find((x) => x.id === symbol);
-  const r = c && cellRect(c, page.staffSpace);
-  const pad = 0.25 * page.staffSpace;
+export function SelectionMarks({ model, selection, cell }: SelectionProps) {
+  const s = selection?.kind === 'symbol' ? model.symbol.get(selection.id) : undefined;
+  const cellId = selection?.kind === 'cell' ? selection.id : s?.cell;
+  const r = cell && cellId != null ? model.rect.get(cellId) : undefined;
   return (
     <g className="marks">
       {r && (
-        <rect x={r.x} y={r.y} width={r.width} height={r.height} strokeWidth={2}
-          style={paint('var(--accent)', 'color-mix(in srgb, var(--accent) 10%, transparent)')} />
+        <AreaRect rect={r} strokeWidth={2} style={paint('var(--accent)', 'color-mix(in srgb, var(--accent) 10%, transparent)')} />
       )}
       {s && (
-        <rect x={s.box[0] - pad} y={s.box[1] - pad} width={s.box[2] - s.box[0] + 2 * pad}
-          height={s.box[3] - s.box[1] + 2 * pad} strokeWidth={2}
+        <BoxRect box={s.box} pad={0.25 * model.page.staffSpace} strokeWidth={2}
           style={paint('var(--accent)', 'color-mix(in srgb, var(--accent) 18%, transparent)')} />
       )}
     </g>
