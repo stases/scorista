@@ -7,13 +7,16 @@ export type Command = 'zoom-in' | 'zoom-out' | 'zoom-actual';
 export interface ScoristaApi {
   /** `darwin`, `linux`, `win32`, or `web` for the browser entry. */
   platform: string;
-  /** The bundle to show at start: the last one opened, or the bundled sample. */
-  initial(): Promise<LoadResult>;
-  /** Asks the host to open a bundle folder; the result arrives through onBundle, an error as a native message. */
-  openFolder(path: string): void;
-  /** Folder path of a file or folder dropped on the window, or null where there is none. */
-  pathForFile(file: File): string | null;
-  /** Bundles opened from the menu or by a drop. Returns the function that unsubscribes. */
+  /**
+   * The bundle to show at start: the last one opened, or the bundled sample. Null when there is neither, or when a
+   * later open has already been delivered through onBundle.
+   */
+  initial(): Promise<LoadResult | null>;
+  /** Shows the folder picker; absent where there is none. The result arrives through onBundle. */
+  openBundle?: () => void;
+  /** Opens a folder dropped on the window; the result arrives through onBundle, an error as a native message. */
+  openDroppedFolder(file: File): void;
+  /** Bundles opened from the menu, the picker or by a drop. Returns the function that unsubscribes. */
   onBundle(listener: (result: LoadResult) => void): () => void;
   /** Menu commands. Returns the function that unsubscribes. */
   onCommand(listener: (command: Command) => void): () => void;
@@ -21,7 +24,8 @@ export interface ScoristaApi {
 
 export const CHANNELS = {
   initial: 'bundle:initial',
-  open: 'bundle:open',
+  choose: 'bundle:choose',
+  drop: 'bundle:drop',
   opened: 'bundle:opened',
   command: 'command',
 } as const;

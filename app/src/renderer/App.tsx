@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type { Command, ScoristaApi } from '../shared/api';
 import type { Bundle, LoadResult } from '../shared/bundle';
 import { Inspector } from './Inspector';
 import type { Layers } from './Marks';
-import { buildModel, neighbour, sourceFile, type Direction } from './model';
-import { PageView, ZOOM_MAX, ZOOM_MIN } from './PageView';
+import { cellOf, firstCell, modelOf, neighbour, type Direction, type Selection } from './model';
+import { PageView } from './PageView';
 import { Toolbar } from './Toolbar';
 
 /** Page widths in CSS pixels that the zoom buttons and Cmd +/- step through; 900 is where a page opens. */
@@ -13,21 +13,14 @@ const DEFAULT_WIDTH = 900;
 const THEME_KEY = 'scorista.theme';
 const ARROWS: Record<string, Direction> = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' };
 
-interface Selection {
-  cell: string | null;
-  symbol: string | null;
-}
-
-function firstCell(bundle: Bundle, index: number): Selection {
-  const staves = buildModel(bundle.pages[index]).staves;
-  return { cell: staves[0]?.[0]?.[0] ?? null, symbol: null };
-}
+const message = (error: unknown) => (error instanceof Error ? error.message : 'The bundle cannot be opened.');
 
 export function App({ api }: { api: ScoristaApi }) {
   const [bundle, setBundle] = useState<Bundle | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  // Before the first bundle: still loading (undefined), nothing to show (null), or why it failed.
+  const [error, setError] = useState<string | null | undefined>(undefined);
   const [pageIndex, setPageIndex] = useState(0);
-  const [selection, setSelection] = useState<Selection>({ cell: null, symbol: null });
+  const [selection, setSelection] = useState<Selection>(null);
   const [reveal, setReveal] = useState({});
   const [layers, setLayers] = useState<Layers>({ systems: false, bars: true, symbols: true, positions: false });
   const [width, setWidth] = useState(DEFAULT_WIDTH);
@@ -35,7 +28,11 @@ export function App({ api }: { api: ScoristaApi }) {
   // While Space is held, the page shows ink only.
   const [peek, setPeek] = useState(false);
 
-  const show = useCallback((result: LoadResult) => {
+  const show = useCallback((result: LoadResult | null) => {
+    if (result === null) {
+      setError((e) => (e === undefined ? null : e));
+      return;
+    }
     if (!result.ok) {
       setError(`${result.folder}: ${result.error}`);
       return;
@@ -43,22 +40,30 @@ export function App({ api }: { api: ScoristaApi }) {
     setBundle(result.bundle);
     setError(null);
     setPageIndex(0);
-    setSelection(firstCell(result.bundle, 0));
+    setSelection(firstCell(modelOf(result.bundle.pages[0])));
     document.title = result.bundle.title || 'Scorista';
   }, []);
 
   useEffect(() => {
-    void api.initial().then(show);
-    return api.onBundle(show);
+    let current = true;
+    api.initial().then(
+      (result) => current && show(result),
+      (e: unknown) => current && setError(message(e)),
+    );
+    const unsubscribe = api.onBundle(show);
+    return () => {
+      current = false;
+      unsubscribe();
+    };
   }, [api, show]);
 
   const page = bundle?.pages[pageIndex];
-  const model = useMemo(() => page && buildModel(page), [page]);
+  const model = page && modelOf(page);
 
   const goToPage = (index: number) => {
     if (!bundle || index < 0 || index >= bundle.pages.length) return;
     setPageIndex(index);
-    setSelection(firstCell(bundle, index));
+    setSelection(firstCell(modelOf(bundle.pages[index])));
   };
 
   const zoomStep = useCallback((step: 1 | -1) => {
@@ -71,7 +76,7 @@ export function App({ api }: { api: ScoristaApi }) {
   useEffect(() => api.onCommand((command: Command) => {
     if (command === 'zoom-in') zoomStep(1);
     else if (command === 'zoom-out') zoomStep(-1);
-    else if (page) setWidth(Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, page.width)));
+    else if (page) setWidth(page.width);
   }), [api, zoomStep, page]);
 
   useEffect(() => {
@@ -88,11 +93,12 @@ export function App({ api }: { api: ScoristaApi }) {
         return;
       }
       const direction = ARROWS[e.key];
-      if (!direction || !model || selection.cell === null) return;
+      const from = model && cellOf(model, selection);
+      if (!direction || !model || !from) return;
       e.preventDefault();
-      const next = neighbour(model, selection.cell, direction);
+      const next = neighbour(model, from.id, direction);
       if (next !== null) {
-        setSelection({ cell: next, symbol: null });
+        setSelection({ kind: 'cell', id: next });
         setReveal({});
       }
     };
@@ -110,7 +116,7 @@ export function App({ api }: { api: ScoristaApi }) {
       window.removeEventListener('keyup', up);
       window.removeEventListener('blur', blur);
     };
-  }, [model, selection.cell]);
+  }, [model, selection]);
 
   // A folder dropped on the window opens like File > Open Bundle.
   useEffect(() => {
@@ -118,8 +124,7 @@ export function App({ api }: { api: ScoristaApi }) {
     const drop = (e: DragEvent) => {
       e.preventDefault();
       const file = e.dataTransfer?.files[0];
-      const path = file && api.pathForFile(file);
-      if (path) api.openFolder(path);
+      if (file) api.openDroppedFolder(file);
     };
     window.addEventListener('dragover', over);
     window.addEventListener('drop', drop);
@@ -129,11 +134,18 @@ export function App({ api }: { api: ScoristaApi }) {
     };
   }, [api]);
 
+  const inset = api.platform === 'darwin';
   const classes = ['sv', dark ? 't-dark' : 't-light', peek ? 'peek' : ''].join(' ');
   if (!bundle || !page || !model) {
     return (
       <div className={classes}>
-        <div className="message">{error}</div>
+        <div className={inset ? 'toolbar inset' : 'toolbar'} />
+        {error !== undefined && (
+          <div className="empty">
+            {error && <div className="message">{error}</div>}
+            {api.openBundle && <button className="tb open" onClick={api.openBundle}>Open Bundle…</button>}
+          </div>
+        )}
       </div>
     );
   }
@@ -141,8 +153,8 @@ export function App({ api }: { api: ScoristaApi }) {
     <div className={classes}>
       <Toolbar
         title={bundle.title}
-        file={sourceFile(bundle.source)}
-        inset={api.platform === 'darwin'}
+        source={bundle.source}
+        inset={inset}
         page={pageIndex}
         pages={bundle.pages.length}
         onPage={goToPage}
@@ -154,32 +166,16 @@ export function App({ api }: { api: ScoristaApi }) {
         onTheme={() => setDark((d) => !d)}
       />
       <div className="body">
-        <PageView
-          page={page}
-          model={model}
-          layers={layers}
-          width={width}
-          onZoom={setWidth}
-          cell={selection.cell}
-          symbol={selection.symbol}
-          onSelect={(cell, symbol) => setSelection({ cell, symbol })}
-          reveal={reveal}
-        />
-        <Inspector
-          page={page}
-          model={model}
-          layers={layers}
-          cell={selection.cell}
-          symbol={selection.symbol}
-          onSelectSymbol={(symbol) => setSelection((s) => ({ ...s, symbol }))}
-        />
+        <PageView model={model} layers={layers} width={width} onZoom={setWidth} selection={selection}
+          onSelect={setSelection} reveal={reveal} />
+        <Inspector model={model} layers={layers} selection={selection} onSelect={setSelection} />
       </div>
       <div className="status">
         <span>{page.width} × {page.height} px</span>
         <span>staff space {page.staffSpace.toFixed(1)} px</span>
         <span>{page.symbols.length} labels</span>
         <span>{page.cells.length} cells</span>
-        {bundle.kind && <span>{bundle.kind.replace(/-/g, ' ')}</span>}
+        <span>{bundle.kind.replace(/-/g, ' ')}</span>
       </div>
     </div>
   );
