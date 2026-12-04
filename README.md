@@ -4,7 +4,7 @@ Optical music recognition: sheet music as raster images (scans, rasterised PDFs,
 
 The design reads a score one cell at a time, where a cell is one staff in one bar. Nothing after the layout stage depends on how many instruments the score has.
 
-Status: milestone M1 is under way. The repository holds the generator, which renders scores to page images with perfect labels, the exporter that turns its output into bundles for the viewer, and the viewer app for the Mac. Trained models and training scripts come later.
+Status: milestone M1 is under way. The repository holds the generator, which renders scores to page images with labels taken from the rendering, the exporter that turns its output into bundles for the viewer, and the viewer app for the Mac. Trained models and training scripts come later.
 
 | File | What it is |
 |---|---|
@@ -25,7 +25,7 @@ The viewer shows rendered pages with their labels on the owner's Mac. [docs/app-
 
 ## Setup
 
-The prerequisites are `make` and [uv](https://docs.astral.sh/uv/). From a fresh clone, `make test` builds the environment in `.venv/` from `uv.lock` (uv fetches Python 3.12 itself if needed) and runs the tests. `make setup` only builds the environment, and `make lint` runs `ruff check` and `ruff format --check`. The generator's dependencies are not in that environment yet: commands and tests that render scores run with `uv run --with-requirements requirements-generator.txt`, for example `uv run --with-requirements requirements-generator.txt pytest`. The base install is light: it holds no training or GPU dependencies, because the planned viewer has to install on a laptop as well as on the cluster.
+The prerequisites are `make` and [uv](https://docs.astral.sh/uv/). From a fresh clone, `make test` builds the environment in `.venv/` from `uv.lock` (uv fetches Python 3.12 itself if needed) and runs the tests. `make setup` only builds the environment, and `make lint` runs `ruff check` and `ruff format --check`. The base install is light: it holds no training or GPU dependencies, because the planned viewer has to install on a laptop as well as on the cluster.
 
 Datasets and model weights never go into the repository. They live under the directory named by `SCORISTA_DATA`, and each one is listed in [docs/data-manifest.md](docs/data-manifest.md). On the cluster this is
 

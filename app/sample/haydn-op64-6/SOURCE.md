@@ -6,10 +6,13 @@ Source: OpenScore String Quartets, https://github.com/OpenScore/StringQuartets a
 
 Licence: CC0 1.0 Universal, as stated in the corpus's `LICENSE.txt` and in the score's rights line ("OpenScore (CC0)").
 
-Made from the repository root, with the generator's dependencies installed (Verovio 6.4.1), by
+Made on the cluster from the repository root, at the commit that last changed this file, with the locked environment (Verovio 6.4.1). The exporter writes only into a new or empty folder, so the old sample is removed first and this file is added afterwards:
 
 ```
-python -m scorista.viewer.bundle \
+uv sync --locked
+rm -r app/sample/haydn-op64-6
+srun -p delta -A deltausers --gres=gpu:0 -c 2 --mem=4G -t 15 \
+  .venv/bin/python -m scorista.viewer.bundle \
   "$SCORISTA_DATA/openscore/StringQuartets/scores/Haydn,_Joseph/String_Quartet_in_E-flat_major,_Hob.III64,_Op.64_No.6/sq7300376.mxl" \
   --out app/sample/haydn-op64-6 --pages 1-3
 ```

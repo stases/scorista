@@ -10,19 +10,19 @@
    "image": "pages/0001.png",
    "labels": "pages/0001.json",
    "width": 2480,
-   "height": 3509
+   "height": 3507
   },
   {
    "image": "pages/0002.png",
    "labels": "pages/0002.json",
    "width": 2480,
-   "height": 3509
+   "height": 3507
   },
   {
    "image": "pages/0003.png",
    "labels": "pages/0003.json",
    "width": 2480,
-   "height": 3509
+   "height": 3507
   }
  ]
 }
