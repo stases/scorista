@@ -810,6 +810,14 @@ class PageBuilder:
                 if not events:  # drawn apart from its stems: link the stems it spans
                     events = self.spanned(src, rec, stems)
                     self.exceptions["beam stroke touching no stem, linked by its extent"] += 1
+                if not events:  # a visible beam over notes the score hides (no stems drawn)
+                    el = self.by_id[src]
+                    events = [
+                        self.event_of[x.get(XMLID)]
+                        for x in el.iter(f"{MEI}note", f"{MEI}chord")
+                        if x.getparent().tag != f"{MEI}chord" and x.get(XMLID) in self.event_of
+                    ]
+                    self.exceptions["beam stroke over hidden notes, linked to all of them"] += 1
                 if not events:
                     raise self.fail(f"a stroke of beam {src} spans no stem", rec.mark["box"])
                 self.beam_link[id(rec)] = (events, level)
