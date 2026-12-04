@@ -109,3 +109,34 @@ def test_same_seed_same_bytes(tmp_path):
     )
     for rel in files:
         assert (tmp_path / "a" / rel).read_bytes() == (tmp_path / "b" / rel).read_bytes(), rel
+
+
+def test_damaged_variant(tmp_path):
+    """A damaged copy validates, records its recipe and seed (which replay the image from the
+    clean page), and keeps every mark, with notehead positions still measured on the lines."""
+    from collections import Counter
+
+    import numpy as np
+    from PIL import Image
+
+    from scorista import damage
+    from scorista.generator import write
+
+    build = _module("build_fixture")
+    write.write_score(
+        build.SCORE, tmp_path / "clean", build.SETTINGS, None, score_id="fixture_trio"
+    )
+    summary = write.write_score(
+        build.SCORE, tmp_path / "scan", build.SETTINGS, None, score_id="fixture_trio",
+        damage=("scan_full", 5),
+    )  # fmt: skip
+    assert formats.validate_score_set(tmp_path / "scan") == []
+    clean, scan = (tmp_path / k / "pages" / "0001" for k in ("clean", "scan"))
+    rec = formats.load(scan / "page.json")["render"]["damage"]
+    assert rec["preset"] == "scan_full"
+    recipe = damage.Recipe.from_dict(rec["recipe"])
+    replay = damage.apply_recipe(Image.open(clean / "page.png"), recipe, rec["seed"])
+    assert np.array_equal(np.asarray(replay), np.asarray(Image.open(scan / "page.png")))
+    a, b = (formats.load(f / "symbols.json")["marks"] for f in (clean, scan))
+    assert Counter(m["cls"] for m in a) == Counter(m["cls"] for m in b)
+    assert sum(summary["marks"].values()) == len(b)
