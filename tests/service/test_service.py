@@ -412,7 +412,7 @@ def test_reread_cannot_overwrite_an_edit_made_while_it_runs(served):
 
 
 def test_requests_from_web_pages_are_refused(served, kit):
-    c, root = served(origins=["http://localhost:5173"])
+    c, root = served(origins=["http://localhost:5173", "http://127.0.0.1:*"])
     before = kit.tree(root, skip=())
     evil = {"Origin": "https://evil.example"}
     assert c.json("POST", "/pages/0001/accept", {}, headers=evil)[0] == 403
@@ -423,3 +423,6 @@ def test_requests_from_web_pages_are_refused(served, kit):
     status, headers, _ = c.call("GET", "/project", headers={"Origin": "http://localhost:5173"})
     assert status == 200 and headers["Access-Control-Allow-Origin"] == "http://localhost:5173"
     assert c.call("GET", "/project")[0] == 200  # the app's main process sends no Origin
+    dev = {"Origin": "http://127.0.0.1:41234", "Sec-Fetch-Site": "same-site"}
+    assert c.call("GET", "/project", headers=dev)[0] == 200
+    assert c.call("GET", "/project", headers={"Origin": "http://127.0.0.1.evil:1"})[0] == 403

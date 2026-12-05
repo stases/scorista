@@ -8,7 +8,8 @@ dozen calls, so a framework would add a dependency and nothing the editor needs.
 has not landed, or no models in fake mode).
 
 Who may call: the editor app's main process, which sends no `Origin` header, and the origins
-given with `--allow-origin` (the editor's development page in a browser). Before a request is
+given with `--allow-origin` (the editor's development page in a browser; `http://127.0.0.1:*`
+allows that origin on any port). Before a request is
 dispatched the `Host` header must name this listener (127.0.0.1 or localhost and its port:
 no DNS rebinding), an `Origin` header must be one of the allowed origins exactly, and a
 browser's `Sec-Fetch-Site` other than same-origin or none needs an allowed `Origin`. So a web
@@ -57,9 +58,23 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         sys.stderr.write(f"{self.address_string()} {fmt % args}\n")
 
+    def _allowed(self, origin: str | None) -> bool:
+        """An origin given with --allow-origin, exactly, or one with any port where the
+        allowed origin ends in ":*" (a development server on a random port)."""
+        if origin is None:
+            return False
+        for allowed in self.origins:
+            if origin == allowed:
+                return True
+            if allowed.endswith(":*"):
+                head, _, port = origin.rpartition(":")
+                if head == allowed[:-2] and port.isdigit():
+                    return True
+        return False
+
     def _cors(self) -> None:
         origin = self.headers.get("Origin")
-        if origin in self.origins:
+        if self._allowed(origin):
             self.send_header("Access-Control-Allow-Origin", origin)
             self.send_header("Vary", "Origin")
 
@@ -88,12 +103,12 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get("Host") not in hosts:
             return f"Host {self.headers.get('Host')!r} is not this service"
         origin = self.headers.get("Origin")
-        if origin is not None and origin not in self.origins:
+        if origin is not None and not self._allowed(origin):
             return (
                 f"requests from {origin!r} are not allowed (start the service with --allow-origin)"
             )
         site = self.headers.get("Sec-Fetch-Site")
-        if site not in (None, "same-origin", "none") and origin not in self.origins:
+        if site not in (None, "same-origin", "none") and not self._allowed(origin):
             return "requests from other web pages are not allowed"
         return None
 
