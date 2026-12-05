@@ -16,10 +16,12 @@
 # requeueing: touch "$SCORISTA_DATA/runs/reader-v2/<run name>/STOP".
 #
 # Resources: the loader makes every strip on the CPU; a GPU job gets at most 16 CPUs. Measured on
-# delta with m1-quartets-v2 (30 px per staff space, default mix, batch 32): 247 strips/s with 15
-# workers; the GPU trains about 195 strips/s at batch 32, so it does not wait. Validation
-# loaders add 2 x workers (clean) and 3 x 4 (damaged) processes; host memory is sized for them
-# and for the per-worker page caches (about batch / 8 + 2 pages each).
+# delta with m1-quartets-v2 (30 px per staff space, default mix) in a 16-CPU allocation: 169
+# strips/s with 15 workers (157 with 11); the GPU trains about 195 strips/s at batch 32, so it
+# waits about 13% of the time. Most of a strip's cost is the print stage of
+# engraved_inked_full at 30 px (about 100 ms on one core); page decoding is about 11 ms per
+# strip (runs of 8 strips per page). Validation loaders add 2 x workers (clean) and 3 x 4
+# (damaged) processes; host memory is sized for them and for the per-worker page caches.
 #SBATCH -J train_reader_v2
 #SBATCH -p delta
 #SBATCH -A deltausers
