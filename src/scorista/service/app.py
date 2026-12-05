@@ -21,10 +21,12 @@ from __future__ import annotations
 import datetime
 import io
 import json
+import os
 import random
 import re
 import threading
 import time
+import unicodedata
 from pathlib import Path
 
 import numpy as np
@@ -39,9 +41,10 @@ from scorista.pipeline.read import read_page
 from scorista.pipeline.source import Upload
 from scorista.pipeline.staves import ink_mask
 
-from .jobs import Busy, Jobs, NotRunning
+from .jobs import Busy, Jobs, NotRunning, TooLate
 from .project import Project, ProjectError, check_page, flag_count, new_page_entry, structure
 
+LOGS = "logs"  # the engine's log folder in the root (casefolded)
 STAGES = {
     "layout": "layout.json",
     "symbols": "symbols.json",
@@ -90,13 +93,15 @@ class Service:
         return self._project
 
     # ---------------------------------------------------------------- reading
-    def summary(self) -> dict:
-        with self.project.lock:
-            info = self.project.info()
-            log = self.project.edits()
+    def summary(self, project: Project | None = None) -> dict:
+        """The document (of `project`, default the one served)."""
+        project = project or self.project
+        with self.lock:
+            info = project.info()
+            log = project.edits()
             pages = []
             for p in info["pages"]:
-                page = self.project.file(p["id"], "page.json")
+                page = project.file(p["id"], "page.json")
                 pages.append(
                     {
                         "id": p["id"],
@@ -107,7 +112,7 @@ class Service:
                         "stale": p["stale"],
                         "stale_staves": p["stale_staves"],
                         "right": p["right"],
-                        "flags": flag_count(flags := self.project.file(p["id"], "flags.json")),
+                        "flags": flag_count(flags := project.file(p["id"], "flags.json")),
                         "flags_open": None
                         if flags is None
                         else sum(f["cell"] not in p["right"] for f in flags["flags"]),
@@ -115,7 +120,7 @@ class Service:
                 )
         return {
             "title": info["title"],
-            "folder": str(self.project.root),
+            "folder": str(project.root),
             "fake": self.fake,
             "pages": pages,
             "job": self.jobs.running(),
@@ -123,14 +128,14 @@ class Service:
             "undo": log["edits"][-1]["id"] if log["edits"] else None,
             "redo": log["undone"][-1]["id"] if log["undone"] else None,
             "classes": CLASSES,
-            "score_flags": self._score_flags(),
+            "score_flags": self._score_flags(project),
         }
 
-    def _score_flags(self) -> list | None:
+    def _score_flags(self, project: Project) -> list | None:
         """What the stitcher flagged ({kind, part, bar, detail}) when the document's MusicXML
         was last made, or None when it has not been made since the last change (any edit,
         undo or redo removes score.json)."""
-        path = self.project.path("score.json")
+        path = project.path("score.json")
         if not path.exists():
             return None
         return formats.load(path).get("flags", [])
@@ -179,6 +184,7 @@ class Service:
             check_page(
                 self.project.folder(pid),
                 {"layout.json": layout, "symbols.json": symbols, "events.json": new},
+                scratch=self.project.scratch(),
             )
             files = {"events.json": new, "flags.json": {"page": layout["page"], "flags": flags}}
             return files, {**fields, "stale": [], "person_cells": sorted(keep)}, None
@@ -249,7 +255,7 @@ class Service:
                         image.save(buf, "PNG")
                         project.stage_page(staging, pid, files, buf.getvalue())
                         entries.append(new_page_entry(pid, stale))
-                    progress.check()
+                    progress.final()  # from here on the job publishes; too late to cancel
                     seconds = round((time.monotonic() - start) / n, 2)
                     progress(
                         "publishing", n, n, pages_done=n, pages_total=n, seconds_per_page=seconds
@@ -293,6 +299,7 @@ class Service:
                 self.project.folder(pid),
                 {"layout.json": layout, "symbols.json": symbols},
                 removed=["events.json", "text.json"],
+                scratch=self.project.scratch(),
             )
             suppressed = entry["suppressed"]
 
@@ -534,17 +541,17 @@ class Service:
             return self.jobs.cancel(jid)
         except KeyError as e:
             raise ProjectError(f"no job {jid}", status=404) from e
-        except NotRunning as e:
+        except (NotRunning, TooLate) as e:
             raise ProjectError(str(e), status=409) from e
 
     # ---------------------------------------------------------------- projects
     def projects(self) -> dict:
-        """The projects in the root folder (sub-folders with a project.json), the one changed
-        last first."""
+        """The projects in the root folder (sub-folders with a project.json, not links), the
+        one changed last first."""
         found = []
         for d in sorted(self.root.iterdir()) if self.root.is_dir() else []:
             files = [d / "project.json", d / "edits.json"]
-            if not d.is_dir() or not files[0].is_file():
+            if d.is_symlink() or not d.is_dir() or not files[0].is_file():
                 continue
             changed = max(f.stat().st_mtime for f in files if f.exists())
             entry = {
@@ -564,42 +571,85 @@ class Service:
         current = None if self._project is None else str(self._project.root)
         return {"root": str(self.root), "current": current, "projects": found}
 
-    def _folder(self, folder) -> Path:
-        if not isinstance(folder, str) or not folder.strip():
-            raise ProjectError('the body is {"folder": a path, or a name in the root folder}')
-        return (self.root / Path(folder).expanduser()).resolve()
+    def _folder(self, folder, new: bool) -> Path:
+        """The folder of a project in the root: `folder` is its name, or a path whose parent is
+        the root. A name is one path component, not a link, not hidden, not `logs`, at most
+        255 bytes. Names are compared as the Mac's file system does (case and Unicode
+        normalisation ignored): a new name may not match an existing entry that way, and an
+        existing project is found by it."""
+        if not isinstance(folder, str):
+            raise ProjectError('the body is {"folder": a name in the root folder, or its path}')
+        name = unicodedata.normalize("NFC", folder)
+        if os.path.isabs(name):
+            if Path(os.path.normpath(name)).parent.resolve() != self.root:
+                raise ProjectError(f"projects are folders directly in {self.root}")
+            name = Path(os.path.normpath(name)).name
+        if (
+            not name.strip()
+            or "\x00" in name
+            or "/" in name
+            or name in (".", "..")
+            or name.startswith(".")
+            or len(name.encode("utf-8")) > 255
+        ):
+            raise ProjectError("a project's name is one folder name: no '/', not hidden, short")
+        key = name.casefold()
+        if key == LOGS:
+            raise ProjectError(f"{LOGS!r} is the engine's log folder, not a project")
+        same = [
+            d
+            for d in (self.root.iterdir() if self.root.is_dir() else [])
+            if unicodedata.normalize("NFC", d.name).casefold() == key
+        ]
+        if new and same:
+            raise ProjectError(f"{same[0]} exists already", status=409)
+        exact = [d for d in same if unicodedata.normalize("NFC", d.name) == name]
+        path = (exact or same or [self.root / name])[0]
+        if path.is_symlink():
+            raise ProjectError(f"{path} is a link; projects are folders in {self.root}")
+        return path
 
     def _switch(self, project: Project) -> dict:
-        self._project = project
+        """Serve `project` from now on, once its document has been read (else it is closed
+        and the one served stays)."""
+        try:
+            summary = self.summary(project)
+        except Exception as e:
+            project.close()
+            raise ProjectError(
+                f"the project in {project.root} cannot be read ({type(e).__name__})", status=409
+            ) from e
+        old, self._project = self._project, project
+        if old is not None and old.root != project.root:
+            old.close()
         with self._image_lock:
             self._images = {}
-        return self.summary()
+        return summary
 
     def new_project(self, folder, title=None) -> dict:
-        """Make an empty project in `folder` (a path, or a name in the root folder; it must
-        not exist or be empty) and serve it."""
+        """Make an empty project in the root folder (`folder`: its name) and serve it."""
         if title is not None and not (isinstance(title, str) and title.strip()):
             raise ProjectError("title is a non-empty string")
-        path = self._folder(folder)
         with self.lock:
             running = self.jobs.running()
             if running is not None:
                 raise Busy(running)
-            if path.exists() and (not path.is_dir() or any(path.iterdir())):
-                raise ProjectError(f"{path} exists and is not an empty folder", status=409)
+            path = self._folder(folder, new=True)
             project = Project(path, title, lock=self.lock)
             project.ensure()
             return self._switch(project)
 
     def open_project(self, folder) -> dict:
-        """Serve the project in `folder` (a path, or a name in the root folder)."""
-        path = self._folder(folder)
+        """Serve the project in the root folder named `folder`."""
         with self.lock:
             running = self.jobs.running()
             if running is not None:
                 raise Busy(running)
+            path = self._folder(folder, new=False)
             if not (path / "project.json").is_file():
                 raise ProjectError(f"no project in {path}", status=404)
+            if self._project is not None and path == self._project.root:
+                return self.summary()
             return self._switch(Project(path, lock=self.lock))
 
     def musicxml_name(self) -> str:

@@ -5,7 +5,8 @@ PYTHONPATH or network, in fake mode and with real models on three pages.
 
 The bundle is copied to `WORK/moved bundle/engine` (a path with a space), made read-only
 (`chmod -R a-w`) and started through `bin/scorista-engine` with an environment that holds only
-HOME, an empty PATH and an empty PYTHONPATH. Fake mode: the project is listed, a mark edited,
+an empty PATH and an empty PYTHONPATH (and HOME for the run with models, to see that nothing
+is written there). Fake mode: the project is listed, a mark edited,
 undone, and MusicXML written. With --models (a models folder with manifest.json): a project is
 made under a root and three pages are read, one at a time: page 2 of the first rendered
 validation score, the first real validation page (through `realguard`), and page 2 of the
@@ -50,12 +51,13 @@ def tree_digest(root: Path) -> str:
 
 
 class Engine:
-    def __init__(self, launcher: Path, args: list[str], home: Path, trace: Path | None):
+    def __init__(self, launcher: Path, args: list[str], home: Path | None, trace: Path | None):
         cmd = [str(launcher), *args, "--port", "0", "--token", TOKEN]
-        cmd += ["--parent-pid", str(os.getpid())]
-        if trace is not None:
+        if trace is None:  # under strace the parent is strace
+            cmd += ["--parent-pid", str(os.getpid())]
+        else:
             cmd = [str(STRACE), "-f", "-qq", "-e", "trace=network", "-o", str(trace), *cmd]
-        env = {"HOME": str(home), "PATH": "", "PYTHONPATH": ""}
+        env = {"PATH": "", "PYTHONPATH": ""} | ({} if home is None else {"HOME": str(home)})
         t = time.monotonic()
         self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
         ready, _, _ = select.select([self.proc.stdout], [], [], 120)
@@ -188,8 +190,7 @@ def main(argv=None) -> int:
     args = ap.parse_args(argv)
     work = args.work.resolve()
     if work.exists():
-        subprocess.run(["chmod", "-R", "u+w", str(work)], check=True)
-        shutil.rmtree(work)
+        raise SystemExit(f"{work} exists; give a new folder")
     bundle = work / "moved bundle" / "engine"
     shutil.copytree(args.bundle, bundle, symlinks=True)
     subprocess.run(["chmod", "-R", "a-w", str(bundle)], check=True)
@@ -201,7 +202,8 @@ def main(argv=None) -> int:
 
     # fake mode
     trace = work / "strace-fake.txt" if args.strace else None
-    e = Engine(launcher, ["--project", str(work / "projects" / "fake"), "--fake"], home, trace)
+    # no HOME, no TMPDIR, an empty PATH
+    e = Engine(launcher, ["--project", str(work / "projects" / "fake"), "--fake"], None, trace)
     summary = e.call("GET", "/project")[1]
     sym = e.call("GET", "/pages/0001/symbols")[1]
     sym["marks"] = sym["marks"][1:]
@@ -268,6 +270,18 @@ def main(argv=None) -> int:
     (work / "check.json").write_text(json.dumps(out, indent=1))
     print(json.dumps(out, indent=1))
     runs = [out[k] for k in ("fake", "models") if k in out]
+    read = out.get("models", {}).get("pages", [])
+
+    def same(page):
+        ref = page.get("in_process")
+        if ref is None:  # no scorista.infer in this environment: nothing to compare
+            return True
+        return (
+            ref["marks"][0] == ref["marks"][1]
+            and ref["same_classes"]
+            and ref["max_box_difference_px"] <= 0.01
+        )
+
     failed = [
         why
         for why, bad in [
@@ -276,10 +290,8 @@ def main(argv=None) -> int:
             ("a run did not exit with 0", any(r["exit"] != 0 for r in runs)),
             ("MusicXML failed", any(r["musicxml"] != 200 for r in runs)),
             ("a network call", any(r.get("network", {}).get("outward") for r in runs)),
-            (
-                "a page failed",
-                any(p["state"] != "done" for p in out.get("models", {}).get("pages", [])),
-            ),
+            ("a page failed", any(p["state"] != "done" for p in read)),
+            ("the bundle read otherwise than in-process", any(not same(p) for p in read)),
         ]
         if bad
     ]

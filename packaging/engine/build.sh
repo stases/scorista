@@ -85,7 +85,7 @@ dst=$out/scorista/src/scorista
 mkdir -p "$dst"
 cp "$src/__init__.py" "$dst/"
 for p in "${PACKAGES[@]}"; do
-  [[ -d $src/$p ]] || { echo "build.sh: scorista.$p is not in this checkout" >&2; continue; }
+  [[ -d $src/$p ]] || die "scorista.$p is not in this checkout"
   cp -R "$src/$p" "$dst/"
 done
 for m in "${MODULES[@]}"; do
@@ -119,11 +119,16 @@ links=$(find "$out" -type l)
 [[ -z $links ]] || die "links left in the bundle: $links"
 
 # 6. byte-compiled ahead, valid whatever the files' times (the bundle is read-only at run time)
+#    The compiler is the pinned CPython itself: the bundle's own, or the same version for this
+#    machine when building for the other platform.
 if [[ $platform == "$host" ]]; then
   hostpy=$out/python/bin/python3.12
 else
-  hostpy=$(uv python find 3.12) || die "needs a Python 3.12 to byte-compile for $platform"
+  uv python install --quiet "$PYTHON_VERSION" || die "cannot install CPython $PYTHON_VERSION"
+  hostpy=$(uv python find --no-project "$PYTHON_VERSION") || die "no CPython $PYTHON_VERSION"
 fi
+"$hostpy" -c "import platform, sys; sys.exit(platform.python_version() != '$PYTHON_VERSION')" ||
+  die "$hostpy is not CPython $PYTHON_VERSION"
 "$hostpy" -I -m compileall -q -j 0 --invalidation-mode unchecked-hash -s "$out" -p /engine \
   "$lib" "$out/scorista/src" >/dev/null
 
@@ -134,24 +139,30 @@ cat >"$out/bin/scorista-engine" <<'EOF'
 # The scorista engine (python -m scorista.service); all arguments are passed on.
 # -I: no PYTHON* variables, no user site, no current folder; -B: never write bytecode
 # (the bundle may be read-only and is code-signed). Other variables pass through unchanged.
+# ONNX Runtime's usage events to Microsoft are off before anything can load it.
 case "$0" in */*) here=${0%/*} ;; *) here=. ;; esac
+ORT_DISABLE_TELEMETRY=1
+export ORT_DISABLE_TELEMETRY
 exec "$here/../python/bin/python3.12" -I -B -m scorista.service "$@"
 EOF
 chmod 755 "$out/bin/scorista-engine"
 
 # 8. what was built
 commit=$(git -C "$repo" rev-parse --short HEAD 2>/dev/null || echo unknown)
+# the time of the commit (or SOURCE_DATE_EPOCH), so that a build of one commit is the same
+epoch=${SOURCE_DATE_EPOCH:-$(git -C "$repo" log -1 --format=%ct 2>/dev/null || echo 0)}
+built=$("$hostpy" -c "import datetime, sys; print(datetime.datetime.fromtimestamp(int(sys.argv[1]), datetime.UTC).strftime('%Y-%m-%dT%H:%M:%SZ'))" "$epoch")
 dirty=$(git -C "$repo" status --porcelain -- src packaging 2>/dev/null | head -1)
 cat >"$out/BUILD.json" <<EOF
 {"platform": "$platform", "python": "$PYTHON_VERSION", "python_build_standalone": "$PBS_RELEASE",
  "python_sha256": "$pbs_sha256", "macos_min": "$MACOS_MIN",
  "requirements_sha256": "$(sha256 "$repo/packaging/engine/requirements.txt")",
- "commit": "$commit${dirty:+ (with changes)}", "built": "$(date -u +%Y-%m-%dT%H:%M:%SZ)"}
+ "commit": "$commit${dirty:+ (with changes)}", "built": "$built"}
 EOF
 
 # 9. a run of the bundle's own Python, when it can run here
 if [[ $platform == "$host" ]]; then
-  "$out/python/bin/python3.12" -I -B -c \
-    "import numpy, cv2, onnxruntime, pymupdf, PIL.Image, scorista.service.__main__"
+  env -i ORT_DISABLE_TELEMETRY=1 "$out/python/bin/python3.12" -I -B -c \
+    "import scorista.infer, numpy, cv2, onnxruntime, pymupdf, PIL.Image, scorista.service.__main__"
 fi
 echo "built $out ($platform): $(du -sh "$out" | cut -f1) on disk"

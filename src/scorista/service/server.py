@@ -19,8 +19,12 @@ Started with a token (the Mac app's engine), every request must also carry it in
 `X-Scorista-Token`, else 401; it is compared in constant time. A CORS preflight (OPTIONS)
 cannot carry it and changes nothing, so it needs only the checks above.
 
-Requests are logged by method, path without its query (which may hold a file name) and
-status; nothing of a page or file goes into the log.
+Requests are logged by method, route (`/pages/{pid}/symbols`, never the path as sent) and
+status, failures by the exception's type and its stack without the message; nothing of a page,
+file or project name goes into the log.
+
+Bodies above `LARGE_BODY` are read one at a time: while one is being received, another large
+one is refused (409), so that parallel uploads cannot hold several times `MAX_BODY` in memory.
 """
 
 from __future__ import annotations
@@ -30,7 +34,9 @@ import json
 import logging
 import re
 import socketserver
+import threading
 import time
+import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlparse
 
@@ -38,7 +44,14 @@ from .app import STAGES, Busy, NotAvailable, ProjectError, Service
 
 log = logging.getLogger("scorista.service")
 MAX_BODY = 512 * 1024 * 1024  # a large scanned PDF
+LARGE_BODY = 16 * 1024 * 1024
+LARGE = threading.BoundedSemaphore(1)
 PAGE = r"/pages/(?P<pid>\d{4})"
+
+
+def stack(e: BaseException) -> str:
+    """Where an exception was raised, without its message (which may quote a name)."""
+    return "".join(traceback.format_tb(e.__traceback__))
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -74,9 +87,8 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---------------------------------------------------------------- plumbing
     def log_request(self, code="-", size="-"):
-        path = urlparse(self.path).path
         ms = 1000 * (time.monotonic() - getattr(self, "started", time.monotonic()))
-        log.info("%s %s %s %.0f ms", self.command, path, code, ms)
+        log.info("%s %s %s %.0f ms", self.command, getattr(self, "route", "-"), code, ms)
 
     def log_error(self, fmt, *args):  # its message may quote the request line
         log.warning("http error %s", args[0] if args else "")
@@ -160,6 +172,12 @@ class Handler(BaseHTTPRequestHandler):
             raise ProjectError("Content-Length is not a number") from e
         if n < 0 or n > MAX_BODY:
             raise ProjectError(f"request body of {n} bytes is too large", status=413)
+        if n > LARGE_BODY:
+            if not LARGE.acquire(blocking=False):
+                raise ProjectError(
+                    "another large upload is being received; send it after", status=409
+                )
+            self.large = True
         data = self.rfile.read(n) if n else b""
         if len(data) != n:
             raise ProjectError(f"the body has {len(data)} of the {n} bytes its length says")
@@ -208,6 +226,17 @@ class Handler(BaseHTTPRequestHandler):
 
     def _dispatch(self, method: str) -> None:
         self.started = time.monotonic()
+        url = urlparse(self.path)
+        path = url.path.rstrip("/") or "/"
+        found = next(
+            (
+                (name, match, pattern)
+                for m, pattern, name in self.ROUTES
+                if m == method and (match := re.fullmatch(pattern, path))
+            ),
+            None,
+        )
+        self.route = "-" if found is None else re.sub(r"\(\?P<(\w+)>[^)]*\)", r"{\1}", found[2])
         refused = self._admitted()
         if refused:
             self.close_connection = True
@@ -215,22 +244,13 @@ class Handler(BaseHTTPRequestHandler):
         if not self._authorised():
             self.close_connection = True
             return self._error(401, "a request without the right X-Scorista-Token")
-        url = urlparse(self.path)
-        path = url.path.rstrip("/") or "/"
-        found = next(
-            (
-                (name, match)
-                for m, pattern, name in self.ROUTES
-                if m == method and (match := re.fullmatch(pattern, path))
-            ),
-            None,
-        )
+        self.large = False
         try:
             self.raw = b""
             self.raw = self._read_body()
             if found is None:
                 raise ProjectError(f"no route {method} {url.path}", status=404)
-            name, match = found
+            name, match, _ = found
             getattr(self, "h_" + name)(query=parse_qs(url.query), **match.groupdict())
         except ProjectError as e:
             self._error(e.status, str(e), e.problems)
@@ -239,9 +259,13 @@ class Handler(BaseHTTPRequestHandler):
         except NotAvailable as e:
             self._error(501, str(e))
         except Exception as e:  # a bug: said to the caller, traced in the log
-            log.exception("%s %s failed", method, url.path)
+            log.error("%s %s failed: %s\n%s", method, self.route, type(e).__name__, stack(e))
             self.close_connection = True
             self._error(500, f"{type(e).__name__}: {e}")
+        finally:
+            self.raw = b""
+            if self.large:
+                LARGE.release()
 
     # ---------------------------------------------------------------- calls
     def _reply(self, result: dict) -> None:
