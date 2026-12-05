@@ -6,19 +6,13 @@
 #
 # The platform defaults to the machine's own. Either can be built on either machine (nothing
 # is compiled: the Python is a prebuilt one, the packages are wheels); only a bundle of the
-# machine's own platform is checked by running it. Needs bash, curl, tar, uv and, to build
-# for another platform, a Python 3.12 that uv can find (for byte-compiling).
+# machine's own platform is checked by running it. Needs bash (3.2, as macOS ships it, is
+# enough: no associative arrays), curl, tar, uv and, to build for another platform, a
+# Python 3.12 that uv can find (for byte-compiling).
 set -euo pipefail
 
 PBS_RELEASE=20261201 # python-build-standalone release
 PYTHON_VERSION=3.12.16
-declare -A PBS_SHA256=(
-  [macos-arm64]=36a3944fac60849b70a557f7b3ae6bbe71ffd8776a903b836e9517067de83f65
-  [linux-x86_64]=9c494efad4224aa6f6ed2e0083ff26abd2a743c6698451fd99758974b453a617
-)
-declare -A PBS_TRIPLE=([macos-arm64]=aarch64-apple-darwin [linux-x86_64]=x86_64-unknown-linux-gnu)
-# the wheel platform uv installs for: onnxruntime 1.32 needs glibc 2.28
-declare -A WHEEL_PLATFORM=([macos-arm64]=aarch64-apple-darwin [linux-x86_64]=x86_64-manylinux_2_28)
 MACOS_MIN=15.0 # opencv-python-headless 5.1.0.95 has macOS wheels for 15 and later
 # sub-packages of scorista the engine runs, whole; and single modules of two others
 PACKAGES=(assemble checks export formats infer pipeline service stitch)
@@ -43,7 +37,19 @@ case "$(uname -s)-$(uname -m)" in
   *) host=other ;;
 esac
 platform=${platform:-$host}
-[[ -n ${PBS_TRIPLE[$platform]:-} ]] || die "platform is macos-arm64 or linux-x86_64"
+# the Python's sha256 and target triple, and the wheel platform uv installs for (onnxruntime 1.32
+# needs glibc 2.28)
+case $platform in
+  macos-arm64)
+    pbs_sha256=36a3944fac60849b70a557f7b3ae6bbe71ffd8776a903b836e9517067de83f65
+    pbs_triple=aarch64-apple-darwin
+    wheel_platform=aarch64-apple-darwin ;;
+  linux-x86_64)
+    pbs_sha256=9c494efad4224aa6f6ed2e0083ff26abd2a743c6698451fd99758974b453a617
+    pbs_triple=x86_64-unknown-linux-gnu
+    wheel_platform=x86_64-manylinux_2_28 ;;
+  *) die "platform is macos-arm64 or linux-x86_64" ;;
+esac
 [[ ! -e $out ]] || [[ -z "$(ls -A "$out")" ]] || die "$out exists and is not empty"
 command -v uv >/dev/null || die "needs uv"
 
@@ -55,21 +61,21 @@ mkdir -p "$cache"
 sha256() { if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
 
 # 1. the Python, checked against its pinned sha256
-archive=cpython-$PYTHON_VERSION+$PBS_RELEASE-${PBS_TRIPLE[$platform]}-install_only_stripped.tar.gz
-if [[ ! -f $cache/$archive ]] || [[ $(sha256 "$cache/$archive") != "${PBS_SHA256[$platform]}" ]]; then
+archive=cpython-$PYTHON_VERSION+$PBS_RELEASE-$pbs_triple-install_only_stripped.tar.gz
+if [[ ! -f $cache/$archive ]] || [[ $(sha256 "$cache/$archive") != "$pbs_sha256" ]]; then
   curl -fsSL -o "$cache/$archive.part" \
     "https://github.com/astral-sh/python-build-standalone/releases/download/$PBS_RELEASE/$archive"
   mv "$cache/$archive.part" "$cache/$archive"
 fi
 got=$(sha256 "$cache/$archive")
-[[ $got == "${PBS_SHA256[$platform]}" ]] || die "$archive has sha256 $got, expected ${PBS_SHA256[$platform]}"
+[[ $got == "$pbs_sha256" ]] || die "$archive has sha256 $got, expected $pbs_sha256"
 tar -xzf "$cache/$archive" -C "$out" # -> $out/python
 lib=$out/python/lib/python3.12
 site=$lib/site-packages
 
 # 2. the dependencies: wheels of the target platform, exactly as locked (hashes checked)
 MACOSX_DEPLOYMENT_TARGET=$MACOS_MIN uv pip install --quiet --target "$site" \
-  --python-platform "${WHEEL_PLATFORM[$platform]}" --python-version 3.12 \
+  --python-platform "$wheel_platform" --python-version 3.12 \
   --only-binary :all: --no-deps --require-hashes -r "$repo/packaging/engine/requirements.txt"
 
 # 3. the scorista package: the engine's parts only, laid out as in the repository so that the
@@ -138,7 +144,7 @@ commit=$(git -C "$repo" rev-parse --short HEAD 2>/dev/null || echo unknown)
 dirty=$(git -C "$repo" status --porcelain -- src packaging 2>/dev/null | head -1)
 cat >"$out/BUILD.json" <<EOF
 {"platform": "$platform", "python": "$PYTHON_VERSION", "python_build_standalone": "$PBS_RELEASE",
- "python_sha256": "${PBS_SHA256[$platform]}", "macos_min": "$MACOS_MIN",
+ "python_sha256": "$pbs_sha256", "macos_min": "$MACOS_MIN",
  "requirements_sha256": "$(sha256 "$repo/packaging/engine/requirements.txt")",
  "commit": "$commit${dirty:+ (with changes)}", "built": "$(date -u +%Y-%m-%dT%H:%M:%SZ)"}
 EOF

@@ -1,0 +1,80 @@
+#!/bin/bash
+# Builds Scorista.app for macOS on Apple silicon from this checkout and installs it in
+# /Applications, or with --dmg writes Scorista-<version>-arm64.dmg and .zip into build/mac.
+#
+# Steps: the models from the repository's `models` branch (checksums checked against their
+# manifest), the engine bundle (packaging/engine/build.sh), then the app's own build (app/,
+# npm run app or npm run dist), which puts engine and models into Contents/Resources and signs
+# ad hoc from the inside out: every Mach-O file of the engine, then electron-builder signs the
+# frameworks, helpers and the app. Last, every Mach-O file of the app and the app itself are
+# verified. The GitHub workflow .github/workflows/mac-app.yml runs this same script with --dmg.
+#
+# Needs: a Mac with Apple silicon, git, Node.js 22 or later with npm, uv; the network (models
+# branch, npm packages, the engine's Python and wheels). The app runs on macOS 15 or later.
+set -euo pipefail
+
+mode=install
+case "${1:-}" in
+  "") ;;
+  --dmg) mode=dmg ;;
+  *) echo "usage: packaging/build-mac.sh [--dmg]" >&2; exit 2 ;;
+esac
+if [[ $(uname -s) != Darwin || $(uname -m) != arm64 ]]; then
+  echo "build-mac.sh builds the macOS app and needs a Mac with Apple silicon." >&2
+  exit 1
+fi
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+out="$root/build/mac"
+app="$out/Scorista.app"
+stage() { echo "== $1 (at ${SECONDS} s)"; }
+
+rm -rf "$out"
+mkdir -p "$out"
+
+stage "models: the models branch"
+git -C "$root" fetch --depth 1 origin +refs/heads/models:refs/remotes/origin/models
+mkdir -p "$out/models"
+git -C "$root" archive origin/models | tar -x -C "$out/models"
+node -e '
+const fs = require("fs"), path = require("path"), crypto = require("crypto");
+const dir = process.argv[1];
+const manifest = JSON.parse(fs.readFileSync(path.join(dir, "manifest.json")));
+for (const kind of ["layout", "reader"]) {
+  const m = manifest[kind];
+  const sha = crypto.createHash("sha256").update(fs.readFileSync(path.join(dir, m.file))).digest("hex");
+  if (sha !== m.sha256) throw new Error(`${m.file}: sha256 ${sha}, the manifest says ${m.sha256}`);
+  console.log(`${kind}: ${m.name} ${m.version}, ${m.file} matches its sha256`);
+}' "$out/models"
+
+stage "engine: packaging/engine/build.sh"
+"$root/packaging/engine/build.sh" "$out/engine" --platform macos-arm64
+
+stage "app: npm ci, then the app's build with the engine and the models"
+export SCORISTA_ENGINE_DIR="$out/engine" SCORISTA_MODELS_DIR="$out/models"
+(
+  cd "$root/app"
+  npm ci
+  if [[ $mode == dmg ]]; then npm run dist -- --mac; else npm run app; fi
+)
+built=$(ls -d "$root"/app/release/mac*/Scorista.app)
+
+stage "check: every Mach-O file carries an ad-hoc signature, and the app verifies"
+find "$built/Contents" -type f -print0 \
+  | xargs -0 file -N -F $'\t' \
+  | awk -F '\t' '$2 ~ /Mach-O/ && $1 !~ /\(for architecture / {print $1}' > "$out/macho.txt"
+unsigned=0
+while IFS= read -r file; do
+  codesign -dv "$file" 2>&1 | grep -q '^Signature=adhoc' || { echo "not signed: $file"; unsigned=$((unsigned + 1)); }
+done < "$out/macho.txt"
+echo "$(wc -l < "$out/macho.txt" | tr -d ' ') Mach-O files, $unsigned not signed"
+[[ $unsigned == 0 ]]
+codesign --verify --deep --strict --verbose=2 "$built"
+codesign -dv "$built"
+
+if [[ $mode == dmg ]]; then
+  ditto "$built" "$app"
+  cp "$root"/app/release/*.dmg "$root"/app/release/*.zip "$out/"
+  ls -l "$out"/*.dmg "$out"/*.zip
+fi
+stage "done"
