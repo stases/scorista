@@ -116,7 +116,8 @@ class Page:
         unknown = self.linked - set(self.marks)
         if unknown:
             raise StitchError(f"page {self.k + 1}: events point at unknown marks {sorted(unknown)}")
-        roles = {b["block"]: (b["string"], b["role"]) for b in self.text["blocks"]}
+        blocks = self.text["blocks"] if self.text is not None else []
+        roles = {b["block"]: (b["string"], b["role"]) for b in blocks}
         self.blocks = [(t, *roles[t["id"]]) for t in self.layout["text_blocks"] if t["id"] in roles]
 
 
@@ -255,13 +256,19 @@ class _Builder:
                 self._read_cell(page, st, cid, j == 0)
 
     def _cell_marks(self, page: Page, staff: dict, cid: str) -> list:
-        """The cell's marks; for the first cell of a staff also those of its leading region."""
+        """The cell's marks, and those of the stretch before it that belongs to no cell: the
+        staff's leading region, or the clef, key or time signature printed between a barline
+        and a repeat sign that opens the cell."""
         sm = page.staves[staff["id"]]
-        out = [m for m in sm.marks if m["cell"] == cid]
-        if cid == page.idx.staff_cells[staff["id"]][0]:
-            x0 = page.idx.cell_x_range(cid)[0]
-            out += [m for m in sm.marks if m["cell"] is None and mk.centre(m)[0] < x0]
-        return out
+        cells = page.idx.staff_cells[staff["id"]]
+        k = cells.index(cid)
+        x0 = page.idx.cell_x_range(cid)[0]
+        before = page.idx.cell_x_range(cells[k - 1])[1] if k else -float("inf")
+        return [
+            m
+            for m in sm.marks
+            if m["cell"] == cid or (m["cell"] is None and before <= mk.centre(m)[0] < x0)
+        ]
 
     def _read_cell(self, page: Page, staff: dict, cid: str, system_start: bool) -> None:
         part = self.staff_part[(page.k, staff["id"])]
@@ -269,7 +276,13 @@ class _Builder:
         sm = page.staves[staff["id"]]
         evs = [self._event(page, staff, cid, e, part, bar) for e in page.cell_events.get(cid, [])]
         if not evs:
-            raise StitchError(f"page {page.k + 1} cell {cid} has no events")
+            self.flag(
+                "empty cell",
+                f"page {page.k + 1} cell {cid} has no events; written as a whole-bar rest",
+                part,
+                bar,
+            )
+            evs = [self._rest(part, bar, None, page.k, staff["id"], cid)]
         end = max(ev.end for ev in evs)
         signs = []
         for x, kind, value in mk.signs(sm, self._cell_marks(page, staff, cid), page.linked):
@@ -467,11 +480,21 @@ class _Builder:
                 m["changes"] = changes
 
     def _fill(self, part: str, bar: int, time: dict) -> None:
-        """A bar of a part its system does not show: a whole-bar rest as long as the bar."""
+        """A bar of a part its system does not show: a whole-bar rest."""
+        ev = self._rest(part, bar, time)
+        self.measures[(part, bar)] = {"signs": [], "events": [ev], "multirest": None}
+
+    def _rest(self, part, bar, time, page=-1, staff="", cell="") -> Ev:
+        """A rest as long as the bar: its longest part, else its time signature (or the one in
+        force, `time`), else 3/4 flagged."""
         ends = [ev.end for (p, b), m in self.measures.items() if b == bar for ev in m["events"]]
-        length = max(ends, default=Fraction(time["beats"], time["beat_type"]))
+        time = self.bar_time.get(bar, time)
+        if not ends and time is None:
+            self.flag("empty cell", "a bar of unknown length taken as 3/4", part, bar)
+        default = Fraction(time["beats"], time["beat_type"]) if time else Fraction(3, 4)
+        length = max(ends, default=default)
         e = {
-            "id": f"fill-{part}-{bar}",
+            "id": f"rest-{part}-{bar}",
             "kind": "rest",
             "onset": "0",
             "duration": str(length),
@@ -481,9 +504,24 @@ class _Builder:
             "notes": [],
             "articulations": [],
         }
-        ev = Ev(e["id"], e, part, bar, Fraction(0), length, False, -1, "", "", None, None, None, [])
+        ev = Ev(
+            e["id"],
+            e,
+            part,
+            bar,
+            Fraction(0),
+            length,
+            False,
+            page,
+            staff,
+            cell,
+            None,
+            None,
+            None,
+            [],
+        )
         self.events.append(ev)
-        self.measures[(part, bar)] = {"signs": [], "events": [ev], "multirest": None}
+        return ev
 
     # ---- ties and slurs -----------------------------------------------------------------------
     def _curves(self) -> None:
@@ -618,7 +656,7 @@ class _Builder:
         for nt, p, side in ((a, p0, "left"), (b, p3, "right")):
             x0, y0, x1, y1 = nt.head["box"]
             out = (p[0] - x1 if side == "left" else x0 - p[0]) / space  # > 0: beside the head
-            if not -1 < out < 1:
+            if not -1 < out < 1.5:
                 return False
             if not (out > -0.1 or abs(p[1] - (y0 + y1) / 2) < 0.9 * space):
                 return False
@@ -833,11 +871,20 @@ class _Builder:
     # ---- barlines -----------------------------------------------------------------------------
     def _barlines(self) -> None:
         def put(b, key, value):
-            have = self.bars.setdefault(b, {"repeat_start": False, "right": None})
+            have = self.bars.setdefault(b, {"repeat_start": False, "right": None, "break": None})
             if key == "right" and have["right"] not in (None, value):
                 self.flag("barline", f"bar {b}: {have['right']} and {value}", bar=b)
-            have[key] = value if key == "right" else have[key] or value
+            have[key] = have[key] or value if key == "repeat_start" else value
 
+        for k, (page, system) in enumerate(self.systems):
+            first = min(
+                self.cell_bar[(page.k, c)][0]
+                for st in system["staves"]
+                for c in page.idx.staff_cells[st["id"]]
+            )
+            if k and first < len(self.numbers):
+                new_page = system is page.layout["systems"][0]
+                put(first, "break", "page" if new_page else "system")
         for page in self.pages:
             for c in page.layout["cells"]:
                 first, count = self.cell_bar[(page.k, c["id"])]
@@ -907,7 +954,7 @@ class _Builder:
             )
         bars = []
         for b in range(n_bars):
-            extra = self.bars.get(b, {"repeat_start": False, "right": None})
+            extra = self.bars.get(b, {"repeat_start": False, "right": None, "break": None})
             bars.append({"index": b, "number": self.numbers[b], **extra})
         return {
             "format": "scorista-score",

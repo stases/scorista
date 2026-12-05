@@ -250,6 +250,8 @@ class _Writer:
         )
         el = _sub(part_el, "measure", **attrib)
         starts = [x for x in endings.get(b, []) if x[0] == "start"]
+        if bar.get("break"):
+            _sub(el, "print", **{f"new-{bar['break']}": "yes"})
         if bar.get("repeat_start") or starts:
             bl = _sub(el, "barline", location="left")
             if bar.get("repeat_start"):
@@ -279,6 +281,11 @@ class _Measure:
         self.pos = 0  # ticks from the bar's start
         self.bar = m["bar"]
         self.time = w.time_at[(part, m["bar"])]
+        self.time_length = Fraction(self.time["beats"], self.time["beat_type"]) if self.time else 0
+        self.length = max(
+            Fraction(e["onset"]) + (0 if e["grace"] else Fraction(e["duration"]))
+            for e in m["events"]
+        )
 
     def write(self) -> None:
         m = self.m
@@ -350,7 +357,9 @@ class _Measure:
         if "key" in by:
             _sub(_sub(at, "key"), "fifths", by["key"]["fifths"])
         if "time" in by:
-            t = _sub(at, "time")
+            t = _sub(
+                at, "time", **({"symbol": by["time"]["symbol"]} if "symbol" in by["time"] else {})
+            )
             _sub(t, "beats", by["time"]["beats"])
             _sub(t, "beat-type", by["time"]["beat_type"])
         if "clef" in by:
@@ -389,12 +398,20 @@ class _Measure:
 
     def _event(self, e: dict) -> None:
         dur = Fraction(e["duration"])
+        # a rest alone in its voice that fills the bar is a whole-bar rest: as long as the time
+        # signature says, or in a short bar as long as its longest voice when no note value
+        # writes that length
+        alone = sum(1 for x in self.m["events"] if x["voice"] == e["voice"]) == 1
         whole_bar = (
             e["kind"] == "rest"
+            and alone
             and Fraction(e["onset"]) == 0
-            and self.time is not None
-            and dur == Fraction(self.time["beats"], self.time["beat_type"])
-        ) or (e["kind"] == "rest" and self.m.get("multirest"))
+            and (
+                dur == self.time_length
+                or self.m.get("multirest")
+                or (dur == self.length and notated(dur) is None)
+            )
+        )
         if not whole_bar:
             form = notated(dur)
         notes = e["notes"] or [None]

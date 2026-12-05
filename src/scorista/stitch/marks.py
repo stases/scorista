@@ -116,7 +116,7 @@ def _time(sm: StaffMarks, column: list) -> dict:
     shapes = [m["cls"].split(".")[1] for m in column]
     if len(column) == 1 and shapes[0] in TIME_SYMBOLS:
         beats, beat_type = TIME_SYMBOLS[shapes[0]]
-        return {"beats": beats, "beat_type": beat_type}
+        return {"beats": beats, "beat_type": beat_type, "symbol": shapes[0]}
     top = "".join(
         m["cls"].split(".")[1] for m in sorted(column, key=lambda m: m["box"][0]) if sm.above(m)
     )

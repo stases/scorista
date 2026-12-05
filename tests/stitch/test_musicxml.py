@@ -66,6 +66,7 @@ def test_fixture_export():
         "end",
     ]
     assert root.find(".//barline/bar-style").text == "light-heavy"
+    assert len(root.findall(".//print[@new-system='yes']")) == 3  # bar 4, in every part
 
 
 def test_score_without_m2_fields_exports():

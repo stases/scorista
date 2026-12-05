@@ -374,7 +374,10 @@ CHANGE = tagged(
             {
                 "onset": FRACTION,
                 "kind": const("time"),
-                "value": obj({"beats": int_range(1), "beat_type": int_range(1)}),
+                "value": obj(
+                    {"beats": int_range(1), "beat_type": int_range(1)},
+                    optional={"symbol": enum("common", "cut")},
+                ),
             }
         ),
     },
@@ -413,7 +416,11 @@ SCORE_FILE = obj(
         "bars": list_of(
             obj(
                 {"index": int_range(0), "number": nullable(STR)},
-                optional={"repeat_start": BOOL, "right": nullable(enum(*RIGHT_BARLINES))},
+                optional={
+                    "repeat_start": BOOL,
+                    "right": nullable(enum(*RIGHT_BARLINES)),
+                    "break": nullable(enum("system", "page")),
+                },
             )
         ),
         "measures": list_of(
