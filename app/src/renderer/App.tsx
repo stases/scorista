@@ -8,17 +8,49 @@ import {
   type Selection, type Show,
 } from './model';
 import { PageView } from './PageView';
+import { EditApp } from './edit/EditApp';
+import { DEFAULT_SERVICE } from '../shared/service';
 import { Toolbar } from './Toolbar';
+import { DEFAULT_WIDTH, nextZoom } from './useDesk';
 
-/** Page widths in CSS pixels that the zoom buttons and Cmd +/- step through; 900 is where a page opens. */
-const ZOOM_STEPS = [560, 720, 900, 1200, 1600, 2200, 3000, 4000, 5500, 8000];
-const DEFAULT_WIDTH = 900;
+
 const THEME_KEY = 'scorista.theme';
 const ARROWS: Record<string, Direction> = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' };
 
 const message = (error: unknown) => (error instanceof Error ? error.message : 'The bundle cannot be opened.');
 
+const SERVICE_KEY = 'scorista.service';
+const MODE_KEY = 'scorista.mode';
+
+/** The viewer of bundles, or the editor of a project of the service; both in the same theme. */
 export function App({ api }: { api: ScoristaApi }) {
+  const query = new URLSearchParams(location.search);
+  const [edit, setEdit] = useState(() => query.has('service') || localStorage.getItem(MODE_KEY) === 'edit');
+  const [service, setService] = useState(() => query.get('service') ?? localStorage.getItem(SERVICE_KEY) ?? DEFAULT_SERVICE);
+  const [dark, setDark] = useState(() => localStorage.getItem(THEME_KEY) === 'dark');
+
+  useEffect(() => {
+    localStorage.setItem(THEME_KEY, dark ? 'dark' : 'light');
+  }, [dark]);
+  useEffect(() => {
+    localStorage.setItem(MODE_KEY, edit ? 'edit' : 'view');
+  }, [edit]);
+  useEffect(() => api.onCommand((command) => {
+    if (command === 'edit-mode') setEdit(true);
+  }), [api]);
+  const theme = { dark, onTheme: () => setDark((d) => !d) };
+  if (edit) {
+    return (
+      <EditApp api={api} {...theme} onView={() => setEdit(false)} service={service} onService={(address) => {
+        localStorage.setItem(SERVICE_KEY, address);
+        setService(address);
+      }} />
+    );
+  }
+  return <Viewer api={api} {...theme} />;
+}
+
+function Viewer({ api, dark, onTheme }: { api: ScoristaApi; dark: boolean; onTheme(): void }) {
   const [bundle, setBundle] = useState<Bundle | null>(null);
   // Before the first bundle: still loading (undefined), nothing to show (null), or why it failed.
   const [error, setError] = useState<string | null | undefined>(undefined);
@@ -29,7 +61,6 @@ export function App({ api }: { api: ScoristaApi }) {
     { systems: false, staves: false, bars: true, barlines: false, text: false, symbols: true, positions: false },
   );
   const [width, setWidth] = useState(DEFAULT_WIDTH);
-  const [dark, setDark] = useState(() => localStorage.getItem(THEME_KEY) === 'dark');
   // While Space is held, the page shows ink only.
   const [peek, setPeek] = useState(false);
   const [switches, setSwitches] = useState<Show>({ truth: true, prediction: false, compare: false });
@@ -86,22 +117,13 @@ export function App({ api }: { api: ScoristaApi }) {
     setSelection(firstCell(modelOf(bundle.pages[index])));
   };
 
-  const zoomStep = useCallback((step: 1 | -1) => {
-    setWidth((w) => {
-      const next = step > 0 ? ZOOM_STEPS.find((z) => z > w * 1.01) : [...ZOOM_STEPS].reverse().find((z) => z < w * 0.99);
-      return next ?? w;
-    });
-  }, []);
+  const zoomStep = useCallback((step: 1 | -1) => setWidth((w) => nextZoom(w, step)), []);
 
   useEffect(() => api.onCommand((command: Command) => {
     if (command === 'zoom-in') zoomStep(1);
     else if (command === 'zoom-out') zoomStep(-1);
-    else if (page) setWidth(page.width);
+    else if (command === 'zoom-actual' && page) setWidth(page.width);
   }), [api, zoomStep, page]);
-
-  useEffect(() => {
-    localStorage.setItem(THEME_KEY, dark ? 'dark' : 'light');
-  }, [dark]);
 
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
@@ -183,7 +205,7 @@ export function App({ api }: { api: ScoristaApi }) {
         zoomLabel={`${Math.round((100 * width) / page.width)}%`}
         onZoom={zoomStep}
         dark={dark}
-        onTheme={() => setDark((d) => !d)}
+        onTheme={onTheme}
         bundleLayers={bundle.layers}
         show={switches}
         onShow={(key) => setSwitches((v) => ({ ...v, [key]: !v[key] }))}

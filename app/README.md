@@ -8,7 +8,17 @@ cd app && npm install && npm run app
 
 `npm run app` builds Scorista.app on a Mac and installs it in /Applications. `npm start` runs the app from this folder without installing it, and `npm test` runs the unit tests. `npm run web` serves the browser-only entry (`web.html`) with the first bundle of `sample/`; `web.html?sample=<folder>` opens another one.
 
+`npm run e2e` runs the end-to-end tests: the browser entry in Chromium through Playwright against the stand-in service (Chromium must be installed for Playwright; on the cluster it is). `npm run standin` starts the stand-in service on 127.0.0.1:8765 (or the port given after `--`), and `npm run web` then opens the editor with `web.html?service=http://127.0.0.1:8765`.
+
 The app reads bundle versions 0 and 1 ([../docs/bundle-format.md](../docs/bundle-format.md)). The bundles in `sample/` are the first page bundle of a Haydn quartet (version 0, truth only) and three bundles with the predictions of the layout detector and the symbol reader (version 1): rendered quartet pages and DeepScoresV2 pages with truth, and two scanned pages with a reference picture. [../docs/app-install.md](../docs/app-install.md) says how to open them and what the switches do. `python -m scorista.viewer.samples` rebuilds them on the cluster through `jobs/predict_reader.sbatch`.
+
+## Edit mode
+
+Edit mode (`src/renderer/edit/`) shows a project of the local service and changes it (`../docs/editor/PLAN.md`; how to use it: `../docs/app-install.md`, section 8). The window reaches the service only through `src/shared/service.ts`; in the Electron app the main process makes the requests, so the window itself has no network access. The edit model (`ops.ts`) changes layout.json and symbols.json as `../docs/formats.md` defines them and derives what follows from the geometry (cells and bar numbers, the marks' staff, cell and position, barline ink, text owners, canonical order); `tests/edit.test.ts` runs the repository's validator (`scorista.formats.validate_page_set`) on what each kind of edit writes, when Python 3.10 or later is found (`SCORISTA_PYTHON`, else `python3`). The page's marks are drawn on one canvas the size of the view, so panning and zooming draw no DOM element per mark.
+
+The stand-in service (`standin/`) has the calls of the real one and serves `../tests/data/fixtures/trio` with its ground truth as if a model had read it, with two errors put in on purpose (a notehead a step too high with score 0.41, one augmentation dot missing). Its assembly, checks, re-reading and MusicXML are stand-ins; what each does is written at the top of `standin/standin.ts`.
+
+The note panel engraves the bar with Verovio (npm `verovio` 6.4.1, LGPL-3.0, a JavaScript and WebAssembly module of 8.3 MB in the built app, loaded the first time a bar is shown).
 
 ## First launch checklist
 
@@ -24,3 +34,5 @@ The app reads bundle versions 0 and 1 ([../docs/bundle-format.md](../docs/bundle
 10. Close the window, click the Dock icon, press ⌘O with no window open, then press ⌘Q. Expected: closing leaves the app running, the Dock icon brings back one window, ⌘O opens a window with the chosen bundle, and ⌘Q quits.
 11. Open `sample/rendered-val`, switch Truth, Prediction and Compare, move Score, and select a predicted notehead. Expected: both layers can be on together and differ in style; Compare is available only while both are on; the counts in the status bar change with Score; the inspector shows the selected prediction's score.
 12. Open `sample/scans-val` and switch Scan and Reference. Expected: Reference shows the clean engraving of the same page without labels; Scan brings the labels back.
+13. Run `npm run standin` in a Terminal, then choose File > Open Project. Expected: the trio page with two flags; the first flag's bar is engraved on the right; pressing Down on its notehead changes A5 to G5 and the flag goes; Command-Z brings it back.
+14. Pinch and two-finger scroll over the page in edit mode, then drag a barline and a notehead. Expected: the marks stay on their ink while zooming, and the bar's notes on the right change after the drag.
