@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
-  duration, engravedPages, groupFiles, imagesName, matchBars, pageOfJob, scanColumns, secondsLeft, shortDate, type Column,
+  cellsToCheck, duration, engravedPages, hasReading, groupFiles, plainError, imagesName, matchBars, pageOfJob, scanColumns, secondsLeft, shortDate, type Column,
 } from '../src/shared/flow';
 import type { Job, Layout } from '../src/shared/stage';
 import { readingLabel } from '../src/renderer/flow/Start';
@@ -75,6 +75,20 @@ describe('progress', () => {
   });
 });
 
+describe('words', () => {
+  it('says in plain words why a file was not read', () => {
+    expect(plainError('not a readable PDF: Failed to open stream')).toBe('This file is not a PDF or an image.');
+    expect(plainError('no staff lines found')).toBe('No music was found in it.');
+    expect(plainError('Reading could not start.')).toBe('Reading could not start.');
+    expect(plainError('The engine stopped while reading it.')).toBe('Reading stopped before this file was done.');
+    expect(plainError('the page would not be valid; nothing was changed')).toBe('Something in this file could not be read.');
+    expect(plainError('not a readable PDF (encrypted, or not a PDF)')).toBe('This PDF has a password, or it cannot be opened.');
+    expect(plainError('a GIF image; send PDF, PNG, JPEG or TIFF')).toBe('Images are read as PNG, JPEG or TIFF.');
+    expect(plainError('the file has no pages')).toBe('The file has no pages.');
+    expect(plainError('500 pages; at most 400 per upload')).toBe('The file is too large to read.');
+  });
+});
+
 describe('bars of the scan and of the engraving', () => {
   const columns = scanColumns(layout);
 
@@ -96,6 +110,17 @@ describe('bars of the scan and of the engraving', () => {
     expect(off.toColumn.slice(0, 4)).toEqual([null, null, null, null]);
     expect(off.toColumn.slice(4)).toEqual([[1, 0], [1, 1], [1, 2]]);
     expect(matchBars(columns, [6]).toColumn).toEqual([null, null, null, null, null, null]);
+  });
+
+  it('tells pages with a reading from pages without music or not read', () => {
+    expect(['read', 'edited', 'accepted', 'no_music', 'not_read'].map((state) => hasReading({ state }))).toEqual([true, true, true, false, false]);
+    expect(plainError('no page could be read: RuntimeError: x')).toBe('No page of this file could be read.');
+  });
+
+  it('marks to check only the kinds that say the rhythm does not work', () => {
+    const flag = (cell: string, kind: string) => ({ cell, kind, marks: [], text: '' });
+    expect([...cellsToCheck([flag('c1', 'bar_duration'), flag('c2', 'overlap'), flag('c3', 'empty'), flag('c4', 'low_score'),
+      flag('c5', 'unattached'), flag('c6', 'no_stem'), flag('c7', 'position')])]).toEqual(['c1', 'c2', 'c3']);
   });
 
   it('lets a multi-bar rest stand for its bars', () => {

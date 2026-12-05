@@ -28,9 +28,10 @@ export interface EnginePaths {
 }
 
 /**
- * The command that starts the engine. In the built app: Resources/engine/bin/scorista-engine. From the repository
- * (npm start): the service of the checkout through uv when SCORISTA_MODELS names a models folder, else the stand-in
- * engine (app/standin/engine.py) with the checkout's .venv. Both take the same arguments.
+ * The command that starts the engine. In the built app: Resources/engine/bin/scorista-engine (a launcher that execs its
+ * Python). From the repository (npm start): the checkout's service with its .venv when SCORISTA_MODELS names a models
+ * folder, else the stand-in engine (app/standin/engine.py). All take the same arguments; the engine must be the app's
+ * own child (--parent-pid), so nothing stands between them.
  */
 export function engineCommand(o: { packaged: boolean; resources: string; repo: string; env: NodeJS.ProcessEnv }, paths: EnginePaths,
   token: string, parentPid: number): EngineCommand {
@@ -38,10 +39,9 @@ export function engineCommand(o: { packaged: boolean; resources: string; repo: s
   // The token goes in the environment (the engine reads SCORISTA_TOKEN like --token), which other users cannot see.
   const env = { ...o.env, SCORISTA_TOKEN: token };
   if (o.packaged) return { command: path.join(o.resources, 'engine', 'bin', 'scorista-engine'), args, env };
-  if (o.env.SCORISTA_MODELS) {
-    return { command: 'uv', args: ['run', '--project', o.repo, 'python', '-m', 'scorista.service', ...args], cwd: o.repo, env };
-  }
-  return { command: path.join(o.repo, '.venv', 'bin', 'python'), args: [path.join(o.repo, 'app', 'standin', 'engine.py'), ...args], cwd: o.repo, env };
+  const python = path.join(o.repo, '.venv', 'bin', 'python');
+  if (o.env.SCORISTA_MODELS) return { command: python, args: ['-m', 'scorista.service', ...args], cwd: o.repo, env };
+  return { command: python, args: [path.join(o.repo, 'app', 'standin', 'engine.py'), ...args], cwd: o.repo, env };
 }
 
 /** The models folder: Resources/models in the built app, SCORISTA_MODELS from the repository, else the stand-in's. */
@@ -52,6 +52,12 @@ export function modelsFolder(o: { packaged: boolean; resources: string; repo: st
 
 /** How long the engine may take to say its port. */
 const START_MS = 60_000;
+/** How long a start waits, once, for the projects to be let go by another engine. */
+const IN_USE_WAIT_MS = 2_000;
+
+/** Another engine holds the projects (the engine exits with status 3 and says so). */
+class InUse extends Error {}
+
 /** How long it has to exit after SIGTERM before it is killed. */
 const STOP_MS = 3_000;
 
@@ -66,6 +72,9 @@ export class Engine extends EventEmitter {
   private deaths = 0;
   private stopping = false;
   private log: WriteStream | null = null;
+  private logBroken = false;
+  /** Restarts and stops one after another. */
+  private op: Promise<void> = Promise.resolve();
   state: EngineState = { state: 'starting' };
 
   constructor(private readonly launch: Launch, readonly logFile: string, private readonly fetchImpl: typeof fetch = fetch) {
@@ -77,16 +86,38 @@ export class Engine extends EventEmitter {
     this.emit('state', state);
   }
 
+  /** Appends to the process log; a log that cannot be written is given up, never a reason to stop. */
   private write(text: string) {
-    if (!this.log) {
-      mkdirSync(path.dirname(this.logFile), { recursive: true });
-      this.log = createWriteStream(this.logFile, { flags: 'a' });
+    if (this.logBroken) return;
+    try {
+      if (!this.log) {
+        mkdirSync(path.dirname(this.logFile), { recursive: true });
+        this.log = createWriteStream(this.logFile, { flags: 'a' });
+        this.log.on('error', () => {
+          this.logBroken = true;
+        });
+      }
+      this.log.write(text);
+    } catch {
+      this.logBroken = true;
     }
-    this.log.write(text);
   }
 
-  /** Starts the engine (again); resolves when it has said its port. */
-  start(): Promise<void> {
+  /** Starts the engine (again); resolves when it has said its port. An engine of the same projects still held by another
+   * process (a Scorista still open, or one that has just crashed and is letting go) is waited for once. */
+  async start(): Promise<void> {
+    try {
+      return await this.startOnce();
+    } catch (error) {
+      if (!(error instanceof InUse)) throw error;
+      await new Promise((resolve) => setTimeout(resolve, IN_USE_WAIT_MS));
+      return this.startOnce();
+    }
+  }
+
+  private startOnce(): Promise<void> {
+    // Never two engines: one still running is killed first.
+    if (this.child && this.child.exitCode === null && this.child.signalCode === null) this.kill(this.child, 'SIGKILL');
     this.stopping = false;
     this.setState({ state: 'starting' });
     this.token = randomBytes(24).toString('hex');
@@ -95,26 +126,33 @@ export class Engine extends EventEmitter {
     const ready = new Promise<void>((resolve, reject) => {
       if (!existsSync(command) && path.isAbsolute(command)) {
         this.write(`missing: ${command}\n`);
-        reject(new Error('The engine is missing from the app.'));
+        reject(new Error('Reading could not start.'));
         return;
       }
       const child = spawn(command, args, { cwd, env: env ?? process.env, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
       this.child = child;
       let buffer = '';
       let said = false;
+      let late = false;
+      let inUse = false;
       const timer = setTimeout(() => {
         if (said) return;
-        reject(new Error(`The engine did not start within ${START_MS / 1000} s`));
+        late = true;
+        this.write(`no port line within ${START_MS / 1000} s\n`);
+        reject(new Error('Reading could not start.'));
         this.kill(child, 'SIGKILL');
       }, START_MS);
       child.stdout!.on('data', (chunk: Buffer) => {
         this.write(chunk.toString());
-        if (said) return;
-        buffer += chunk.toString();
+        if (said || late) return;
+        // Only the first lines matter; a flood of output is not kept.
+        buffer = (buffer + chunk.toString()).slice(-65536);
         for (const line of buffer.split('\n').slice(0, -1)) {
           try {
-            const port = JSON.parse(line).port;
-            if (Number.isInteger(port) && port > 0) {
+            const first = JSON.parse(line);
+            if (first?.reason === 'in use') inUse = true;
+            const port = first?.port;
+            if (Number.isInteger(port) && port >= 1 && port <= 65535) {
               said = true;
               clearTimeout(timer);
               this.base = `http://127.0.0.1:${port}`;
@@ -129,7 +167,7 @@ export class Engine extends EventEmitter {
       child.on('error', (error) => {
         clearTimeout(timer);
         this.write(`could not start: ${error.message}\n`);
-        reject(new Error('The engine could not start.'));
+        reject(new Error('Reading could not start.'));
       });
       child.on('exit', (code, signal) => {
         clearTimeout(timer);
@@ -137,7 +175,7 @@ export class Engine extends EventEmitter {
         if (this.child !== child) return;
         this.child = null;
         this.base = null;
-        if (!said) reject(new Error('The engine could not start.'));
+        if (!said) reject(inUse || code === 3 ? new InUse('Scorista is already open.') : new Error('Reading could not start.'));
         else if (!this.stopping) this.died(signal ?? `code ${code}`);
       });
     });
@@ -155,17 +193,21 @@ export class Engine extends EventEmitter {
     if (this.deaths > 1) {
       this.ready = Promise.reject(new Error('The engine stopped'));
       this.ready.catch(() => {});
-      this.setState({ state: 'failed', message: 'The engine stopped.' });
+      this.setState({ state: 'failed', message: 'Reading stopped. Pages already read are kept.' });
       return;
     }
     void this.start().catch(() => {});
   }
 
   /** Starts it again at the person's request, with a fresh count of deaths. */
-  async restart(): Promise<void> {
-    await this.stop();
-    this.deaths = 0;
-    return this.start();
+  restart(): Promise<void> {
+    const next = this.op.catch(() => {}).then(async () => {
+      await this.stop();
+      this.deaths = 0;
+      await this.start();
+    });
+    this.op = next;
+    return next;
   }
 
   /** One request to the engine, with the token; waits while it starts. */

@@ -22,6 +22,7 @@ import json
 import os
 import secrets
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -45,12 +46,20 @@ LSOF = shutil.which("lsof")
 
 
 class Engine:
-    """The engine as a child process: stdout read line by line, memory and sockets sampled."""
+    """The engine as the child of a stand-in parent (a shell, `proc`, which the engine takes as
+    its --parent-pid: the engine accepts only its own parent): stdout read line by line, the
+    engine's memory and sockets sampled."""
 
-    def __init__(self, cmd: list[str], log: Path, env: dict):
+    def __init__(self, cmd: list[str], log: Path, env: dict, pidfile: Path):
         self.log = log.open("w")
+        self.pidfile = pidfile
+        parent = 'f=$1; shift; "$@" --parent-pid $$ & echo $! >"$f"; wait'
         self.proc = subprocess.Popen(
-            cmd, stdout=subprocess.PIPE, stderr=self.log, text=True, env=env
+            ["/bin/sh", "-c", parent, "sh", str(pidfile), *cmd],
+            stdout=subprocess.PIPE,
+            stderr=self.log,
+            text=True,
+            env=env,
         )
         self.lines: list[str] = []
         self.peak_kb = 0
@@ -62,9 +71,21 @@ class Engine:
         for line in self.proc.stdout:
             self.lines.append(line.rstrip("\n"))
 
+    def engine_pid(self) -> int:
+        while not self.pidfile.exists() or not self.pidfile.read_text().strip():
+            time.sleep(0.05)
+        return int(self.pidfile.read_text())
+
+    def engine_alive(self) -> bool:
+        try:
+            os.kill(self.engine_pid(), 0)
+        except ProcessLookupError:
+            return False
+        return True
+
     def _sample(self) -> None:
-        pid = str(self.proc.pid)
-        while self.proc.poll() is None:
+        pid = str(self.engine_pid())
+        while self.engine_alive():
             ps = subprocess.run(["ps", "-o", "rss=", "-p", pid], capture_output=True, text=True)
             if ps.stdout.strip():
                 self.peak_kb = max(self.peak_kb, int(ps.stdout.split()[0]))
@@ -89,13 +110,16 @@ class Engine:
         raise RuntimeError(f"engine not ready after {timeout} s")
 
     def stop(self) -> None:
+        if self.engine_alive():
+            os.kill(self.engine_pid(), signal.SIGTERM)
+            end = time.monotonic() + 10
+            while self.engine_alive() and time.monotonic() < end:
+                time.sleep(0.05)
+            if self.engine_alive():
+                os.kill(self.engine_pid(), signal.SIGKILL)
         if self.proc.poll() is None:
-            self.proc.terminate()
-            try:
-                self.proc.wait(10)
-            except subprocess.TimeoutExpired:
-                self.proc.kill()
-                self.proc.wait()
+            self.proc.kill()
+        self.proc.wait()
         self.log.close()
 
 
@@ -125,19 +149,18 @@ def musicxml_counts(data: bytes) -> dict:
 
 def read_input(engine_dir: Path, models: Path, name: str, out: Path, provider: str) -> dict:
     """One engine with a fresh project root and HOME reads one input; its marks and MusicXML go
-    to `out`. The engine's parent (--parent-pid) is a stand-in process ended at the close."""
+    to `out`. The engine's parent (--parent-pid) is a stand-in shell killed at the close."""
     work = Path(tempfile.mkdtemp(prefix="smoke run "))
     home, root = work / "home", work / "projects"
     home.mkdir()
     token = secrets.token_hex(16)
-    parent = subprocess.Popen(["sleep", "3600"])
     cmd = [str(engine_dir / "bin" / "scorista-engine"), "--project-root", str(root)]
-    cmd += ["--models", str(models), "--port", "0", "--parent-pid", str(parent.pid)]
+    cmd += ["--models", str(models), "--port", "0"]
     env = {"HOME": str(home), "PATH": "/usr/bin:/bin", "SCORISTA_TOKEN": token}
     env["SCORISTA_PROVIDER"] = provider
     out.mkdir(parents=True, exist_ok=True)
     t0 = time.monotonic()
-    engine = Engine(cmd, out / "engine.stderr.txt", env)
+    engine = Engine(cmd, out / "engine.stderr.txt", env, work / "engine.pid")
     try:
         port = engine.port(300)
         started = time.monotonic() - t0
@@ -164,16 +187,16 @@ def read_input(engine_dir: Path, models: Path, name: str, out: Path, provider: s
             )
         xml = call(port, token, "GET", "/musicxml")
         # the parent goes: the engine must stop by itself
-        parent.kill()
-        parent.wait()
+        engine.proc.kill()
+        engine.proc.wait()
         t1 = time.monotonic()
-        try:
-            engine.proc.wait(30)
-            stopped = round(time.monotonic() - t1, 1)
-        except subprocess.TimeoutExpired:
-            stopped = None
+        stopped = None
+        while time.monotonic() - t1 < 30:
+            if not engine.engine_alive():
+                stopped = round(time.monotonic() - t1, 1)
+                break
+            time.sleep(0.1)
     finally:
-        parent.kill()
         engine.stop()
     (out / "score.musicxml").write_bytes(xml)
     log = root / "logs" / "engine.log"

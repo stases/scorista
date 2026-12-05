@@ -9,14 +9,16 @@
 // documents never overlap. While a reading runs, the engine opens no other project: the window is told so and asks
 // again when the reading ends. Kept free of Electron so that the tests can run it.
 
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import type { Engine } from './engine';
 import type { Library } from './library';
-import { baseName, contentType, groupFiles, pageOfJob, secondsLeft, type DocumentInfo, type Reading } from '../shared/flow';
+import { active, baseName, contentType, groupFiles, pageOfJob, secondsLeft, type DocumentInfo, type Reading } from '../shared/flow';
 import type { ServiceRequest, ServiceResponse } from '../shared/service';
 import type { Job, Project } from '../shared/stage';
 
 const POLL_MS = 300;
+/** The engine takes bodies up to 512 MB (docs/editor/service.md); larger files are refused before they are read. */
+const MAX_FILE = 512 * 1024 * 1024;
 
 export interface HostEvents {
   documents(list: DocumentInfo[]): void;
@@ -41,6 +43,10 @@ interface Queued {
   document: string;
   files: string[];
 }
+
+/** The calls the preview makes (docs/editor/service.md): the project, a page's image and stage files, a job, the
+ * MusicXML. */
+const PREVIEW = /^\/(project|musicxml|jobs\/j\d+|pages\/\d{4}\/(image|layout|symbols|events|flags|text))$/;
 
 const toBuffer = (b: Buffer) => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer;
 
@@ -67,8 +73,10 @@ export class Host {
 
   list = () => this.library.list();
 
+  /** Tells the window the documents; when they cannot be read the window keeps the list it has. */
   private async announce() {
-    this.events.documents(await this.library.list());
+    const list = await this.library.list().catch(() => null);
+    if (list) this.events.documents(list);
   }
 
   /** The current or last reading of each document. */
@@ -82,7 +90,7 @@ export class Host {
       const info = await this.library.create(d.name, d.files.map(baseName));
       made.push(info);
       this.queue.push({ document: info.id, files: d.files });
-      this.update({ document: info.id, state: 'reading', file: baseName(d.files[0]), fileIndex: 0, files: d.files.length, before: 0, done: 0,
+      this.update({ document: info.id, state: 'waiting', file: baseName(d.files[0]), fileIndex: 0, files: d.files.length, before: 0, done: 0,
         total: d.files.length, stage: null, secondsLeft: null, errors: [] });
     }
     await this.announce();
@@ -110,9 +118,11 @@ export class Host {
     if (r.status === 404) r = await this.engine.request({ path: '/projects', ...body({ folder: id, title: info.name }) });
     if (r.status === 409 && this.job && this.job.document !== id) {
       const reading = await this.library.get(this.job.document);
-      throw new BusyError(`Opens when “${reading?.name ?? 'the document'}” is read`);
+      throw new BusyError(`This document opens when the reading of “${reading?.name ?? 'another document'}” has finished.`);
     }
-    if (r.status !== 200) throw new Error(refusal(r));
+    // Held by another process, or a folder the engine refuses: said plainly, the engine's words stay in its log.
+    if (r.status === 409) throw new Error('This document is open in another Scorista.');
+    if (r.status !== 200) throw new Error('This document cannot be opened.');
     this.current = id;
   }
 
@@ -149,11 +159,13 @@ export class Host {
   private async readDocument({ document, files }: Queued) {
     const started = Date.now();
     let reading = this.readings.get(document)!;
+    // Changes start from the reading as it is now: Stop may have changed it meanwhile.
     const set = (change: Partial<Reading>) => {
-      reading = { ...reading, ...change };
+      reading = { ...(this.readings.get(document) ?? reading), ...change };
       this.update(reading);
     };
     const engineDown = () => this.engine.state.state === 'failed';
+    set({ state: 'reading' });
     const pagesBefore = await this.pageCount(document).catch(() => 0);
     set({ before: pagesBefore });
     let done = 0;
@@ -165,11 +177,18 @@ export class Host {
       set({ file: name, fileIndex: k, stage: null });
       let bytes: Buffer;
       try {
+        const info = await stat(file);
+        if (!info.isFile()) throw new Error('not a file');
+        if (info.size > MAX_FILE) {
+          fail('The file is too large to read.');
+          continue;
+        }
         bytes = await this.read(file);
       } catch {
         fail('The file cannot be opened.');
         continue;
       }
+      if (this.stopRequested.has(document)) break;
       let job: Job;
       let pages: number;
       try {
@@ -184,6 +203,8 @@ export class Host {
         job = posted.job;
         pages = posted.pages.length;
         this.job = { document, id: job.id };
+        // Stopped while the file was being sent: the job is cancelled at once.
+        if (this.stopRequested.has(document)) await this.cancel(document, job.id);
         // Pages of the files after this one: one each (only images share a document).
         set({ total: done + pages + (files.length - k - 1) });
         for (;;) {
@@ -228,33 +249,51 @@ export class Host {
     return (await this.json<Project>(id, '/project')).pages.length;
   }
 
-  /** Stops the reading of a document: files not yet sent are dropped, and the engine's job is cancelled (it stops
-   * between pages and keeps none of that file's pages). */
+  private cancel(id: string, job: string) {
+    return this.request(id, { method: 'POST', path: `/jobs/${encodeURIComponent(job)}/cancel` }).catch(() => {});
+  }
+
+  /** Stops the reading of a document: one still waiting ends at once; for the one being read, files not yet sent are
+   * dropped and the engine's job is cancelled (it stops between pages and keeps none of that file's pages). */
   async stop(id: string): Promise<void> {
     const reading = this.readings.get(id);
-    if (!reading || reading.state !== 'reading') return;
-    this.queue = this.queue.filter((q) => q.document !== id);
+    if (!reading) return;
+    if (reading.state === 'waiting') {
+      this.queue = this.queue.filter((q) => q.document !== id);
+      this.update({ ...reading, state: 'stopped' });
+      return;
+    }
+    if (reading.state !== 'reading') return;
     this.stopRequested.add(id);
     this.update({ ...reading, state: 'stopping' });
-    if (this.job?.document === id) {
-      await this.request(id, { method: 'POST', path: `/jobs/${encodeURIComponent(this.job.id)}/cancel` }).catch(() => {});
-    }
+    if (this.job?.document === id) await this.cancel(id, this.job.id);
   }
 
   /** Whether a document is being read or waits to be. */
-  busy = (id: string) => this.readings.get(id)?.state === 'reading' || this.readings.get(id)?.state === 'stopping';
+  busy = (id: string) => active(this.readings.get(id));
 
-  /** A GET of the window on a document's project. */
-  get(id: string, route: string): Promise<ServiceResponse> {
+  /** A GET of the window on a document's project: a route of the preview only. The page count of the list is set
+   * from the project whenever the window reads it (it may lag after a quit in the middle of a reading). */
+  async get(id: string, route: string): Promise<ServiceResponse> {
+    if (!PREVIEW.test(route)) throw new Error(`Not a route of the preview: ${route}`);
     this.library.folder(id);
-    return this.request(id, { method: 'GET', path: route });
+    const r = await this.request(id, { method: 'GET', path: route });
+    if (route === '/project' && r.status === 200 && !this.busy(id)) {
+      const pages = (JSON.parse(text(r.body)) as Project).pages.length;
+      const info = await this.library.get(id);
+      if (info && info.pages !== pages) {
+        await this.library.update(id, { pages });
+        await this.announce();
+      }
+    }
+    return r;
   }
 
-  /** The document's MusicXML, as the engine writes it. */
-  async musicxml(id: string): Promise<string> {
+  /** The document's MusicXML, the engine's bytes as they came. */
+  async musicxml(id: string): Promise<Buffer> {
     const r = await this.get(id, '/musicxml');
     if (r.status !== 200) throw new Error(refusal(r));
-    return text(r.body);
+    return Buffer.from(r.body);
   }
 
   async rename(id: string, name: string) {
@@ -263,7 +302,7 @@ export class Host {
   }
 
   async remove(id: string) {
-    if (this.busy(id)) await this.stop(id);
+    await this.stop(id);
     while (this.busy(id)) await new Promise((resolve) => setTimeout(resolve, 50));
     this.queue = this.queue.filter((q) => q.document !== id);
     this.readings.delete(id);

@@ -6,9 +6,11 @@ It is the engine itself (`python -m scorista.service`, docs/editor/service.md) w
 arguments and calls, except that the models do not run: reading a page hands back the fixture
 page tests/data/fixtures/trio as the models' output (its true layout and marks, scores of 0.9,
 no bar numbers, as the layout model gives none); an image of another size than the fixture's
-gets a page without staves. Everything after the models runs for real: assembly, checks, the
-score and its MusicXML. SCORISTA_STANDIN_DELAY (seconds per page, default 0.5) slows reading
-down so that progress and stopping can be seen.
+gets a page without staves (the engine keeps it as a page without music), and an image 1234
+pixels wide makes the stand-in model fail (the engine keeps it as a page not read). Everything
+after the models runs for real: assembly, checks, the score and its MusicXML.
+SCORISTA_STANDIN_DELAY (seconds per page, default 0.5) slows reading down so that progress and
+stopping can be seen.
 """
 
 from __future__ import annotations
@@ -42,6 +44,8 @@ def fake_read(image, models, page_id, page_number=None, progress=None, seed=0):
     report = progress or (lambda stage, done, total: None)
     report("layout", 0, 1)
     time.sleep(DELAY / 2)
+    if image.size[0] == 1234:
+        raise RuntimeError("the stand-in model fails on images 1234 pixels wide")
     head = {"page": page_id, "kind": "prediction", "producer": dict(STANDIN), "edited_by": []}
     layout = {**formats.load(FIXTURE / "layout.json"), **head}
     symbols = {**formats.load(FIXTURE / "symbols.json"), **head}

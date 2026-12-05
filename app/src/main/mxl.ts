@@ -22,13 +22,13 @@ interface Entry {
   offset: number;
 }
 
-export function mxl(musicxml: string, date = new Date()): Buffer {
+export function mxl(musicxml: string | Buffer, date = new Date()): Buffer {
   const time = ((date.getHours() << 11) | (date.getMinutes() << 5) | (date.getSeconds() >> 1)) & 0xffff;
   const day = (((date.getFullYear() - 1980) << 9) | ((date.getMonth() + 1) << 5) | date.getDate()) & 0xffff;
   const files: [string, Buffer, boolean][] = [
     ['mimetype', Buffer.from(MIMETYPE, 'ascii'), false],
     ['META-INF/container.xml', Buffer.from(CONTAINER, 'utf8'), true],
-    [SCORE, Buffer.from(musicxml, 'utf8'), true],
+    [SCORE, typeof musicxml === 'string' ? Buffer.from(musicxml, 'utf8') : musicxml, true],
   ];
   const parts: Buffer[] = [];
   const entries: Entry[] = [];

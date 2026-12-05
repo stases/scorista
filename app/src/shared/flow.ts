@@ -4,7 +4,7 @@
 // of the scan are which bars of the engraving.
 
 import { cellBox, indexLayout } from './geometry';
-import type { Box, Job, Layout } from './stage';
+import type { Box, Flag, Job, Layout } from './stage';
 
 /** A document: the pages read from one PDF, or from images opened together. */
 export interface DocumentInfo {
@@ -18,6 +18,9 @@ export interface DocumentInfo {
   sources: string[];
 }
 
+/** Whether a reading has not ended yet. */
+export const active = (r: Reading | null | undefined) => !!r && (r.state === 'waiting' || r.state === 'reading' || r.state === 'stopping');
+
 /** A file of a document that could not be read, in the engine's words. */
 export interface FileError {
   file: string;
@@ -27,7 +30,8 @@ export interface FileError {
 /** A reading in progress, or how the last one ended. */
 export interface Reading {
   document: string;
-  state: 'reading' | 'stopping' | 'done' | 'stopped' | 'failed';
+  /** Waiting for another document's reading, being read, being stopped, or how it ended. */
+  state: 'waiting' | 'reading' | 'stopping' | 'done' | 'stopped' | 'failed';
   /** File being read, and its place in the files of this reading. */
   file: string;
   fileIndex: number;
@@ -62,8 +66,8 @@ export interface ModelInfo {
 export type ExportFormat = 'mxl' | 'musicxml' | 'midi' | 'pdf';
 
 export const EXPORTS: { format: ExportFormat; label: string; extension: string }[] = [
-  { format: 'mxl', label: 'Compressed MusicXML', extension: 'mxl' },
-  { format: 'musicxml', label: 'MusicXML', extension: 'musicxml' },
+  { format: 'mxl', label: 'MusicXML', extension: 'mxl' },
+  { format: 'musicxml', label: 'MusicXML, uncompressed', extension: 'musicxml' },
   { format: 'midi', label: 'MIDI', extension: 'mid' },
   { format: 'pdf', label: 'PDF', extension: 'pdf' },
 ];
@@ -147,6 +151,28 @@ export function shortDate(iso: string, now = new Date()): string {
   return d.toLocaleDateString('en-GB', options);
 }
 
+/**
+ * Why a file was not read, in plain words, from the engine's message (src/scorista/pipeline/source.py, read.py) or the
+ * app's own. An unknown message gives a general sentence; the engine's words stay in its log.
+ */
+export function plainError(message: string): string {
+  if (/password|encrypted/i.test(message)) return 'This PDF has a password, or it cannot be opened.';
+  if (/image; send PDF, PNG, JPEG or TIFF/i.test(message)) return 'Images are read as PNG, JPEG or TIFF.';
+  if (/not a readable PDF|not a PDF|unsupported|cannot identify image|not an image|Content-Type/i.test(message)) return 'This file is not a PDF or an image.';
+  if (/has no pages/i.test(message)) return 'The file has no pages.';
+  if (/no page could be read/i.test(message)) return 'No page of this file could be read.';
+  if (/no staff lines found|no staves/i.test(message)) return 'No music was found in it.';
+  if (/too large|at most \d+ (pages|px)|per upload/i.test(message)) return 'The file is too large to read.';
+  if (/already open/i.test(message)) return message;
+  if (/could not start|is missing from the app/i.test(message)) return 'Reading could not start.';
+  if (/stopped while reading/i.test(message)) return 'Reading stopped before this file was done.';
+  if (/cannot be opened/i.test(message)) return 'The file cannot be opened.';
+  return 'Something in this file could not be read.';
+}
+
+/** Whether a page has music that was read: it has a reading and is part of the MusicXML. */
+export const hasReading = (s: { state: string }) => s.state !== 'no_music' && s.state !== 'not_read';
+
 export const pagesLabel = (n: number) => `${n} ${n === 1 ? 'page' : 'pages'}`;
 
 // ---- bars of the scan and bars of the engraving ----
@@ -188,6 +214,18 @@ export function scanColumns(layout: Layout): Column[][] {
   }
   return out;
 }
+
+/**
+ * The kinds of flags (scorista.checks) the preview tints and counts as "to check": those that say the bar's rhythm does
+ * not work. A bar with too much or too little time, voices that overlap, or no notes and rests at all (`empty` is never
+ * a whole-bar rest, which has its rest). The other kinds (low_score, unattached, repaired, ambiguous, position, no_stem,
+ * no_head, unknown) depend on the models' scores and on how marks attach; they fire on many bars that are read right,
+ * and stay for the editor.
+ */
+export const CHECK_KINDS: ReadonlySet<string> = new Set(['bar_duration', 'overlap', 'empty']);
+
+/** The cells the preview marks to check: those with a flag of a kind in CHECK_KINDS. */
+export const cellsToCheck = (flags: Flag[]) => new Set(flags.flatMap((f) => (f.cell && CHECK_KINDS.has(f.kind) ? [f.cell] : [])));
 
 /**
  * Which engraved bar is which bar of the scan, on one page: `measures[s]` is the number of bars Verovio drew in system

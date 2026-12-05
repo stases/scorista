@@ -6,7 +6,9 @@ its result. Finished jobs are kept in memory for `KEEP` more jobs.
 
 A job may be asked to stop (`cancel`); the work sees it where it calls `progress.check()`
 (reading new pages: between pages), raises `Cancelled` there and the job ends in the state
-"cancelled". Work that never checks runs to its end.
+"cancelled". Work that never checks runs to its end. Once the work calls `progress.final()`
+(it starts writing its result) a cancel is refused (`TooLate`), so a cancel that was accepted
+always ends in "cancelled".
 """
 
 from __future__ import annotations
@@ -34,6 +36,12 @@ class NotRunning(RuntimeError):
         self.job = job
 
 
+class TooLate(RuntimeError):
+    def __init__(self, job: dict):
+        super().__init__(f"job {job['id']} is writing its result; it can no longer be cancelled")
+        self.job = job
+
+
 class Cancelled(Exception):
     """The job was asked to stop."""
 
@@ -43,9 +51,10 @@ class Progress:
     job's progress (extra fields are kept until the next call), `progress.check()` raises
     `Cancelled` once the job was asked to stop."""
 
-    def __init__(self, job: dict, stop: threading.Event):
+    def __init__(self, job: dict, stop: threading.Event, lock: threading.Lock):
         self.job = job
         self.stop = stop
+        self.lock = lock
 
     def __call__(self, stage: str, done: int, total: int, **extra) -> None:
         self.job["progress"] = {"stage": stage, "done": done, "total": total, **extra}
@@ -53,6 +62,12 @@ class Progress:
     def check(self) -> None:
         if self.stop.is_set():
             raise Cancelled(f"job {self.job['id']} was cancelled")
+
+    def final(self) -> None:
+        """The last point at which the job stops when cancelled; later cancels are refused."""
+        with self.lock:
+            self.check()
+            self.job["final"] = True
 
 
 class Jobs:
@@ -91,7 +106,7 @@ class Jobs:
 
     def _run(self, job: dict, fn) -> None:
         try:
-            job["result"] = fn(Progress(job, self.stops[job["id"]]))
+            job["result"] = fn(Progress(job, self.stops[job["id"]], self.lock))
             job["state"] = "done"
         except Cancelled:
             job["state"] = "cancelled"
@@ -103,7 +118,12 @@ class Jobs:
             }
             job["trace"] = traceback.format_exc()
             job["state"] = "failed"
-            log.error("job %s failed:\n%s", job["id"], job["trace"])
+            log.error(
+                "job %s failed: %s\n%s",
+                job["id"],
+                type(e).__name__,
+                "".join(traceback.format_tb(e.__traceback__)),
+            )
         finally:
             job["seconds"] = round(time.time() - job["started"], 2)
             log.info("job %s %s after %.1f s", job["id"], job["state"], job["seconds"])
@@ -117,6 +137,8 @@ class Jobs:
                 raise KeyError(jid)
             if self.current != jid:
                 raise NotRunning(self.get(jid))
+            if self.jobs[jid].get("final"):
+                raise TooLate(self.get(jid))
             self.stops[jid].set()
             self.jobs[jid]["cancel"] = True
             return self.get(jid)

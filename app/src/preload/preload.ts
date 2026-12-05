@@ -26,11 +26,16 @@ const api: ScoristaApi = {
   useService: (address) => ipcRenderer.invoke(CHANNELS.service, address),
   request: (request) => ipcRenderer.invoke(CHANNELS.request, request),
   saveFile: (name, text) => ipcRenderer.invoke(CHANNELS.save, name, text),
+  setMode: (mode) => ipcRenderer.send(CHANNELS.mode, mode),
   flow: {
     state: () => ipcRenderer.invoke(CHANNELS.flowState),
     open: () => ipcRenderer.send(CHANNELS.flowOpen),
     // The paths come from the dropped files themselves, so page code cannot name files of its own choosing.
-    drop: (files) => ipcRenderer.send(CHANNELS.flowDrop, files.map((f) => webUtils.getPathForFile(f)).filter(Boolean)),
+    drop: (files) => {
+      if (!Array.isArray(files)) return;
+      const paths = files.filter((f) => f instanceof File).map((f) => webUtils.getPathForFile(f)).filter(Boolean);
+      if (paths.length) ipcRenderer.send(CHANNELS.flowDrop, paths);
+    },
     get: (document, route) => ipcRenderer.invoke(CHANNELS.flowGet, document, route),
     stop: (document) => ipcRenderer.invoke(CHANNELS.flowStop, document),
     rename: (document, name) => ipcRenderer.invoke(CHANNELS.flowRename, document, name),

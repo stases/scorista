@@ -16,6 +16,7 @@ from __future__ import annotations
 import io
 from collections.abc import Iterator
 
+import numpy as np
 from PIL import Image
 
 PDF_DPI = 300  # about 20 px per staff space for common engravings
@@ -29,7 +30,9 @@ class Upload:
     """An uploaded file's pages: `sizes` (known without decoding), then `pages()`."""
 
     def __init__(self, data: bytes, content_type: str = ""):
-        self.pdf = data[:5] == b"%PDF-" or content_type == "application/pdf"
+        """`content_type` is not trusted: what the file is comes from its content (a PDF
+        header in the first 1024 bytes, as readers accept it, else an image's own format)."""
+        self.pdf = b"%PDF-" in data[:1024]
         if self.pdf:
             import pymupdf
 
@@ -37,6 +40,10 @@ class Upload:
                 self.doc = pymupdf.open(stream=data, filetype="pdf")
             except Exception as e:  # pymupdf raises its own error types
                 raise ValueError(f"not a readable PDF: {e}") from e
+            if self.doc.needs_pass:
+                raise ValueError("the PDF is encrypted: it opens only with a password")
+            if not self.doc.is_pdf:
+                raise ValueError("not a readable PDF: it is not a PDF document")
             n = len(self.doc)
             if n > MAX_PAGES:
                 raise ValueError(f"{n} pages; at most {MAX_PAGES} per upload")
@@ -72,14 +79,39 @@ class Upload:
         for kind, ref, _ in self.plans:
             if kind == "frame":
                 self.image.seek(ref)
-                yield self.image.convert("L")
+                yield grey(self.image)
             else:
                 yield _pdf_render(self.doc, kind, ref)
 
 
+def grey(image: Image.Image) -> Image.Image:
+    """An 8-bit grey image. 16- and 32-bit grey (as from 16-bit TIFF scans) is scaled to
+    0-255 from its type's range (Pillow's own conversion clips it at 255)."""
+    if image.mode.startswith("I;16") or image.mode == "I":
+        a = np.asarray(image, dtype=np.float64)
+        top = 65535.0 if image.mode.startswith("I;16") or a.max(initial=0) <= 65535 else 2**31 - 1
+        return Image.fromarray(np.clip(np.rint(a * 255 / top), 0, 255).astype(np.uint8), "L")
+    if image.mode == "F":
+        a = np.asarray(image, dtype=np.float64)
+        scale = 255.0 if a.max(initial=0) <= 1.0 else 1.0
+        return Image.fromarray(np.clip(np.rint(a * scale), 0, 255).astype(np.uint8), "L")
+    return image.convert("L")
+
+
 def _pdf_plan(page) -> tuple:
-    """How to take one PDF page and its size in pixels: ("image", xref) or ("render", n)."""
+    """How to take one PDF page and its size in pixels: ("image", xref) or ("render", n).
+    The sizes are checked before anything of the page's images is decoded: from the images'
+    dictionaries and the page box."""
+    k = PDF_DPI / 72
+    render = (round(page.rect.width * k), round(page.rect.height * k))
     images = page.get_images(full=True)
+    for size in [render, *((im[2], im[3]) for im in images)]:
+        if size[0] * size[1] > MAX_PAGE_PIXELS:
+            raise ValueError(
+                f"page {page.number + 1} is {size[0]} x {size[1]} px; at most {MAX_PAGE_PIXELS} px"
+            )
+    if len(images) != 1:
+        return ("render", page.number, render)
     info = page.get_image_info(xrefs=True)
     if (
         len(images) == 1
@@ -95,8 +127,7 @@ def _pdf_plan(page) -> tuple:
         and not page.get_text("text").strip()
     ):
         return ("image", images[0][0], (images[0][2], images[0][3]))
-    k = PDF_DPI / 72
-    return ("render", page.number, (round(page.rect.width * k), round(page.rect.height * k)))
+    return ("render", page.number, render)
 
 
 def _pdf_render(doc, kind: str, ref: int) -> Image.Image:

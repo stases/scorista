@@ -2,9 +2,9 @@ import {
   app, BrowserWindow, dialog, ipcMain, Menu, protocol, session, shell, type IpcMainEvent, type IpcMainInvokeEvent, type MenuItemConstructorOptions,
 } from 'electron';
 import { existsSync } from 'node:fs';
-import { readdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { CHANNELS, type Command } from '../shared/api';
+import { CHANNELS, type Command, type Mode } from '../shared/api';
 import { DEFAULT_SERVICE, type ServiceRequest } from '../shared/service';
 import { contentType, EXPORTS, type AboutInfo, type DocumentInfo, type ExportFormat, type ModelInfo, type Reading } from '../shared/flow';
 import { dialogName, loopbackBase, serviceFetch } from './service-proxy';
@@ -238,6 +238,14 @@ app.on('open-file', (event, file) => {
   event.preventDefault();
   arrive(file);
 });
+// Files given to a second launch (Open With on Linux and Windows) come here, also while this one still starts.
+app.on('second-instance', (_event, argv) => {
+  fileArgs(argv).forEach(arrive);
+  if (win) {
+    if (win.isMinimized()) win.restore();
+    win.focus();
+  }
+});
 
 /** The engine's own log (requests, jobs, faults), or, before it has written one, what its process printed. */
 const engineLog = () => {
@@ -255,12 +263,19 @@ async function readManifest(): Promise<AboutInfo['models']> {
   }
 }
 
-/** Writes a file where the person chooses; false when they cancel. */
-async function saveAs(name: string, extension: string, label: string, data: Buffer | string): Promise<boolean> {
+/** Writes a file where the person chooses; false when they cancel. A file there is replaced only by a complete one. */
+async function saveAs(name: string, extension: string, label: string, data: Buffer): Promise<boolean> {
   const options = { defaultPath: dialogName(`${name}.${extension}`), filters: [{ name: label, extensions: [extension] }] };
   const choice = await (win ? dialog.showSaveDialog(win, options) : dialog.showSaveDialog(options));
   if (choice.canceled || !choice.filePath) return false;
-  await writeFile(choice.filePath, data);
+  const temporary = path.join(path.dirname(choice.filePath), `.${path.basename(choice.filePath)}.${process.pid}.tmp`);
+  try {
+    await writeFile(temporary, data);
+    await rename(temporary, choice.filePath);
+  } catch (error) {
+    await rm(temporary, { force: true });
+    throw error;
+  }
   return true;
 }
 
@@ -281,17 +296,18 @@ async function pdfOf(pages: string[]): Promise<Buffer> {
 async function exportDocument(id: string, format: ExportFormat, data: unknown): Promise<{ ok: boolean; error?: string }> {
   const doc = documents.find((d) => d.id === id) ?? (await library.get(id));
   const kind = EXPORTS.find((e) => e.format === format);
-  if (!doc || !kind) return { ok: false, error: 'Nothing to export.' };
+  if (!doc || !kind) return { ok: false, error: 'The export could not be made.' };
   try {
-    let bytes: Buffer | string;
+    let bytes: Buffer;
     if (format === 'mxl') bytes = mxl(await host.musicxml(id));
     else if (format === 'musicxml') bytes = await host.musicxml(id);
     else if (format === 'midi' && typeof data === 'string') bytes = Buffer.from(data, 'base64');
     else if (format === 'pdf' && Array.isArray(data) && data.every((p) => typeof p === 'string')) bytes = await pdfOf(data);
-    else return { ok: false, error: 'Nothing to export.' };
+    else return { ok: false, error: 'The export could not be made.' };
     return { ok: await saveAs(doc.name, kind.extension, kind.label, bytes) };
   } catch (error) {
-    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    console.error('export failed:', error);
+    return { ok: false, error: 'The export could not be made.' };
   }
 }
 
@@ -334,21 +350,26 @@ function setMenu() {
     {
       label: 'Edit',
       submenu: [
-        { label: 'Undo', accelerator: 'CmdOrCtrl+Z', click: command('undo') },
-        { label: 'Redo', accelerator: 'Shift+CmdOrCtrl+Z', click: command('redo') },
+        // The editor's undo is the service's; elsewhere the fields' own.
+        ...(mode === 'edit'
+          ? [{ label: 'Undo', accelerator: 'CmdOrCtrl+Z', click: command('undo') }, { label: 'Redo', accelerator: 'Shift+CmdOrCtrl+Z', click: command('redo') }]
+          : [{ role: 'undo' }, { role: 'redo' }]) as MenuItemConstructorOptions[],
         { type: 'separator' },
         { role: 'cut' },
         { role: 'copy' },
         { role: 'paste' },
         { role: 'selectAll' },
-        { type: 'separator' },
-        // Keys without a modifier are read by the window, so that they never reach a menu while a field has focus.
-        { label: 'Delete', click: command('delete') },
-        { label: 'Next Flag', click: command('next-flag') },
-        { label: 'Previous Flag', click: command('previous-flag') },
-        { label: 'Mark Bar Right', click: command('mark-right') },
-        { type: 'separator' },
-        { label: 'Accept Page', accelerator: 'CmdOrCtrl+Enter', click: command('accept-page') },
+        // The editor's commands, only in the editor. Keys without a modifier are read by the window, so that they never
+        // reach a menu while a field has focus.
+        ...(mode === 'edit' ? [
+          { type: 'separator' },
+          { label: 'Delete', click: command('delete') },
+          { label: 'Next Flag', click: command('next-flag') },
+          { label: 'Previous Flag', click: command('previous-flag') },
+          { label: 'Mark Bar Right', click: command('mark-right') },
+          { type: 'separator' },
+          { label: 'Accept Page', accelerator: 'CmdOrCtrl+Enter', click: command('accept-page') },
+        ] : []) as MenuItemConstructorOptions[],
       ],
     },
     {
@@ -374,13 +395,16 @@ function setMenu() {
       role: 'help',
       submenu: [
         { label: 'Engine Log', click: () => void shell.openPath(engineLog()) },
-        { label: 'Keyboard Shortcuts', accelerator: 'CmdOrCtrl+/', click: command('keys') },
+        ...(mode === 'edit' ? [{ label: 'Keyboard Shortcuts', accelerator: 'CmdOrCtrl+/', click: command('keys') }] : []),
         ...(mac ? [] : [{ label: 'About Scorista', click: command('about') }]),
       ],
     },
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
+
+/** What the window shows: the flow, the bundle viewer or the editor; the menu holds the commands of that one. */
+let mode: Mode = 'flow';
 
 /** The service the editor may reach: an address on this computer, set by the window and checked here. */
 let serviceBase = DEFAULT_SERVICE;
@@ -459,6 +483,11 @@ function ipc() {
     toShow = null;
     return { documents: await host.list(), readings: host.currentReadings(), engine: engine.state, show: shown };
   });
+  ipcMain.on(CHANNELS.mode, (event, value: unknown) => {
+    if (!trusted(event) || (value !== 'flow' && value !== 'view' && value !== 'edit') || value === mode) return;
+    mode = value;
+    setMenu();
+  });
   ipcMain.on(CHANNELS.flowOpen, (event) => {
     if (trusted(event)) void chooseFiles();
   });
@@ -525,13 +554,6 @@ app.whenReady().then(async () => {
   const given = [...arriving, ...fileArgs(process.argv)];
   arriving = [];
   void openFiles(given);
-  app.on('second-instance', (_event, argv) => {
-    void openFiles(fileArgs(argv));
-    if (win) {
-      if (win.isMinimized()) win.restore();
-      win.focus();
-    }
-  });
   app.on('activate', () => { if (!win) createWindow(); });
 });
 

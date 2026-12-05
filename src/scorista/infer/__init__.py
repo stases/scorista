@@ -25,7 +25,6 @@ ORT_BEFORE = "onnxruntime" in sys.modules  # imported before this module: teleme
 import ast  # noqa: E402
 import hashlib  # noqa: E402
 import json  # noqa: E402
-import subprocess  # noqa: E402
 from pathlib import Path  # noqa: E402
 
 import numpy as np  # noqa: E402
@@ -139,18 +138,9 @@ def session(path: Path, threads: int | None, provider: str):
 
 
 def cores() -> int:
-    """Physical cores this process may use: on macOS `hw.physicalcpu` (on Apple silicon every
-    core is a physical one), on Linux the CPUs of the process's affinity (a Slurm job's CPUs)."""
-    if sys.platform == "darwin":
-        # by absolute path: an app started from Finder, and the engine, run with a bare PATH
-        try:
-            out = subprocess.run(
-                ["/usr/sbin/sysctl", "-n", "hw.physicalcpu"], capture_output=True, text=True
-            )
-            if out.returncode == 0 and out.stdout.strip().isdigit():
-                return int(out.stdout)
-        except OSError:
-            pass
+    """Cores this process may use: on Linux the CPUs of the process's affinity (a Slurm job's
+    CPUs), elsewhere all (on Apple silicon every core is a physical one). Runs no program, so
+    it needs no PATH."""
     if hasattr(os, "sched_getaffinity"):
         return len(os.sched_getaffinity(0))
     return os.cpu_count() or 1

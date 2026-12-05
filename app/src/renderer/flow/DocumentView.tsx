@@ -1,21 +1,24 @@
 // A document: its pages in a strip (they appear as they are read), and for the selected page the scan next to what was
-// read: the notes engraved, or the scan with the models' boxes. Bars the checks flag are tinted on the scan and
+// read: the notes engraved, or the scan with the models' boxes. The staves of bars whose rhythm does not add up are tinted
+// on the scan and
 // counted in the strip. Export writes MusicXML (the engine's), or MIDI and a PDF from the engraving.
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Command, FlowApi, ScoristaApi } from '../../shared/api';
-import { duration, engravedPages, scanColumns, type Column, type DocumentInfo, type EngineState, type ExportFormat, type Reading } from '../../shared/flow';
+import { active, cellsToCheck, duration, engravedPages, hasReading, plainError, scanColumns, type Column, type DocumentInfo, type EngineState, type ExportFormat, type Reading } from '../../shared/flow';
 import type { ServiceResponse } from '../../shared/service';
 import type { Box, Flag, Layout, Project, Symbols } from '../../shared/stage';
 import { icon, PageStepper, ThemeButton } from '../Toolbar';
+import { cellBox, indexLayout } from '../../shared/geometry';
 import { ScanView } from './ScanView';
-import { Score, useEngraving } from './Score';
+import { Score, useEngraving, type CheckPlace } from './Score';
 import { ExportSheet } from './Sheets';
 
 interface PageData {
   layout: Layout;
-  flags: Flag[];
   columns: Column[][];
+  /** Cells (one staff in one bar) to check: those whose rhythm the checks find wrong (CHECK_KINDS). */
+  checks: Set<string>;
 }
 
 interface Props {
@@ -45,6 +48,12 @@ function refusal(r: ServiceResponse): string {
   }
 }
 
+/** The layout of a page that has none: no systems, cells or text. */
+const emptyLayout = (page: string): Layout => ({
+  format: 'scorista-layout', version: 1, page, kind: 'prediction', producer: { kind: 'model', name: '', version: '' }, edited_by: [],
+  systems: [], cells: [], text_blocks: [],
+});
+
 const ZOOMS = [0.6, 0.8, 1, 1.25, 1.6, 2, 2.5, 3];
 
 export function DocumentView(p: Props) {
@@ -60,7 +69,7 @@ export function DocumentView(p: Props) {
   const [xml, setXml] = useState<{ text: string | null; error: string | null }>({ text: null, error: null });
   const [hover, setHover] = useState<[number, number] | null>(null);
   const [exporting, setExporting] = useState<{ busy: boolean; error: string | null } | null>(null);
-  const reading = p.reading && (p.reading.state === 'reading' || p.reading.state === 'stopping') ? p.reading : null;
+  const reading = active(p.reading) ? p.reading : null;
 
   const get = useCallback(async (route: string) => {
     const r = await flow.get(doc.id, route);
@@ -89,9 +98,16 @@ export function DocumentView(p: Props) {
     let current = true;
     for (const s of project?.pages ?? []) {
       if (pages.has(s.id)) continue;
-      Promise.all([json<Layout>(`/pages/${s.id}/layout`), json<{ flags: Flag[] }>(`/pages/${s.id}/flags`).catch(() => ({ flags: [] }))])
+      // A page without music or not read has no flags, and may have no layout.
+      const read = hasReading(s);
+      Promise.all([
+        read ? json<Layout>(`/pages/${s.id}/layout`) : json<Layout>(`/pages/${s.id}/layout`).catch(() => emptyLayout(s.page)),
+        read ? json<{ flags: Flag[] }>(`/pages/${s.id}/flags`).catch(() => ({ flags: [] })) : { flags: [] },
+      ])
         .then(([layout, flags]) => {
-          if (current) setPages((old) => new Map(old).set(s.id, { layout, flags: flags.flags, columns: scanColumns(layout) }));
+          if (!current) return;
+          const columns = read ? scanColumns(layout) : [];
+          setPages((old) => new Map(old).set(s.id, { layout, columns, checks: cellsToCheck(flags.flags) }));
         }, (e: unknown) => current && setLoadError(message(e)));
     }
     return () => {
@@ -121,6 +137,8 @@ export function DocumentView(p: Props) {
   const data = pageId ? pages.get(pageId) : undefined;
 
   const urls = useRef<string[]>([]);
+  /** A page's image once it has come (a failed one is not asked for again). */
+  const imageOf = (id: string) => (images.get(id)?.startsWith('blob:') ? images.get(id)! : null);
   const loadImage = useCallback((id: string) => {
     if (images.has(id)) return;
     setImages((old) => new Map(old).set(id, ''));
@@ -128,11 +146,7 @@ export function DocumentView(p: Props) {
       const url = URL.createObjectURL(new Blob([r.body], { type: r.type || 'image/png' }));
       urls.current.push(url);
       setImages((old) => new Map(old).set(id, url));
-    }, () => setImages((old) => {
-      const next = new Map(old);
-      next.delete(id);
-      return next;
-    }));
+    }, () => setImages((old) => new Map(old).set(id, 'failed')));
   }, [get, images]);
   useEffect(() => () => urls.current.forEach((url) => URL.revokeObjectURL(url)), []);
   useEffect(() => {
@@ -149,14 +163,35 @@ export function DocumentView(p: Props) {
     };
   }, [view, pageId, symbols, json]);
 
-  const flagged = useMemo(() => new Set((data?.flags ?? []).flatMap((f) => (f.cell ? [f.cell] : []))), [data]);
+  // The cells to check: boxes on the scan a little above and below the staff, and their place on the engraving (the
+  // bar's column and the staff's place in its system).
+  const { checkBoxes, checkPlaces } = useMemo(() => {
+    if (!data) return { checkBoxes: [] as Box[], checkPlaces: [] as CheckPlace[] };
+    const index = indexLayout(data.layout);
+    const column = new Map<string, [number, number]>();
+    data.columns.forEach((sys, s) => sys.forEach((c, j) => c.cells.forEach((id) => column.set(id, [s, j]))));
+    const boxes: Box[] = [], places: CheckPlace[] = [];
+    for (const id of data.checks) {
+      const cell = index.cell.get(id);
+      if (!cell) continue;
+      const staff = index.staff.get(cell.staff)!;
+      const b = cellBox(index, cell), pad = staff.staff_space * 0.75;
+      boxes.push([b[0], b[1] - pad, b[2], b[3] + pad]);
+      const at = column.get(id);
+      const system = index.systemOfStaff.get(cell.staff)!;
+      if (at) places.push({ column: `${at[0]}:${at[1]}`, staff: system.staves.findIndex((st) => st.id === cell.staff) });
+    }
+    return { checkBoxes: boxes, checkPlaces: places };
+  }, [data]);
   const ready = summaries.every((s) => pages.has(s.id));
   const engravedPage = useMemo(() => {
     if (!ready || !engraving || 'error' in engraving) return null;
-    const bars = summaries.map((s) => pages.get(s.id)!.columns.flat().reduce((n, c) => n + c.count, 0));
+    const bars = summaries.map((s) => (hasReading(s) ? pages.get(s.id)!.columns.flat().reduce((n, c) => n + c.count, 0) : 0));
     return engravedPages(bars, engraving.pages)[Math.min(selected, summaries.length - 1)];
   }, [ready, engraving, summaries, pages, selected]);
 
+  // While reading, the counter counts the pages there will be; the arrows step through those read.
+  const totalPages = reading ? Math.max(summaries.length, reading.before + reading.total) : summaries.length;
   const goTo = useCallback((i: number) => {
     setSelected(Math.max(0, Math.min(i, summaries.length - 1)));
     setHover(null);
@@ -167,7 +202,7 @@ export function DocumentView(p: Props) {
     try {
       let payload: string | string[] | undefined;
       if (format === 'midi' || format === 'pdf') {
-        if (!engraving || 'error' in engraving) throw new Error('The notes are not engraved.');
+        if (!engraving || 'error' in engraving) throw new Error('The notes could not be prepared.');
         payload = format === 'midi' ? engraving.tk.renderToMIDI()
           : Array.from({ length: engraving.pages }, (_, i) => engraving.tk.renderToSVG(i + 1));
       }
@@ -181,7 +216,7 @@ export function DocumentView(p: Props) {
   }, [engraving, flow, doc.id]);
 
   useEffect(() => p.api.onCommand((command: Command) => {
-    if (command === 'export') setExporting({ busy: false, error: null });
+    if (command === 'export' && exportable.current) setExporting({ busy: false, error: null });
     else if (command === 'show-notes') setView('notes');
     else if (command === 'show-boxes') setView('boxes');
     else if (command === 'zoom-in') setZoom((z) => ZOOMS.find((x) => x > z + 0.01) ?? z);
@@ -215,42 +250,77 @@ export function DocumentView(p: Props) {
     return out;
   }, [data]);
 
+  const exportable = useRef(false);
+  exportable.current = count > 0 && !reading;
   const panes = usePanes();
   const display = Math.max(200, Math.round(panes.width * zoom));
+  const k = summary ? display / summary.width : 1;
   const noStaves = data && data.layout.systems.length === 0;
+  const skipped = summaries.filter((s) => !hasReading(s)).length;
+  const [hoverCell, setHoverCell] = useState<string | null>(null);
+  const onScanHover = (cell: string | null) => {
+    setHoverCell(cell);
+    setHover(cell ? columnOfCell.get(cell) ?? null : null);
+  };
+  const hoverChecked = !!hoverCell && !!data?.checks.has(hoverCell);
 
   let reader: ReactNode;
   if (!summary || !data) reader = null;
-  else if (noStaves) reader = <Note>No staves found on this page</Note>;
+  else if (summary.state === 'no_music') reader = <Note>No music on this page</Note>;
+  else if (summary.state === 'not_read') reader = <Note title={summary.reason ?? undefined}>This page could not be read</Note>;
+  else if (noStaves) reader = <Note>No music on this page</Note>;
   else if (view === 'boxes') {
     reader = (
-      <ScanView image={images.get(summary.id) || null} width={summary.width} height={summary.height} display={display} layout={data.layout}
-        symbols={symbols?.page === summary.id ? symbols.symbols : null} flaggedCells={flagged} hover={hoverPad} dark={p.dark}
-        onHover={(cell) => setHover(cell ? columnOfCell.get(cell) ?? null : null)} />
+      <ScanView image={imageOf(summary.id)} width={summary.width} height={summary.height} display={display} layout={data.layout}
+        symbols={symbols?.page === summary.id ? symbols.symbols : null} checks={checkBoxes} hover={hoverPad} dark={p.dark}
+        title={hoverChecked ? 'Check this bar' : undefined} onHover={onScanHover} />
     );
-  } else if (xml.error) reader = <Note detail={xml.error}>The notes cannot be shown</Note>;
-  else if (engraving && 'error' in engraving) reader = <Note detail={engraving.error}>The notes cannot be shown</Note>;
-  else if (!engraving || !ready) reader = <Note muted>Engraving</Note>;
+  } else if (xml.error) reader = <Note>The notes cannot be shown</Note>;
+  else if (engraving && 'error' in engraving) reader = <Note>The notes cannot be shown</Note>;
+  else if (!engraving || !ready) reader = <Note muted>Preparing notes</Note>;
   else if (engravedPage === null) reader = <Note>The engraved pages do not line up with the scan</Note>;
   else {
-    reader = <Score tk={engraving.tk} page={engravedPage} columns={data.columns} display={display} hover={hover} onHover={setHover} />;
+    reader = (
+      <Score tk={engraving.tk} page={engravedPage} columns={data.columns} display={display} height={summary.height * k} k={k}
+        checks={checkPlaces} hover={hover} onHover={setHover} />
+    );
   }
 
   const errors = p.reading?.errors ?? [];
+  if (!summaries.length && !reading && errors.length) {
+    // Nothing was read: what went wrong, and a way on.
+    return (
+      <>
+        <div className={p.inset ? 'toolbar inset' : 'toolbar'}>
+          <BackButton onBack={p.onBack} />
+          <div className="title"><span className="name" title={doc.name}>{doc.name}</span></div>
+          <div className="spacer" />
+          <ThemeButton dark={p.dark} onTheme={p.onTheme} />
+        </div>
+        {p.banner}
+        <div className="empty">
+          <div className="file-errors">
+            {errors.map((e, i) => <Note key={i} detail={plainError(e.message)}>{e.file} cannot be read</Note>)}
+            <button className="tb text primary another" onClick={() => flow.open()}>Open another…</button>
+          </div>
+        </div>
+      </>
+    );
+  }
   return (
     <>
       <div className={p.inset ? 'toolbar inset' : 'toolbar'}>
-        <button className="tb back" aria-label="Documents" title="Documents" onClick={p.onBack}>
-          <svg {...icon} width="14" height="14" viewBox="0 0 14 14" strokeWidth="1.6"><path d="M9 2.5 4.5 7 9 11.5" /></svg>
-        </button>
+        <BackButton onBack={p.onBack} />
         <div className="title"><span className="name" title={doc.name}>{doc.name}</span></div>
-        {summaries.length > 0 && <PageStepper page={Math.min(selected, summaries.length - 1)} pages={summaries.length} onPage={goTo} />}
+        {summaries.length > 0 && (
+          <PageStepper page={Math.min(selected, summaries.length - 1)} pages={totalPages} last={summaries.length - 1} onPage={goTo} />
+        )}
         <div className="spacer" />
         <div className="segmented" role="group" aria-label="Reading">
           <button className="seg" aria-pressed={view === 'notes'} onClick={() => setView('notes')}>Notes</button>
           <button className="seg" aria-pressed={view === 'boxes'} onClick={() => setView('boxes')}>Boxes</button>
         </div>
-        <button className="tb text" disabled={!count} onClick={() => setExporting({ busy: false, error: null })}>Export…</button>
+        <button className="tb text" disabled={!count || !!reading} onClick={() => setExporting({ busy: false, error: null })}>Export…</button>
         <ThemeButton dark={p.dark} onTheme={p.onTheme} />
       </div>
       {p.banner}
@@ -259,10 +329,10 @@ export function DocumentView(p: Props) {
           {reading && <Progress reading={reading} onStop={() => void flow.stop(doc.id)} />}
           {summaries.map((s, i) => {
             const d = pages.get(s.id);
-            const bars = d ? new Set(d.flags.flatMap((f) => (f.cell ? [f.cell] : []))).size : 0;
             return (
-              <Thumb key={s.id} index={i} selected={i === selected} image={images.get(s.id) || null} onVisible={() => loadImage(s.id)}
-                ratio={s.height / s.width} flagged={bars} empty={!!d && d.layout.systems.length === 0} onClick={() => goTo(i)} />
+              <Thumb key={s.id} index={i} selected={i === selected} image={imageOf(s.id)} onVisible={() => loadImage(s.id)}
+                ratio={s.height / s.width} checks={reading ? 0 : d?.checks.size ?? 0} state={s.state} reason={s.reason ?? null}
+                onClick={() => goTo(i)} />
             );
           })}
           {reading && Array.from({ length: Math.max(0, reading.before + reading.total - summaries.length) }, (_, i) => (
@@ -271,32 +341,27 @@ export function DocumentView(p: Props) {
               <span className="number">{summaries.length + i + 1}</span>
             </div>
           ))}
+          {skipped > 0 && !reading && <div className="skipped">{skipped === 1 ? '1 page skipped' : `${skipped} pages skipped`}</div>}
           {summaries.length > 0 && errors.map((e, i) => (
-            <div key={i} className="file-error"><span className="flagged">{e.file} cannot be read</span><span className="muted">{e.message}</span></div>
+            <div key={i} className="file-error"><span>{e.file} cannot be read</span><span className="muted">{plainError(e.message)}</span></div>
           ))}
         </aside>
         {summary ? (
           <div className="panes">
             <Pane sync={panes.sync} side={0}>
               {data && (
-                <ScanView image={images.get(summary.id) || null} width={summary.width} height={summary.height} display={display} layout={data.layout}
-                  symbols={null} flaggedCells={flagged} hover={hoverPad} dark={p.dark}
-                  onHover={(cell) => setHover(cell ? columnOfCell.get(cell) ?? null : null)} />
+                <ScanView image={imageOf(summary.id)} width={summary.width} height={summary.height} display={display} layout={data.layout}
+                  symbols={null} checks={checkBoxes} hover={hoverPad} dark={p.dark} title={hoverChecked ? 'Check this bar' : undefined}
+                  onHover={onScanHover} />
               )}
             </Pane>
             <Pane sync={panes.sync} side={1}>{reader}</Pane>
           </div>
         ) : (
           <div className="empty">
-            {reading ? <div className="message">Reading</div>
-              : errors.length ? (
-                <div className="file-errors">
-                  {errors.map((e, i) => (
-                    <Note key={i} detail={e.message}>{e.file} cannot be read</Note>
-                  ))}
-                </div>
-              )
-              : loadError ? <div className="message flagged">{loadError}</div>
+            {reading ? <div className="message">{reading.state === 'waiting' ? 'Waiting for the reading before it' : 'Reading the first page'}</div>
+              : loadError ? <div className="message">{loadError}</div>
+              : p.reading?.state === 'stopped' ? <div className="message">Stopped before the first page was read</div>
               : <div className="message">No pages</div>}
           </div>
         )}
@@ -309,9 +374,9 @@ export function DocumentView(p: Props) {
   );
 }
 
-function Note({ children, detail, muted }: { children: ReactNode; detail?: string; muted?: boolean }) {
+function Note({ children, detail, muted, title }: { children: ReactNode; detail?: string; muted?: boolean; title?: string }) {
   return (
-    <div className={muted ? 'pane-note muted' : 'pane-note'}>
+    <div className={muted ? 'pane-note muted' : 'pane-note'} title={title}>
       <div>{children}</div>
       {detail && <div className="muted detail">{detail}</div>}
     </div>
@@ -324,7 +389,7 @@ function Progress({ reading, onStop }: { reading: Reading; onStop(): void }) {
   return (
     <div className="progress" role="status">
       <div className="progress-text">
-        <span>{reading.state === 'stopping' ? 'Stopping' : `Page ${page} of ${reading.total}`}</span>
+        <span>{reading.state === 'stopping' ? 'Stopping' : reading.state === 'waiting' ? 'Waiting' : `Page ${page} of ${reading.total}`}</span>
         {reading.secondsLeft !== null && reading.secondsLeft > 0 && <span className="muted">{duration(reading.secondsLeft)} left</span>}
       </div>
       <div className="bar"><div style={{ width: `${Math.round(share * 100)}%` }} /></div>
@@ -333,7 +398,18 @@ function Progress({ reading, onStop }: { reading: Reading; onStop(): void }) {
   );
 }
 
-function Thumb(p: { index: number; selected: boolean; image: string | null; ratio: number; flagged: number; empty: boolean; onVisible(): void; onClick(): void }) {
+function BackButton({ onBack }: { onBack(): void }) {
+  return (
+    <button className="tb back" aria-label="Documents" title="Documents" onClick={onBack}>
+      <svg {...icon} width="14" height="14" viewBox="0 0 14 14" strokeWidth="1.6"><path d="M9 2.5 4.5 7 9 11.5" /></svg>
+    </button>
+  );
+}
+
+function Thumb(p: {
+  index: number; selected: boolean; image: string | null; ratio: number; checks: number; state: string; reason: string | null;
+  onVisible(): void; onClick(): void;
+}) {
   const ref = useRef<HTMLButtonElement>(null);
   const { onVisible } = p;
   useEffect(() => {
@@ -346,13 +422,9 @@ function Thumb(p: { index: number; selected: boolean; image: string | null; rati
       <div className="paper" style={{ aspectRatio: `1 / ${p.ratio}` }}>
         {p.image && <img src={p.image} alt="" draggable={false} />}
       </div>
-      <span className="number">
-        <span>{p.empty ? `${p.index + 1} · No staves` : p.index + 1}</span>
-        {p.flagged > 0 && (
-          <span className="flags" title={`${p.flagged} flagged ${p.flagged === 1 ? 'bar' : 'bars'}`}>
-            <span className="tint" aria-hidden="true" />{p.flagged}
-          </span>
-        )}
+      <span className="number" title={p.state === 'not_read' ? p.reason ?? undefined : undefined}>
+        {p.state === 'no_music' ? `${p.index + 1} · no music` : p.state === 'not_read' ? `${p.index + 1} · not read`
+          : p.checks ? `${p.index + 1} · ${p.checks} to check` : p.index + 1}
       </span>
     </button>
   );
@@ -381,9 +453,9 @@ function usePanes() {
       }
       const from = panes.current[side], to = panes.current[1 - side];
       if (!from || !to) return;
-      const share = from.scrollTop / Math.max(1, from.scrollHeight - from.clientHeight);
+      // The two pages are equally tall: the same place on both.
       following.current = true;
-      to.scrollTop = share * Math.max(0, to.scrollHeight - to.clientHeight);
+      to.scrollTop = from.scrollTop;
     },
   }), []);
   return { width, sync };

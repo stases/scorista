@@ -8,8 +8,10 @@
 // The engine is stopped before the app exits (main.ts).
 
 import { writeFile } from 'node:fs/promises';
+import path from 'node:path';
 import type { Engine } from './engine';
 import type { Host } from './host';
+import { active } from '../shared/flow';
 
 export interface Smoke {
   open: string;
@@ -27,7 +29,9 @@ export function smokeArgs(argv: string[]): Smoke | null {
   };
   const open = value('--smoke-open'), out = value('--smoke-export'), screenshot = value('--smoke-screenshot');
   if (open === null && out === null && screenshot === null) return null;
-  return { open: open ?? '', export: out ?? '', screenshot: screenshot || null, show: !!screenshot };
+  // A flag without its value (or with another flag in its place) is an error of the session, said by smokeSession.
+  const given = (v: string | null) => (v === null || v.startsWith('--') ? '' : v);
+  return { open: given(open), export: given(out), screenshot: screenshot === null ? null : given(screenshot), show: screenshot !== null };
 }
 
 const READ_MS = 30 * 60 * 1000;
@@ -49,13 +53,15 @@ export async function smokeSession(s: Smoke, o: {
   };
   try {
     if (!s.open || !s.export) return fail('give --smoke-open <file> and --smoke-export <path>');
+    if (s.screenshot === '') return fail('give --smoke-screenshot <path.png>');
+    if (s.screenshot !== null && path.resolve(s.screenshot) === path.resolve(s.export)) return fail('the export and the screenshot need two paths');
     const { documents, refused } = await o.host.open([s.open]);
     if (refused.length || !documents.length) return fail(`not a PDF or image: ${s.open}`);
     const id = documents[0].id;
     const until = Date.now() + READ_MS;
     for (;;) {
       const r = o.host.currentReadings().find((x) => x.document === id);
-      if (r && r.state !== 'reading' && r.state !== 'stopping') {
+      if (r && !active(r)) {
         if (r.errors.length) return fail(`${r.errors[0].file}: ${r.errors[0].message}`);
         if (r.state !== 'done') return fail(o.engine.state.state === 'failed' ? o.engine.state.message : `reading ${r.state}`);
         if (r.done < 1) return fail('no page was read');
@@ -64,8 +70,7 @@ export async function smokeSession(s: Smoke, o: {
       if (Date.now() > until) return fail('reading took more than 30 minutes');
       await sleep(200);
     }
-    const xml = await o.host.musicxml(id);
-    await writeFile(s.export, xml, 'utf8');
+    await writeFile(s.export, await o.host.musicxml(id));
     if (s.screenshot) {
       o.createWindow();
       o.showDocument(id);
@@ -75,7 +80,9 @@ export async function smokeSession(s: Smoke, o: {
         await sleep(250);
       }
       await sleep(500);
-      await writeFile(s.screenshot, await o.capture());
+      const png = await o.capture();
+      if (!png.length) return fail('the window gave an empty capture');
+      await writeFile(s.screenshot, png);
     }
     return 0;
   } catch (error) {

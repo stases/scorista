@@ -56,6 +56,19 @@ for i in range(2):
     p.insert_image(p.rect, filename=sys.argv[1])
 d.save(sys.argv[2])`, PAGE, path.join(files, 'Trio.pdf')]);
   for (let i = 1; i <= 4; i++) cpSync(PAGE, path.join(files, `Scan ${i}.png`));
+  // A title page without music, the fixture page, and a page the stand-in's model fails on (1234 pixels wide).
+  execFileSync(PYTHON, ['-c', `
+import pymupdf, sys
+from PIL import Image
+Image.new('L', (1234, 1745), 255).save(sys.argv[3])
+d = pymupdf.open()
+t = d.new_page(width=595, height=842)
+t.insert_text((180, 300), "String Trio", fontsize=28)
+p = d.new_page(width=595, height=842)
+p.insert_image(p.rect, filename=sys.argv[1])
+q = d.new_page(width=595, height=842)
+q.insert_image(q.rect, filename=sys.argv[3])
+d.save(sys.argv[2])`, PAGE, path.join(files, 'With title.pdf'), path.join(files, 'blank.png')]);
   writeFileSync(path.join(files, 'notes.pdf'), 'these are not notes');
 });
 
@@ -124,7 +137,7 @@ describe.skipIf(!process.env.DISPLAY)('the app in Electron', () => {
     await win.waitForSelector('.page.score svg');
 
     const out = mkdtempSync(path.join(tmpdir(), 'scorista-export-'));
-    for (const [label, file] of [['MusicXML', 'Trio.musicxml'], ['Compressed MusicXML', 'Trio.mxl'], ['MIDI', 'Trio.mid'], ['PDF', 'Trio.pdf']]) {
+    for (const [label, file] of [['MusicXML, uncompressed', 'Trio.musicxml'], ['MusicXML', 'Trio.mxl'], ['MIDI', 'Trio.mid'], ['PDF', 'Trio.pdf']]) {
       await app!.evaluate(({ dialog }, f) => {
         dialog.showSaveDialog = (async () => ({ canceled: false, filePath: f })) as typeof dialog.showSaveDialog;
       }, path.join(out, file));
@@ -135,16 +148,38 @@ describe.skipIf(!process.env.DISPLAY)('the app in Electron', () => {
       expect(existsSync(path.join(out, file))).toBe(true);
     }
     const doc = readdirSync(path.join(data(), 'documents'))[0].replace('.json', '');
+    // The document is listed with its pages.
+    await win.getByRole('button', { name: 'Documents' }).click();
+    await expect(win.locator('.doc-row').textContent()).resolves.toContain('2 pages');
+    // The engine's own code on the project, once the app (and its engine, which holds the project) has quit.
+    await app!.close();
+    app = null;
     const expected = engineXml(path.join(data(), 'projects', doc));
     expect(expected).toContain('<score-partwise');
     expect(readFileSync(path.join(out, 'Trio.musicxml'), 'utf8')).toBe(expected);
     expect(unzipScore(path.join(out, 'Trio.mxl'))).toBe(expected);
     expect(readFileSync(path.join(out, 'Trio.mid')).subarray(0, 4).toString()).toBe('MThd');
     expect(readFileSync(path.join(out, 'Trio.pdf')).subarray(0, 5).toString()).toBe('%PDF-');
+  }, 120000);
 
-    // The document is listed with its pages; opening it again shows them.
-    await win.getByRole('button', { name: 'Documents' }).click();
-    await expect(win.locator('.doc-row').textContent()).resolves.toContain('2 pages');
+  it('keeps a page without music and a page it could not read, and says so quietly', async () => {
+    await launch();
+    await dock([path.join(files, 'With title.pdf')]);
+    await until(async () => (await thumbs()) === 3 && (await reading()) === 0);
+    const lines = await win.locator('.strip .thumb .number').allTextContents();
+    expect(lines.map((l) => l.trim())).toEqual(['1 · no music', '2', '3 · not read']);
+    expect(await win.locator('.strip .skipped').textContent()).toBe('2 pages skipped');
+    expect(await win.locator('.strip .thumb .number').nth(2).getAttribute('title')).toContain('1234 pixels wide');
+    await win.getByRole('button', { name: 'Page 1' }).click();
+    await win.waitForSelector('.pane-note:has-text("No music on this page")');
+    await win.getByRole('button', { name: 'Page 3' }).click();
+    await win.waitForSelector('.pane-note:has-text("This page could not be read")');
+    expect(await win.locator('.pane-note').getAttribute('title')).toContain('1234 pixels wide');
+    // The engine's words stay out of the view; the page with music is engraved as the only page of the score.
+    expect(await win.locator('.panes').textContent()).not.toContain('RuntimeError');
+    await win.getByRole('button', { name: 'Page 2' }).click();
+    await win.waitForSelector('.page.score svg');
+    expect(await win.locator('.page.score g.system').count()).toBe(2);
   }, 120000);
 
   it('stops a reading: the pages read so far stay, the rest are not read', async () => {
@@ -202,7 +237,7 @@ describe.skipIf(!process.env.DISPLAY)('the app in Electron', () => {
     expect(await win.locator('.banner').count()).toBe(0);
     process.kill(engines()[0], 'SIGKILL');
     await win.waitForSelector('.banner');
-    expect(await win.locator('.banner').textContent()).toContain('The engine stopped.');
+    expect(await win.locator('.banner').textContent()).toContain('Reading stopped. Pages already read are kept.');
     expect(engines()).toEqual([]);
     await win.getByRole('button', { name: 'Restart' }).click();
     await win.waitForSelector('.banner', { state: 'detached' });
@@ -217,9 +252,23 @@ describe.skipIf(!process.env.DISPLAY)('the app in Electron', () => {
     await until(async () => (await reading()) === 0, 60000);
     expect(await thumbs()).toBe(2);
     expect(await win.locator('.file-error').textContent()).toContain('Scan 2.png');
-    expect(await win.locator('.file-error').textContent()).toContain('The engine stopped while reading it.');
+    expect(await win.locator('.file-error').textContent()).toContain('Reading stopped before this file was done.');
     expect(await win.locator('.banner').count()).toBe(0);
   }, 90000);
+
+  it('keeps the engine\'s token out of the window', async () => {
+    await launch();
+    const environ = readFileSync(`/proc/${engines()[0]}/environ`, 'utf8').split('\0');
+    const token = environ.find((v) => v.startsWith('SCORISTA_TOKEN='))!.slice('SCORISTA_TOKEN='.length);
+    expect(token).toMatch(/^[0-9a-f]{48}$/);
+    // Not on the engine's command line, not in anything the window holds or is given.
+    expect(readFileSync(`/proc/${engines()[0]}/cmdline`, 'utf8')).not.toContain(token);
+    const seen = await win.evaluate(async () => JSON.stringify({
+      api: Object.keys(window.scorista), flow: Object.keys(window.scorista.flow ?? {}), state: await window.scorista.flow!.state(),
+      about: await window.scorista.flow!.about(), page: document.documentElement.outerHTML, storage: { ...localStorage },
+    }));
+    expect(seen).not.toContain(token);
+  }, 60000);
 
   it('stays open and says so when the engine cannot start', async () => {
     // The projects folder is a file: the engine cannot make its log there and stops at once.
@@ -227,12 +276,15 @@ describe.skipIf(!process.env.DISPLAY)('the app in Electron', () => {
       mkdirSync(dir, { recursive: true });
       writeFileSync(path.join(dir, 'projects'), '');
     });
-    await win.waitForSelector('.banner');
-    expect(await win.locator('.banner').textContent()).toContain('The engine could not start.');
-    expect(await win.getByRole('button', { name: 'Show log' }).count()).toBe(1);
+    // Nothing is said until reading is asked for; then the file's screen and the notice say it.
+    await new Promise((r) => setTimeout(r, 2000));
+    expect(await win.locator('.banner').count()).toBe(0);
     await dock([path.join(files, 'Scan 1.png')]);
     await win.waitForSelector('.file-errors');
-    expect(await win.locator('.file-errors').textContent()).toContain('The engine could not start.');
+    expect(await win.locator('.file-errors').textContent()).toContain('Reading could not start.');
+    expect(await win.locator('.banner').textContent()).toContain('Reading could not start.');
+    expect(await win.getByRole('button', { name: 'Show log' }).count()).toBe(1);
+    expect(await win.getByRole('button', { name: 'Open another…' }).count()).toBe(1);
     await new Promise((r) => setTimeout(r, 3000));
     expect(alive(app!.process().pid!)).toBe(true);
     expect(await win.locator('.banner').count()).toBe(1);

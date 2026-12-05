@@ -659,7 +659,8 @@ project.json:
 | Page field | Type | Meaning |
 |---|---|---|
 | `id` | string | The folder name, four digits; also the page's name in the service's URLs. |
-| `state` | `"read"`, `"edited"` or `"accepted"` | |
+| `state` | `"read"`, `"edited"`, `"accepted"`, `"no_music"` or `"not_read"` | The last two: a page kept with its image (and an empty layout, or its layout when that alone was valid) but without a reading; it has no symbols, events or flags and is left out of the score. |
+| `reason` | string, optional | Why a `not_read` page could not be read. |
 | `stale` | list of `"events"`, `"flags"` | Stages out of date because their code was missing when the page last changed. |
 | `stale_staves` | list of staff ids | Staves whose geometry the person changed without having them read again. |
 | `right` | list of cell ids | Cells the person marked as read right. |
@@ -687,5 +688,5 @@ edits.json:
 
 `history/<edit id>/before/` and `after/` hold the bytes of every file of the page the edit changed, as they were before and after it (a file missing on one side did not exist). Undo writes the `before` files and the page's `entry` before the edit back (other pages, also ones added since, stay as they are) and moves the edit to `undone`; redo writes the `after` side and moves it back. A new edit drops the undone edits and their history. Every edit, undo, redo and the addition of pages also removes `score.json`, which describes the state it was made from. New pages are added after the pages there are; `PUT /order` reorders the list. Deleting a page removes its folder (moved to `.trash/` within the transaction), its entry, and its edits from `edits` and `undone` with their history folders; it is no edit and cannot be undone. A project folder that does not exist yet is made, with both files, by its first change.
 
-Every change of the folder is one transaction: the new bytes of all files it writes, and the page folders it moves in from `.staging/`, are first written to `.journal/` with a manifest, then applied, then the journal is removed. A project opened with a complete journal applies it again before anything else; an incomplete one (no manifest) is discarded, as are `.staging/`, `.trash/` and any history folder no edit names. The files therefore never mix two states after a crash.
+Every change of the folder is one transaction: the new bytes of all files it writes, and the page folders it moves in from `.staging/`, are first written to `.journal/` with a manifest, then applied, then the journal is removed. A project opened with a complete journal applies it again before anything else; an incomplete one (no manifest) is discarded, as are `.staging/`, `.trash/`, `.scratch/` (validation copies), `.journal-done/`, temporary files `.<name>.tmp-<random>` and any history folder no edit names. A journal is retired by renaming it to `.journal-done/` in one step before it is deleted, so a journal with a manifest always holds all its files; a move whose folder is on neither side stops the opening with an error. The folder holds `.lock`, the lock of the process that has it open (`flock`); another process does not open it. A project folder with a symbolic link anywhere is not opened. The files therefore never mix two states after a crash.
 

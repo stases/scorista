@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import type { Command, ScoristaApi } from '../shared/api';
+import type { Command, Mode, ScoristaApi } from '../shared/api';
 import type { Bundle, LoadResult } from '../shared/bundle';
 import { Inspector, StatusCounts } from './Inspector';
 import type { Layers } from './Marks';
@@ -28,7 +28,7 @@ const SERVICE_KEY = 'scorista.service';
  */
 export function App({ api }: { api: ScoristaApi }) {
   const query = new URLSearchParams(location.search);
-  const [mode, setMode] = useState<'flow' | 'view' | 'edit'>(() => (query.has('service') ? 'edit' : api.flow ? 'flow' : 'view'));
+  const [mode, setMode] = useState<Mode>(() => (query.has('service') ? 'edit' : api.flow ? 'flow' : 'view'));
   const [service, setService] = useState(() => query.get('service') ?? localStorage.getItem(SERVICE_KEY) ?? DEFAULT_SERVICE);
   const [dark, setDark] = useState(() => localStorage.getItem(THEME_KEY) === 'dark');
   // Every request to connect counts, also one to the same address.
@@ -37,6 +37,7 @@ export function App({ api }: { api: ScoristaApi }) {
   useEffect(() => {
     localStorage.setItem(THEME_KEY, dark ? 'dark' : 'light');
   }, [dark]);
+  useEffect(() => api.setMode?.(mode), [api, mode]);
   useEffect(() => api.onCommand((command) => {
     if (command === 'edit-mode') setMode('edit');
     else if (command === 'bundle-viewer') setMode('view');

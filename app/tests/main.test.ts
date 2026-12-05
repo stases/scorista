@@ -139,7 +139,7 @@ describe('the engine process', () => {
     expect((await e.request({ method: 'GET', path: '/project' })).status).toBe(200);
     writeFileSync(die, '');
     await until(() => e.state.state === 'failed');
-    expect(e.state).toEqual({ state: 'failed', message: 'The engine stopped.' });
+    expect(e.state).toEqual({ state: 'failed', message: 'Reading stopped. Pages already read are kept.' });
     await expect(e.request({ method: 'GET', path: '/project' })).rejects.toThrow();
     expect(states).toEqual(['starting', 'ready', 'starting', 'ready', 'failed']);
     // Started again on request, with a fresh count.
@@ -163,7 +163,7 @@ describe('the engine process', () => {
   it('says plainly when the engine is missing', async () => {
     const dir = temp();
     engine = new Engine(() => ({ command: path.join(dir, 'bin', 'scorista-engine'), args: [] }), path.join(dir, 'engine.log'));
-    await expect(engine.start()).rejects.toThrow('The engine is missing from the app.');
+    await expect(engine.start()).rejects.toThrow('Reading could not start.');
     expect(engine.state.state).toBe('failed');
   });
 
@@ -176,9 +176,44 @@ describe('the engine process', () => {
       env: { SCORISTA_TOKEN: 'tok' },
     });
     const dev = engineCommand({ packaged: false, resources: '', repo: '/repo', env: { SCORISTA_MODELS: '/m' } }, paths, 'tok', 42);
-    expect(dev.command).toBe('uv');
-    expect(dev.args.slice(0, 6)).toEqual(['run', '--project', '/repo', 'python', '-m', 'scorista.service']);
+    expect(dev.command).toBe('/repo/.venv/bin/python');
+    expect(dev.args.slice(0, 2)).toEqual(['-m', 'scorista.service']);
     const standin = engineCommand({ packaged: false, resources: '', repo: '/repo', env: {} }, paths, 'tok', 42);
     expect(standin.args[0]).toBe('/repo/app/standin/engine.py');
+  });
+});
+
+describe('the engine process, at its edges', () => {
+  it('starts one engine when asked to restart twice at once, and leaves none after stop', async () => {
+    const dir = temp();
+    const file = path.join(dir, 'engine.cjs');
+    writeFileSync(file, `const s = require('node:http').createServer((q, r) => r.end()); s.listen(0, '127.0.0.1', () => console.log(JSON.stringify({ port: s.address().port })));`);
+    const pids: number[] = [];
+    const e = new Engine(() => ({ command: process.execPath, args: [file] }), path.join(dir, 'engine.log'));
+    e.on('state', (s) => s.state === 'ready' && e.pid && pids.push(e.pid));
+    await e.start();
+    await Promise.all([e.restart(), e.restart()]);
+    await e.stop();
+    await until(() => pids.every((p) => !alive(p)));
+  }, 20000);
+
+  it('says Scorista is already open when another engine holds the projects, after waiting once', async () => {
+    const dir = temp();
+    const file = path.join(dir, 'engine.cjs');
+    const count = path.join(dir, 'starts');
+    writeFileSync(file, `require('node:fs').appendFileSync(${JSON.stringify(count)}, 'x'); console.log(JSON.stringify({ error: 'x is in use by another Scorista engine', reason: 'in use' })); process.exit(3);`);
+    const e = new Engine(() => ({ command: process.execPath, args: [file] }), path.join(dir, 'engine.log'));
+    await expect(e.start()).rejects.toThrow('Scorista is already open.');
+    expect(readFileSync(count, 'utf8')).toBe('xx');
+    expect(e.state).toEqual({ state: 'failed', message: 'Scorista is already open.' });
+  }, 20000);
+
+  it('refuses a port line out of range and gives up when no port comes', async () => {
+    const dir = temp();
+    const file = path.join(dir, 'engine.cjs');
+    writeFileSync(file, `console.log(JSON.stringify({ port: 65536 })); process.exit(0);`);
+    const e = new Engine(() => ({ command: process.execPath, args: [file] }), path.join(dir, 'engine.log'));
+    await expect(e.start()).rejects.toThrow('Reading could not start.');
+    expect(e.state.state).toBe('failed');
   });
 });

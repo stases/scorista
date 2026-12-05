@@ -13,6 +13,8 @@ const ID = /^d[0-9a-z]{6,}$/;
 export class Library {
   readonly projects: string;
   private readonly documents: string;
+  private writes = 0;
+  private pending = new Map<string, Promise<DocumentInfo>>();
 
   constructor(root: string) {
     this.projects = path.join(root, 'projects');
@@ -30,9 +32,13 @@ export class Library {
     return path.join(this.projects, id);
   }
 
-  /** All documents, newest first. Unreadable files are skipped. */
+  /** All documents, newest first. A document whose file cannot be read is skipped; a folder that cannot be read is an
+   * error, never an empty list. */
   async list(): Promise<DocumentInfo[]> {
-    const names = await readdir(this.documents).catch(() => [] as string[]);
+    const names = await readdir(this.documents).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return [] as string[];
+      throw error;
+    });
     const out: DocumentInfo[] = [];
     for (const name of names) {
       const id = name.replace(/\.json$/, '');
@@ -56,10 +62,17 @@ export class Library {
   private async write(info: DocumentInfo) {
     await mkdir(this.documents, { recursive: true });
     const target = this.file(info.id);
-    const temporary = `${target}.${process.pid}.tmp`;
+    const temporary = `${target}.${process.pid}.${++this.writes}.tmp`;
     const { id: _, ...rest } = info;
     await writeFile(temporary, JSON.stringify(rest, null, 1));
     await rename(temporary, target);
+  }
+
+  /** Changes of one document, one after another, so that none is lost. */
+  private chain(id: string, change: () => Promise<DocumentInfo>): Promise<DocumentInfo> {
+    const next = (this.pending.get(id) ?? Promise.resolve()).catch(() => {}).then(change);
+    this.pending.set(id, next);
+    return next;
   }
 
   async create(name: string, sources: string[], now = new Date()): Promise<DocumentInfo> {
@@ -69,18 +82,24 @@ export class Library {
     return info;
   }
 
-  async update(id: string, change: Partial<Pick<DocumentInfo, 'name' | 'pages' | 'sources'>>): Promise<DocumentInfo> {
-    const info = await this.get(id);
-    if (!info) throw new Error('The document does not exist.');
-    const next = { ...info, ...change, ...(change.name !== undefined ? { name: cleanName(change.name) } : {}) };
-    await this.write(next);
-    return next;
+  update(id: string, change: Partial<Pick<DocumentInfo, 'name' | 'pages' | 'sources'>>): Promise<DocumentInfo> {
+    return this.chain(id, async () => {
+      const info = await this.get(id);
+      if (!info) throw new Error('The document does not exist.');
+      const next = { ...info, ...change, ...(change.name !== undefined ? { name: cleanName(change.name) } : {}) };
+      await this.write(next);
+      return next;
+    });
   }
 
-  /** Removes the document's file first, so that a half-removed document is not listed. */
+  /** Removes the project folder, then the document's file: a folder that cannot be removed leaves the document listed. */
   async remove(id: string): Promise<void> {
-    await rm(this.file(id), { force: true });
-    await rm(this.folder(id), { recursive: true, force: true });
+    await this.chain(id, async () => {
+      await rm(this.folder(id), { recursive: true, force: true });
+      await rm(this.file(id), { force: true });
+      return { id, name: '', created: '', pages: 0, sources: [] };
+    });
+    this.pending.delete(id);
   }
 }
 
