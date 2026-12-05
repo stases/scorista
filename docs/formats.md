@@ -592,14 +592,25 @@ project.json:
 |---|---|---|
 | `format`, `version` | | `"scorista-project"`, 1 |
 | `title` | string | The document's name; read pages get the page id `<title>/<page folder>`. |
-| `pages` | list | In page order: `id` (the folder name, also the page's name in the service's URLs), `state` (`"read"`, `"edited"` or `"accepted"`), `stale` (list of `"events"`, `"flags"`: stages out of date because their code was missing when the page last changed). |
+| `pages` | list | In page order, one entry per page with the fields below. |
+
+| Page field | Type | Meaning |
+|---|---|---|
+| `id` | string | The folder name, four digits; also the page's name in the service's URLs. |
+| `state` | `"read"`, `"edited"` or `"accepted"` | |
+| `stale` | list of `"events"`, `"flags"` | Stages out of date because their code was missing when the page last changed. |
+| `stale_staves` | list of staff ids | Staves whose geometry the person changed without having them read again. |
+| `right` | list of cell ids | Cells the person marked as read right. |
+| `person_cells` | list of cell ids | Cells whose events the person edited; re-assembly keeps their events while their marks and borders stay. |
+| `suppressed` | list of `{staff, cls, box}` | Model marks the person deleted or moved; a re-read of their staff does not add a mark of the same family on that box again (box overlap at least 0.5) unless the person asks for a full re-read. |
 
 edits.json:
 
 | Field | Type | Meaning |
 |---|---|---|
 | `format`, `version` | | `"scorista-edits"`, 1 |
-| `edits` | list | Every edit, oldest first. |
+| `edits` | list | Every edit in force, oldest first. |
+| `undone` | list | The edits undone since the last new edit, the one to redo next last. |
 
 | Edit field | Type | Meaning |
 |---|---|---|
@@ -609,7 +620,10 @@ edits.json:
 | `call` | string | The service call that made it, for example `"PUT /pages/0001/symbols"`. |
 | `files` | list of strings | The page's files the edit changed, including those changed as its consequence (symbols.json after a layout edit, events.json and flags.json after assembly). |
 | `state` | `[before, after]` | The page's state before and after. |
+| `entry` | `[before, after]` | The page's whole entry in project.json before and after. |
 | `changes` | list | Every object with an id in layout.json, symbols.json, events.json or text.json that the edit added, changed or deleted: `file`, `id`, `op` (`"add"`, `"change"`, `"delete"`), `before` and `after` (the object, or null; objects with ids nested in it are given by their id) for the file the person sent in the call (layout.json, symbols.json or events.json); changes that follow from it (marks read again by the model, cells of marks, events from assembly) carry only `file`, `id` and `op`, their old content being in `history/`. |
 
-`history/<edit id>/` holds the bytes of every file the edit changed as they were before it, project.json, and `absent.json` (the files that did not exist). Undoing the last edit writes them back, deletes the files that were absent, removes the edit from edits.json and deletes its history folder, so that the folder is byte for byte as before the edit. Only the last edit can be undone, repeatedly; there is no redo.
+`history/<edit id>/before/` and `after/` hold the bytes of every file of the page the edit changed, as they were before and after it (a file missing on one side did not exist). Undo writes the `before` files and the page's `entry` before the edit back (other pages, also ones added since, stay as they are) and moves the edit to `undone`; redo writes the `after` side and moves it back. A new edit drops the undone edits and their history. Every edit, undo, redo and the addition of pages also removes `score.json`, which describes the state it was made from.
+
+Every change of the folder is one transaction: the new bytes of all files it writes, and the page folders it moves in from `.staging/`, are first written to `.journal/` with a manifest, then applied, then the journal is removed. A project opened with a complete journal applies it again before anything else; an incomplete one (no manifest) is discarded, as is `.staging/` and any history folder no edit names. The files therefore never mix two states after a crash.
 

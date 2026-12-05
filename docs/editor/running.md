@@ -24,6 +24,8 @@ The tunnel goes through the login node to the compute node; ssh to a compute nod
 ssh -N -L 8765:127.0.0.1:8765 -J <login> ivi-cn033
 ```
 
+The Electron app's main process makes the requests and needs nothing more. The editor's development page in a browser needs its origin allowed: start the service with `--allow-origin http://127.0.0.1:*` (any port of that host) or the exact origin; other web pages are refused (`service.md`, "Who may call").
+
 `<login>` is how the Mac reaches the cluster's login node (`ivi-h1`), for example the alias in `~/.ssh/config`. Leave it running; the editor then uses `http://127.0.0.1:8765`. Check it with `curl http://127.0.0.1:8765/project`. If port 8765 is taken on the node (another service), submit with another port and use it on both sides of `-L`.
 
 ## Fake mode, without models

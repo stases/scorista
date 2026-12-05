@@ -23,3 +23,5 @@ The slow generator tests (`pytest -m slow`) read five test scores under `$SCORIS
 `jobs/service.sbatch <project folder> [port]` runs the editor's service (`python -m scorista.service`) with both models on one `delta` GPU and 4 CPUs for at most 8 hours; its log names the node and port, and `docs/editor/running.md` has the SSH tunnel from the Mac.
 
 `jobs/pipeline_check.sbatch cuda` (or `cpu 8` with `--gres=gpu:0 -c 8`) measures read time and accuracy of the page pipeline on 5 rendered and 5 real validation pages (`scripts/pipeline_check/measure.py`); stage files go to `$SCORISTA_DATA/derived/pipeline_check/`, overlays to `$SCORISTA_LOGS/m2-service/`.
+
+`jobs/geometry_check.sbatch [assembly checkout]` measures how the geometry of predicted strokes and curves changes assembly: the reader on the true staves of 40 rendered validation pages, its marks with geometry from the box alone and from the pixels, cells and notes compared with the true events (`scripts/pipeline_check/geometry.py`; detections cached under `$SCORISTA_DATA/derived/pipeline_check/geometry/`).
