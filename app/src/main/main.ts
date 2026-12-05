@@ -1,11 +1,19 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, type IpcMainEvent, type IpcMainInvokeEvent, type MenuItemConstructorOptions } from 'electron';
+import {
+  app, BrowserWindow, dialog, ipcMain, Menu, protocol, shell, type IpcMainEvent, type IpcMainInvokeEvent, type MenuItemConstructorOptions,
+} from 'electron';
 import { readdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { CHANNELS, type Command } from '../shared/api';
 import { DEFAULT_SERVICE, type ServiceRequest } from '../shared/service';
+import { contentType, EXPORTS, type AboutInfo, type DocumentInfo, type ExportFormat, type ModelInfo, type Reading } from '../shared/flow';
 import { dialogName, loopbackBase, serviceFetch } from './service-proxy';
 import type { LoadResult } from '../shared/bundle';
 import { loadFolder } from './folder';
+import { Engine, engineCommand, modelsFolder } from './engine';
+import { Host } from './host';
+import { Library } from './library';
+import { mxl } from './mxl';
+import { smokeArgs, smokeSession } from './smoke';
 
 // The page is served from scorista://app/ and the open bundle's page images from scorista://page/<n>/<index>, so
 // the renderer reaches no file on disk except the checked images of the bundle it was given. One window is the
@@ -19,6 +27,17 @@ const samples = app.isPackaged ? path.join(process.resourcesPath, 'sample') : pa
 const recentsFile = () => path.join(app.getPath('userData'), 'recent-bundles.json');
 const MAX_RECENTS = 10;
 const mac = process.platform === 'darwin';
+const smoke = smokeArgs(process.argv);
+
+// Documents, the engine and the readings (the simple flow). The projects live in
+// ~/Library/Application Support/Scorista/projects/ on the Mac.
+const where = { packaged: app.isPackaged, resources: process.resourcesPath, repo: path.join(root, '..'), env: process.env };
+const models = modelsFolder(where);
+let library: Library;
+let engine: Engine;
+let host: Host;
+
+if (!smoke && !app.requestSingleInstanceLock()) app.exit(0);
 
 let win: BrowserWindow | null = null;
 let recents: string[] = [];
@@ -28,12 +47,15 @@ let pending: string | null = null;
 let latest = 0;
 /** The load whose page images are served, and their real paths by page index. */
 let shown = { request: 0, images: [] as string[] };
+/** Documents to show once the window is there. */
+let toShow: string | null = null;
+let documents: DocumentInfo[] = [];
 
 protocol.registerSchemesAsPrivileged([
   { scheme: SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true } },
 ]);
 
-const TYPES: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' };
+const TYPES: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm' };
 
 async function file(absolute: string, type: string): Promise<Response> {
   try {
@@ -111,13 +133,14 @@ async function tell(folder: string, error: string) {
   await (win ? dialog.showMessageBox(win, options) : dialog.showMessageBox(options));
 }
 
-/** Opens a folder at the user's request: shows it, or says plainly why it cannot. */
+/** Opens a bundle folder at the user's request: shows it, or says plainly why it cannot. */
 async function open(folder: string) {
   const result = await load(folder);
   if (result === null) return;
   if (!result.ok) return tell(folder, result.error);
   remember(folder);
-  if (win && !win.isDestroyed()) win.webContents.send(CHANNELS.opened, result);
+  send(CHANNELS.command, 'bundle-viewer');
+  send(CHANNELS.opened, result);
 }
 
 async function firstSample(): Promise<string | undefined> {
@@ -126,7 +149,7 @@ async function firstSample(): Promise<string | undefined> {
   return first === undefined ? undefined : path.join(samples, first);
 }
 
-/** The folder chosen before the window existed, else the last bundle opened, else the sample. */
+/** The bundle folder chosen before the window existed, else the last bundle opened, else the sample. */
 async function initial(): Promise<LoadResult | null> {
   const chosen = pending;
   pending = null;
@@ -154,10 +177,122 @@ async function chooseFolder() {
   createWindow();
 }
 
-const command = (name: Command) => () => win?.webContents.send(CHANNELS.command, name);
+function send(channel: string, value: unknown) {
+  if (win && !win.isDestroyed()) win.webContents.send(channel, value);
+}
+
+const command = (name: Command) => () => {
+  if (!win) createWindow();
+  send(CHANNELS.command, name);
+};
+
+// ---- documents ----
+
+/** Files opened in any way (dialog, drop, Dock, Finder's Open With): new documents, the first one shown. */
+async function openFiles(paths: string[]) {
+  if (!paths.length) return;
+  const { documents: made, refused } = await host.open(paths);
+  if (made.length) showDocument(made[0].id);
+  if (refused.length) send(CHANNELS.flowRefused, refused.map((p) => path.basename(p)));
+}
+
+function showDocument(id: string) {
+  // Taken by a window that is still loading; sent to one that has loaded.
+  toShow = id;
+  if (!win) {
+    createWindow();
+    return;
+  }
+  send(CHANNELS.command, 'documents');
+  send(CHANNELS.flowShow, id);
+}
+
+/** Files named on the command line (Open With on Linux and Windows): absolute paths of the kinds the app reads. */
+const fileArgs = (argv: string[]) => argv.slice(1).filter((a) => path.isAbsolute(a) && contentType(a) !== undefined);
+
+async function chooseFiles() {
+  const options = {
+    properties: ['openFile' as const, 'multiSelections' as const],
+    filters: [{ name: 'PDF and images', extensions: ['pdf', 'png', 'jpg', 'jpeg', 'tif', 'tiff'] }],
+  };
+  const choice = await (win ? dialog.showOpenDialog(win, options) : dialog.showOpenDialog(options));
+  if (!choice.canceled) await openFiles(choice.filePaths);
+}
+
+// Files given by the system before the app is ready, and files of one Dock drop, which arrive one event each.
+let arriving: string[] = [];
+let arrivingTimer: NodeJS.Timeout | null = null;
+function arrive(file: string) {
+  arriving.push(file);
+  if (arrivingTimer) clearTimeout(arrivingTimer);
+  arrivingTimer = setTimeout(() => {
+    arrivingTimer = null;
+    const files = arriving;
+    arriving = [];
+    if (app.isReady() && host) void openFiles(files);
+    else arriving = files;
+  }, 150);
+}
+app.on('open-file', (event, file) => {
+  event.preventDefault();
+  arrive(file);
+});
+
+async function readManifest(): Promise<AboutInfo['models']> {
+  try {
+    const m = JSON.parse(await readFile(path.join(models, 'manifest.json'), 'utf8'));
+    const model = (x: { name?: unknown; version?: unknown }): ModelInfo => ({ name: String(x.name), version: String(x.version) });
+    return { layout: model(m.layout), reader: model(m.reader) };
+  } catch {
+    return null;
+  }
+}
+
+/** Writes a file where the person chooses; false when they cancel. */
+async function saveAs(name: string, extension: string, label: string, data: Buffer | string): Promise<boolean> {
+  const options = { defaultPath: dialogName(`${name}.${extension}`), filters: [{ name: label, extensions: [extension] }] };
+  const choice = await (win ? dialog.showSaveDialog(win, options) : dialog.showSaveDialog(options));
+  if (choice.canceled || !choice.filePath) return false;
+  await writeFile(choice.filePath, data);
+  return true;
+}
+
+/** The engraved pages as one PDF, printed by a hidden window from Verovio's SVG pages. */
+async function pdfOf(pages: string[]): Promise<Buffer> {
+  const page = new BrowserWindow({ show: false, webPreferences: { sandbox: true, javascript: false } });
+  try {
+    const html = `<!doctype html><meta charset="utf-8"><style>@page{size:A4;margin:12mm}body{margin:0}
+      div{page-break-after:always;break-after:page}div:last-child{page-break-after:auto}svg{width:100%;height:auto;display:block}</style>
+      ${pages.map((svg) => `<div>${svg}</div>`).join('')}`;
+    await page.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+    return await page.webContents.printToPDF({ pageSize: 'A4', printBackground: false });
+  } finally {
+    page.destroy();
+  }
+}
+
+async function exportDocument(id: string, format: ExportFormat, data: unknown): Promise<{ ok: boolean; error?: string }> {
+  const doc = documents.find((d) => d.id === id) ?? (await library.get(id));
+  const kind = EXPORTS.find((e) => e.format === format);
+  if (!doc || !kind) return { ok: false, error: 'Nothing to export.' };
+  try {
+    let bytes: Buffer | string;
+    if (format === 'mxl') bytes = mxl(await host.musicxml(id));
+    else if (format === 'musicxml') bytes = await host.musicxml(id);
+    else if (format === 'midi' && typeof data === 'string') bytes = Buffer.from(data, 'base64');
+    else if (format === 'pdf' && Array.isArray(data) && data.every((p) => typeof p === 'string')) bytes = await pdfOf(data);
+    else return { ok: false, error: 'Nothing to export.' };
+    return { ok: await saveAs(doc.name, kind.extension, kind.label, bytes) };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
+}
 
 function setMenu() {
-  const recentItems: MenuItemConstructorOptions[] = recents.length
+  const recentItems: MenuItemConstructorOptions[] = documents.length
+    ? documents.slice(0, MAX_RECENTS).map((d) => ({ label: d.name, click: () => showDocument(d.id) }))
+    : [{ label: 'No Documents', enabled: false }];
+  const bundleItems: MenuItemConstructorOptions[] = recents.length
     ? [
         ...recents.map((folder) => ({ label: folder, click: () => void open(folder) })),
         { type: 'separator' },
@@ -165,15 +300,26 @@ function setMenu() {
       ]
     : [{ label: 'Clear Menu', enabled: false }];
   const template: MenuItemConstructorOptions[] = [
-    ...(mac ? [{ role: 'appMenu' } as MenuItemConstructorOptions] : []),
+    ...(mac ? [{
+      label: app.name,
+      submenu: [
+        { label: `About ${app.name}`, click: command('about') },
+        { type: 'separator' }, { role: 'services' }, { type: 'separator' }, { role: 'hide' }, { role: 'hideOthers' },
+        { role: 'unhide' }, { type: 'separator' }, { role: 'quit' },
+      ],
+    } as MenuItemConstructorOptions] : []),
     {
       label: 'File',
       submenu: [
-        { label: 'Open Bundle…', accelerator: 'CmdOrCtrl+O', click: () => void chooseFolder() },
+        { label: 'Open…', accelerator: 'CmdOrCtrl+O', click: () => void chooseFiles() },
         { label: 'Open Recent', submenu: recentItems },
-        { label: 'Open Project', accelerator: 'Shift+CmdOrCtrl+O', click: command('edit-mode') },
+        { label: 'Documents', accelerator: 'Shift+CmdOrCtrl+D', click: command('documents') },
         { type: 'separator' },
-        { label: 'Export MusicXML…', accelerator: 'CmdOrCtrl+E', click: command('export') },
+        { label: 'Export…', accelerator: 'CmdOrCtrl+E', click: command('export') },
+        { type: 'separator' },
+        { label: 'Open Bundle…', click: () => void chooseFolder() },
+        { label: 'Open Recent Bundle', submenu: bundleItems },
+        { label: 'Open Project', accelerator: 'Shift+CmdOrCtrl+O', click: command('edit-mode') },
         { type: 'separator' },
         mac ? { role: 'close' } : { role: 'quit' },
       ],
@@ -201,17 +347,30 @@ function setMenu() {
     {
       label: 'View',
       submenu: [
+        { label: 'Notes', accelerator: 'CmdOrCtrl+1', click: command('show-notes') },
+        { label: 'Boxes', accelerator: 'CmdOrCtrl+2', click: command('show-boxes') },
+        { type: 'separator' },
         { label: 'Zoom In', accelerator: 'CmdOrCtrl+=', click: command('zoom-in') },
         { label: 'Zoom In', accelerator: 'CmdOrCtrl+Plus', click: command('zoom-in'), visible: false, acceleratorWorksWhenHidden: true },
         { label: 'Zoom Out', accelerator: 'CmdOrCtrl+-', click: command('zoom-out') },
         { label: 'Actual Size', accelerator: 'CmdOrCtrl+0', click: command('zoom-actual') },
+        { type: 'separator' },
+        { label: 'Bundle Viewer', click: command('bundle-viewer') },
+        { label: 'Editor', click: command('edit-mode') },
         { type: 'separator' },
         { role: 'togglefullscreen' },
         ...(app.isPackaged ? [] : [{ role: 'toggleDevTools' } as MenuItemConstructorOptions]),
       ],
     },
     { role: 'windowMenu' },
-    { role: 'help', submenu: [{ label: 'Keyboard Shortcuts', accelerator: 'CmdOrCtrl+/', click: command('keys') }] },
+    {
+      role: 'help',
+      submenu: [
+        { label: 'Engine Log', click: () => void shell.openPath(engine.logFile) },
+        { label: 'Keyboard Shortcuts', accelerator: 'CmdOrCtrl+/', click: command('keys') },
+        ...(mac ? [] : [{ label: 'About Scorista', click: command('about') }]),
+      ],
+    },
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
@@ -242,46 +401,137 @@ function createWindow() {
       spellcheck: false,
     },
   });
-  win.once('ready-to-show', () => win?.show());
-  win.on('closed', () => { win = null; });
+  const current = win;
+  win.once('ready-to-show', () => {
+    if (!smoke || smoke.show) current.show();
+  });
+  win.on('closed', () => { if (win === current) win = null; });
   // The page never navigates; links and dropped files must not replace it.
   win.webContents.on('will-navigate', (event) => event.preventDefault());
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  // A crashed window is loaded again; the engine and the readings go on in this process.
+  win.webContents.on('render-process-gone', (_event, details) => {
+    if (details.reason !== 'clean-exit' && !current.isDestroyed()) void current.reload();
+  });
   void win.loadURL(`${APP_ORIGIN}index.html`);
 }
 
-app.whenReady().then(async () => {
-  protocol.handle(SCHEME, serve);
-  recents = await readRecents();
-  ipcMain.handle(CHANNELS.initial, (event) => {
+function ipc() {
+  const handle = (channel: string, fn: (...args: unknown[]) => unknown) => ipcMain.handle(channel, (event, ...args) => {
     if (!trusted(event)) throw new Error('Untrusted sender');
-    return initial();
+    return fn(...args);
   });
+  const id = (value: unknown) => {
+    if (typeof value !== 'string') throw new Error('Not a document');
+    library.folder(value);
+    return value;
+  };
+  handle(CHANNELS.initial, () => initial());
   ipcMain.on(CHANNELS.choose, (event) => {
     if (trusted(event)) void chooseFolder();
   });
   ipcMain.on(CHANNELS.drop, (event, folder: unknown) => {
     if (trusted(event) && typeof folder === 'string' && folder !== '') void open(folder);
   });
-  ipcMain.handle(CHANNELS.service, (event, address: unknown) => {
-    if (!trusted(event) || typeof address !== 'string') throw new Error('Untrusted sender');
+  handle(CHANNELS.service, (address) => {
+    if (typeof address !== 'string') throw new Error('Not an address');
     serviceBase = loopbackBase(address);
   });
-  ipcMain.handle(CHANNELS.request, (event, request: ServiceRequest) => {
-    if (!trusted(event)) throw new Error('Untrusted sender');
-    return serviceFetch(serviceBase, request);
-  });
-  ipcMain.handle(CHANNELS.save, async (event, name: unknown, text: unknown) => {
-    if (!trusted(event) || typeof name !== 'string' || typeof text !== 'string') throw new Error('Untrusted sender');
+  handle(CHANNELS.request, (request) => serviceFetch(serviceBase, request as ServiceRequest));
+  handle(CHANNELS.save, async (name, text) => {
+    if (typeof name !== 'string' || typeof text !== 'string') throw new Error('Nothing to save');
     const options = { defaultPath: dialogName(name), filters: [{ name: 'MusicXML', extensions: ['musicxml', 'xml'] }] };
     const choice = await (win ? dialog.showSaveDialog(win, options) : dialog.showSaveDialog(options));
     if (choice.canceled || !choice.filePath) return false;
     await writeFile(choice.filePath, text, 'utf8');
     return true;
   });
+
+  handle(CHANNELS.flowState, async () => {
+    const shown = toShow;
+    toShow = null;
+    return { documents: await host.list(), readings: host.currentReadings(), engine: engine.state, show: shown };
+  });
+  ipcMain.on(CHANNELS.flowOpen, (event) => {
+    if (trusted(event)) void chooseFiles();
+  });
+  ipcMain.on(CHANNELS.flowDrop, (event, paths: unknown) => {
+    if (trusted(event) && Array.isArray(paths)) void openFiles(paths.filter((p): p is string => typeof p === 'string' && p !== ''));
+  });
+  handle(CHANNELS.flowGet, (doc, route) => {
+    if (typeof route !== 'string' || !route.startsWith('/')) throw new Error('Not a route');
+    return host.get(id(doc), route);
+  });
+  handle(CHANNELS.flowStop, (doc) => host.stop(id(doc)));
+  handle(CHANNELS.flowRename, (doc, name) => host.rename(id(doc), String(name)));
+  handle(CHANNELS.flowRemove, (doc) => host.remove(id(doc)));
+  handle(CHANNELS.flowExport, (doc, format, data) => exportDocument(id(doc), format as ExportFormat, data));
+  handle(CHANNELS.flowAbout, async (): Promise<AboutInfo> => ({ version: app.getVersion(), models: await readManifest() }));
+  handle(CHANNELS.flowLog, () => shell.openPath(engine.logFile));
+  handle(CHANNELS.flowRestart, () => engine.restart().catch(() => {}));
+}
+
+app.whenReady().then(async () => {
+  protocol.handle(SCHEME, serve);
+  const data = app.getPath('userData');
+  library = new Library(data);
+  engine = new Engine((token) => engineCommand(where, { projects: library.projects, models }, token, process.pid),
+    path.join(data, 'logs', 'engine.log'));
+  host = new Host(library, engine, {
+    documents: (list) => {
+      documents = list;
+      setMenu();
+      send(CHANNELS.flowDocuments, list);
+    },
+    reading: (reading: Reading) => send(CHANNELS.flowReading, reading),
+  });
+  engine.on('state', (state) => send(CHANNELS.flowEngine, state));
+  void engine.start().catch(() => {});
+  documents = await library.list();
+  recents = await readRecents();
+  ipc();
   setMenu();
+  if (smoke) {
+    const code = await smokeSession(smoke, {
+      host, engine, createWindow, showDocument,
+      capture: async () => (await win!.webContents.capturePage()).toPNG(),
+      previewReady: async () => !!win && !win.webContents.isLoading()
+        && await win.webContents.executeJavaScript('!!document.querySelector(".score svg")') === true,
+    });
+    await engine.stop();
+    app.exit(code);
+    return;
+  }
   createWindow();
+  // Files given at launch: by the system before ready (macOS), or as arguments (Open With on other systems).
+  const given = [...arriving, ...fileArgs(process.argv)];
+  arriving = [];
+  void openFiles(given);
+  app.on('second-instance', (_event, argv) => {
+    void openFiles(fileArgs(argv));
+    if (win) {
+      if (win.isMinimized()) win.restore();
+      win.focus();
+    }
+  });
   app.on('activate', () => { if (!win) createWindow(); });
 });
 
-app.on('window-all-closed', () => { if (!mac) app.quit(); });
+app.on('window-all-closed', () => { if (!mac && !smoke) app.quit(); });
+
+// The engine stops with the app: on quit it is asked to stop and given a few seconds; on any exit it is killed. When
+// the app itself is killed, the engine notices that its parent is gone and exits.
+let quitting = false;
+app.on('before-quit', (event) => {
+  if (quitting || !engine) return;
+  quitting = true;
+  event.preventDefault();
+  void engine.stop().finally(() => app.quit());
+});
+process.on('exit', () => engine?.killNow());
+for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) {
+  process.on(signal, () => {
+    engine?.killNow();
+    process.exit(128);
+  });
+}

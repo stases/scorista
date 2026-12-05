@@ -9,6 +9,7 @@ import {
 } from './model';
 import { PageView } from './PageView';
 import { EditApp } from './edit/EditApp';
+import { Flow } from './flow/Flow';
 import { DEFAULT_SERVICE } from '../shared/service';
 import { Toolbar } from './Toolbar';
 import { DEFAULT_WIDTH, nextZoom } from './useDesk';
@@ -20,12 +21,14 @@ const ARROWS: Record<string, Direction> = { ArrowLeft: 'left', ArrowRight: 'righ
 const message = (error: unknown) => (error instanceof Error ? error.message : 'The bundle cannot be opened.');
 
 const SERVICE_KEY = 'scorista.service';
-const MODE_KEY = 'scorista.mode';
 
-/** The viewer of bundles, or the editor of a project of the service; both in the same theme. */
+/**
+ * The simple flow (files in, preview, export) by default; the viewer of bundles and the editor of a project of the
+ * service from the menu. All in the same theme.
+ */
 export function App({ api }: { api: ScoristaApi }) {
   const query = new URLSearchParams(location.search);
-  const [edit, setEdit] = useState(() => query.has('service') || localStorage.getItem(MODE_KEY) === 'edit');
+  const [mode, setMode] = useState<'flow' | 'view' | 'edit'>(() => (query.has('service') ? 'edit' : api.flow ? 'flow' : 'view'));
   const [service, setService] = useState(() => query.get('service') ?? localStorage.getItem(SERVICE_KEY) ?? DEFAULT_SERVICE);
   const [dark, setDark] = useState(() => localStorage.getItem(THEME_KEY) === 'dark');
   // Every request to connect counts, also one to the same address.
@@ -34,16 +37,16 @@ export function App({ api }: { api: ScoristaApi }) {
   useEffect(() => {
     localStorage.setItem(THEME_KEY, dark ? 'dark' : 'light');
   }, [dark]);
-  useEffect(() => {
-    localStorage.setItem(MODE_KEY, edit ? 'edit' : 'view');
-  }, [edit]);
   useEffect(() => api.onCommand((command) => {
-    if (command === 'edit-mode') setEdit(true);
+    if (command === 'edit-mode') setMode('edit');
+    else if (command === 'bundle-viewer') setMode('view');
+    else if (command === 'documents' && api.flow) setMode('flow');
   }), [api]);
   const theme = { dark, onTheme: () => setDark((d) => !d) };
-  if (edit) {
+  if (mode === 'flow' && api.flow) return <Flow api={api} flow={api.flow} {...theme} />;
+  if (mode === 'edit') {
     return (
-      <EditApp api={api} {...theme} onView={() => setEdit(false)} service={service} attempt={attempt} onService={(address) => {
+      <EditApp api={api} {...theme} onView={() => setMode('view')} service={service} attempt={attempt} onService={(address) => {
         localStorage.setItem(SERVICE_KEY, address);
         setService(address);
         setAttempt((n) => n + 1);

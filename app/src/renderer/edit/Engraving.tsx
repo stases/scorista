@@ -2,22 +2,14 @@
 // the bar as the note panel reads it (bar.ts).
 
 import { useEffect, useState } from 'react';
+import { toolkit, type Toolkit } from '../verovio';
 
-type Toolkit = { setOptions(o: object): void; loadData(data: string): boolean; renderToSVG(page: number): string };
+let bar: Promise<Toolkit> | null = null;
 
-let toolkit: Promise<Toolkit> | null = null;
-
-function load(): Promise<Toolkit> {
-  toolkit ??= Promise.all([import('verovio/wasm'), import('verovio/esm')]).then(async ([wasm, esm]) => {
-    const tk = new esm.VerovioToolkit(await wasm.default()) as unknown as Toolkit;
-    tk.setOptions({
-      scale: 34, adjustPageHeight: true, adjustPageWidth: true, breaks: 'none', header: 'none', footer: 'none',
-      pageMarginTop: 30, pageMarginBottom: 30, pageMarginLeft: 30, pageMarginRight: 30, svgViewBox: true,
-    });
-    return tk;
-  });
-  return toolkit;
-}
+const load = () => (bar ??= toolkit({
+  scale: 34, adjustPageHeight: true, adjustPageWidth: true, breaks: 'none', header: 'none', footer: 'none',
+  pageMarginTop: 30, pageMarginBottom: 30, pageMarginLeft: 30, pageMarginRight: 30, svgViewBox: true,
+}));
 
 export function Engraving({ xml }: { xml: string | null }) {
   const [svg, setSvg] = useState<string | null>(null);
