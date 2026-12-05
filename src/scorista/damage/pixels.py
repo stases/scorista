@@ -101,6 +101,47 @@ class Blots:
     value: int
 
 
+@dataclass(frozen=True)
+class RegionalInk:
+    """Uneven inking across the page, before the print threshold: ink darkness (255 - grey)
+    multiplied by exp(sigma z), z a smooth field of unit standard deviation clipped at three
+    (`smooth_noise`, correlation `scale` px). Paper stays white and nothing gets darker than
+    black, so at the threshold a pale region loses thin strokes and edges and a heavy one
+    swells, but no pixel turns dark that was white."""
+
+    sigma: float
+    scale: float
+
+
+@dataclass(frozen=True)
+class JointFill:
+    """Ink squeezed into the corners where strokes of two kinds meet: a closing with the disc of
+    `radius` px, kept only within `radius` (along each axis) of two kinds among horizontal strokes,
+    vertical strokes (lines 1.2 staff spaces long inside the ink) and blobs (a disc 0.22 spaces
+    in radius inside the ink, not part of a stroke), and only in a `keep` share of the page, in
+    patches of a smooth field (scale `patch_scale` px). Added ink lies within `radius` of ink;
+    two strokes of one kind (stacked beams, a beam over a staff line) are not joined unless a
+    stroke of another kind is near, and no ink is added within `radius` of the box of a dot (a
+    detached component at most DOT staff spaces across), so dots stay detached."""
+
+    radius: float
+    keep: float
+    patch_scale: float
+    staff_space: float  # of the image it acts on, px
+
+
+@dataclass(frozen=True)
+class EdgeBumps:
+    """Bumpy stroke edges: every edge moves out (or in) by sigma z px, z a smooth field of unit
+    standard deviation clipped at three (correlation `scale` px), through the distance to the
+    edge; the result is bilevel. Added ink lies less than 3 sigma from ink. Edges move by whole
+    pixels, so below 1/3 px of sigma (0.01-0.025 staff spaces: under 13-33 px per space) the step
+    changes nothing; above about 6 px it refuses."""
+
+    sigma: float
+    scale: float
+
+
 Photometric = (
     GaussianBlur
     | MotionBlur
@@ -115,6 +156,9 @@ Photometric = (
     | FieldNoise
     | Spread
     | Blots
+    | RegionalInk
+    | JointFill
+    | EdgeBumps
 )
 
 
@@ -123,12 +167,13 @@ def _grey(values):
 
 
 # --- Steps that work on uint8 arrays and on any region of a page -------------------------
-# GaussianBlur, Threshold, Exposure and the keyed steps (FieldNoise, Spread, Blots) take their
-# randomness from an integer key and the absolute pixel position, never from a sequential
-# draw, so a region of a page comes out exactly as the same region of the whole page. Both
-# apply_recipe (the reference) and fast.apply_fast use these functions.
+# GaussianBlur, Threshold, Exposure and the keyed steps (FieldNoise, Spread, Blots, RegionalInk,
+# JointFill, EdgeBumps) take their randomness from an integer key and the absolute pixel
+# position, never from a sequential draw, so a region of a page comes out exactly as the same
+# region of the whole page. Both apply_recipe (the reference) and fast.apply_fast use these
+# functions.
 
-KEYED = (FieldNoise, Spread, Blots)
+KEYED = (FieldNoise, Spread, Blots, RegionalInk, JointFill, EdgeBumps)
 _MIX1, _MIX2, _GOLDEN = 0xBF58476D1CE4E5B9, 0x94D049BB133111EB, 0x9E3779B97F4A7C15
 _TEXTURE = 2048  # period of the white-noise texture behind FieldNoise, pixels
 _TILE = 128  # Blots are placed per tile of this size
@@ -211,6 +256,27 @@ def field_noise(key, x0, y0, width, height, scale):
     return np.ascontiguousarray(_wrap(rows, x0 + ox, width, 1))
 
 
+def smooth_noise(key, x0, y0, width, height, scale):
+    """The field of `field_noise` in standard deviations (float32, clipped at three) at pixels
+    [y0, y0 + height) x [x0, x0 + width), for any correlation `scale` px: at 4 px and above it
+    is read every f-th pixel (f the power of two that brings scale / f under 4) and interpolated
+    linearly, so a large scale needs neither a large kernel nor a texture of its own. It depends
+    only on the key and the absolute position."""
+    f = 1
+    while scale / f >= 4:
+        f *= 2
+    if f == 1:
+        codes = field_noise(key, x0, y0, width, height, scale)
+        return (codes.astype(np.float32) - 128) / NOISE_UNIT
+    # grid node j stands for the centre of pixels [j f, (j + 1) f), where cv2.resize puts it
+    gx0, gy0 = x0 // f - 1, y0 // f - 1
+    gw, gh = (x0 + width - 1) // f + 2 - gx0, (y0 + height - 1) // f + 2 - gy0
+    grid = (field_noise(key, gx0, gy0, gw, gh, scale / f).astype(np.float32) - 128) / NOISE_UNIT
+    fine = cv2.resize(grid, (gw * f, gh * f), interpolation=cv2.INTER_LINEAR)
+    ox, oy = x0 - gx0 * f, y0 - gy0 * f
+    return fine[oy : oy + height, ox : ox + width]
+
+
 def noise_offsets(key, x0, y0, width, height, scale, sigma):
     """FieldNoise in grey levels (int16, rounded) for that window."""
     lut = np.rint((np.arange(256) - 128) * sigma / NOISE_UNIT).astype(np.int16)
@@ -275,9 +341,85 @@ def _blots(pixels, step, key, origin):
     return out
 
 
+DOT = 0.6  # staff spaces; JointFill never joins a component this small to another
+
+
+def _joint_fill(pixels, step, key, origin):
+    ink = compare(pixels, 128, cv2.CMP_LT)  # 255 on ink
+    line = 2 * round(0.6 * step.staff_space) + 1
+    horizontal = cv2.morphologyEx(ink, cv2.MORPH_OPEN, np.ones((1, line), np.uint8))
+    vertical = cv2.morphologyEx(ink, cv2.MORPH_OPEN, np.ones((line, 1), np.uint8))
+    blob = cv2.morphologyEx(ink, cv2.MORPH_OPEN, structuring_element(0.22 * step.staff_space, 1, 0))
+    # a beam or a thick barline is a stroke, not also a blob: else it would meet itself
+    blob &= ~(horizontal | vertical)
+    # where two kinds meet: within radius of both along each axis (a square, faster than a
+    # disc); the closing with the disc alone bounds where ink is added
+    square = np.ones((2 * int(step.radius) + 1,) * 2, np.uint8)
+    h, v, b = (cv2.dilate(k, square) for k in (horizontal, vertical, blob))
+    disc = structuring_element(step.radius, 1, 0)
+    add = cv2.morphologyEx(ink, cv2.MORPH_CLOSE, disc) & ((h & v) | (h & b) | (v & b))
+    # a dot (a detached component at most DOT staff spaces across) stays detached: no ink is
+    # added within the radius of its box
+    stats = cv2.connectedComponentsWithStats(ink, connectivity=8)[2][1:]
+    m = int(np.ceil(step.radius))
+    for x, y, w, h in stats[np.maximum(stats[:, 2], stats[:, 3]) <= DOT * step.staff_space, :4]:
+        add[max(0, y - m) : y + h + m, max(0, x - m) : x + w + m] = 0
+    if step.keep < 1:
+        rows, cols = pixels.shape
+        z = smooth_noise(key, origin[0], origin[1], cols, rows, step.patch_scale)
+        add[z >= NormalDist().inv_cdf(max(step.keep, 1e-6))] = 0
+    out = pixels.copy()
+    out[add > 0] = 0
+    return out
+
+
+def _edge_bumps(pixels, step, key, origin):
+    ink = compare(pixels, 128, cv2.CMP_LT) // 255  # 1 on ink
+    # A paper pixel turns to ink when its distance to ink is below the shift, an ink pixel to
+    # paper when its distance to paper is at most minus the shift. Only distances up to 3 sigma
+    # matter, and few occur between pixel centres (levels, ascending). A pixel at distance
+    # levels[j] (0-based) lies in the dilations by the k - j discs of radius levels[j] and up,
+    # and the shift passes levels[j] exactly when it passes j + 1 levels: the test is
+    # dilations + levels passed > k, with no distance transform.
+    r = int(3 * step.sigma)
+    dy, dx = np.mgrid[-r : r + 1, -r : r + 1]
+    offsets = np.hypot(dx, dy)
+    levels = np.unique(offsets[(offsets > 0) & (offsets <= 3 * step.sigma)])
+    k = len(levels)
+    if k == 0:  # 3 sigma under one pixel: no edge can move
+        return 255 * (1 - ink)
+    if 2 * k > 255:  # the uint8 counts below would overflow (sigma above about 6 px)
+        raise ValueError(f"EdgeBumps sigma {step.sigma} px is too large ({k} distance levels)")
+    h, w = pixels.shape
+    shift = step.sigma * smooth_noise(key, origin[0], origin[1], w, h, step.scale)
+    paper = 1 - ink
+    from_ink, from_paper = np.zeros_like(ink), np.zeros_like(ink)
+    out_past, in_past = np.zeros_like(ink), np.zeros_like(ink)
+    for d in levels:
+        disc = (offsets <= d).astype(np.uint8)
+        from_ink += cv2.dilate(ink, disc)
+        from_paper += cv2.dilate(paper, disc)
+        out_past += shift > d
+        in_past += shift <= -d
+    grow = paper & (from_ink + out_past > k)
+    cut = ink & (from_paper + in_past > k)
+    return (255 * (1 - ((ink & ~cut) | grow))).astype(np.uint8)
+
+
+_NUMPY_CMP = {cv2.CMP_LT: np.less, cv2.CMP_LE: np.less_equal, cv2.CMP_GE: np.greater_equal}
+
+
+def compare(a, value, op):
+    """cv2.compare of an array with a number (255 where true). OpenCV reads a 1 x 1 array as a
+    scalar and would return 4 x 1, so that case goes through numpy."""
+    if a.size == 1:
+        return np.where(_NUMPY_CMP[op](a, value), 255, 0).astype(np.uint8)
+    return cv2.compare(a, float(value), op)
+
+
 def threshold_u8(pixels, level):
     """0 where pixels < level, else 255."""
-    return cv2.compare(pixels, float(level), cv2.CMP_GE)
+    return compare(pixels, level, cv2.CMP_GE)
 
 
 def noise_threshold(pixels, noise, threshold, key, origin):
@@ -288,7 +430,7 @@ def noise_threshold(pixels, noise, threshold, key, origin):
     if limit.min() < 1 or limit.max() > 255:  # outside uint8: take the exact two-step route
         offsets = noise_offsets(key, origin[0], origin[1], w, h, noise.scale, noise.sigma)
         noisy = cv2.add(pixels, offsets, dtype=cv2.CV_16S)
-        return cv2.compare(noisy, float(threshold.level), cv2.CMP_GE)
+        return compare(noisy, threshold.level, cv2.CMP_GE)
     codes = field_noise(key, origin[0], origin[1], w, h, noise.scale)
     return cv2.compare(pixels, cv2.LUT(codes, limit.astype(np.uint8)), cv2.CMP_GE)
 
@@ -302,6 +444,15 @@ def support(step):
             return int(np.floor(abs(radius)))
         case Blots(_, radius, _):
             return int(np.ceil(2.5 * radius)) + 2
+        case JointFill(radius, _, _, staff_space):
+            # openings read up to a stroke length (or a blob diameter), then a dilation; a dot
+            # within the radius is seen whole (and a cut stroke is not taken for one) with
+            # DOT spaces more
+            r = int(np.ceil(radius))
+            reach = max(2 * round(0.6 * staff_space), 2 * int(0.22 * staff_space), r)
+            return max(reach, int(np.ceil(DOT * staff_space)) + r + 1) + r
+        case EdgeBumps(sigma, _):
+            return int(np.ceil(3 * sigma)) + 1
     return 0
 
 
@@ -333,10 +484,20 @@ def region_step(pixels, step, key, origin=(0, 0)):
             codes = field_noise(sub, origin[0], origin[1], w, h, max(patch_scale, 1.0))
             limit = 128 + NOISE_UNIT * NormalDist().inv_cdf(min(max(patch, 1e-6), 1 - 1e-6))
             out = pixels.copy()
-            cv2.copyTo(spread, cv2.compare(codes, float(limit), cv2.CMP_LT), out)
+            cv2.copyTo(spread, compare(codes, limit, cv2.CMP_LT), out)
             return out
         case Blots(per_mpx, radius, value) if per_mpx >= 0 and radius > 0 and 0 <= value <= 255:
             return _blots(pixels, step, key, origin)
+        case RegionalInk(sigma, scale) if sigma >= 0 and scale > 0:
+            h, w = pixels.shape
+            gain = np.exp(sigma * smooth_noise(key, origin[0], origin[1], w, h, scale))
+            return 255 - cv2.multiply(255 - pixels, gain, dtype=cv2.CV_8U)
+        case JointFill(radius, keep, patch_scale, staff_space) if (
+            radius > 0 and 0 <= keep <= 1 and patch_scale > 0 and staff_space > 0
+        ):
+            return _joint_fill(pixels, step, key, origin)
+        case EdgeBumps(sigma, scale) if sigma >= 0 and scale > 0:
+            return _edge_bumps(pixels, step, key, origin)
     raise ValueError(f"invalid region step: {step}")
 
 

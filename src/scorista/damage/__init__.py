@@ -30,13 +30,16 @@ from .pixels import (
     JPEG,
     BleedThrough,
     Blots,
+    EdgeBumps,
     Exposure,
     FieldNoise,
     GaussianBlur,
+    JointFill,
     MotionBlur,
     Noise,
     Paper,
     Photometric,
+    RegionalInk,
     Speckle,
     Spread,
     ThinStrokes,
@@ -108,7 +111,11 @@ class Recipe:
         threshold at 128. Exposure is allowed only as a contrast about mid-grey at the end,
         which keeps every pixel on its side of 128. Specks (Blots of black, Speckle) are ink
         that belongs to no label and are not covered. Noise (unbounded), JPEG, Paper and
-        BleedThrough make the margin infinite.
+        BleedThrough make the margin infinite. Three steps are bounded only where no blur or
+        noise is pending (on the clean page, or right after a threshold), where every non-white
+        pixel lies within the margin: RegionalInk keeps paper white and darkness within black,
+        so the tail bound above still holds and it adds nothing; JointFill adds its radius;
+        EdgeBumps adds three sigma, the clip of its field.
         """
         inf = float("inf")
         kx, ky = np.ones(1), np.ones(1)
@@ -119,6 +126,7 @@ class Recipe:
             if isinstance(step, Spatial):
                 continue
             post = i >= end_pre
+            idle = not post and len(kx) == len(ky) == 1 and noise == 0
             match step:
                 case GaussianBlur(sigma) if not post:
                     g = gaussian_kernel(sigma)
@@ -134,6 +142,12 @@ class Recipe:
                     level_out = level
                 case Spread(radius) if not post:
                     margin += max(radius, 0)
+                case RegionalInk() if idle:
+                    pass
+                case JointFill(radius) if idle:
+                    margin += radius
+                case EdgeBumps(sigma) if idle:
+                    margin += 3 * sigma
                 case Exposure(_, 0, 1) if post and i == len(self.steps) - 1:
                     pass
                 case Blots() | ThinStrokes() | Speckle():
@@ -274,15 +288,65 @@ def _engraved(preset, size, staff_space, rng):
     return Recipe(size, staff_space, tuple(steps))
 
 
+# The inked presets: an engraved preset (same draws, so the same seed gives the same base
+# recipe) plus three print effects of the real scans, each on a page with its probability, at
+# the strengths tuned in docs/failures/03-new-degradations.md. Lengths in staff spaces. The
+# study's smooth fields were cubic interpolations of normals on a lattice; a field_noise scale
+# of 0.39 times that lattice spacing has the same half-correlation distance (measured), so the
+# study's correlation lengths are converted by LATTICE.
+LATTICE = 0.39
+INKED = {
+    "regional": 0.6,  # probability per page
+    # sd of log ink darkness; the study drew up to 0.5, which erased a staff line for eight
+    # spaces or more on 7 of 50 prints at 0.5 (3 of 50 sampled); 0.35 keeps that rare
+    "regional_sigma": (0.15, 0.35),
+    "regional_scale": (3.0 * LATTICE, 15.0 * LATTICE),
+    "joint": 0.7,
+    "joint_radius": (0.10, 0.25),
+    "joint_keep": (0.6, 1.0),  # share of the page where it acts
+    "joint_patch": (1.0 * LATTICE, 4.0 * LATTICE),
+    "bumps": 0.5,
+    # sd of the edge shift; keep it low: at 0.02-0.05 spaces the study's reader lost most
+    # noteheads and clefs, and its realism probe told the pages apart more easily
+    "bumps_sigma": (0.01, 0.025),
+    "bumps_scale": (0.15 * LATTICE, 0.4 * LATTICE),
+}
+INKED_BASE = {"engraved_inked_full": "engraved_full", "engraved_inked_low": "engraved_low"}
+
+
+def _inked(preset, size, staff_space, rng):
+    recipe = _engraved(INKED_BASE[preset], size, staff_space, rng)
+    r, u = INKED, rng.uniform
+    regional = RegionalInk(u(*r["regional_sigma"]), u(*r["regional_scale"]) * staff_space)
+    joint = JointFill(
+        u(*r["joint_radius"]) * staff_space,
+        u(*r["joint_keep"]),
+        u(*r["joint_patch"]) * staff_space,
+        staff_space,
+    )
+    bumps = EdgeBumps(u(*r["bumps_sigma"]) * staff_space, u(*r["bumps_scale"]) * staff_space)
+    on = rng.random(3) < (r["regional"], r["joint"], r["bumps"])
+    steps = list(recipe.steps)
+    # joint fill, then edge bumps, after the print threshold and the spread, before the blots
+    k = next(i for i, s in enumerate(steps) if isinstance(s, Blots))
+    steps[k:k] = [s for s, keep in zip((joint, bumps), on[1:], strict=True) if keep]
+    if on[0]:  # on the clean page, before the print blur and threshold
+        steps.insert(0, regional)
+    return Recipe(size, staff_space, tuple(steps))
+
+
 def sample_recipe(preset, size, staff_space, rng, *, bleed_through=False):
     """Sample concrete parameters. Set bleed_through when a reverse-side page is available.
 
-    Presets: scan_low, scan_full (generic scans, ranges not fitted to real pages) and
+    Presets: scan_low, scan_full (generic scans, ranges not fitted to real pages);
     engraved_full, engraved_low (fitted to the black-and-white validation scans: bilevel at
-    29-34 px per staff space, and that page reduced to grey at about 7 px per space). The
-    engraved presets ignore bleed_through.
+    29-34 px per staff space, and that page reduced to grey at about 7 px per space); and
+    engraved_inked_full, engraved_inked_low (the engraved presets plus regional inking, joint
+    fill and edge bumps, INKED). The engraved presets ignore bleed_through.
     """
     rng = np.random.default_rng(rng)
+    if preset in INKED_BASE:
+        return _inked(preset, size, staff_space, rng)
     if preset in ENGRAVED_TARGET:
         return _engraved(preset, size, staff_space, rng)
     # The 1024 px validation scans have ~7 px per space. Original scans are ~20–33;
