@@ -52,7 +52,7 @@ INK_LEVEL = 128  # grey level below which a pixel is ink, at print resolution
 # in the inspection of 2026-12-05).
 MAX_LINE = 0.33  # staff spaces
 REDRAWS = 4
-LINE_RUN = 0.6  # staff spaces; longer dark runs (noteheads, stems, beams on lines) are not lines
+PLAIN = 0.35  # staff spaces; a longer clean run through a line centre crosses a symbol
 STRUCTURE = {"system", "staff", "bar", "barline", "bracket", "brace"}
 
 # The version mix: share of training samples per version. "clean" and "scan_low" use the clean
@@ -113,21 +113,32 @@ def ink_flags(cls, clean_ink, printed_ink) -> tuple[np.ndarray, np.ndarray]:
     return dropped, low
 
 
-def line_thickness(gray: np.ndarray, staff_boxes, step: int = 4) -> float:
-    """Staff-line thickness of a page at PRINT_STAFF_SPACE, in staff spaces: the median length
-    of the vertical dark runs of at most LINE_RUN spaces inside the staff boxes (every `step`th
-    column); NaN when there is none."""
+def _run_through(dark: np.ndarray, row: int) -> np.ndarray:
+    """Per column, the length of the vertical dark run through `row` (0 where it is light)."""
+    pad = np.zeros((1, dark.shape[1]), bool)
+    up = np.argmax(~np.vstack([dark[row::-1], pad]), axis=0)
+    down = np.argmax(~np.vstack([dark[row:], pad]), axis=0)
+    return np.where(dark[row], up + down - 1, 0)
+
+
+def line_thickness(printed: np.ndarray, clean: np.ndarray, staff_boxes, step: int = 2) -> float:
+    """Staff-line thickness of a print at PRINT_STAFF_SPACE, in staff spaces: the median, over
+    the five lines of every staff and every `step`th column where the clean page shows the bare
+    line (its run through the line's centre at most PLAIN spaces long), of the print's dark run
+    through that centre (merged lines and closed spaces count in full); NaN without any."""
+    h, w = printed.shape
+    r = int(PRINT_STAFF_SPACE)
     runs = []
-    h, w = gray.shape
     for x0, y0, x1, y1 in np.asarray(staff_boxes, float).reshape(-1, 4):
-        pad = int(LINE_RUN * PRINT_STAFF_SPACE)
-        ya, yb = max(0, int(y0) - pad), min(h, int(np.ceil(y1)) + pad)
         xa, xb = max(0, int(x0)), min(w, int(np.ceil(x1)))
-        dark = gray[ya:yb, xa:xb:step] < INK_LEVEL
-        edges = np.diff(np.pad(dark, ((1, 1), (0, 0))).astype(np.int8), axis=0)
-        starts, ends = np.nonzero(edges.T == 1), np.nonzero(edges.T == -1)
-        length = ends[1] - starts[1]  # both sorted by column, then row
-        runs.append(length[length <= LINE_RUN * PRINT_STAFF_SPACE])
+        for i in range(5):
+            y = int(round(y0 + i * (y1 - y0) / 4))
+            ya, yb = max(0, y - r), min(h, y + r + 1)
+            if not ya <= y < yb or xb <= xa:
+                continue
+            base = _run_through(clean[ya:yb, xa:xb:step] < INK_LEVEL, y - ya)
+            plain = (base > 0) & (base <= PLAIN * PRINT_STAFF_SPACE)
+            runs.append(_run_through(printed[ya:yb, xa:xb:step] < INK_LEVEL, y - ya)[plain])
     runs = np.concatenate(runs) if runs else np.zeros(0)
     return float(np.median(runs)) / PRINT_STAFF_SPACE if len(runs) else float("nan")
 
@@ -147,7 +158,7 @@ def print_page(hi: np.ndarray, boxes_hi, staff, scale: float, size: tuple[int, i
             sample_recipe(PRINT_PRESET, hi.shape[::-1], PRINT_STAFF_SPACE, rng)
         )
         printed = np.asarray(apply_fast(hi, recipe, rng))
-        line = line_thickness(printed, staff)
+        line = line_thickness(printed, hi, staff)
         if best is None or line < best[2]:
             best = (printed, recipe, line, draw_seed)
         if not line > MAX_LINE:  # NaN (no staff) passes
@@ -268,7 +279,16 @@ class VersionMix:
         ranges = {
             "mix": dict(self.mix),
             "staff_space": list(self.staff_space),
-            "print": [PRINT_PRESET, PRINT_STAFF_SPACE, K, LOW_INK, MIN_INK, INK_LEVEL, MAX_LINE],
+            "print": [
+                PRINT_PRESET,
+                PRINT_STAFF_SPACE,
+                K,
+                LOW_INK,
+                MIN_INK,
+                INK_LEVEL,
+                MAX_LINE,
+                PLAIN,
+            ],
         }
         code = hashlib.sha256(scanaug.code_hash().encode() + Path(__file__).read_bytes())
         return {

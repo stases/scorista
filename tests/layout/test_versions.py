@@ -153,19 +153,29 @@ def test_dotted_page_names_keep_their_own_record():
     assert versions.record_path(a) != versions.record_path(b)
 
 
-@pytest.mark.parametrize("thickness", [0.2, 0.3, 0.5])
-def test_line_thickness_measures_staff_lines_in_staff_spaces(thickness):
-    page = np.full((420, 600), 255, np.uint8)
-    staves = []
-    for top in (60, 240):
-        for k in range(5):
-            y = int(top + k * SP)
-            page[y : y + round(thickness * SP), 30:570] = 0
-        page[top : top + 125, 300:308] = 0  # a barline: a long run, not a line
-        cv2.ellipse(page, (200, top + 60), (18, 13), -20, 0, 360, 0, -1)  # a notehead
-        staves.append((30, top, 570, top + 4 * SP))
-    measured = versions.line_thickness(page, staves)
-    assert measured == pytest.approx(round(thickness * SP) / SP, abs=0.5 / SP)
+@pytest.mark.parametrize("thickness", [0.2, 0.3, 0.5, 1.1])
+def test_line_thickness_measures_staff_lines_where_they_are_bare(thickness):
+    """Lines printed `thickness` spaces thick over a clean page with lines of 0.2: measured at
+    the line centres in columns without symbols; lines so heavy that they close the spaces
+    (1.1) count in full, up to the measuring window."""
+
+    def page(t):
+        img = np.full((420, 600), 255, np.uint8)
+        for top in (60, 240):
+            for k in range(5):
+                y = round(top + k * SP - t * SP / 2)
+                img[y : y + round(t * SP), 30:570] = 0
+            img[top : top + 125, 300:308] = 0  # a barline
+            img[top + 100 : top + 115, 380:500] = 0  # a beam on a line
+            cv2.ellipse(img, (200, top + 60), (18, 13), -20, 0, 360, 0, -1)  # a notehead
+        return img
+
+    staves = [(30, 60, 570, 60 + 4 * SP), (30, 240, 570, 240 + 4 * SP)]
+    measured = versions.line_thickness(page(thickness), page(0.2), staves)
+    if thickness > 1:  # neighbouring lines merge: the run reaches the window's edges
+        assert measured == pytest.approx((2 * int(SP) + 1) / SP, abs=1.5 / SP)
+    else:
+        assert measured == pytest.approx(round(thickness * SP) / SP, abs=1.5 / SP)
 
 
 def test_heavy_prints_are_redrawn_at_most_redraws_times(monkeypatch):
@@ -181,7 +191,8 @@ def test_heavy_prints_are_redrawn_at_most_redraws_times(monkeypatch):
     for r in range(versions.REDRAWS + 1):
         rng = np.random.default_rng([1] + ([r] if r else []))
         recipe, _ = scanaug.split(sample_recipe(versions.PRINT_PRESET, hi.shape[::-1], SP, rng))
-        lines.append(versions.line_thickness(np.asarray(apply_fast(hi, recipe, rng)), staff))
+        printed = np.asarray(apply_fast(hi, recipe, rng))
+        lines.append(versions.line_thickness(printed, hi, staff))
     assert heavy["line"] == min(lines)  # the lightest draw is kept
     assert heavy["seed"] == [1] + ([lines.index(min(lines))] if lines.index(min(lines)) else [])
 
