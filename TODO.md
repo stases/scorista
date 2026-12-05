@@ -35,3 +35,8 @@ The owner's idea to include in the comparison: a sliding window of two bars. Eac
 - Target boxes grow by one value per strip (notehead boxes 27-35 px for a 20 px head); consider a growth per class or a measured one.
 - `engraved_inked_low` makes noteheads square; `scan_low` gives staircase staff lines when thresholded.
 - Real-scan check: Dvořák p023 drops out of the fixed set (17 staves found).
+
+## Layout dataset and code hash (found in review, 2026-12-05)
+
+- The damage code hash of main differs from the one baked into `layout_pages_v1` since `versions.line_thickness` got an optional argument (commit a7d8234), so layout training on that set refuses to start on main. Either exclude that function from the hash, or rebuild the set before the next layout run (the label fixes of 2026-12-05 need a rebuild anyway).
+- The inked presets are too heavy on the 30 px engraving: two thirds of first `engraved_inked_full` draws are heavier than any real crop, and the redraw rule only hides this at a cost of loader time. Refit the presets (joint-fill radius, regional inking) on the v2 renders before the next reader run.
