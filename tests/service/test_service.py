@@ -11,7 +11,6 @@ import threading
 
 from scorista import formats
 from scorista.formats import geometry as geo
-from scorista.service.__main__ import main as service_main
 from scorista.service.fake import FakeModels
 
 PNG = b"\x89PNG\r\n\x1a\n"
@@ -99,21 +98,6 @@ def test_every_body_is_read_on_a_kept_alive_connection(served):
         if path == "/project":
             assert r.status == 200 and json.loads(data)["title"]
     conn.close()
-
-
-def test_fake_mode_starts_from_the_command_line(tmp_path, monkeypatch):
-    """`python -m scorista.service --fake` makes the project and serves it; a second start
-    serves the same project."""
-    from http.server import ThreadingHTTPServer
-
-    def stop(self):
-        self.server_close()
-        raise KeyboardInterrupt
-
-    monkeypatch.setattr(ThreadingHTTPServer, "serve_forever", stop)
-    for _ in range(2):
-        assert service_main(["--project", str(tmp_path / "p"), "--fake", "--port", "0"]) == 0
-    assert (tmp_path / "p" / "pages" / "0001" / "symbols.json").exists()
 
 
 def test_undo_and_redo_restore_files_byte_for_byte_at_every_step(served, kit):

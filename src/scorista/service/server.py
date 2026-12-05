@@ -14,18 +14,29 @@ this computer (127.0.0.1 or localhost, with any port, since a tunnel may forward
 one: no DNS rebinding), an `Origin` header must be one of the allowed origins, and a
 browser's `Sec-Fetch-Site` other than same-origin or none needs an allowed `Origin`. So a web
 page open in a browser on the same machine can neither change nor read the project.
+
+Started with a token (the Mac app's engine), every request must also carry it in the header
+`X-Scorista-Token`, else 401; it is compared in constant time. A CORS preflight (OPTIONS)
+cannot carry it and changes nothing, so it needs only the checks above.
+
+Requests are logged by method, path without its query (which may hold a file name) and
+status; nothing of a page or file goes into the log.
 """
 
 from __future__ import annotations
 
+import hmac
 import json
+import logging
 import re
-import sys
+import socketserver
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote, urlparse
 
 from .app import STAGES, Busy, NotAvailable, ProjectError, Service
 
+log = logging.getLogger("scorista.service")
 MAX_BODY = 512 * 1024 * 1024  # a large scanned PDF
 PAGE = r"/pages/(?P<pid>\d{4})"
 
@@ -33,12 +44,18 @@ PAGE = r"/pages/(?P<pid>\d{4})"
 class Handler(BaseHTTPRequestHandler):
     service: Service  # set by make_server
     origins: frozenset = frozenset()
+    token: bytes | None = None  # set by make_server
     port: int = 0
     protocol_version = "HTTP/1.1"
 
     ROUTES = [
         ("GET", r"/project", "project"),
+        ("GET", r"/projects", "projects"),
+        ("POST", r"/projects", "new_project"),
+        ("POST", r"/project/open", "open_project"),
+        ("PUT", r"/order", "order"),
         ("POST", r"/pages", "add_pages"),
+        ("DELETE", PAGE, "delete_page"),
         ("GET", PAGE + r"/image", "image"),
         ("GET", PAGE + r"/(?P<what>layout|symbols|events|flags|text)", "stage"),
         ("PUT", PAGE + r"/layout", "put_layout"),
@@ -52,11 +69,17 @@ class Handler(BaseHTTPRequestHandler):
         ("POST", r"/undo", "undo"),
         ("POST", r"/redo", "redo"),
         ("GET", r"/jobs/(?P<jid>j\d+)", "job"),
+        ("POST", r"/jobs/(?P<jid>j\d+)/cancel", "cancel"),
     ]
 
     # ---------------------------------------------------------------- plumbing
-    def log_message(self, fmt, *args):
-        sys.stderr.write(f"{self.address_string()} {fmt % args}\n")
+    def log_request(self, code="-", size="-"):
+        path = urlparse(self.path).path
+        ms = 1000 * (time.monotonic() - getattr(self, "started", time.monotonic()))
+        log.info("%s %s %s %.0f ms", self.command, path, code, ms)
+
+    def log_error(self, fmt, *args):  # its message may quote the request line
+        log.warning("http error %s", args[0] if args else "")
 
     def _allowed(self, origin: str | None) -> bool:
         """An origin given with --allow-origin, exactly, or one with any port where the
@@ -83,6 +106,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        for k, v in getattr(self, "extra", {}).items():
+            self.send_header(k, v)
+        self.extra = {}
         self._cors()
         self.end_headers()
         self.wfile.write(body)
@@ -96,6 +122,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def _error(self, status: int, message: str, problems=None, **extra) -> None:
         self._json(status, {"error": message, "problems": problems or [], **extra})
+
+    def _authorised(self) -> bool:
+        if self.token is None:
+            return True
+        given = (self.headers.get("X-Scorista-Token") or "").encode("utf-8", "replace")
+        return hmac.compare_digest(given, self.token)
 
     def _admitted(self) -> str | None:
         """Why the request is refused before dispatch, or None."""
@@ -157,8 +189,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._error(403, refused)
         self.send_response(204)
         self._cors()
-        self.send_header("Access-Control-Allow-Methods", "GET, PUT, POST, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header("Access-Control-Allow-Methods", "GET, PUT, POST, DELETE, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Scorista-Token")
         self.send_header("Content-Length", "0")
         self.end_headers()
 
@@ -171,11 +203,18 @@ class Handler(BaseHTTPRequestHandler):
     def do_PUT(self):
         self._dispatch("PUT")
 
+    def do_DELETE(self):
+        self._dispatch("DELETE")
+
     def _dispatch(self, method: str) -> None:
+        self.started = time.monotonic()
         refused = self._admitted()
         if refused:
             self.close_connection = True
             return self._error(403, refused)
+        if not self._authorised():
+            self.close_connection = True
+            return self._error(401, "a request without the right X-Scorista-Token")
         url = urlparse(self.path)
         path = url.path.rstrip("/") or "/"
         found = next(
@@ -199,6 +238,10 @@ class Handler(BaseHTTPRequestHandler):
             self._error(409, str(e), job=e.job)
         except NotAvailable as e:
             self._error(501, str(e))
+        except Exception as e:  # a bug: said to the caller, traced in the log
+            log.exception("%s %s failed", method, url.path)
+            self.close_connection = True
+            self._error(500, f"{type(e).__name__}: {e}")
 
     # ---------------------------------------------------------------- calls
     def _reply(self, result: dict) -> None:
@@ -206,6 +249,22 @@ class Handler(BaseHTTPRequestHandler):
 
     def h_project(self, query):
         self._json(200, self.service.summary())
+
+    def h_projects(self, query):
+        self._json(200, self.service.projects())
+
+    def h_new_project(self, query):
+        body = self._object()
+        self._json(200, self.service.new_project(body.get("folder"), body.get("title")))
+
+    def h_open_project(self, query):
+        self._json(200, self.service.open_project(self._object().get("folder")))
+
+    def h_order(self, query):
+        self._json(200, self.service.set_order(self._object().get("pages")))
+
+    def h_delete_page(self, query, pid):
+        self._json(200, self.service.delete_page(pid))
 
     def h_add_pages(self, query):
         data = self._body()
@@ -256,11 +315,14 @@ class Handler(BaseHTTPRequestHandler):
         self._reply(self.service.right(pid, cell, right))
 
     def h_musicxml(self, query):
-        self._send(
-            200,
-            self.service.musicxml().encode("utf-8"),
-            "application/vnd.recordare.musicxml+xml; charset=utf-8",
-        )
+        xml = self.service.musicxml().encode("utf-8")
+        name = self.service.musicxml_name()
+        ascii_name = name.encode("ascii", "replace").decode().replace("?", "_")
+        self.extra = {
+            "Content-Disposition": f'attachment; filename="{ascii_name}"; '
+            f"filename*=UTF-8''{quote(name)}"
+        }
+        self._send(200, xml, "application/vnd.recordare.musicxml+xml; charset=utf-8")
 
     def h_history(self, query):
         self._json(200, self.service.history())
@@ -277,6 +339,9 @@ class Handler(BaseHTTPRequestHandler):
     def h_redo(self, query):
         self._reply(self.service.redo(self._expected()))
 
+    def h_cancel(self, query, jid):
+        self._json(200, self.service.cancel(jid))
+
     def h_job(self, query, jid):
         job = self.service.jobs.get(jid)
         if job is None:
@@ -284,10 +349,29 @@ class Handler(BaseHTTPRequestHandler):
         self._json(200, job)
 
 
-def make_server(service: Service, port: int, origins=()) -> ThreadingHTTPServer:
+class Server(ThreadingHTTPServer):
+    def server_bind(self):
+        """Bind without the base class's reverse name lookup of the address (`getfqdn`),
+        which may ask a name server: the service makes no network call at all."""
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
+def make_server(
+    service: Service, port: int, origins=(), token: str | None = None
+) -> Server:
     """The service's server on 127.0.0.1:`port` (0: any free port); `origins` are the web
-    origins allowed to call it (exactly as the browser sends them)."""
-    handler = type("BoundHandler", (Handler,), {"service": service, "origins": frozenset(origins)})
-    server = ThreadingHTTPServer(("127.0.0.1", port), handler)
+    origins allowed to call it (exactly as the browser sends them); with `token` every request
+    must carry it."""
+    handler = type(
+        "BoundHandler",
+        (Handler,),
+        {
+            "service": service,
+            "origins": frozenset(origins),
+            "token": None if token is None else token.encode("utf-8"),
+        },
+    )
+    server = Server(("127.0.0.1", port), handler)
     handler.port = server.server_address[1]
     return server

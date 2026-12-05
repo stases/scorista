@@ -16,6 +16,9 @@ the folders it moves in) are first written to `.journal/` with a manifest, then 
 the journal is removed. A project opened with a journal left behind by a crash applies it
 again before anything else (all files of the transaction, or none when the manifest was not
 complete), so the files never mix two states.
+
+A project whose folder does not exist yet is made on first use: it reads as an empty document
+and its folder and files are written by the first change (adding pages, or `ensure`).
 """
 
 from __future__ import annotations
@@ -150,26 +153,36 @@ def new_page_entry(pid: str, stale: list[str]) -> dict:
 
 
 class Project:
-    def __init__(self, root: str | Path, title: str | None = None):
+    def __init__(self, root: str | Path, title: str | None = None, lock=None):
+        """The project in folder `root`; `lock` is shared by the projects one service opens
+        in turn. A folder that does not exist is made on first use."""
         self.root = Path(root).resolve()
-        self.lock = threading.RLock()
-        self.root.mkdir(parents=True, exist_ok=True)
+        self.title = title or self.root.name
+        self.lock = lock or threading.RLock()
+        if not self.root.exists():
+            return
         self._recover()
-        if not (self.root / "project.json").exists():
-            info = {
-                "format": PROJECT,
-                "version": VERSION,
-                "title": title or self.root.name,
-                "pages": [],
-            }
-            self._transaction({"project.json": encode(info)})
-        if not (self.root / "edits.json").exists():
-            log = {"format": EDITS, "version": VERSION, "edits": [], "undone": []}
-            self._transaction({"edits.json": encode(log)})
+        self.ensure()
         problems = check_project(self.info(), self.edits())
         if problems:
             raise ProjectError(f"{self.root}: not a project folder", problems)
         self._clean_history()
+
+    def ensure(self) -> None:
+        """Write the folder and the project's files where they are missing."""
+        with self.lock:
+            self._transaction({})
+
+    def _defaults(self) -> dict[str, dict]:
+        return {
+            "project.json": {
+                "format": PROJECT,
+                "version": VERSION,
+                "title": self.title,
+                "pages": [],
+            },
+            "edits.json": {"format": EDITS, "version": VERSION, "edits": [], "undone": []},
+        }
 
     # ---- paths and transactions
     def path(self, rel: str) -> Path:
@@ -181,7 +194,15 @@ class Project:
 
     def _transaction(self, writes: dict[str, bytes | None], moves=()) -> None:
         """Write (None: remove) the files `writes` maps by their path in the project and move
-        the folders `moves` lists, all or none (see the module's docstring)."""
+        the folders `moves` lists, all or none (see the module's docstring). The project's
+        own files are written with it where they are missing."""
+        self.root.mkdir(parents=True, exist_ok=True)
+        missing = {
+            n: encode(d) for n, d in self._defaults().items() if not (self.root / n).exists()
+        }
+        writes = {**missing, **writes}
+        if not writes and not moves:
+            return
         journal = self.root / ".journal"
         if journal.exists():
             shutil.rmtree(journal)
@@ -223,8 +244,9 @@ class Project:
             self._apply(journal)
         elif journal.exists():
             shutil.rmtree(journal)  # the crash came before the manifest: nothing was applied
-        if (self.root / ".staging").exists():
-            shutil.rmtree(self.root / ".staging")
+        for left in (".staging", ".trash"):
+            if (self.root / left).exists():
+                shutil.rmtree(self.root / left)
 
     def _clean_history(self) -> None:
         """Remove history folders no edit refers to (a transaction cut short)."""
@@ -238,10 +260,12 @@ class Project:
 
     # ---- reading
     def info(self) -> dict:
-        return formats.load(self.root / "project.json")
+        path = self.root / "project.json"
+        return formats.load(path) if path.exists() else self._defaults()["project.json"]
 
     def edits(self) -> dict:
-        return formats.load(self.root / "edits.json")
+        path = self.root / "edits.json"
+        return formats.load(path) if path.exists() else self._defaults()["edits.json"]
 
     def pages(self) -> list[dict]:
         return self.info()["pages"]
@@ -284,18 +308,56 @@ class Project:
             (folder / name).write_bytes(encode(obj))
 
     def add_pages(self, job: str, entries: list[dict]) -> None:
-        """Publish the staged pages of a job together (not an edit: it cannot be undone)."""
+        """Publish the staged pages of a job together, after the pages there are (not an edit:
+        it cannot be undone)."""
         with self.lock:
             info = self.info()
             have = {p["id"] for p in info["pages"]}
             if any(e["id"] in have for e in entries):
                 raise ProjectError("a staged page exists already", status=409)
-            info["pages"] = sorted(info["pages"] + entries, key=lambda p: p["id"])
+            info["pages"] = info["pages"] + entries
             moves = [(f".staging/{job}/{e['id']}", f"pages/{e['id']}") for e in entries]
             self._transaction({"project.json": encode(info), "score.json": None}, moves)
-            shutil.rmtree(self.staging(job), ignore_errors=True)
-            with contextlib.suppress(OSError):  # empty when no other job stages pages
-                self.path(".staging").rmdir()
+            self.discard(job)
+
+    def discard(self, job: str) -> None:
+        """Remove a job's staging folder; a folder made only for it goes too."""
+        shutil.rmtree(self.staging(job), ignore_errors=True)
+        with contextlib.suppress(OSError):  # empty when no other job stages pages
+            self.path(".staging").rmdir()
+        if not (self.root / "project.json").exists():
+            with contextlib.suppress(OSError):
+                self.root.rmdir()
+
+    def delete_page(self, pid: str) -> None:
+        """Remove a page with its edits (from the log, undone ones too, and their history).
+        Not an edit: it cannot be undone. Edits of other pages stay as they are, since an edit
+        writes only its own page's files and entry."""
+        with self.lock:
+            self.page(pid)
+            info, log = self.info(), self.edits()
+            dropped = [e["id"] for e in log["edits"] + log["undone"] if e["page"] == pid]
+            info["pages"] = [p for p in info["pages"] if p["id"] != pid]
+            for side in ("edits", "undone"):
+                log[side] = [e for e in log[side] if e["page"] != pid]
+            self._transaction(
+                {"project.json": encode(info), "edits.json": encode(log), "score.json": None},
+                [(f"pages/{pid}", f".trash/{pid}")],
+            )
+            shutil.rmtree(self.path(".trash"), ignore_errors=True)
+            for eid in dropped:
+                shutil.rmtree(self.path(f"history/{eid}"), ignore_errors=True)
+
+    def set_order(self, ids: list[str]) -> None:
+        """Put the pages in the order `ids` (every page id once): the order of the document
+        and of its MusicXML. Not an edit: it cannot be undone."""
+        with self.lock:
+            info = self.info()
+            by_id = {p["id"]: p for p in info["pages"]}
+            if len(ids) != len(by_id) or set(ids) != set(by_id):
+                raise ProjectError(f"the order names every page once: {sorted(by_id)}")
+            info["pages"] = [by_id[i] for i in ids]
+            self._transaction({"project.json": encode(info), "score.json": None})
 
     # ---- edits
     def commit(
