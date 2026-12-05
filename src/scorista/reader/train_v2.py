@@ -487,10 +487,12 @@ def v2_classes(task: ReaderV2Task):
         def __init__(self, model, tal_topk=10, tal_topk2=None):
             super().__init__(model, tal_topk, tal_topk2)
             self.bce = MaskedBCE()
-            # the assigner's foreground mask (its fourth output) reaches the BCE of the same call
-            self.assigner.register_forward_hook(
-                lambda _m, _i, out: setattr(self.bce, "fg", out[3].bool())
-            )
+            # the assigner's foreground mask (its fourth output) reaches the BCE of the same call;
+            # a bound method, so that a deep copy (the EMA model's criterion) hooks its own copy
+            self.assigner.register_forward_hook(self._foreground)
+
+        def _foreground(self, _module, _inputs, out):
+            self.bce.fg = out[3].bool()
 
         def loss(self, preds, batch):
             ignore = batch.get("ignore")

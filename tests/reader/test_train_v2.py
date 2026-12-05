@@ -1,6 +1,7 @@
 """The second reader's loss and dataset under Ultralytics (needs torch and Ultralytics:
 skipped in the default environment, run in the training environment)."""
 
+import copy
 import json
 from pathlib import Path
 
@@ -107,8 +108,10 @@ def test_assigned_points_with_zero_score_keep_their_loss(ns):
     }
     batch = {"batch_idx": torch.tensor([0]), "cls": torch.tensor([0.0])}
     batch["bboxes"] = torch.tensor([[0.5, 0.5, 1.0, 1.0]])
-    _, seen = losses(head.criterion, preds, {**batch, "ignore": [np.array([[0, 0, 32, 32.0]])]})
-    _, plain = losses(head.criterion, preds, {**batch, "ignore": [np.zeros((0, 4))]})
+    # a deep copy (as the EMA model's criterion) must work on its own
+    criterion = copy.deepcopy(head.criterion)
+    _, seen = losses(criterion, preds, {**batch, "ignore": [np.array([[0, 0, 32, 32.0]])]})
+    _, plain = losses(criterion, preds, {**batch, "ignore": [np.zeros((0, 4))]})
     for (masked, fg), (full, _) in zip(seen, plain, strict=True):
         assert fg.any()
         assert torch.equal(masked[fg], full[fg])  # assigned points keep their loss
