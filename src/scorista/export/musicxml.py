@@ -4,8 +4,8 @@ Every part is one staff. A bar's voices are written one after the other, with a 
 the bar's start between them and forwards over gaps; clef, key and time changes, directions,
 hairpins and octave lines are placed at their onset in the first voice (a direction that
 falls inside one of its notes gets an offset, a clef change there is written after the
-voices). Notated type, dots and tuplet ratio are derived from each duration; a duration with
-no notated form is written without a type. Pitches are sounding pitches, as MusicXML wants:
+voices). Notated type, dots and tuplet ratio are derived from each duration; a duration no
+single note value writes becomes tied notes (successive rests), each with its type. Pitches are sounding pitches, as MusicXML wants:
 a note under an 8va line is written an octave above its written pitch, with the octave-shift
 direction that prints it back.
 
