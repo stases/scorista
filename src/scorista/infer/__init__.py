@@ -13,20 +13,28 @@ and post-processing are those of the torch path (`scorista.layout.predict`,
 
 from __future__ import annotations
 
-import ast
-import hashlib
-import json
 import os
 import sys
-from pathlib import Path
 
-import numpy as np
-from PIL import Image
+# ONNX Runtime 1.32 sends usage telemetry (process path, OS, CPU, memory, model file and graph
+# names, run counts, a device id kept under ~/.cache/Microsoft) to a Microsoft collector unless
+# this is set before it is imported. The app must never contact a network.
+os.environ["ORT_DISABLE_TELEMETRY"] = "1"
+ORT_BEFORE = "onnxruntime" in sys.modules  # imported before this module: telemetry may be on
 
-from scorista.layout import predict as lp
-from scorista.reader import predict as rp
+import ast  # noqa: E402
+import hashlib  # noqa: E402
+import json  # noqa: E402
+import subprocess  # noqa: E402
+from pathlib import Path  # noqa: E402
 
-from .decode import nms_rows
+import numpy as np  # noqa: E402
+from PIL import Image  # noqa: E402
+
+from scorista.layout import predict as lp  # noqa: E402
+from scorista.reader import predict as rp  # noqa: E402
+
+from .decode import nms_rows  # noqa: E402
 
 FORMAT = 1
 MANIFEST = "manifest.json"
@@ -36,6 +44,7 @@ PROVIDER_VARIABLE = "SCORISTA_PROVIDER"  # cpu (default) or coreml
 # whole-page peak 1.3 GB at 1 without the memory arena, 4.6 GB at 16 with it, the torch path's
 # batch; 4 cores, 7.6 s and 8.0 s a page); the results do not depend on it.
 BATCH = 1
+MAX_THREADS = 8  # ONNX Runtime threads per call at most
 
 
 class ModelsError(ValueError):
@@ -111,23 +120,34 @@ def session(path: Path, threads: int | None, provider: str):
     wanted = PROVIDERS[provider]
     if provider == "coreml" and sys.platform != "darwin":
         raise ModelsError("the CoreML provider runs only on macOS")
+    if ORT_BEFORE:
+        raise ModelsError("onnxruntime was imported before scorista.infer: its telemetry is on")
     import onnxruntime as ort
 
     if wanted not in ort.get_available_providers():
         raise ModelsError(f"{wanted} is not available in this onnxruntime")
     opts = ort.SessionOptions()
     opts.enable_cpu_mem_arena = False  # memory back after each call (a third less peak, 3% slower)
-    if not threads and hasattr(os, "sched_getaffinity"):  # Linux: the cores this process may use
-        threads = len(os.sched_getaffinity(0))
-    if threads:
-        opts.intra_op_num_threads = threads
-        opts.inter_op_num_threads = 1
+    opts.intra_op_num_threads = threads or min(cores(), MAX_THREADS)
+    opts.inter_op_num_threads = 1
     sess = ort.InferenceSession(
         str(path), opts, providers=list(dict.fromkeys([wanted, "CPUExecutionProvider"]))
     )
     if sess.get_providers()[0] != wanted:
         raise ModelsError(f"{path.name}: {wanted} was not taken ({sess.get_providers()})")
     return sess
+
+
+def cores() -> int:
+    """Physical cores this process may use: on macOS `hw.physicalcpu` (on Apple silicon every
+    core is a physical one), on Linux the CPUs of the process's affinity (a Slurm job's CPUs)."""
+    if sys.platform == "darwin":
+        out = subprocess.run(["sysctl", "-n", "hw.physicalcpu"], capture_output=True, text=True)
+        if out.returncode == 0 and out.stdout.strip().isdigit():
+            return int(out.stdout)
+    if hasattr(os, "sched_getaffinity"):
+        return len(os.sched_getaffinity(0))
+    return os.cpu_count() or 1
 
 
 def class_names(sess) -> list[str]:
@@ -138,7 +158,7 @@ def class_names(sess) -> list[str]:
 
 def load(folder: str | Path, threads: int | None = None, provider: str | None = None) -> Models:
     """The two models of a models folder. `threads`: ONNX Runtime's threads per model call
-    (default: the cores this process may use on Linux, ONNX Runtime's choice elsewhere).
+    (default: the physical cores this process may use, at most MAX_THREADS).
     `provider`: "cpu" or "coreml" (macOS; not yet shown to give the same results,
     docs/app/models.md), by default from the environment variable SCORISTA_PROVIDER, else
     "cpu"."""

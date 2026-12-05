@@ -6,7 +6,7 @@ Measured on 2026-12-05 on branch `sa/models`. The app carries the layout model a
 
 `manifest.json`, `layout.onnx` and `reader.onnx`. The manifest (`"format": 1`) gives for each model the file, a name and version, its sha256, the input it expects and the output it gives (`input`), its class names (14 for the layout model, 232 for the reader), and in `source` the checkpoint it was exported from (path under `$SCORISTA_DATA`, sha256, run, epochs), the commit of the export code and the versions of Ultralytics, torch and the ONNX opset; at the top `built` and the ONNX Runtime version. `scorista.infer.load(folder)` checks the format number, that every `input` is exactly what the code feeds and decodes, the sha256 of each file and the class names stored in each file against the manifest, and refuses the folder with `ModelsError` on any difference.
 
-The folder built today is `$SCORISTA_DATA/models/layout-v1-reader-v2-a-e020/`: the layout model `layout-pages-v1-inked-yolo26s-best.pt` (59 epochs) and the reader `reader-v2-a` after 20 of its 40 epochs. Both files are 38.7 and 39.1 MB. A copy for the build is on the orphan branch `models` of the repository (only these three files).
+The folder built today is `$SCORISTA_DATA/models/layout-v1-reader-v2-a-e020/`: the layout model `layout-pages-v1-inked-yolo26s-best.pt` (59 epochs) and the reader `reader-v2-a` after 20 of its 40 epochs. The files are 38.7 MB (layout) and 39.1 MB (reader). A copy for the build is on the orphan branch `models` of the repository (only these three files).
 
 ## Export
 
@@ -32,7 +32,9 @@ A finding on the way: the docstring of `scorista.layout.predict` said the layout
 
 `scorista.pipeline.load_models(folder)` picks this path when the folder holds `manifest.json`, and the torch path (`layout.pt` and `reader.pt` in the folder) otherwise. Importing `scorista.pipeline`, `scorista.service`, `scorista.assemble`, `scorista.stitch`, `scorista.export`, `scorista.checks` and `scorista.infer` imports neither torch nor Ultralytics (`tests/infer/test_infer.py` blocks both and imports them in a fresh interpreter).
 
-Run settings for the app: ONNX Runtime's CPU provider; one strip window per reader call and the memory arena off, which cut the peak memory of a whole page from 4.6 GB (16 windows a call, as the torch path) to 1.3 GB at the same speed (below); the threads are the cores the process may use (Linux) or ONNX Runtime's own choice (macOS). The provider comes from `SCORISTA_PROVIDER` (`cpu` by default, `coreml` only on macOS and only when the installed ONNX Runtime has it; any other case fails with a message, no fallback).
+Run settings for the app: ONNX Runtime's CPU provider; one strip window per reader call and the memory arena off, which cut the peak memory of a whole page from 4.6 GB (16 windows a call, as the torch path) to 1.3 GB at the same speed (below); threads per call at most 8, by default the physical cores the process may use (`hw.physicalcpu` on macOS, the CPUs of the process's affinity on Linux). The provider comes from `SCORISTA_PROVIDER` (`cpu` by default, `coreml` only on macOS and only when the installed ONNX Runtime has it; any other case fails with a message, no fallback).
+
+ONNX Runtime 1.32 sends usage telemetry to a Microsoft collector (`mobile.events.data.microsoft.com`) unless the environment variable `ORT_DISABLE_TELEMETRY=1` is set before it is imported; `disable_telemetry_events()` alone does not stop it (found by the engine task under strace). `scorista.infer` sets the variable when it is imported, before ONNX Runtime is, and refuses to make a session when ONNX Runtime was imported before it; a test checks the order. With the variable set, a read of two pages under an empty home folder created no telemetry store. What the runs of this task sent before the fix, as far as the event names and fields in the 1.32 library and its local queue (`~/.cache/Microsoft/DeveloperTools/.onnxruntime/onnxruntime.db`) show: a device id kept in that folder (created in October by an earlier use of ONNX Runtime on this account), session ids, the full path of the Python executable (which holds the user name and the data folder), the kernel version, CPU model, core count, memory size and whether it runs in a container or virtual machine; per model session the model's file name (`layout.onnx`, `reader.onnx`), graph name, producer (PyTorch 2.15.0), opset map, ONNX Runtime version, execution provider and fields for hashes of the graph and of the weights; per run, counts and durations. No page images, model outputs or stage files are among the fields. The source of ONNX Runtime 1.32 could not be read (its repository did not answer), so this list comes from the library's strings and the queued events, not from documentation.
 
 ## Parity with the torch models
 
@@ -47,7 +49,9 @@ Run settings for the app: ONNX Runtime's CPU provider; one strip window per read
 | events.json | same notes on 40; 2 pages give two marks their ids in the other order | none identical |
 | MusicXML of the page | identical on 40 of 40 | identical on 11 of 40; median notes F1 0.988 between the two on the other 29, lowest 0.733 (Haydn p015) |
 
-The ONNX models agree with torch in FP32 to rounding. What differs from today's service is half precision on the GPU, and it differs as much from torch on the CPU as from ONNX: torch GPU against torch CPU gives the same row as the right-hand column. The app's settings (one window a call, no arena) give the same results as 16 windows a call: PARITY_APP.
+The ONNX models agree with torch in FP32 to rounding. What differs from today's service is half precision on the GPU, and it differs as much from torch on the CPU as from ONNX: torch GPU against torch CPU gives the same row as the right-hand column. The app's settings (one window a call, no memory arena) give stage files identical to those of 4 windows a call on all 40 pages.
+
+One part of the pre-processing is not under this check on the Mac: strips of staves that are not straight and level (scans) are resampled with `cv2.remap` (cubic). OpenCV 5.1 computes it in float32 with FMA on x86 and, where the CPU has half-precision arithmetic (Apple silicon), with FP16 weights, so the Mac's strips of scans may differ slightly from the cluster's. A numpy replacement would not be exact to either, so it was not made, and OpenCV stays. Rendered pages, such as the fixture page, have level staves, whose strips Pillow cuts without OpenCV.
 
 ## The 70 real pages, end to end
 
@@ -61,7 +65,7 @@ As in `docs/editor/end-to-end.md` and `docs/editor/real-rhythm.md`: each page al
 | Epoch 13, ONNX Runtime CPU | 0.870 | 4,491 (70.9%) |
 | Epoch 20, ONNX Runtime CPU (the models folder) | 0.872 | 4,569 (72.1%) |
 
-The documented 0.863 and 4,458 bars are reproduced (one bar fewer). With the same checkpoint, ONNX and torch in FP32 differ on 2 of the 70 pages (one articulation, one accidental: two bars); both are 0.007 above the GPU in half precision. The epoch-20 snapshot adds 78 exact part-bars over epoch 13 in the same setting.
+The documented 0.863 and 4,458 bars are reproduced (one bar fewer). With the same checkpoint, ONNX and torch in FP32 differ on 2 of the 70 pages (one articulation, one accidental: two bars); both are 0.007 above the GPU in half precision. The epoch-20 snapshot adds 78 exact part-bars over epoch 13 in the same setting. The two ONNX rows were read with 16 windows a call and the memory arena on; the app's settings give identical stage files (above).
 
 ## Speed, memory and size
 
@@ -75,7 +79,7 @@ The documented 0.863 and 4,458 bars are reproduced (one bar fewer). With the sam
 
 For comparison on the same 40-page set: torch on 8 CPU cores 6.3 s per page, torch on one RTX 6000 Ada 2.2 s. Reader windows per call, on 4 cores: 1 window 7.4 s and 2.0 GB peak with the memory arena (1.3 GB without, 7.6 s), 2 windows 8.1 s and 2.2 GB, 4 windows 7.9 s and 2.5 GB; 16 windows on 8 cores 5.2 s and 4.6 GB. Loading both models takes 0.15 GB.
 
-How an Apple CPU compares is not measured. A Mac with 7 to 8 GB has room for 1.3 GB a page; the batch should stay at one window.
+How an Apple CPU compares is not measured. A Mac with 7 to 8 GB has room for 1.3 GB a page; the batch stays at one window. From 1 to 8 cores a page gets 2.6 times faster (13.0 to 4.9 s); more than 8 cores were not measured, and the threads are capped at 8.
 
 ## Smaller files (not built into the app)
 
@@ -84,18 +88,18 @@ Made from the FP32 folder by `speed.py variants`, measured as above (speed on 8 
 | Variant | Files (layout + reader) | Seconds per page, 8 cores | Against FP32 ONNX |
 |---|---|---|---|
 | FP32 (the app) | 38.7 + 39.1 MB | 4.9 | |
-| Weights stored as FP16, cast to FP32 at load | 19.8 + 20.0 MB | 5.4 | VARIANT_FP16W |
-| FP16 arithmetic | 19.8 + 19.9 MB | 5.9 | VARIANT_FP16 |
-| 8-bit weights, dynamic quantisation | 10.5 + 10.6 MB | 19.4 | VARIANT_INT8 |
+| Weights stored as FP16, cast to FP32 at load | 19.8 + 20.0 MB | 5.4 | MusicXML identical on 19 of 40 pages (median notes F1 between the two 0.995 on the others, lowest 0.759); 132 marks unpaired |
+| FP16 arithmetic | 19.8 + 19.9 MB | 5.9 | identical on 10 of 40 (median 0.991, lowest 0.729); 461 marks unpaired |
+| 8-bit weights, dynamic quantisation | 10.5 + 10.6 MB | 19.4 | identical on 2 of 40 (median 0.963, lowest 0.521); 515 layout boxes and 738 marks unpaired |
 
-VARIANT_SUMMARY
+None is worth building. Storing the weights in FP16 halves the files but is not rounding: Ultralytics' checkpoints hold FP16 weights, but the export folds the batch normalisation into the convolutions, and those weights do not fit FP16. The 8-bit file is four times slower on the CPU (ONNX Runtime's integer convolutions) and moves results the most. 78 MB of models is small next to the rest of the app.
 
 ## CoreML on the Mac (not run here)
 
 Nothing here can run macOS. What must be shown on a Mac before `SCORISTA_PROVIDER=coreml` may become the default: that the CoreML provider takes the models at all (ONNX Runtime 1.32 wheels for arm64 need macOS 14), that it gives the same boxes and marks as the CPU provider to rounding, and how fast and how large in memory it is. The check, from the repository with the engine's Python (any environment with the `infer` group), on the fixture page and any other page images at hand:
 
 ```
-SCORISTA_PROVIDER=cpu python -m scorista.infer.compare --models <models folder> \
+python -m scorista.infer.compare --models <models folder> \
     --image tests/data/fixtures/trio/pages/0001/page.png --provider coreml
 ```
 
