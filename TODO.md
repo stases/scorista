@@ -26,3 +26,12 @@ A cheap test that was considered and skipped: version 2 on DeepScoresV2 with gue
 Decided on 2026-12-04: test it with our own generator data (M1 to M3); the owner does not consider it a major question. The first runs use staff strips of several bars because DeepScoresV2 has no bar boxes.
 
 The owner's idea to include in the comparison: a sliding window of two bars. Each window holds two neighbouring bars, so every bar is read twice, once as the left and once as the right bar, and every barline is seen once in the middle of a window. This keeps slurs, ties and beams that cross one barline whole, and it gives a check for free: if the two readings of the same bar disagree, the bar is flagged. Candidates to compare on the same music and at the same scale: single bar, single bar with a margin, two-bar sliding window, staff strip.
+
+## Reader, next run (from the inspection of 2026-12-05, docs/inspection/reader-v2-strips.md)
+
+- Repeat dots have no class and no ignore region; give them one of the two.
+- Ignore regions are not enlarged by the ink growth of the damage, target boxes are; enlarge them the same way.
+- The redraw rule for heavy prints measures only the median staff-line thickness; 3 of 12 black-and-white strips were still heavier than any real crop (joint fill, filled glyphs). Add a second measure, for example the share of thick line cuts or the dark-pixel share.
+- Target boxes grow by one value per strip (notehead boxes 27-35 px for a 20 px head); consider a growth per class or a measured one.
+- `engraved_inked_low` makes noteheads square; `scan_low` gives staircase staff lines when thresholded.
+- Real-scan check: Dvořák p023 drops out of the fixed set (17 staves found).
