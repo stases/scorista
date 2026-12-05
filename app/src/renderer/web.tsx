@@ -1,6 +1,7 @@
 // Browser-only entry for the Vite dev server (web.html): shows a bundle under app/sample/ over HTTP, so that the
 // interface can be tried and tested without Electron: the one named by `?sample=<folder>`, else the first by name.
-// Shortcuts that the Electron menu carries are read from the keyboard.
+// `?service=<address>` opens the editor on that service instead. Shortcuts that the Electron menu carries are read
+// from the keyboard.
 
 import { createRoot } from 'react-dom/client';
 import type { Command, ScoristaApi } from '../shared/api';
@@ -12,7 +13,11 @@ const manifests = Object.keys(import.meta.glob('/sample/*/bundle.json')).sort();
 const wanted = new URLSearchParams(location.search).get('sample');
 const manifest = manifests.find((m) => m === `/sample/${wanted}/bundle.json`) ?? manifests[0];
 const base = manifest?.replace(/bundle\.json$/, '');
-const KEYS: Record<string, Command> = { '=': 'zoom-in', '+': 'zoom-in', '-': 'zoom-out', '0': 'zoom-actual' };
+// The Electron menu's shortcuts with a modifier, read from the keyboard here.
+const KEYS: Record<string, Command> = {
+  '=': 'zoom-in', '+': 'zoom-in', '-': 'zoom-out', '0': 'zoom-actual', z: 'undo', Enter: 'accept-page', e: 'export',
+  '/': 'keys',
+};
 const url = (path: string) => base + path.split('/').map(encodeURIComponent).join('/');
 
 const api: ScoristaApi = {
@@ -29,13 +34,23 @@ const api: ScoristaApi = {
   onBundle: () => () => {},
   onCommand: (listener) => {
     const down = (e: KeyboardEvent) => {
-      const command = (e.metaKey || e.ctrlKey) && KEYS[e.key];
+      // A field keeps its own keys (text undo in the class field).
+      if ((e.target as HTMLElement).closest?.('input, select, textarea')) return;
+      const command = (e.metaKey || e.ctrlKey) && (e.shiftKey ? (e.key.toLowerCase() === 'z' ? 'redo' : undefined) : KEYS[e.key]);
       if (!command) return;
       e.preventDefault();
       listener(command);
     };
     window.addEventListener('keydown', down);
     return () => window.removeEventListener('keydown', down);
+  },
+  saveFile: async (name, text) => {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([text], { type: 'application/vnd.recordare.musicxml+xml' }));
+    a.download = name;
+    a.click();
+    URL.revokeObjectURL(a.href);
+    return true;
   },
 };
 
