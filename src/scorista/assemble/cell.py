@@ -730,7 +730,7 @@ class CellReader:
                 )
             )
             marks = [m["id"] for m in ms]
-            group = []
+            group, beams = [], []
             br = [
                 b
                 for b in brackets
@@ -773,7 +773,17 @@ class CellReader:
                 group = sorted((it for it in items if not it.grace), key=lambda it: it.x)
             if n not in TUPLET_NORMAL:
                 group = []  # no tuplet has this number
-            elif not br and len(group) > n:  # the n notes the number is centred on
+            elif (
+                not br
+                and len(group) > n
+                and not (
+                    beams
+                    and len(group) % n == 0
+                    and len({it.base for it in group}) == 1
+                    and abs((group[0].box[0] + group[-1].box[2]) / 2 - cx) <= s
+                )
+            ):  # the n notes the number is centred on; a number centred over a beam of
+                # 2n, 3n ... equal notes stands for every group of n under it
                 mid = [(it.box[0] + it.box[2]) / 2 for it in group]
                 k = min(
                     range(len(group) - n + 1),
