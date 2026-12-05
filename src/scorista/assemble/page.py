@@ -399,7 +399,12 @@ def _curves(layout, idx, readings, staff_marks) -> dict:
             if "right" not in m["open"]:
                 end, tie_end = _curve_end(heads, p3, s, "end")
             if start and end:
-                tie = tie_start and tie_end and start[0]["position"] == end[0]["position"]
+                same = start[0]["position"] == end[0]["position"] and start[1] is not end[1]
+                # between two close notes a tie is drawn from head centre to head centre: a
+                # short, flat curve (measured: ties 0.70-0.78 spaces high and under 3.6
+                # long, slurs drawn so mostly over 0.8 high and 3 long)
+                short = m["box"][3] - m["box"][1] <= 0.8 * s and p3[0] - p0[0] <= 3 * s
+                tie = same and (tie_start and tie_end or short)
             else:
                 tie = tie_start if start else tie_end
             span = {"mark": m, "tie": tie, "start": start, "end": end}

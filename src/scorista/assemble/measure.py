@@ -10,7 +10,8 @@ truth note's position is that of its notehead mark (truth.json links them). Even
 score hides are left out of the truth, and cells that hold any are counted apart.
 
 Writes DIR/summary.json, DIR/cells.jsonl (one line per mismatched or flagged cell) and, for
-each error category, crops of three example cells (DIR/crops/<category>-<n>.png).
+each error category, crops of three example cells (DIR/crops/<category>-<n>.png, listed with
+their page and cell in DIR/crops/index.json).
 
 With --damage, the marks are first damaged at the given rate (`damage`), and the summary
 also counts how often a flag fires on damaged and on undamaged cells.
@@ -385,9 +386,14 @@ def main(argv=None) -> None:
     for r in rows:
         if not r["ok"]:
             by_cat.setdefault(r["cats"][0], []).append(r)
+    index = []
     for cat, rs in by_cat.items():
         for k, r in enumerate(random.Random(1).sample(rs, min(3, len(rs)))):
-            crop(r, crops / f"{cat.replace(' ', '_')}-{k}.png")
+            name = f"{cat.replace(' ', '_')}-{k}.png"
+            crop(r, crops / name)
+            page = "/".join(Path(r["page"]).parts[-4:-2] + Path(r["page"]).parts[-1:])
+            index.append({"file": name, "page": page, "cell": r["cell"], "categories": r["cats"]})
+    (crops / "index.json").write_text(json.dumps(index, indent=1) + "\n")
     print(json.dumps(summary, indent=1))
 
 
