@@ -1,0 +1,3 @@
+2026-12-05 23:37:56.465 python3.12[61186:189650] 2026-12-05 23:37:56.464991 [W:onnxruntime:, coreml_execution_provider.cc:141 GetCapability] CoreMLExecutionProvider::GetCapability, number of partitions supported by CoreML: 12 number of nodes in the graph: 465 number of nodes supported by CoreML: 375
+2026-12-05 23:37:57.110 python3.12[61186:189650] 2026-12-05 23:37:57.109966 [W:onnxruntime:, coreml_execution_provider.cc:141 GetCapability] CoreMLExecutionProvider::GetCapability, number of partitions supported by CoreML: 12 number of nodes in the graph: 465 number of nodes supported by CoreML: 375
+scorista service on iad20-eo1213-729710d7-e5cb-4227-aca2-fea901f29ebb-2681F22F28BF.local, http://127.0.0.1:49412
