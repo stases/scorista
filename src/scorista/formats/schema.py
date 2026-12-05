@@ -328,6 +328,18 @@ TRUTH_FILE = obj(
 )
 
 # ---- events.json and score.json -----------------------------------------------------------
+CLEF_VALUE = obj(
+    {
+        "sign": enum("G", "F", "C", "percussion"),
+        "line": int_range(1, 5),
+        "octave": int_range(-2, 2),
+    }
+)
+KEY_VALUE = obj({"fifths": int_range(-7, 7)})
+TIME_VALUE = obj({"beats": int_range(1), "beat_type": int_range(1)})
+NOTE_TYPES = ("breve", "whole", "half", "quarter", "eighth", "16th", "32nd", "64th", "128th")
+BEAM_VALUES = ("begin", "continue", "end", "forward hook", "backward hook")
+ACCIDENTAL_NAMES = ("sharp", "flat", "natural", "double-sharp", "flat-flat")
 NOTE = obj(
     {
         "id": ID,
@@ -350,35 +362,105 @@ EVENT = obj(
         "articulations": list_of(NONEMPTY),
     }
 )
+# events.json: the events of score.json, read from the marks of one cell. Before the score
+# stage a note has its staff position and printed accidental but no pitch (step, alter and
+# octave null); the fields after `articulations` and `tie` were added in milestone M2 and are
+# absent from ground truth written before it (docs/formats.md, section 10).
+READ_NOTE = obj(
+    {
+        "id": ID,
+        "step": nullable(enum(*STEPS)),
+        "alter": nullable(int_range(-3, 3)),
+        "octave": nullable(int_range(-1, 10)),
+        "tie": BOOL,
+        "position": nullable(INT),
+        "accidental": nullable(enum(*ACCIDENTAL_NAMES)),
+        "head": nullable(ID),
+    },
+    optional=("position", "accidental", "head"),
+)
+READ_FIELDS = (
+    "type",
+    "dots",
+    "tuplet",
+    "whole_bars",
+    "stem",
+    "beams",
+    "tremolo",
+    "notations",
+    "marks",
+)
+READ_EVENT = obj(
+    {
+        "id": ID,
+        "kind": enum("note", "rest"),
+        "onset": FRACTION,
+        "duration": FRACTION,
+        "voice": int_range(1),
+        "grace": BOOL,
+        "visible": BOOL,
+        "notes": list_of(READ_NOTE),
+        "articulations": list_of(NONEMPTY),
+        "type": nullable(enum(*NOTE_TYPES)),
+        "dots": int_range(0),
+        "tuplet": nullable(obj({"actual": int_range(1), "normal": int_range(1)})),
+        "whole_bars": nullable(int_range(1)),
+        "stem": nullable(enum("up", "down")),
+        "beams": list_of(obj({"level": int_range(1), "value": enum(*BEAM_VALUES)})),
+        "tremolo": nullable(
+            obj({"type": enum("single", "start", "stop"), "strokes": int_range(1)})
+        ),
+        "notations": list_of(NONEMPTY),
+        "marks": list_of(ID),
+    },
+    optional=READ_FIELDS,
+)
+SIGN = tagged(
+    "kind",
+    {
+        "clef": obj(
+            {"kind": const("clef"), "onset": FRACTION, "value": CLEF_VALUE, "marks": list_of(ID)}
+        ),
+        "key": obj(
+            {"kind": const("key"), "onset": FRACTION, "value": KEY_VALUE, "marks": list_of(ID)}
+        ),
+        "time": obj(
+            {"kind": const("time"), "onset": FRACTION, "value": TIME_VALUE, "marks": list_of(ID)}
+        ),
+    },
+)
+SPAN = obj(
+    {
+        "mark": ID,
+        "kind": enum("tie", "slur"),
+        "start": nullable(ID),
+        "end": nullable(ID),
+        "open": list_of(enum(*SIDES), max_n=2),
+    }
+)
 EVENTS_FILE = obj(
-    {**stage_header(EVENTS), "cells": list_of(obj({"cell": ID, "events": list_of(EVENT)}))}
+    {
+        **stage_header(EVENTS),
+        "cells": list_of(
+            obj(
+                {
+                    "cell": ID,
+                    "length": nullable(FRACTION),
+                    "events": list_of(READ_EVENT),
+                    "signs": list_of(SIGN),
+                    "spans": list_of(SPAN),
+                },
+                optional=("length", "signs", "spans"),
+            )
+        ),
+    }
 )
 CHANGE = tagged(
     "kind",
     {
-        "clef": obj(
-            {
-                "onset": FRACTION,
-                "kind": const("clef"),
-                "value": obj(
-                    {
-                        "sign": enum("G", "F", "C", "percussion"),
-                        "line": int_range(1, 5),
-                        "octave": int_range(-2, 2),
-                    }
-                ),
-            }
-        ),
-        "key": obj(
-            {"onset": FRACTION, "kind": const("key"), "value": obj({"fifths": int_range(-7, 7)})}
-        ),
-        "time": obj(
-            {
-                "onset": FRACTION,
-                "kind": const("time"),
-                "value": obj({"beats": int_range(1), "beat_type": int_range(1)}),
-            }
-        ),
+        "clef": obj({"onset": FRACTION, "kind": const("clef"), "value": CLEF_VALUE}),
+        "key": obj({"onset": FRACTION, "kind": const("key"), "value": KEY_VALUE}),
+        "time": obj({"onset": FRACTION, "kind": const("time"), "value": TIME_VALUE}),
     },
 )
 SCORE_FILE = obj(
