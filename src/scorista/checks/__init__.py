@@ -12,6 +12,7 @@ from __future__ import annotations
 from fractions import Fraction
 
 from scorista.assemble import read_page
+from scorista.assemble.page import bars
 from scorista.formats.schema import family
 
 LOW_SCORE = 0.5
@@ -68,11 +69,26 @@ def flags(layout: dict, symbols: dict, events: dict) -> list:
             continue
         ends[c["id"]] = _voice_ends(evs, c["id"], out)
     # bar lengths: the time signature, or what the other staves of the column agree on
+    marked = {c["cell"]: c["events"] for c in page.events["cells"]}
     for c in layout["cells"]:
         if c["id"] not in ends:
             continue
         target = page.lengths[c["id"]][0]
+        if target is not None:
+            target *= bars(c)
         end = max(ends[c["id"]].values())
+        # a voice that ends elsewhere than the marks make it end (an edit) and not at the bar
+        read = _voice_ends(marked.get(c["id"], []), c["id"], [])
+        for v, e in ends[c["id"]].items():
+            if v in read and e != read[v] and e != target and marked.get(c["id"]):
+                out.append(
+                    _flag(
+                        c["id"],
+                        "bar_duration",
+                        [],
+                        f"voice {v} ends at {e} of a whole note; its marks end it at {read[v]}",
+                    )
+                )
         if target is not None and end != target:
             out.append(
                 _flag(
@@ -119,9 +135,15 @@ def flags(layout: dict, symbols: dict, events: dict) -> list:
     for cid, r in page.readings.items():
         for kind, marks, text in r.doubts + r.timing:
             out.append(_flag(cid, kind, list(marks), text))
+    copies = {i for r in page.readings.values() for i in r.copies}
     for m in symbols["marks"]:
         score = m.get("score")
-        if score is not None and score < LOW_SCORE:
+        if (
+            score is not None
+            and score < LOW_SCORE
+            and family(m["cls"]) in ATTACHED  # marks assembly reads
+            and m["id"] not in copies  # a second find of a mark already read
+        ):
             out.append(
                 _flag(
                     m["cell"],

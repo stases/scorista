@@ -8,11 +8,13 @@ Assembly reads only layout.json and symbols.json. It passes staff positions, not
 
 Code: `src/scorista/assemble/cell.py` (one cell) and `page.py` (the page). Distances are in staff spaces of the cell's staff; each threshold is a named constant at the top of `cell.py`, set from measurements on training pages of `m1-quartets-v2`.
 
+Marks the reader found twice are read once: two stem marks on one line (within 0.25 space) that overlap over at least half the shorter become one stem spanning both, and a notehead that covers another of the same class at the same position (box overlap at least half) goes with it; two noteheads over each other at different positions are flagged. A stem, beam or curve without geometry (a box only) is read as nothing and flagged, since where it ends is unknown.
+
 A notehead belongs to the stem whose centre line touches its left or right edge (within 0.3 space) and whose length covers its centre (within 0.6 space); when two stems qualify, the one the head lies inside wins, then the nearer. Heads on one stem are one chord. Heads without a stem that overlap in x are one chord (whole notes). The stem direction is up when the heads sit at the stem's lower end.
 
 The value of a chord comes from its heads (black a quarter, hollow a half, whole, double whole) halved once per beam level and per flag stroke. A beam stroke counts for a stem when its end reaches the stem's x (within 0.35 space) and its height there lies at the stem's free end, not among the heads; strokes at one height are one level (the pieces Verovio draws per pair of notes). A hollow diamond (a harmonic) takes its value from beams and flags, and is a half without them (flagged as ambiguous: it could be a quarter). Augmentation dots belong to the item whose right edge lies 0.1 to 1.2 spaces to their left at the height of one of its heads (within 0.8 space); a second dot follows the first. Rests take their value from their glyph.
 
-Accidentals: those left of the first note of the cell are split into a key signature and the first chord's accidentals. The first chord's must sit at its heads' positions and reach to within one space of them; the rest is the key signature, whose value counts sharps or flats (naturals before them dropped). A time signature between them closes the key signature. Every other accidental belongs to the nearest head to its right at the same position (gap up to 2.2 spaces). Measured on training pages: a note's accidental lies 0.24 to 1.9 spaces before its head, a key signature's at least 1.02 spaces before any head of its position.
+Accidentals: an accidental between parentheses is a note's (cautionary) and its gap is measured from the right parenthesis. The others left of the first note of the cell are split into a key signature and the first chord's accidentals. The first chord's must sit at its heads' positions, stand within 0.6 space of each other and further from the key signature, and reach to within one space of the heads; the rest is the key signature, whose value counts sharps or flats (naturals before them dropped). A time signature between them closes the key signature. The split is flagged when the key signature ends within 0.8 space of the note's accidentals, or when a key accidental lies within 1.05 spaces of a head at its position (where the measured ranges of key and note accidentals meet). Clefs, keys and time signatures printed before a repeat barline that opens the first bar of a staff belong to that bar. Every other accidental belongs to the nearest head to its right at the same position (gap up to 2.2 spaces). Measured on training pages: a note's accidental lies 0.24 to 1.9 spaces before its head, a key signature's at least 1.02 spaces before any head of its position.
 
 Clefs give sign, line (from their position) and octave (8va, 8vb). Time signatures are two rows of digits on the staff, the upper row the beats; common and cut time are 4/4 and 2/2.
 
@@ -22,19 +24,19 @@ Tremolo strokes on a stem (`tremolo.N`) make a single tremolo. Tremolo beams bet
 
 Grace notes are chords of small noteheads. They do not advance time: a grace note takes the onset and voice of the next main item to its right.
 
-Tuplet numbers (one or more `tuplet` digit marks side by side) govern the items under their bracket, or else the n items of the beam group they are printed over whose centre is nearest the number, or else the n items nearest the number. The ratio is n in the time of 2 for 3, 4 for 5, 6, 7, 3 for 2 and 4, 8 for 9 to 13; for 4 (3 or 6) and 7 (4 or 8) the other ratio is tried when the bar does not add up.
+Tuplet numbers (one or more `tuplet` digit marks side by side) govern the items under their bracket; or else the beam group they are printed over (every note joined to it through beam strokes, and rests within it or beside it): all of it when it holds n, or 2n, 3n equal notes centred under the number, else the n notes centred under it; or else the n items nearest the number. A choice that is not n equal notes centred under the number, a beam of fewer than n notes, and a second number over notes another number governs are flagged. The ratio is n in the time of 2 for 3, 4 for 5, 6, 7, 3 for 2 and 4, 8 for 9 to 13; for 4 (3 or 6) and 7 (4 or 8) the other ratio is tried when the bar does not add up.
 
 ## Voices and onsets
 
 One voice unless two items share a column: their heads or rests overlap in x, or two stems of opposite direction stand on one line. Then stems up are voice 1 and stems down voice 2; a stemless chord or a rest sharing a column takes the voice its height gives against its partner; another rest is voice 2 when it is placed low on the staff. Columns are read left to right: a column starts when every voice in it is free and after the column before (a voice that skipped time has an unprinted space there). Afterwards, an item of voice 2 printed while voice 1 is silent joins voice 1, which is how the scores write a passage where only one voice plays.
 
-A voice that consists of a single whole (or double whole) rest is a whole-bar rest: `whole_bars` 1, lasting the bar.
+A voice that consists of a single whole (or double whole) rest without dots is a whole-bar rest: `whole_bars` 1, lasting the bar. A cell that stands for n bars and holds no notes is a multi-bar rest lasting n bars.
 
 ## Bar lengths and repairs
 
-The length a bar should have is, in order: what the other staves of its column agree on, counting only staves whose reading no tuplet choice could change; a shorter length all its staves agree on (a pickup bar); the time signature printed on this page for the part, carried to the right and down the page; the most common length of the page's bars before its first time signature. The first and third are trusted; the fourth when it is clearly the most common (at least four bars and twice the next length).
+The length a bar should have: under a time signature printed on this page for the part (carried to the right and down the page), that length, or a shorter one the certain readings of the column's staves agree on (a pickup bar); staves that agree on more are wrong and flagged. Without one, what the other staves of its column agree on, counting only staves whose reading no tuplet choice could change; else a shorter length all its staves agree on (a pickup bar); else the most common length of the page's bars before its first time signature, trusted when it is clearly the most common (at least four bars and twice the next length).
 
-When a bar's reading does not match a trusted length, the bar is read again with the other ratios its tuplet numbers allow and with every beamed group of three (or six, nine) equal notes without a number as triplets (scores often print the number only on the first groups); the first reading that adds up exactly is kept and flagged as `repaired`.
+When a bar's reading does not match a trusted length, the bar is read again with the other ratios its tuplet numbers allow and with every beamed group of three (or six, nine) equal notes without a number as triplets (scores often print the number only on the first groups); the first reading that adds up exactly is kept and flagged as `repaired`. At most 64 readings are tried; a bar with more is read as printed and flagged.
 
 A whole-bar rest lasts the page's time signature, else the usual length of the page's bars. The page does not know a time signature printed on an earlier page; the score stage should replace the length of every `whole_bars` rest by the time signature in force.
 
@@ -48,16 +50,16 @@ Each curve is attached at both ends. A tie starts at the right side of its head 
 
 | Kind | Fires when |
 |---|---|
-| `bar_duration` | The events of a voice end before or after the bar's length (as above), or a second voice runs past the bar. Computed on the events given, so it also checks an edited bar. |
+| `bar_duration` | The events of a voice end before or after the bar's length (as above, times the bars a cell stands for), a second voice runs past the bar, or a voice ends elsewhere than its marks make it end and not at the bar's end (an edit). Computed on the events given, so it also checks an edited bar. |
 | `overlap` | Two events of one voice sound at once. |
 | `no_stem` | A black or hollow notehead without a stem. |
 | `no_head` | A stem whose notehead end has no notehead within 0.5 space. |
 | `position` | A notehead whose centre lies more than 0.35 staff positions from the position it carries (between a line and a space). |
-| `unattached` | A stem, beam, flag, dot, accidental, articulation, tuplet number, tremolo stroke, clef or time digit that no event, sign or span uses, and a tie or slur whose end touches no note on its system. |
-| `ambiguous` | Two readings the rules cannot tell apart: a head between two stems, a diamond head on a stem, heads of two kinds on one stem, two columns at one time, a voice overlapping itself. |
+| `unattached` | A stem, beam, flag, dot, accidental, articulation, tuplet number, tremolo stroke, clef or time digit that no event, sign or span uses (a stroke or curve without geometry among them), and a tie or slur whose end touches no note on its system. |
+| `ambiguous` | Two readings the rules cannot tell apart: a head between two stems, two noteheads over each other, a diamond head on a stem, heads of two kinds on one stem, two columns at one time, a voice overlapping itself, a key signature split from a note's accidentals, a tuplet number's notes. |
 | `repaired` | A tuplet reading chosen because it makes the bar add up. |
-| `unknown` | Marks that read as nothing: a time signature of one row, accidentals before the first note that form no key, a tuplet number over no notes, a rest of unknown value. |
-| `low_score` | A mark the reader scored below 0.5. Marks without a score (ground truth, or a writer that leaves the field out) never fire. |
+| `unknown` | Marks that read as nothing: a time signature of one row, accidentals before the first note that form no key, a tuplet number over no notes, a rest of unknown value, a bar with too many tuplet readings to try. |
+| `low_score` | A mark that assembly reads and the reader scored below 0.5, unless it is a second find of a mark already read (merged, see below). Marks without a score (ground truth, or a writer that leaves the field out) never fire. |
 | `empty` | A cell with no events. |
 
 ## Measurement
@@ -106,6 +108,6 @@ On reader predictions (reader-v2-a, last checkpoint of 2026-12-05 12:48, copied 
 - Grace notes after their main note (Nachschlag) are read as preceding the next note; a grace note under a main beam can count that beam.
 - A diamond notehead on a stem without beams or flags: read as a half note, flagged.
 - Ties drawn from the centre of a head (Verovio does so between two close notes): read as slurs.
-- Multi-bar rests: glyph-1 has no class for the bar of a multi-bar rest, and the 22 scores that print them are not rendered. A cell whose layout says it stands for n bars and that holds no marks is written as one rest with `whole_bars` n and flagged.
+- Multi-bar rests: glyph-1 has no class for the bar of a multi-bar rest, and the 22 scores that print them are not rendered. A cell whose layout says it stands for n bars and that holds no notes is written as one rest with `whole_bars` n, lasting n bars of the page's length, and flagged.
 - Cross-staff notes and beams (piano), clef changes inside a bar before grace notes, key changes inside a bar, additive time signatures (3+2/8).
 - Repeat signs, voltas, octave lines, dynamics and hairpins are not read here (they belong to the score stage or are text).

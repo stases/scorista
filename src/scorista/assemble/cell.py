@@ -98,6 +98,7 @@ TUPLET_NORMAL = {
 STEM_X = 0.3  # a head's left or right edge to its stem's centre line
 STEM_Y = 0.6  # a head's centre beyond the end of its stem
 STEM_END = 0.5  # a stem's notehead end to the centre of its outer notehead
+DUPLICATE_X = 0.25  # two stem marks on one line: the same stroke found twice
 OFF_GRID = 0.35  # staff positions (not spaces) between a notehead's centre and its position
 BEAM_X = 0.35  # a beam stroke's end beyond the stem it ends on
 BEAM_Y = 0.5  # a beam stroke beyond the end of a stem
@@ -107,8 +108,13 @@ DOT_NEXT = (0.3, 1.0)  # a further dot right of the dot before it
 DOT_Y = 0.8
 ACC_GAP = 2.2  # accidental's right edge to its head's left edge
 ACC_NEAR = 1.0  # the innermost accidental column of the first chord lies closer than this
+ACC_CLUSTER = 0.6  # the first chord's accidentals stand closer together than this
+ACC_SPLIT = 0.8  # a key signature ending closer than this to the note's accidentals: flagged
+ACC_KEY_NEAR = 1.05  # a key accidental this close to a head at its position: flagged (measured:
+# a note's accidental lies 0.24 to 1.9 spaces before its head, a key's at least 1.02)
 ARTIC_X = 0.6
 ARTIC_Y = 7.0
+TUPLET_CENTRE = 0.75  # a tuplet number over the middle of the notes it governs
 TIE_START = 1.2  # a tie starts at the right side of its head, at most this far above or below
 
 
@@ -134,6 +140,16 @@ class Stem:
     top: float
     bottom: float
     heads: list = field(default_factory=list)
+    copies: list = field(default_factory=list)  # the same stroke found again
+
+
+def _iou(a, b) -> float:
+    w = min(a[2], b[2]) - max(a[0], b[0])
+    h = min(a[3], b[3]) - max(a[1], b[1])
+    if w <= 0 or h <= 0:
+        return 0.0
+    union = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - w * h
+    return w * h / union if union > 0 else 0.0
 
 
 @dataclass
@@ -205,6 +221,7 @@ class Item:
             out.append(self.rest["id"])
         if self.stem is not None:
             out.append(self.stem.mark["id"])
+            out += [m["id"] for m in self.stem.copies]
         out += [b["id"] for _, b in self.beams]
         out += [f["id"] for f in self.flags]
         out += [a["id"] for a in self.accidentals.values()]
@@ -233,6 +250,7 @@ class CellReading:
     doubts: list  # (kind, marks, text): readings the rules had to choose between
     tuplet_marks: list  # (number, marks, items)
     timing: list = field(default_factory=list)  # doubts of the latest `schedule`, as `doubts`
+    copies: list = field(default_factory=list)  # ids of marks found twice, merged with a twin
 
 
 class CellReader:
@@ -253,7 +271,7 @@ class CellReader:
         return self.by_fam.get(name, [])
 
     def read(self) -> CellReading:
-        stems = [self._stem(m) for m in self.fam("stem")]
+        stems = self._merge_stems([self._stem(m) for m in self.fam("stem")])
         items = self._chords(stems) + self._rests()
         self._durations(items)
         self._dots(items)
@@ -267,16 +285,54 @@ class CellReader:
                 self.loose.append((m, "a grace slash near no grace note"))
             else:
                 it.other_marks.append(m)
-        return CellReading(self.cell, items, signs, self.loose, self.doubts, tuplets)
+        copies = [m["id"] for st in stems for m in st.copies]
+        copies += [m["id"] for ms in self.head_copies.values() for m in ms]
+        return CellReading(self.cell, items, signs, self.loose, self.doubts, tuplets, copies=copies)
 
     # ---- chords ----------------------------------------------------------------------------
     def _stem(self, m) -> Stem:
         ((a, b),) = m["geometry"]["segments"]
         return Stem(m, (a[0] + b[0]) / 2, min(a[1], b[1]), max(a[1], b[1]))
 
+    def _merge_stems(self, stems) -> list:
+        """One stem per stroke: two stem marks on one line that overlap over at least half
+        the shorter (a stroke the reader found twice) become one, spanning both."""
+        kept: list[Stem] = []
+        for st in sorted(stems, key=lambda st: st.top - st.bottom):  # longest first
+            for k in kept:
+                overlap = min(k.bottom, st.bottom) - max(k.top, st.top)
+                if abs(k.x - st.x) <= DUPLICATE_X * self.s and overlap >= 0.5 * (
+                    st.bottom - st.top
+                ):
+                    k.top, k.bottom = min(k.top, st.top), max(k.bottom, st.bottom)
+                    k.copies.append(st.mark)
+                    break
+            else:
+                kept.append(st)
+        return kept
+
+    def _merge_heads(self, heads) -> list:
+        """One notehead per head: a notehead mark that covers another of the same class at
+        the same position (the reader found it twice) goes with it. Two that cover each other
+        at different positions are flagged."""
+        kept: list[dict] = []
+        self.head_copies: dict = {}
+        for h in sorted(heads, key=lambda h: -(h.get("score") or 1)):
+            twin = next((k for k in kept if _iou(k["box"], h["box"]) >= 0.5), None)
+            if twin is None:
+                kept.append(h)
+            elif twin["position"] == h["position"] and twin["cls"] == h["cls"]:
+                self.head_copies.setdefault(twin["id"], []).append(h)
+            else:
+                kept.append(h)
+                self.doubts.append(
+                    ("ambiguous", [twin["id"], h["id"]], "two noteheads drawn over each other")
+                )
+        return kept
+
     def _chords(self, stems) -> list:
         s = self.s
-        heads = self.fam("notehead")
+        heads = self._merge_heads(self.fam("notehead"))
         for h in heads:
             raw = geo.raw_position(self.staff, *centre(h))
             if abs(raw - h["position"]) > OFF_GRID:
@@ -324,6 +380,8 @@ class CellReader:
         for col in columns:
             hs = sorted(col, key=lambda h: -centre(h)[1])
             items.append(Item("note", hs, None, None, all(small(h["cls"]) for h in hs), None))
+        for it in items:
+            it.other_marks += [c for h in it.heads for c in self.head_copies.get(h["id"], [])]
         return items
 
     def _rests(self) -> list:
@@ -491,7 +549,11 @@ class CellReader:
                     it.other_marks.append(a)
                 else:
                     self.loose.append((a, "an accidental over an ornament, near no note"))
-        zone = sorted((a for a in accs if a["box"][2] <= start), key=lambda a: a["box"][0])
+        right = self._parentheses(accs)  # cautionary accidentals: never a key signature
+        zone = sorted(
+            (a for a in accs if a["box"][2] <= start and a["id"] not in right),
+            key=lambda a: a["box"][0],
+        )
         times = [sg.x for sg in signs if sg.kind == "time"]
         first = min(firsts, key=lambda it: it.box[0]) if firsts else None
         key = self._key_split(zone, first, times)
@@ -517,7 +579,7 @@ class CellReader:
             if a["id"] in taken:
                 continue
             for h in heads:
-                gap = h["box"][0] - a["box"][2]
+                gap = h["box"][0] - right.get(a["id"], a)["box"][2]
                 if h["position"] == a["position"] and -0.3 * s <= gap <= ACC_GAP * s:
                     pairs.append((gap, a, h))
         pairs.sort(key=lambda t: t[0])
@@ -529,32 +591,97 @@ class CellReader:
             used_h.add(h["id"])
             it = next(it for it in items if h in it.heads)
             it.accidentals[h["id"]] = a
+            it.other_marks += self.paren_marks.get(a["id"], [])
         for a in accs:
             if a["id"] not in taken and a["id"] not in used_a:
                 self.loose.append((a, "an accidental attached to no note"))
         signs.sort(key=lambda sg: sg.x)
         return signs
 
+    def _parentheses(self, accs) -> dict:
+        """Accidentals between a left and a right parenthesis (cautionary): accidental id ->
+        the right parenthesis, from whose edge the gap to the notehead is measured. The
+        parentheses are kept in `paren_marks` for the note."""
+        s = self.s
+        lefts = [m for m in self.marks if m["cls"].startswith("paren.left")]
+        rights = [m for m in self.marks if m["cls"].startswith("paren.right")]
+        out, self.paren_marks = {}, {}
+
+        def beside(p, a, side):
+            gap = a["box"][0] - p["box"][2] if side == "left" else p["box"][0] - a["box"][2]
+            return -0.2 * s <= gap <= 0.5 * s and p["box"][1] <= centre(a)[1] <= p["box"][3]
+
+        for a in accs:
+            left = [p for p in lefts if beside(p, a, "left")]
+            right = [p for p in rights if beside(p, a, "right")]
+            if left and right:
+                out[a["id"]] = right[0]
+                self.paren_marks[a["id"]] = [left[0], right[0]]
+        return out
+
+    @staticmethod
+    def _with_rests(group, pool, n) -> list:
+        """`group` grown by the rests next to it in `pool` (left to right) up to n items."""
+        group = list(group)
+        while len(group) < n:
+            k0, k1 = pool.index(group[0]), pool.index(group[-1])
+            near = [k for k in (k0 - 1, k1 + 1) if 0 <= k < len(pool) and pool[k].kind == "rest"]
+            if not near:
+                break
+            if near[0] < k0:
+                group.insert(0, pool[near[0]])
+            else:
+                group.append(pool[near[0]])
+        return group
+
     def _key_split(self, zone, first, times) -> list:
         """The accidentals of `zone` (left of the first event) that form the key signature;
-        the rest belong to the first chord: those must sit at its heads' positions and reach
-        to within `ACC_NEAR` of them."""
+        the rest belong to the first chord: those sit at its heads' positions, stand close
+        together (`ACC_CLUSTER`) apart from the key signature, and reach to within
+        `ACC_NEAR` of the heads. A split that could go either way is flagged."""
         if not zone:
             return []
         if times:  # a time signature closes the key signature
             return [a for a in zone if a["box"][2] <= min(times)]
+        s = self.s
         positions = [h["position"] for h in first.heads] if first is not None else []
         x0 = first.box[0] if first is not None else float("inf")
-        for k in range(len(zone) + 1):
-            rest = zone[k:]
-            if not rest:
-                return zone
-            pos = [a["position"] for a in rest]
-            if all(pos.count(p) <= positions.count(p) for p in set(pos)) and (
-                x0 - max(a["box"][2] for a in rest) <= ACC_NEAR * self.s
-            ):
-                return zone[:k]
-        return zone
+
+        def gap(k):  # between the k-th accidental and those before it
+            return zone[k]["box"][0] - max(a["box"][2] for a in zone[:k])
+
+        k = next(
+            (
+                k
+                for k in range(len(zone))
+                if all(
+                    [a["position"] for a in zone[k:]].count(p) <= positions.count(p)
+                    for p in {a["position"] for a in zone[k:]}
+                )
+                and x0 - max(a["box"][2] for a in zone[k:]) <= ACC_NEAR * s
+                and all(gap(j) <= ACC_CLUSTER * s for j in range(k + 1, len(zone)))
+                and (k == 0 or gap(k) > ACC_CLUSTER * s)
+            ),
+            len(zone),
+        )
+        ids = [a["id"] for a in zone]
+        if 0 < k < len(zone) and gap(k) <= ACC_SPLIT * s:
+            self.doubts.append(
+                ("ambiguous", ids, "where the key signature ends and the note's accidentals begin")
+            )
+        elif (
+            k == len(zone)
+            and zone[-1]["position"] in positions
+            and (x0 - zone[-1]["box"][2] <= ACC_KEY_NEAR * s)
+        ):
+            self.doubts.append(
+                (
+                    "ambiguous",
+                    ids,
+                    "an accidental before the first note: key signature or the note's",
+                )
+            )
+        return zone[:k]
 
     @staticmethod
     def _key_value(key) -> int | None:
@@ -747,30 +874,35 @@ class CellReader:
                     <= (it.box[0] + it.box[2]) / 2
                     <= b["box"][2] + 0.5 * s
                 ]
-            else:
-                beams = [
-                    b
+            else:  # the beam group under the number: every note joined to it by strokes
+                seeds = [
+                    it
                     for it in items
-                    for _, b in it.beams
-                    if b["box"][0] - 0.5 * s <= cx <= b["box"][2] + 0.5 * s
+                    if not it.grace
+                    and any(
+                        b["box"][0] - 0.5 * s <= cx <= b["box"][2] + 0.5 * s for _, b in it.beams
+                    )
                 ]
+                beamed = _joined(seeds, [it for it in items if not it.grace])
+                beams = [b for it in beamed for _, b in it.beams]
                 if beams:
                     span = (min(b["box"][0] for b in beams), max(b["box"][2] for b in beams))
-                    group = [
+                    group = beamed + [
                         it
                         for it in items
-                        if not it.grace
-                        and (
-                            it.stem is not None
-                            and any(b in [bb for _, bb in it.beams] for b in beams)
-                            and span[0] - BEAM_X * s <= it.stem.x <= span[1] + BEAM_X * s
-                            or it.kind == "rest"
-                            and span[0] <= (it.box[0] + it.box[2]) / 2 <= span[1]
-                        )
+                        if it.kind == "rest"
+                        and not it.grace
+                        and span[0] <= (it.box[0] + it.box[2]) / 2 <= span[1]
                     ]
                     group.sort(key=lambda it: it.x)
+            guess = None
+            pool = sorted((it for it in items if not it.grace), key=lambda it: it.x)
             if not br and not group and n in TUPLET_NORMAL:  # no bracket or beam drawn
-                group = sorted((it for it in items if not it.grace), key=lambda it: it.x)
+                group = pool
+                guess = (
+                    f"a tuplet number {n} without bracket or beam: read over the {n} notes "
+                    "nearest it"
+                )
             if n not in TUPLET_NORMAL:
                 group = []  # no tuplet has this number
             elif (
@@ -789,7 +921,22 @@ class CellReader:
                     range(len(group) - n + 1),
                     key=lambda k: abs((mid[k] + mid[k + n - 1]) / 2 - cx),
                 )
+                guess = guess or (
+                    f"a tuplet number {n} over a beam of {len(group)} notes: read over the {n} "
+                    "it is centred on"
+                )
                 group = group[k : k + n]
+                if (
+                    abs((mid[k] + mid[k + n - 1]) / 2 - cx) <= TUPLET_CENTRE * s
+                    and len({(it.base, it.dots) for it in group}) == 1
+                ):
+                    guess = None  # n equal notes centred under the number: no doubt
+            elif not br and 0 < len(group) < n:
+                group = self._with_rests(group, pool, n)  # rests beside the beam
+                if len(group) < n:
+                    guess = f"a tuplet number {n} over a beam of only {len(group)} notes"
+            if guess and group:
+                self.doubts.append(("ambiguous", marks, guess))
             if not group:
                 self.doubts.append(
                     ("unknown", marks, f"a tuplet number {n} over no group of notes")
@@ -798,11 +945,37 @@ class CellReader:
                     self.loose.append((m, f"a tuplet number {n} over no group of notes"))
                 continue
             group.sort(key=lambda it: it.x)
+            if group and all(it.tuplet == (n, TUPLET_NORMAL[n][0]) for it in group):
+                for it in group:  # printed again over notes it already governs (6 as 3 + 3)
+                    it.other_marks += ms
+                continue
+            if any(it.tuplet is not None for it in group):  # a second number over the same notes
+                self.doubts.append(
+                    ("ambiguous", marks, f"a tuplet number {n} over notes another number governs")
+                )
+                for m in ms:
+                    self.loose.append((m, f"a tuplet number {n} over notes another number governs"))
+                continue
             for it in group:
                 it.tuplet = (n, TUPLET_NORMAL[n][0])
                 it.other_marks += ms + br[:1]
             out.append((n, marks, group))
         return out
+
+
+def _joined(seeds: list, items: list) -> list:
+    """`seeds` and every item joined to them through shared beam strokes, left to right."""
+    group = list(seeds)
+    strokes = {b["id"] for it in group for _, b in it.beams}
+    grown = True
+    while grown:
+        grown = False
+        for it in items:
+            if it not in group and strokes & {b["id"] for _, b in it.beams}:
+                group.append(it)
+                strokes |= {b["id"] for _, b in it.beams}
+                grown = True
+    return sorted(group, key=lambda it: it.x)
 
 
 def type_name(base: Fraction | None) -> str | None:

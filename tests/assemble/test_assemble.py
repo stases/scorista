@@ -27,34 +27,54 @@ def y_of(position: int) -> float:
 
 
 class Cell:
-    """One staff, one bar from x 0 to 1000, and marks placed on it like an engraver."""
+    """One bar from x 0 to 1000 on `staves` staves (300 px apart), and marks placed on the
+    current staff (`on`) like an engraver. With `lead`, the bar opens with a repeat barline at
+    that x and the stretch before it belongs to no cell. `count` bars in one cell."""
 
-    def __init__(self):
-        self.marks = []
+    def __init__(self, staves=1, lead=None, count=1):
+        self.marks, self.staves, self.lead, self.count, self.k = [], staves, lead, count, 0
+
+    def on(self, k):
+        self.k = k
+        return self
 
     def layout(self) -> dict:
-        lines = [[[0, 100 + k * S], [1000, 100 + k * S]] for k in range(5)]
+        ids = [f"st{k + 1}" for k in range(self.staves)]
+        staves = [
+            {
+                "id": sid,
+                "part": f"P{k + 1}",
+                "lines": [
+                    [[0, 100 + j * S + 300 * k], [1000, 100 + j * S + 300 * k]] for j in range(5)
+                ],
+                "staff_space": S,
+            }
+            for k, sid in enumerate(ids)
+        ]
+
+        def crossing(x):
+            return [{"staff": sid, "x": x} for sid in ids]
+
+        barlines = [
+            {"id": "b1", "kind": "start", "crossings": crossing(0)},
+            {"id": "b2", "kind": "single", "crossings": crossing(1000)},
+        ]
+        if self.lead is not None:
+            barlines.insert(
+                1, {"id": "b3", "kind": "repeat_start", "crossings": crossing(self.lead)}
+            )
         return {
             "page": "test/0001",
-            "systems": [
-                {
-                    "id": "sy1",
-                    "staves": [{"id": "st1", "part": "P1", "lines": lines, "staff_space": S}],
-                    "barlines": [
-                        {"id": "b1", "kind": "start", "crossings": [{"staff": "st1", "x": 0}]},
-                        {"id": "b2", "kind": "single", "crossings": [{"staff": "st1", "x": 1000}]},
-                    ],
-                    "groups": [],
-                }
-            ],
+            "systems": [{"id": "sy1", "staves": staves, "barlines": barlines, "groups": []}],
             "cells": [
                 {
-                    "id": "c1",
-                    "staff": "st1",
-                    "left": "b1",
+                    "id": f"c{k + 1}",
+                    "staff": sid,
+                    "left": "b1" if self.lead is None else "b3",
                     "right": "b2",
-                    "bar": {"number": "1", "index": 0, "count": 1},
+                    "bar": {"number": "1", "index": 0, "count": self.count},
                 }
+                for k, sid in enumerate(ids)
             ],
             "text_blocks": [],
         }
@@ -63,13 +83,19 @@ class Cell:
         return {"vocabulary": "glyph-1", "marks": [dict(m) for m in self.marks]}
 
     def add(self, cls, box, geometry=None, position=None, score=None, open_=()):
+        dy = 300 * self.k  # drawn on staff k: every y moves down
+        box = [v + (dy if i % 2 else 0) for i, v in enumerate(box)]
+        if geometry and geometry["kind"] == "segments":
+            geometry["segments"] = [[[x, y + dy] for x, y in seg] for seg in geometry["segments"]]
+        elif geometry:
+            geometry["points"] = [[x, y + dy] for x, y in geometry["points"]]
         m = {
             "id": f"m{len(self.marks) + 1}",
             "cls": cls,
             "box": [round(v, 2) for v in box],
             "geometry": geometry,
             "open": list(open_),
-            "staff": "st1",
+            "staff": f"st{self.k + 1}",
             "cell": None,
             "position": position,
             "by": "generator" if score is None else "model",
@@ -80,7 +106,8 @@ class Cell:
             if geometry and (geometry["kind"] == "segments")
             else (geometry["points"][0][0] if geometry else (box[0] + box[2]) / 2)
         )
-        m["cell"] = "c1" if 0 <= ax < 1000 else None
+        x0 = 0 if self.lead is None else self.lead
+        m["cell"] = f"c{self.k + 1}" if x0 <= ax < 1000 else None
         self.marks.append(m)
         return m
 
@@ -725,3 +752,197 @@ def test_damage_is_flagged_or_harmless(kind):
             if got[cid] != base[cid] and cid not in flagged and not invisible:
                 silent += 1
     assert silent <= 2
+
+
+# ---- findings of the review: each fails without its fix -------------------------------------
+def test_strokes_and_curves_without_geometry_are_flagged_not_fatal():
+    c = Cell()
+    a = c.note(100, 0)
+    c.note(300, 1)
+    c.add("stem", [500, 60, 502, 130])  # box only, as a box detector gives it
+    c.add("beam", [500, 40, 560, 50])
+    c.add("beam.tremolo", [600, 80, 640, 90])
+    c.add("curve", [a["x1"], 150, 300, 160])
+    ev = assemble_page(c.layout(), c.symbols())
+    assert [e["duration"] for e in ev["cells"][0]["events"]] == ["1/4", "1/4"]
+    from scorista.checks import flags
+
+    lost = {f["marks"][0] for f in flags(c.layout(), c.symbols(), ev) if f["kind"] == "unattached"}
+    assert lost == {"m5", "m6", "m7", "m8"}
+
+
+def test_staves_that_overfill_a_printed_meter_are_flagged():
+    from scorista.checks import flags
+
+    c = Cell(staves=2)
+    for k in (0, 1):
+        c.on(k).time(40, 4, 4)
+        for j in range(5):
+            c.note(150 + 160 * j, 0)
+    layout, symbols = c.layout(), c.symbols()
+    ev = assemble_page(layout, symbols)
+    assert [e["length"] for e in ev["cells"]] == ["1", "1"]
+    fl = flags(layout, symbols, ev)
+    assert {f["cell"] for f in fl if f["kind"] == "bar_duration"} == {"c1", "c2"}
+
+
+def test_pickup_bar_agreed_by_the_staves_is_not_flagged():
+    from scorista.checks import flags
+
+    c = Cell(staves=2)
+    for k in (0, 1):
+        c.on(k).time(40, 3, 4)
+        c.note(300, 0)
+    layout, symbols = c.layout(), c.symbols()
+    ev = assemble_page(layout, symbols)
+    assert [e["length"] for e in ev["cells"]] == ["1/4", "1/4"]
+    assert not [f for f in flags(layout, symbols, ev) if f["kind"] == "bar_duration"]
+
+
+def test_tuplet_number_follows_joined_beam_strokes():
+    c = Cell()
+    a = c.note(100, 0)
+    b = c.note(200, 1)
+    d = c.note(300, 2)
+    c.beam(a, b, level=1)  # two strokes, as an engraver draws one beam in pieces
+    c.beam(b, d, level=1)
+    c.tuplet(170, 3, a)  # printed over the first stroke
+    c.note(500, 0)
+    assert [r[1] for r in _events(c)] == ["1/12", "1/12", "1/12", "1/4"]
+
+
+def test_tuplet_number_over_too_few_notes_is_flagged():
+    c = Cell()
+    a = c.note(100, 0)
+    b = c.note(200, 1)
+    c.beam(a, b, level=1)
+    c.tuplet(160, 3, a)
+    assert "ambiguous" in _kinds(c)
+
+
+def test_parenthesised_natural_belongs_to_its_note():
+    c = Cell()
+    c.clef(10, "g", -2)
+    c.add("paren.left", [140, 120, 148, 160])
+    c.accidental(150, "natural", 0)
+    c.add("paren.right", [168, 120, 176, 160])
+    c.note(200, 0)
+    entry = _entry(c)
+    assert [s["kind"] for s in entry["signs"]] == ["clef"]
+    assert entry["events"][0]["notes"][0]["accidental"] == "natural"
+    assert not [k for k in _kinds(c) if k == "unattached"]
+
+
+def test_key_sharp_before_a_chord_with_its_own_natural():
+    c = Cell()
+    c.clef(10, "g", -2)
+    c.accidental(70, "sharp", 8)
+    c.accidental(175, "natural", 4)
+    c.note(200, [4, 8])
+    entry = _entry(c)
+    assert [(s["kind"], s["value"]) for s in entry["signs"]][1] == ("key", {"fifths": 1})
+    assert [n["accidental"] for n in entry["events"][0]["notes"]] == ["natural", None]
+
+
+def test_key_accidental_right_before_a_note_at_its_position_is_flagged():
+    c = Cell()
+    c.clef(10, "g", -2)
+    c.accidental(163.6, "sharp", 8)  # 1.02 spaces before the head: either reading fits
+    c.note(200, 8)
+    assert "ambiguous" in _kinds(c)
+
+
+def test_signs_before_an_opening_repeat_belong_to_the_bar():
+    c = Cell(lead=150)
+    c.clef(10, "g", -2)
+    c.accidental(60, "sharp", 8)
+    c.time(90, 3, 4)
+    c.note(300, 0, head="half", dots=1)
+    entry = _entry(c)
+    assert [s["kind"] for s in entry["signs"]] == ["clef", "key", "time"]
+    assert _kinds(c) == []
+
+
+def test_dotted_whole_rest_is_not_a_whole_bar_rest():
+    c = Cell()
+    c.time(40, 6, 4)
+    c.rest(500, "whole", dots=1)  # fills the 6/4 bar as a dotted whole rest
+    (e,) = _entry(c)["events"]
+    assert (e["duration"], e["whole_bars"], e["dots"]) == ("3/2", None, 1)
+
+
+def test_multi_bar_rest_lasts_its_bars():
+    c = Cell(count=2)
+    c.time(40, 3, 4)
+    (e,) = _entry(c)["events"]
+    assert (e["duration"], e["whole_bars"]) == ("3/2", 2)
+    assert "bar_duration" not in _kinds(c)
+
+
+def test_an_edited_voice_that_ends_early_is_flagged():
+    c = Cell()
+    c.time(40, 4, 4)
+    c.note(100, 3, head="half")
+    c.note(500, 4)
+    c.note(700, 3)
+    c.note(100, -2, stem="down")
+    c.note(300, -3, stem="down")
+    c.note(500, -1, stem="down", head="half")
+    ev = assemble_page(c.layout(), c.symbols())
+    assert "bar_duration" not in _kinds(c, ev)
+    last = max(
+        (e for e in ev["cells"][0]["events"] if e["voice"] == 2), key=lambda e: Fraction(e["onset"])
+    )
+    last["duration"] = "1/4"  # a person shortens voice 2 by a beat
+    assert "bar_duration" in _kinds(c, ev)
+
+
+def test_tuplet_repair_search_is_bounded(monkeypatch):
+    from scorista.assemble import page
+
+    calls = []
+    real = page.schedule
+    monkeypatch.setattr(page, "schedule", lambda *a: calls.append(1) or real(*a))
+    c = Cell()
+    c.time(40, 4, 4)
+    for k in range(7):  # seven notes under their own bracketed 4
+        x = 120 + 120 * k
+        c.note(x, 0)
+        c.add("tuplet.bracket", [x - 10, 20, x + 34, 30])
+        c.tuplet(x + 12, 4, None)
+    assert "unknown" in _kinds(c)
+    assert len(calls) < 20
+
+
+def test_event_marks_must_exist_and_a_missing_position_is_reported(tmp_path):
+    layout, symbols = formats.load(PAGE + "layout.json"), formats.load(PAGE + "symbols.json")
+    run = tmp_path / "0001"
+    run.mkdir()
+    for f in ("page.json", "page.png", "layout.json", "symbols.json"):
+        shutil.copy(PAGE + f, run / f)
+    ev = assemble_page(layout, symbols)
+    ev["cells"][0]["events"][0]["notes"][0]["head"] = "m00000000"
+    formats.dump(ev, run / "events.json")
+    assert any("not marks of symbols.json" in p for p in formats.validate_page_set(run))
+    del ev["cells"][0]["events"][0]["notes"][0]["position"]
+    formats.dump(ev, run / "events.json")
+    problems = formats.validate_file(run / "events.json")
+    assert any("no pitch" in p for p in problems)
+    assert not any("validator failed" in p for p in problems)
+
+
+def test_a_stroke_or_head_found_twice_is_read_once():
+    c = Cell()
+    h = c.note(200, 0, score=0.9)
+    c.stroke("stem", (h["xs"] + 1, TOP + 10), (h["xs"] + 1, h["bottom"]), (1, 0))  # again
+    c.add("notehead.black", [201, 130, 225, 150], position=0, score=0.4)  # the head again
+    c.note(400, 1)
+    assert [r[1] for r in _events(c)] == ["1/4", "1/4"]
+    assert _kinds(c) == []
+
+
+def test_two_noteheads_over_each_other_at_two_positions_are_flagged():
+    c = Cell()
+    c.note(200, 0)
+    c.add("notehead.black", [200, 126, 224, 146], position=1)
+    assert "ambiguous" in _kinds(c)

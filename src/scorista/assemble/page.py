@@ -11,12 +11,14 @@ score stage applies clef, key and the accidentals of the bar.
 from __future__ import annotations
 
 import itertools
+import math
 from collections import Counter
 from dataclasses import dataclass
 from fractions import Fraction
 
 from scorista import __version__
 from scorista.formats import geometry as geo
+from scorista.formats.schema import CURVE_FAMILIES, STROKE_FAMILIES, family
 
 from .cell import (
     ACCIDENTALS,
@@ -34,6 +36,8 @@ from .cell import (
 PRODUCER = {"kind": "rule", "name": "scorista.assemble", "version": __version__}
 ALIGN_X = 0.3  # stems of two voices in one column
 WHOLE = ("whole", "doublewhole")
+MAX_READINGS = 64  # tuplet readings tried for a bar that does not add up
+SHAPED = (*STROKE_FAMILIES, *CURVE_FAMILIES)  # families read from their geometry
 SLUR_X, SLUR_Y = 1.0, 4.5  # a slur end beside and above or below its note, in spaces
 
 
@@ -56,12 +60,17 @@ def read_page(layout: dict, symbols: dict) -> PageReading:
     idx = geo.LayoutIndex(layout)
     staff_marks: dict = {}
     cell_marks: dict = {}
+    shapeless = []  # strokes and curves without geometry: their ends are unknown
     for m in symbols["marks"]:
         if m["staff"] is None:
             continue
+        cell = m["cell"] or _leading_cell(idx, m)
+        if family(m["cls"]) in SHAPED and m["geometry"] is None:
+            shapeless.append((cell, m))
+            continue
         staff_marks.setdefault(m["staff"], []).append(m)
-        if m["cell"] is not None:
-            cell_marks.setdefault(m["cell"], []).append(m)
+        if cell is not None:
+            cell_marks.setdefault(cell, []).append(m)
     readings = {}
     for c in layout["cells"]:
         st = idx.staves[c["staff"]]
@@ -69,13 +78,17 @@ def read_page(layout: dict, symbols: dict) -> PageReading:
             st, c["id"], cell_marks.get(c["id"], []), staff_marks.get(c["staff"], [])
         )
         readings[c["id"]] = reader.read()
+    for cell, m in shapeless:
+        if cell in readings:
+            why = f"a {m['cls']} without its stroke or curve: where it ends is unknown"
+            readings[cell].loose.append((m, why))
     _after_barline(idx, readings)
     lengths = _bar_lengths(layout, idx, readings)
     for c in layout["cells"]:
         r = readings[c["id"]]
         target, whole, confirmed = lengths[c["id"]]
         schedule(r, idx, c, whole)
-        if confirmed and _end(r) != target:
+        if confirmed and _end(r) != target * bars(c):
             _repair(r, idx, c, whole, target)
         if not r.items and bars(c) > 1:  # a multi-bar rest has no mark of its own
             r.doubts.append(
@@ -89,6 +102,18 @@ def read_page(layout: dict, symbols: dict) -> PageReading:
     spans = _curves(layout, idx, readings, staff_marks)
     events = _write(layout, symbols, idx, readings, spans, lengths)
     return PageReading(layout, symbols, readings, lengths, spans, events)
+
+
+def _leading_cell(idx, m) -> str | None:
+    """The cell a clef, key or time signature belongs to when it is printed in the leading
+    region of a staff (before a repeat barline that opens the first cell): that first cell.
+    Signs after the last barline stay without a cell (courtesy signs)."""
+    if family(m["cls"]) not in ("clef", "accidental", "timesig"):
+        return None
+    cells = idx.staff_cells.get(m["staff"], [])
+    if not cells or geo.anchor(m)[0] >= idx.cell_x_range(cells[0])[0]:
+        return None
+    return cells[0]
 
 
 def bars(cell: dict) -> int:
@@ -118,9 +143,11 @@ def _after_barline(idx, readings) -> None:
 def _bar_lengths(layout, idx, readings) -> dict:
     """cell id -> (bar length to check against, length of a whole-bar rest, whether the
     length is confirmed enough to re-read tuplets by it). Lengths are None when the page
-    does not show them. A bar's length is what the other staves of its column agree on when
-    their reading is certain; else a shorter length all its staves agree on (a pickup); else
-    the time signature printed on this page for the part; else the most common length of the
+    does not show them. Under a time signature printed on this page for the part, the bar
+    has its length, or a shorter one that the certain readings of the column's other staves
+    agree on (a pickup); a column that agrees on more stays wrong. Without one, the bar has
+    what the other staves of its column agree on when their reading is certain; else a
+    shorter length all its staves agree on (a pickup); else the most common length of the
     page's bars before its first time signature (confirmed when clearly the most common)."""
     time_len: dict = {}
     current: dict = {}
@@ -161,7 +188,13 @@ def _bar_lengths(layout, idx, readings) -> dict:
         for cid in cells:
             printed = time_len[cid]
             usual = printed or page_mode
-            if column is not None and (sure[0][1] >= 2 or column == usual):
+            agreed = column is not None and (sure[0][1] >= 2 or column == usual)
+            if printed is not None:
+                # the printed meter holds; staves that agree on less make a short bar (a
+                # pickup), staves that agree on more are wrong (flagged)
+                short = agreed and column < printed
+                target, confirmed = (column if short else printed), True
+            elif agreed:
                 target, confirmed = column, True  # the other staves of the bar agree
             elif unanimous is not None and usual is not None and unanimous < usual:
                 target, confirmed = unanimous, False  # a short bar (a pickup)
@@ -189,6 +222,16 @@ def _repair(r, idx, cell, whole, target) -> None:
     digits, plain = _tuplet_choices(r)
     saved = [(it, it.tuplet) for it in r.items]
     choices = [TUPLET_NORMAL[n] for n, _ in digits]
+    tries = math.prod(len(c) for c in choices) * (2 if plain else 1)
+    if tries > MAX_READINGS:
+        r.doubts.append(
+            (
+                "unknown",
+                [m for _, items in digits for it in items for m in it.marks[:1]][:8],
+                f"{tries} ways to read the bar's tuplets: too many to try, read as printed",
+            )
+        )
+        return
     for normals in itertools.product(*choices):
         for triplets in (False, True) if plain else (False,):
             if not triplets and normals == tuple(c[0] for c in choices):
@@ -293,7 +336,12 @@ def schedule(r: CellReading, idx, cell: dict, whole: Fraction | None) -> None:
         _split_voices(main, pairs, st)
     for v in sorted({it.voice for it in main}):
         mine = [it for it in main if it.voice == v]
-        if len(mine) == 1 and mine[0].kind == "rest" and shape(mine[0].rest["cls"]) in WHOLE:
+        if (
+            len(mine) == 1
+            and mine[0].kind == "rest"
+            and shape(mine[0].rest["cls"]) in WHOLE
+            and not mine[0].dots  # a dotted whole rest is a value of its own
+        ):
             mine[0].whole_bars = bars(cell)
             if whole is not None:
                 mine[0].base = whole * bars(cell)
@@ -469,7 +517,7 @@ def _write(layout, symbols, idx, readings, spans, lengths) -> dict:
                 taken.add(i)
                 return i
 
-    note_id, event_id = {}, {}
+    note_id = {}
     beam_items = _beam_index(layout, idx, readings)
     tie_heads = {
         sp["start"][0]["id"]
@@ -492,7 +540,6 @@ def _write(layout, symbols, idx, readings, spans, lengths) -> dict:
         )
         for it in items:
             eid = new_id("e")
-            event_id[id(it)] = eid
             notes = []
             for h in sorted(it.heads, key=lambda h: h["position"]):
                 nid = new_id("n")
@@ -538,7 +585,7 @@ def _write(layout, symbols, idx, readings, spans, lengths) -> dict:
             if not value:
                 r.doubts.append(("unknown", it.marks[:1], "an event without a readable value"))
         if not r.items and bars(c) > 1:
-            rows.append(_multirest(new_id("e"), c))
+            rows.append(_multirest(new_id("e"), c, lengths[c["id"]][1]))
         length = lengths[c["id"]][0]
         cells.append(
             {
@@ -586,12 +633,14 @@ def _sign_onset(sg, r) -> Fraction:
     return min(later, key=lambda it: it.x).onset
 
 
-def _multirest(eid, cell) -> dict:
+def _multirest(eid, cell, bar: Fraction | None) -> dict:
+    """A rest over a cell that stands for several bars: the bar's length (the page's time
+    signature or usual bar, a whole note when the page shows none) times their number."""
     return {
         "id": eid,
         "kind": "rest",
         "onset": "0",
-        "duration": str(bars(cell)),
+        "duration": str((bar or Fraction(1)) * bars(cell)),
         "voice": 1,
         "grace": False,
         "visible": True,

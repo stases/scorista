@@ -266,7 +266,7 @@ def _unique(ids, name: str, p: list) -> None:
 
 def _note_key(n: dict) -> tuple:
     if n["step"] is None:  # read, before the score stage gives it a pitch: its staff position
-        return (n["position"], 0)
+        return (n.get("position") or 0, 0)  # a missing position is reported on its own
     return (n["octave"] * 7 + STEPS.index(n["step"]), n["alter"])
 
 
@@ -815,6 +815,8 @@ def _validate_page_set(folder) -> list[str]:
         ids += [e["id"] for c in ev["cells"] for e in c["events"]]
         ids += [n["id"] for c in ev["cells"] for e in c["events"] for n in e["notes"]]
         _cross_events(ev, layout, idx, p)
+        if SYMBOLS in files:
+            _event_marks(ev, files[SYMBOLS], p)
     if CELLS in files:
         ids += [c["id"] for c in files[CELLS]["cuts"]]
         _cross_cuts(files[CELLS], layout, idx, folder, p)
@@ -882,6 +884,20 @@ def _cross_symbols(sym: dict, layout: dict, idx: geo.LayoutIndex, size, p: list)
                     f"{w}: position {m['position']}, but the staff lines of {st} give "
                     f"{got} at the mark's centre"
                 )
+
+
+def _event_marks(ev: dict, symbols: dict, p: list) -> None:
+    """Every mark an event, note, sign or span names is a mark of symbols.json."""
+    marks = {m["id"] for m in symbols["marks"]}
+    name = FILE_NAMES[EVENTS]
+    for c in ev["cells"]:
+        named = [x for e in c["events"] for x in e.get("marks", [])]
+        named += [n["head"] for e in c["events"] for n in e["notes"] if n.get("head")]
+        named += [x for sg in c.get("signs", []) for x in sg["marks"]]
+        named += [sp["mark"] for sp in c.get("spans", [])]
+        bad = sorted({x for x in named if x not in marks})
+        if bad:
+            p.append(f"{name} cell {c['cell']}: marks {bad[:5]} are not marks of symbols.json")
 
 
 def _cross_events(ev: dict, layout: dict, idx: geo.LayoutIndex, p: list) -> None:
