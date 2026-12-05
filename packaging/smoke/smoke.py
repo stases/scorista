@@ -1,17 +1,19 @@
-"""Smoke test of the engine bundle: start bin/scorista-engine, read the test inputs, check the result.
+"""Smoke test of the engine bundle: start bin/scorista-engine, read the test inputs, check them.
 
     python3 smoke.py --engine DIR --models DIR --out DIR [--coreml] [--write-expected]
 
 Runs where the bundle was built: on macOS in the CI job, and on Linux to write the expected
 values and the reference reading (--write-expected), committed next to this file. Standard
-library only, so any python3 can run it. For each input (page.png, pages.pdf) one engine with a
-fresh project root and a fresh HOME reads it with the CPU provider; checked: the MusicXML's
-parts, bars and notes against expected.json, the marks and MusicXML against the Linux reference
-(parity: marks matched by class and box, not by order; the MusicXML note for note), the token, no connection other than to 127.0.0.1 while it runs (sampled with lsof
-where it exists), nothing written under HOME, and that the engine stops when the process given
-as its parent ends. With --coreml page.png is read once more with the CoreML provider and
-compared with the CPU reading (reported, never a failure). Everything measured goes to
---out/summary.json; the exit status is non-zero when a check fails.
+library only, so any python3 can run it. For each input (page.png, pages.pdf,
+title-and-music.pdf) one engine with a fresh project root and a fresh HOME reads it with the
+CPU provider. Checked: the MusicXML's parts, bars and notes and the pages without music
+against expected.json; the marks and MusicXML against the Linux reference (parity: marks
+matched by class and box, not by order; the MusicXML note for note); the token; no connection
+other than to 127.0.0.1 while it runs (sampled with lsof where it exists); nothing written
+under HOME; and that the engine stops when its parent ends. With --coreml page.png is read
+once more with the CoreML provider and compared with the CPU reading (reported, never a
+failure). Everything measured goes to --out/summary.json; the exit status is non-zero when a
+check fails.
 """
 
 from __future__ import annotations
@@ -36,7 +38,11 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 EXPECTED = HERE / "expected.json"
 REFERENCE = HERE / "reference"  # marks and MusicXML of the Linux run
-INPUTS = {"page.png": "image/png", "pages.pdf": "application/pdf"}
+INPUTS = {
+    "page.png": "image/png",
+    "pages.pdf": "application/pdf",
+    "title-and-music.pdf": "application/pdf",  # a title page without music, then music
+}
 MATCH_IOU = 0.5  # two marks are the same mark when their boxes overlap this much
 UNMATCHED_SHARE = 0.005  # marks of a page that may be found on one machine only
 READER_SCORE_MIN = 0.1  # scorista.reader.predict.SCORE_MIN
@@ -95,7 +101,9 @@ class Engine:
                 )
                 for line in ls.stdout.splitlines()[1:]:
                     name = line.split(None, 8)[-1]
-                    if not all(a.startswith(("127.0.0.1:", "[::1]:")) for a in name.split()[0].split("->")):
+                    if not all(
+                        a.startswith(("127.0.0.1:", "[::1]:")) for a in name.split()[0].split("->")
+                    ):
                         self.outward.add(name)
             time.sleep(0.2)
 
@@ -170,7 +178,9 @@ def read_input(engine_dir: Path, models: Path, name: str, out: Path, provider: s
         except urllib.error.HTTPError as e:
             without_token = e.code
         call(port, token, "POST", "/projects", {"folder": "smoke"})
-        answer = call(port, token, "POST", f"/pages?name={name}", (HERE / name).read_bytes(), INPUTS[name])
+        answer = call(
+            port, token, "POST", f"/pages?name={name}", (HERE / name).read_bytes(), INPUTS[name]
+        )
         job = answer["job"]
         deadline = time.monotonic() + READ_LIMIT
         while job["state"] not in ("done", "failed"):
@@ -181,7 +191,10 @@ def read_input(engine_dir: Path, models: Path, name: str, out: Path, provider: s
         if job["state"] == "failed":
             raise RuntimeError(f"reading {name} failed: {job['error']}")
         pages = job["result"]["pages"]
-        for pid in pages:
+        no_music = job["result"].get("no_music", [])
+        not_read = job["result"].get("not_read", [])
+        skipped = set(no_music) | {p["page"] for p in not_read}
+        for pid in (p for p in pages if p not in skipped):
             (out / f"{pid}.symbols.json").write_bytes(
                 json.dumps(call(port, token, "GET", f"/pages/{pid}/symbols"), indent=1).encode()
             )
@@ -211,6 +224,8 @@ def read_input(engine_dir: Path, models: Path, name: str, out: Path, provider: s
         "seconds_per_page": round(job["seconds"] / len(pages), 2),
         "peak_rss_mb": round(engine.peak_kb / 1024, 1),
         "pages": pages,
+        "no_music": no_music,
+        "not_read": not_read,
         "without_token": without_token,
         "stopped_after_parent_s": stopped,
         "outward_connections": sorted(engine.outward) if LSOF else "not checked (no lsof)",
@@ -234,8 +249,12 @@ def match_marks(ours: list, reference: list) -> tuple[list, list, list]:
     by content, not by their place in the list: two machines may order marks with nearly equal
     boxes differently (float noise in the last bits)."""
     pairs = sorted(
-        ((iou(m["box"], r["box"]), i, j) for i, m in enumerate(ours) for j, r in enumerate(reference)
-         if m["cls"] == r["cls"]),
+        (
+            (iou(m["box"], r["box"]), i, j)
+            for i, m in enumerate(ours)
+            for j, r in enumerate(reference)
+            if m["cls"] == r["cls"]
+        ),
         reverse=True,
     )
     used_a, used_b, matched = set(), set(), []
@@ -273,11 +292,16 @@ def compare_marks(ours: Path, reference: Path) -> tuple[dict, list[str]]:
     a = json.loads(ours.read_text())["marks"]
     b = json.loads(reference.read_text())["marks"]
     matched, only_ours, only_ref = match_marks(a, b)
-    box = max((max(abs(x - y) for x, y in zip(m["box"], r["box"])) for m, r in matched), default=0)
+    box = max(
+        (max(abs(x - y) for x, y in zip(m["box"], r["box"], strict=True)) for m, r in matched),
+        default=0,
+    )
     score = max((abs((m["score"] or 0) - (r["score"] or 0)) for m, r in matched), default=0)
     moved = [
         f"{m['cls']} at {[round(v) for v in m['box']]}: {k} {m[k]} vs {r[k]}"
-        for m, r in matched for k in ("staff", "cell", "position") if m[k] != r[k]
+        for m, r in matched
+        for k in ("staff", "cell", "position")
+        if m[k] != r[k]
     ]
     short = lambda m: f"{m['cls']} at {[round(v) for v in m['box']]} score {m['score']}"  # noqa: E731
     report = {
@@ -297,7 +321,8 @@ def compare_marks(ours: Path, reference: Path) -> tuple[dict, list[str]]:
             failures.append(f"{ours.name}: {len(marks)} marks only {side} (at most {allowed})")
         failures += [
             f"{ours.name}: {short(m)} only {side}, not borderline"
-            for m in marks if not borderline(m, pool)
+            for m in marks
+            if not borderline(m, pool)
         ]
     failures += [f"{ours.name}: {x}" for x in moved]
     return report, failures
@@ -320,8 +345,14 @@ def note_sequence(data: bytes) -> list[list[tuple]]:
                     chord = el.find("chord") is not None
                     dur = int(el.findtext("duration") or 0)
                     pitch = el.find("pitch")
-                    what = "rest" if pitch is None else (
-                        pitch.findtext("step") + (pitch.findtext("alter") or "") + pitch.findtext("octave")
+                    what = (
+                        "rest"
+                        if pitch is None
+                        else (
+                            pitch.findtext("step")
+                            + (pitch.findtext("alter") or "")
+                            + pitch.findtext("octave")
+                        )
                     )
                     at = onset - dur if chord else onset
                     seq.append((measure.get("number"), el.findtext("voice"), at, what, dur, chord))
@@ -338,10 +369,12 @@ def compare_musicxml(ours: Path, reference: Path) -> list[str]:
     if len(a) != len(b):
         return [f"{ours.name}: {len(a)} parts, reference {len(b)}"]
     diffs = []
-    for p, (x, y) in enumerate(zip(a, b), 1):
+    for p, (x, y) in enumerate(zip(a, b, strict=True), 1):
         if x != y:
             bars = sorted({n[0] for n in set(x) ^ set(y)}, key=lambda n: int(n or 0))
-            diffs.append(f"{ours.name}: part {p} differs from the reference in bars {bars or 'order'}")
+            diffs.append(
+                f"{ours.name}: part {p} differs from the reference in bars {bars or 'order'}"
+            )
     return diffs
 
 
@@ -405,14 +438,16 @@ def main() -> int:
         for name in INPUTS:
             counts = dict(result[name]["musicxml"])
             del counts["sha256"]
-            expected[name] = counts
+            expected[name] = {**counts, "no_music": result[name]["no_music"]}
+            expected[name]["not_read"] = result[name]["not_read"]
         EXPECTED.write_text(json.dumps(expected, indent=1) + "\n")
     else:
         expected = json.loads(EXPECTED.read_text())
         if expected["models"] != models:
             failures.append(f"models {models}, expected {expected['models']}")
         for name in INPUTS:
-            got = result[name]["musicxml"]
+            got = {**result[name]["musicxml"], "no_music": result[name]["no_music"]}
+            got["not_read"] = result[name]["not_read"]
             for key, want in expected[name].items():
                 if got[key] != want:
                     failures.append(f"{name} {key}: expected {want}, got {got[key]}")

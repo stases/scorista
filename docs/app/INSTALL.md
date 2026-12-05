@@ -4,7 +4,7 @@ Scorista runs on Macs with Apple silicon (M1 or later) and macOS 15 Sequoia or l
 
 ## Download
 
-The app comes as a disk image, `Scorista-0.1.0-arm64.dmg` for the first release (about 280 MB). Take it from the Releases page of the scorista repository on GitHub: open the newest `app-v…` release and click the `.dmg` under Assets. The release text lists its SHA-256 and the model versions inside. Between releases, every build of the workflow "Mac app" keeps its disk image for 30 days: open the repository's Actions tab, click the newest green run of "Mac app", and download the file under Artifacts at the bottom of the page (it arrives as a zip holding the dmg; double-click it).
+The app comes as a disk image, `Scorista-0.1.1-arm64.dmg` for version 0.1.1 (about 280 MB). Take it from the Releases page of the scorista repository on GitHub: open the newest `app-v…` release and click the `.dmg` under Assets. The release text lists its SHA-256 and the model versions inside. Between releases, every build of the workflow "Mac app" keeps its disk image for 30 days: open the repository's Actions tab, click the newest green run of "Mac app", and download the file under Artifacts at the bottom of the page (it arrives as a zip holding the dmg; double-click it).
 
 When GitHub cannot build it, build it on the Mac itself, as described at the end.
 
@@ -25,6 +25,10 @@ From then on Scorista opens like any other app. Instead of these steps you can r
 ```
 xattr -dr com.apple.quarantine /Applications/Scorista.app
 ```
+
+## What it does with your files
+
+Open or drop PDFs and page images. Each file becomes a document; its pages are read one by one. Pages without music (a title page, a preface, a blank page) stay in the document and are skipped; a page that cannot be read stays with the reason and the others are read. Export writes the MusicXML of the pages that were read. Only one copy of Scorista runs at a time.
 
 ## Your documents
 
