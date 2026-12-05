@@ -222,7 +222,7 @@ def test_reader_windows_are_batched_decoded_and_mapped_to_the_page(tmp_path, stu
 
     widths += [w for _, w in windows(strip.width)]
     dets = models.read(page_with_staff(), [staff])
-    assert len(stub_sessions["reader"].inputs) == -(-len(widths) // rp.BATCH)
+    assert len(stub_sessions["reader"].inputs) == -(-len(widths) // infer.BATCH)
     assert [d["cls"] for d in dets] == ["notehead.black_p+02"] * len(widths)
     first = dets[0]
     assert first["score"] == 0.8 and first["staff"] == 0

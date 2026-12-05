@@ -58,6 +58,8 @@ def time_pages(args) -> None:
     from scorista.pipeline.read import read_page
 
     cv2.setNumThreads(args.threads)
+    if args.batch:
+        infer.BATCH = args.batch
     before = peak_mb()
     models = infer.load(args.models, threads=args.threads)
     loaded = peak_mb()
@@ -85,6 +87,7 @@ def time_pages(args) -> None:
     result = {
         "models": Path(args.models).name,
         "threads": args.threads,
+        "batch": infer.BATCH,
         "peak_mb": {"start": round(before, 1), "loaded": round(loaded, 1), "end": peak_mb()},
         "bytes": sizes,
         "pages": rows,
@@ -158,6 +161,7 @@ def main(argv=None) -> int:
     t.add_argument("--models", required=True, type=Path)
     t.add_argument("--threads", required=True, type=int)
     t.add_argument("--pages", type=int, default=10)
+    t.add_argument("--batch", type=int, help="reader windows per call (default: infer.BATCH)")
     t.add_argument("--out", required=True, type=Path)
     v = sub.add_parser("variants")
     v.add_argument("--models", required=True, type=Path)

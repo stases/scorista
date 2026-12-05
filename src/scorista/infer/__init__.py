@@ -32,6 +32,9 @@ FORMAT = 1
 MANIFEST = "manifest.json"
 PROVIDERS = {"cpu": "CPUExecutionProvider", "coreml": "CoreMLExecutionProvider"}
 PROVIDER_VARIABLE = "SCORISTA_PROVIDER"  # cpu (default) or coreml
+# Reader windows per call. ONNX Runtime's CPU memory grows with the batch (measured peak of the
+# reader alone: 0.86 GB at 4, 3.1 GB at 16, the torch path's batch); results do not depend on it.
+BATCH = 4
 
 
 class ModelsError(ValueError):
@@ -60,7 +63,6 @@ def input_spec(kind: str) -> dict:
         "output": "one-to-many head: (batch, 4 + classes, anchors) cx cy w h scores",
         "nms_iou": rp.NMS_IOU,
         "max_det": rp.MAX_DET,
-        "batch": rp.BATCH,
     }
 
 
@@ -178,8 +180,8 @@ class Models:
 
     def detect_windows(self, windows: list[np.ndarray], score_min: float) -> list[np.ndarray]:
         out = []
-        for start in range(0, len(windows), rp.BATCH):
-            batch, pads = rp.window_batch(windows[start : start + rp.BATCH])
+        for start in range(0, len(windows), BATCH):
+            batch, pads = rp.window_batch(windows[start : start + BATCH])
             (pred,) = self.reader.run(None, {"images": to_input(batch)})
             out += rp.unpad(nms_rows(pred, score_min, rp.NMS_IOU, rp.MAX_DET), pads)
         return out
