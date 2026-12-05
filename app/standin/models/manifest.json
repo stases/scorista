@@ -1,0 +1,6 @@
+{
+ "format": 1,
+ "layout": {"file": null, "name": "stand-in", "version": "fixture", "sha256": null, "input": null, "classes": []},
+ "reader": {"file": null, "name": "stand-in", "version": "fixture", "sha256": null, "input": null, "classes": []},
+ "built": "2026-12-05"
+}
