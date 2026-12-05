@@ -131,6 +131,68 @@ def test_joint_fill_fills_junctions_only_and_within_its_radius():
     assert not after[215:224, 250:400].any()
 
 
+def dot_page(gap):
+    """A beam on a stem whose head ends `gap` px above a staccato dot (0.37 spaces across)
+    under the stem. Without the dot rule joint fill joined them: alone at a 2 px gap, and after
+    the preset's print stage at a 6 px clean gap (21 of 30 draws in the review)."""
+    return draw(
+        [
+            ((100, 40, 220, 52), "rect"),  # beam
+            ((100, 40, 104, 160), "rect"),  # stem, into the head
+            ((68, 145, 104, 170), "ellipse"),  # head
+            ((96, 170 + gap, 107, 181 + gap), "ellipse"),  # dot
+        ]
+    )
+
+
+def dot_apart(ink, gap):
+    labels = components(ink)
+    return labels[175 + gap, 101] != labels[160, 90]
+
+
+def components(ink):
+    return cv2.connectedComponents(ink.astype(np.uint8), connectivity=8)[1]
+
+
+def test_joint_fill_keeps_dots_apart_and_still_fills_corners():
+    for gap in (2, 6):
+        image = np.asarray(dot_page(gap))
+        for radius in (0.15 * SPACE, 0.25 * SPACE):
+            out = region_step(image, JointFill(radius, 1.0, 30, SPACE), 3)
+            before, after = ink_of(image), ink_of(out)
+            assert dot_apart(after, gap)
+            assert (after & ~before)[52:58, 104:110].any()  # the beam and stem corner fills
+
+
+def test_preset_joint_fill_keeps_dots_apart():
+    """The preset's print stage up to joint fill, then with it (same keys): a dot still apart
+    before joint fill is still apart after it."""
+    image = dot_page(6)
+    checked = 0
+    for seed in range(40):
+        steps = sample_recipe("engraved_inked_full", SIZE, SPACE, seed).steps
+        k = next((i for i, s in enumerate(steps) if isinstance(s, JointFill)), None)
+        if k is None:
+            continue
+        before = ink_of(apply_recipe(image, Recipe(SIZE, SPACE, steps[:k]), seed))
+        if not dot_apart(before, 6):
+            continue
+        checked += 1
+        after = ink_of(apply_recipe(image, Recipe(SIZE, SPACE, steps[: k + 1]), seed))
+        assert dot_apart(after, 6), seed
+    assert checked >= 10
+
+
+def test_joint_fill_keep():
+    image = np.asarray(dot_page(6))
+    none = region_step(image, JointFill(7.5, 0.0, 30, SPACE), 3)
+    np.testing.assert_array_equal(none, image)
+    full = region_step(image, JointFill(7.5, 1.0, 30, SPACE), 3)
+    assert (ink_of(full) & ~ink_of(image))[52:58, 104:110].any()
+    some = region_step(image, JointFill(7.5, 0.5, 30, SPACE), 3)
+    assert (full <= some).all() and (some <= image).all()
+
+
 def test_edge_bumps_move_edges_by_less_than_three_sigma():
     image = np.asarray(draw(shapes()))
     sigma = 0.025 * SPACE
@@ -141,6 +203,15 @@ def test_edge_bumps_move_edges_by_less_than_three_sigma():
     assert distance_to(before)[after & ~before].max() < 3 * sigma
     inside = cv2.distanceTransform(before.astype(np.uint8), cv2.DIST_L2, cv2.DIST_MASK_PRECISE)
     assert inside[before & ~after].max() < 3 * sigma
+
+
+def test_edge_bumps_limits():
+    """Below 1/3 px of sigma no edge can move (a bilevel page comes back as it was); above about
+    6 px the step refuses rather than overflow its counts."""
+    image = np.asarray(draw(shapes()))
+    np.testing.assert_array_equal(region_step(image, EdgeBumps(0.3, 3), 4), image)
+    with pytest.raises(ValueError, match="too large"):
+        region_step(image, EdgeBumps(7, 20), 4)
 
 
 @pytest.mark.parametrize(
@@ -199,7 +270,7 @@ def test_strengths_stay_in_the_study_ranges(preset):
             match s:
                 case RegionalInk(sigma, scale):
                     assert i == 0
-                    assert r["regional_sigma"][0] <= sigma <= r["regional_sigma"][1]
+                    assert r["regional_sigma"][0] <= sigma <= r["regional_sigma"][1] <= 0.35
                     assert r["regional_scale"][0] <= scale / SPACE <= r["regional_scale"][1]
                 case JointFill(radius, keep, patch, space):
                     assert thin < i < blots and space == SPACE
@@ -309,6 +380,25 @@ def test_fast_path_matches_and_regions_are_windows(preset):
         for x0, y0, x1, y1 in ((0, 0, w, h // 3), (w // 5, h // 4, w - 3, h // 2 + 7)):
             part = np.asarray(apply_fast(image, recipe, seed, (x0, y0, x1, y1)))
             np.testing.assert_array_equal(part, whole[y0:y1, x0:x1])
+
+
+@pytest.mark.parametrize("preset", ["engraved_full", "engraved_low", *PRESETS])
+def test_single_pixel_regions(preset):
+    """1 x 1 regions at corners, edges and inside equal that pixel of the page (OpenCV reads a
+    1 x 1 array as a scalar, which once gave 4 x 1 results or errors)."""
+    size = (600, 800)
+    image = draw(shapes(), size)
+    for seed in all_on("engraved_inked_full", 2, size, 21):
+        recipe = sample_recipe(preset, size, 21, seed)
+        whole = np.asarray(apply_fast(image, recipe, seed))
+        w, h = recipe.geometry.size
+        for x, y in ((0, 0), (w - 1, h - 1), (0, h // 2), (w // 2, 0), (w // 2, h // 3)):
+            part = np.asarray(apply_fast(image, recipe, seed, (x, y, x + 1, y + 1)))
+            assert part.shape == (1, 1) and part.tobytes() == whole[y : y + 1, x : x + 1].tobytes()
+    for step in (RegionalInk(0.3, 50), JointFill(5, 0.7, 20, SPACE), EdgeBumps(0.6, 3)):
+        for value in (0, 255):
+            out = region_step(np.full((1, 1), value, np.uint8), step, 1)
+            assert out.shape == (1, 1)
 
 
 @pytest.mark.parametrize("preset", PRESETS)

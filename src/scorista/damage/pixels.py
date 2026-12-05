@@ -121,7 +121,8 @@ class JointFill:
     in radius inside the ink, not part of a stroke), and only in a `keep` share of the page, in
     patches of a smooth field (scale `patch_scale` px). Added ink lies within `radius` of ink;
     two strokes of one kind (stacked beams, a beam over a staff line) are not joined unless a
-    stroke of another kind is near."""
+    stroke of another kind is near, and no ink is added within `radius` of the box of a dot (a
+    detached component at most DOT staff spaces across), so dots stay detached."""
 
     radius: float
     keep: float
@@ -133,7 +134,9 @@ class JointFill:
 class EdgeBumps:
     """Bumpy stroke edges: every edge moves out (or in) by sigma z px, z a smooth field of unit
     standard deviation clipped at three (correlation `scale` px), through the distance to the
-    edge; the result is bilevel. Added ink lies less than 3 sigma from ink."""
+    edge; the result is bilevel. Added ink lies less than 3 sigma from ink. Edges move by whole
+    pixels, so below 1/3 px of sigma (0.01-0.025 staff spaces: under 13-33 px per space) the step
+    changes nothing; above about 6 px it refuses."""
 
     sigma: float
     scale: float
@@ -338,8 +341,11 @@ def _blots(pixels, step, key, origin):
     return out
 
 
+DOT = 0.6  # staff spaces; JointFill never joins a component this small to another
+
+
 def _joint_fill(pixels, step, key, origin):
-    ink = cv2.compare(pixels, 128.0, cv2.CMP_LT)  # 255 on ink
+    ink = compare(pixels, 128, cv2.CMP_LT)  # 255 on ink
     line = 2 * round(0.6 * step.staff_space) + 1
     horizontal = cv2.morphologyEx(ink, cv2.MORPH_OPEN, np.ones((1, line), np.uint8))
     vertical = cv2.morphologyEx(ink, cv2.MORPH_OPEN, np.ones((line, 1), np.uint8))
@@ -352,6 +358,12 @@ def _joint_fill(pixels, step, key, origin):
     h, v, b = (cv2.dilate(k, square) for k in (horizontal, vertical, blob))
     disc = structuring_element(step.radius, 1, 0)
     add = cv2.morphologyEx(ink, cv2.MORPH_CLOSE, disc) & ((h & v) | (h & b) | (v & b))
+    # a dot (a detached component at most DOT staff spaces across) stays detached: no ink is
+    # added within the radius of its box
+    stats = cv2.connectedComponentsWithStats(ink, connectivity=8)[2][1:]
+    m = int(np.ceil(step.radius))
+    for x, y, w, h in stats[np.maximum(stats[:, 2], stats[:, 3]) <= DOT * step.staff_space, :4]:
+        add[max(0, y - m) : y + h + m, max(0, x - m) : x + w + m] = 0
     if step.keep < 1:
         rows, cols = pixels.shape
         z = smooth_noise(key, origin[0], origin[1], cols, rows, step.patch_scale)
@@ -362,9 +374,7 @@ def _joint_fill(pixels, step, key, origin):
 
 
 def _edge_bumps(pixels, step, key, origin):
-    ink = cv2.compare(pixels, 128.0, cv2.CMP_LT) // 255  # 1 on ink
-    h, w = pixels.shape
-    shift = step.sigma * smooth_noise(key, origin[0], origin[1], w, h, step.scale)
+    ink = compare(pixels, 128, cv2.CMP_LT) // 255  # 1 on ink
     # A paper pixel turns to ink when its distance to ink is below the shift, an ink pixel to
     # paper when its distance to paper is at most minus the shift. Only distances up to 3 sigma
     # matter, and few occur between pixel centres (levels, ascending). A pixel at distance
@@ -375,6 +385,13 @@ def _edge_bumps(pixels, step, key, origin):
     dy, dx = np.mgrid[-r : r + 1, -r : r + 1]
     offsets = np.hypot(dx, dy)
     levels = np.unique(offsets[(offsets > 0) & (offsets <= 3 * step.sigma)])
+    k = len(levels)
+    if k == 0:  # 3 sigma under one pixel: no edge can move
+        return 255 * (1 - ink)
+    if 2 * k > 255:  # the uint8 counts below would overflow (sigma above about 6 px)
+        raise ValueError(f"EdgeBumps sigma {step.sigma} px is too large ({k} distance levels)")
+    h, w = pixels.shape
+    shift = step.sigma * smooth_noise(key, origin[0], origin[1], w, h, step.scale)
     paper = 1 - ink
     from_ink, from_paper = np.zeros_like(ink), np.zeros_like(ink)
     out_past, in_past = np.zeros_like(ink), np.zeros_like(ink)
@@ -384,15 +401,25 @@ def _edge_bumps(pixels, step, key, origin):
         from_paper += cv2.dilate(paper, disc)
         out_past += shift > d
         in_past += shift <= -d
-    k = len(levels)
     grow = paper & (from_ink + out_past > k)
     cut = ink & (from_paper + in_past > k)
     return (255 * (1 - ((ink & ~cut) | grow))).astype(np.uint8)
 
 
+_NUMPY_CMP = {cv2.CMP_LT: np.less, cv2.CMP_LE: np.less_equal, cv2.CMP_GE: np.greater_equal}
+
+
+def compare(a, value, op):
+    """cv2.compare of an array with a number (255 where true). OpenCV reads a 1 x 1 array as a
+    scalar and would return 4 x 1, so that case goes through numpy."""
+    if a.size == 1:
+        return np.where(_NUMPY_CMP[op](a, value), 255, 0).astype(np.uint8)
+    return cv2.compare(a, float(value), op)
+
+
 def threshold_u8(pixels, level):
     """0 where pixels < level, else 255."""
-    return cv2.compare(pixels, float(level), cv2.CMP_GE)
+    return compare(pixels, level, cv2.CMP_GE)
 
 
 def noise_threshold(pixels, noise, threshold, key, origin):
@@ -403,7 +430,7 @@ def noise_threshold(pixels, noise, threshold, key, origin):
     if limit.min() < 1 or limit.max() > 255:  # outside uint8: take the exact two-step route
         offsets = noise_offsets(key, origin[0], origin[1], w, h, noise.scale, noise.sigma)
         noisy = cv2.add(pixels, offsets, dtype=cv2.CV_16S)
-        return cv2.compare(noisy, float(threshold.level), cv2.CMP_GE)
+        return compare(noisy, threshold.level, cv2.CMP_GE)
     codes = field_noise(key, origin[0], origin[1], w, h, noise.scale)
     return cv2.compare(pixels, cv2.LUT(codes, limit.astype(np.uint8)), cv2.CMP_GE)
 
@@ -418,9 +445,12 @@ def support(step):
         case Blots(_, radius, _):
             return int(np.ceil(2.5 * radius)) + 2
         case JointFill(radius, _, _, staff_space):
-            # openings read up to a stroke length (or a blob diameter), then a dilation
-            reach = max(2 * round(0.6 * staff_space), 2 * int(0.22 * staff_space), int(radius))
-            return reach + int(radius)
+            # openings read up to a stroke length (or a blob diameter), then a dilation; a dot
+            # within the radius is seen whole (and a cut stroke is not taken for one) with
+            # DOT spaces more
+            r = int(np.ceil(radius))
+            reach = max(2 * round(0.6 * staff_space), 2 * int(0.22 * staff_space), r)
+            return max(reach, int(np.ceil(DOT * staff_space)) + r + 1) + r
         case EdgeBumps(sigma, _):
             return int(np.ceil(3 * sigma)) + 1
     return 0
@@ -454,7 +484,7 @@ def region_step(pixels, step, key, origin=(0, 0)):
             codes = field_noise(sub, origin[0], origin[1], w, h, max(patch_scale, 1.0))
             limit = 128 + NOISE_UNIT * NormalDist().inv_cdf(min(max(patch, 1e-6), 1 - 1e-6))
             out = pixels.copy()
-            cv2.copyTo(spread, cv2.compare(codes, float(limit), cv2.CMP_LT), out)
+            cv2.copyTo(spread, compare(codes, limit, cv2.CMP_LT), out)
             return out
         case Blots(per_mpx, radius, value) if per_mpx >= 0 and radius > 0 and 0 <= value <= 255:
             return _blots(pixels, step, key, origin)

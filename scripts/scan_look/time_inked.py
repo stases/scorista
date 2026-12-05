@@ -1,17 +1,20 @@
 """Milliseconds on one CPU core for the three inked steps alone (each on the input it gets in
 the preset: regional inking on the clean page, joint fill and edge bumps on the printed page)
-and for the inked presets against the engraved ones on the fast path, for the stress test page
-(2480 x 3508) and a 400 x 1280 strip of it, at 30 px per staff space. Run on one core:
+and for the inked presets against the engraved ones on the fast path, for a page (the stress
+test page, 2480 x 3508, or a page PNG given with its staff space, e.g. a quartet page rendered
+at 30 px per space) and the 400 x 1280 strip of it with the most ink. Run on one core:
 
     srun -n 1 -p all -A basusers --gres=gpu:0 -c 1 --mem=8G -t 15 \\
-        env OMP_NUM_THREADS=1 .venv/bin/python scripts/scan_look/time_inked.py
+        env OMP_NUM_THREADS=1 .venv/bin/python scripts/scan_look/time_inked.py [PAGE.png SPACE]
 """
 
 import statistics
+import sys
 import time
 
 import cv2
 import numpy as np
+from PIL import Image
 from time_damage import page
 
 from scorista.damage import (
@@ -26,7 +29,7 @@ from scorista.damage import (
 from scorista.damage.pixels import region_step
 
 cv2.setNumThreads(1)
-SPACE = 30.0
+SPACE = float(sys.argv[2]) if len(sys.argv) > 2 else 30.0
 
 
 def timed(fn, *args, runs=9):
@@ -48,8 +51,13 @@ def hi(name):
 
 
 def main():
-    image = page()
-    strip = image.crop((600, 900, 1880, 1300))  # 1280 wide, 400 high
+    image = Image.open(sys.argv[1]).convert("L") if len(sys.argv) > 1 else page()
+    ink = (np.asarray(image) < 128).sum(axis=1)
+    top = int(np.argmax(np.convolve(ink, np.ones(400), "valid")))  # the 400 rows with most ink
+    x0 = (image.width - 1280) // 2
+    strip = image.crop((x0, top, x0 + 1280, top + 400))
+    for name, img in (("page", image), ("strip", strip)):
+        print(f"{name} ink share {(np.asarray(img) < 128).mean():.3f}")
     steps = {
         "regional inking": RegionalInk(mid("regional_sigma"), mid("regional_scale") * SPACE),
         "joint fill, radius 0.175": JointFill(

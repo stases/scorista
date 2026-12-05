@@ -297,7 +297,9 @@ def _engraved(preset, size, staff_space, rng):
 LATTICE = 0.39
 INKED = {
     "regional": 0.6,  # probability per page
-    "regional_sigma": (0.15, 0.5),  # sd of log ink darkness
+    # sd of log ink darkness; the study drew up to 0.5, which erased a staff line for eight
+    # spaces or more on 7 of 50 prints at 0.5 (3 of 50 sampled); 0.35 keeps that rare
+    "regional_sigma": (0.15, 0.35),
     "regional_scale": (3.0 * LATTICE, 15.0 * LATTICE),
     "joint": 0.7,
     "joint_radius": (0.10, 0.25),
