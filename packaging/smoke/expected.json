@@ -1,0 +1,15 @@
+{
+ "fake": {
+  "musicxml": {
+   "parts": 3,
+   "measures": [
+    6,
+    6,
+    6
+   ],
+   "notes": 46,
+   "rests": 1,
+   "sha256": "ad3e880ebc50056856748a9a41145d18d15f0c4538e7c39dd565af27e5913b19"
+  }
+ }
+}
