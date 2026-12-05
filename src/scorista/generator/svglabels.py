@@ -108,6 +108,10 @@ CONTAINERS = {
 }
 
 Box = tuple  # (x0, y0, x1, y1)
+# Verovio writes coordinates it never set as VRV_UNSET (-2**31 + 1): the frame of an empty
+# direction text, or the strings after it, are drawn there. Nothing that far out reaches the
+# page (checked for texts: `drop_unset_runs`).
+UNSET = 2**30
 
 
 def union(a: Box | None, b: Box | None) -> Box | None:
@@ -179,6 +183,7 @@ class Page:
     unlabelled: list = field(default_factory=list)  # drawn primitives no label owns
     texts: list = field(default_factory=list)  # TextPiece per line of text, in drawing order
     undrawn: int = 0  # music-font characters of texts that draw nothing (no SMuFL text font)
+    unplaced: int = 0  # primitives Verovio left at its unset position, far off the page
 
     def svg(self) -> str:
         """The patched SVG (no bounding-box helpers) used for rasterising."""
@@ -273,36 +278,22 @@ def _primitive_box(el) -> Box | None:
     return None
 
 
-def text_ink_box(
-    text_el, m: svgelements.Matrix, zoom: float, threshold: int = 128, line: int | None = None
-) -> Box | None:
-    """Rasterise one <text> element alone (with its ancestors' transforms,
-    classes and the page CSS) in a crop around its anchor; return its ink box (px).
-    With `line`, only that line of the text (see `_lines`) is drawn."""
+def _text_alone(text_el, keep=None):
+    """An SVG with only `text_el` (its ancestors' transforms, classes and the page CSS kept),
+    and its copy of the text. With `keep`, a set of (element, "text" or "tail") runs of
+    `text_el`, every other run of the copy is blanked."""
     root = text_el.getroottree().getroot()
+    runs = list(_runs(text_el))
     t = copy.deepcopy(text_el)
+    if keep is not None:
+        for (e, part), (c, _) in zip(runs, _runs(t), strict=True):
+            if (e, part) not in keep:
+                setattr(c, part, None)
     for sub in list(t.iter(f"{{{SVG_NS}}}g", f"{{{SVG_NS}}}title")):
         if _local(sub.tag) == "title" or "bounding-box" in _classes(sub):
             sub.getparent().remove(sub)
-    if line is not None:  # blank the other lines; each line has its own anchor
-        k = 0
-        for e in t.iter():
-            k += _is_lb(e)
-            if k != line and e.text:
-                e.text = None
     if t.get("font-size") == "0px":
         del t.attrib["font-size"]
-    # crop estimate from the anchor points and font size (SVG default x/y is 0)
-    xs = [float(e.get("x")) for e in t.iter() if e.get("x")] or [0.0]
-    ys = [float(e.get("y")) for e in t.iter() if e.get("y")] or [0.0]
-    sizes = [float(e.get("font-size").rstrip("px")) for e in t.iter() if e.get("font-size")]
-    fs = max(sizes or [400.0])
-    nchar = max(len("".join(t.itertext()).strip()), 1)
-    half = nchar * fs * 0.75 + fs
-    p0 = m.point_in_matrix_space((min(xs) - half, min(ys) - 1.6 * fs))
-    p1 = m.point_in_matrix_space((max(xs) + half, max(ys) + 0.8 * fs))
-    W, H = root.get("width"), root.get("height")
-    # shallow copies of the ancestor chain keep transforms, viewBox, classes, fonts
     mini = etree.Element(root.tag, dict(root.attrib), nsmap=root.nsmap)
     st = root.find(f"{{{SVG_NS}}}style")
     if st is not None:
@@ -311,35 +302,133 @@ def text_ink_box(
     for anc in reversed(list(text_el.iterancestors())[:-1]):
         c = etree.SubElement(parent, anc.tag, dict(anc.attrib))
         if _local(anc.tag) == "svg":
-            c.set("width", W)
-            c.set("height", H)
+            c.set("width", root.get("width"))
+            c.set("height", root.get("height"))
         parent = c
     parent.append(t)
+    return mini, t
+
+
+def _alpha(mini, zoom: float, X0: int, Y0: int, Wc: int, Hc: int) -> np.ndarray:
+    """Alpha of the pixel window (X0, Y0, Wc, Hc) of the page, drawn from `mini`."""
+    mini.set("width", f"{Wc}px")
+    mini.set("height", f"{Hc}px")
+    mini.set("viewBox", f"{X0 / zoom} {Y0 / zoom} {Wc / zoom} {Hc / zoom}")
+    png = resvg_py.svg_to_bytes(
+        svg_string=etree.tostring(mini, encoding="unicode"), **resvg_fonts()
+    )
+    return np.asarray(Image.open(io.BytesIO(bytes(png))).convert("RGBA"))[:, :, 3]
+
+
+def _page_px(root, zoom: float) -> tuple:
+    return pixel_size(
+        float(root.get("width").rstrip("px")), float(root.get("height").rstrip("px")), zoom
+    )
+
+
+def text_ink_box(
+    text_el, m: svgelements.Matrix, zoom: float, threshold: int = 128, line: int | None = None
+) -> Box | None:
+    """Rasterise one <text> element alone (with its ancestors' transforms,
+    classes and the page CSS) in a crop around its anchor; return its ink box (px).
+    With `line`, only that line of the text (see `_lines`) is drawn. The crop never
+    leaves the page: ink beyond the page is not on the page image."""
+    keep = None
+    if line is not None:  # blank the other lines; each line has its own anchor
+        k, keep = 0, set()
+        for e, part in _runs(text_el):
+            if part == "text":
+                k += _is_lb(e)
+            if k == line:
+                keep.add((e, part))
+    mini, t = _text_alone(text_el, keep)
+    W, H = _page_px(text_el.getroottree().getroot(), zoom)
+    # crop estimate from the anchor points and font size (SVG default x/y is 0)
+    xs = [float(e.get("x").split()[0]) for e in t.iter() if e.get("x")]
+    ys = [float(e.get("y").split()[0]) for e in t.iter() if e.get("y")]
+    xs = [v for v in xs if abs(v) < UNSET] or [0.0]  # anchors of dropped strings do not count
+    ys = [v for v in ys if abs(v) < UNSET] or [0.0]
+    sizes = [float(e.get("font-size").rstrip("px")) for e in t.iter() if e.get("font-size")]
+    fs = max(sizes or [400.0])
+    nchar = max(len("".join(t.itertext()).strip()), 1)
+    half = nchar * fs * 0.75 + fs
+    p0 = m.point_in_matrix_space((min(xs) - half, min(ys) - 1.6 * fs))
+    p1 = m.point_in_matrix_space((max(xs) + half, max(ys) + 0.8 * fs))
     for _ in range(3):
-        X0, Y0 = math.floor(p0.x), math.floor(p0.y)
-        Wc, Hc = max(1, math.ceil(p1.x) - X0), max(1, math.ceil(p1.y) - Y0)
-        mini.set("width", f"{Wc}px")
-        mini.set("height", f"{Hc}px")
-        mini.set("viewBox", f"{X0 / zoom} {Y0 / zoom} {Wc / zoom} {Hc / zoom}")
-        png = resvg_py.svg_to_bytes(
-            svg_string=etree.tostring(mini, encoding="unicode"), **resvg_fonts()
-        )
-        a = np.asarray(Image.open(io.BytesIO(bytes(png))).convert("RGBA"))[:, :, 3]
+        X0, Y0 = max(0, math.floor(p0.x)), max(0, math.floor(p0.y))
+        X1, Y1 = min(W, math.ceil(p1.x)), min(H, math.ceil(p1.y))
+        if X1 <= X0 or Y1 <= Y0:
+            return None
+        a = _alpha(mini, zoom, X0, Y0, X1 - X0, Y1 - Y0)
         yy, xx = np.nonzero(a >= threshold)
         if len(xx) == 0:
             return None
-        if xx.min() > 0 and yy.min() > 0 and xx.max() < Wc - 1 and yy.max() < Hc - 1:
+        inside = (
+            (xx.min() > 0 or X0 == 0)
+            and (yy.min() > 0 or Y0 == 0)
+            and (xx.max() < X1 - X0 - 1 or X1 == W)
+            and (yy.max() < Y1 - Y0 - 1 or Y1 == H)
+        )
+        if inside:
             return (
                 float(X0 + xx.min()),
                 float(Y0 + yy.min()),
                 float(X0 + xx.max() + 1),
                 float(Y0 + yy.max() + 1),
             )
-        # ink touches the crop border: grow the crop and retry
+        # ink touches the crop border inside the page: grow the crop and retry
         dx, dy = (p1.x - p0.x), (p1.y - p0.y)
         p0 = svgelements.Point(p0.x - dx, p0.y - dy)
         p1 = svgelements.Point(p1.x + dx, p1.y + dy)
     return None
+
+
+def _runs(text_el):
+    """(element, "text" or "tail") for every string of a <text> in drawing order, without
+    the bounding boxes and titles Verovio nests in it."""
+    for e in text_el.iter():
+        if _local(e.tag) == "title" or any(
+            "bounding-box" in _classes(a) for a in (e, *e.iterancestors())
+        ):
+            continue
+        yield e, "text"
+        if e is not text_el:
+            yield e, "tail"
+
+
+def unset_runs(text_el) -> list:
+    """The strings of a <text> that Verovio drew at its unset position: a <text> or <tspan>
+    with an x or y that far out moves the pen there, the next one with a coordinate moves it
+    back, and every non-blank string in between (also a tail) is drawn off the page."""
+    pen = {"x": 0.0, "y": 0.0}
+    out = []
+    for e, part in _runs(text_el):
+        if part == "text":
+            for k in ("x", "y"):
+                if e.get(k):
+                    pen[k] = float(e.get(k).split()[0])
+        string = getattr(e, part)
+        if string and string.strip() and max(abs(pen["x"]), abs(pen["y"])) >= UNSET:
+            out.append((e, part))
+    return out
+
+
+def drop_unset_runs(text_el, zoom: float) -> int:
+    """Blank the strings of `text_el` drawn at Verovio's unset position (`unset_runs`) and
+    return how many; raises if those strings put any ink on the page."""
+    runs = unset_runs(text_el)
+    if not runs:
+        return 0
+    mini, _ = _text_alone(text_el, set(runs))
+    W, H = _page_px(text_el.getroottree().getroot(), zoom)
+    if (_alpha(mini, zoom, 0, 0, W, H) > 0).any():
+        raise ValueError(
+            f"text {text_el.getparent().get('id')}: strings at Verovio's unset position "
+            f"{[getattr(e, p).strip() for e, p in runs]} draw on the page"
+        )
+    for e, part in runs:
+        setattr(e, part, None)
+    return len(runs)
 
 
 def parse_page(svg_text: str, zoom: float) -> Page:
@@ -365,6 +454,7 @@ def parse_page(svg_text: str, zoom: float) -> Page:
     unlabelled: list = []  # drawn primitives that no label owns (should be empty)
     texts: list[TextPiece] = []
     undrawn = [0]  # music-font characters of texts that draw nothing
+    unplaced = [0]  # primitives at Verovio's unset position
     continuations: dict = {}  # tie/slur id -> number of continuation segments so far
 
     def _continuation(span: str) -> str:
@@ -513,6 +603,10 @@ def parse_page(svg_text: str, zoom: float) -> Page:
             box = _map_box(um, local)
             glyph = ref.lstrip("#").split("-")[0]
         elif tag == "text":
+            dropped = drop_unset_runs(el, zoom)  # strings Verovio never positioned
+            unplaced[0] += dropped
+            if dropped and not "".join(_lines(el)).strip():
+                return
             text_only = True
             box = text_ink_box(el, m, zoom)
             if box is not None:
@@ -529,6 +623,9 @@ def parse_page(svg_text: str, zoom: float) -> Page:
                         texts.append(TextPiece(owner, line_box, string, attr))
         else:
             local = _primitive_box(el)
+            if local is not None and max(abs(v) for v in local) >= UNSET:
+                unplaced[0] += 1  # never positioned by Verovio: drawn nowhere on the page
+                return
             if local is not None:
                 box = _map_box(m, local)
         if box is None:
@@ -627,5 +724,15 @@ def parse_page(svg_text: str, zoom: float) -> Page:
         if mm["system"] is not None and mm["box"] is not None:
             systems[mm["system"]]["box"] = union(systems[mm["system"]]["box"], mm["box"])
     return Page(
-        width, height, labels, staves, measures, systems, tree, unlabelled, texts, undrawn[0]
+        width,
+        height,
+        labels,
+        staves,
+        measures,
+        systems,
+        tree,
+        unlabelled,
+        texts,
+        undrawn[0],
+        unplaced[0],
     )

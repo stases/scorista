@@ -71,3 +71,12 @@ Open on this date: whether the reader's input is one bar or a staff strip, and w
 ## 2026-12-04, first end-to-end look
 
 - Before further analysis, run both models (layout model and symbol reader) on pages and show the result in the app against the correct labels, with the correct labels as a layer that can be switched on and off ("GT should be toggleable so I can see that against"). Real scans have no box labels; for them the app shows the clean engraving of the same page from the dataset as a reference picture.
+
+## 2026-12-05, training with scan damage
+
+- The scan damage as shown on the damage page is accepted for now ("Yes looks good fine for now").
+- Symbol reader: damage is drawn in the data loader. Mix per training strip: clean 20%, black-and-white scan (`engraved_inked_full`) 50%, grey low-resolution scan (`engraved_inked_low`) 20%, generic (`scan_low`) 10%.
+- Layout model: print damage is applied offline, several versions per page, stored at the layout resolution; geometry stays fresh in the loader. This amends the 2026-12-04 decision for the layout model only, because the print steps need about 30 px per staff space and the layout model sees about 9.
+- Validation is reported separately for clean strips and for each damaged version with fixed seeds ("not just clean"), plus the real validation pages compared with their MusicXML every 10 epochs.
+- The 22 scores of the quartet render that need new classes or format changes are left out for now.
+- Visual inspectors check labels and damage before a run starts. The reader run and the layout run may start without a further question once their data pass the inspection.

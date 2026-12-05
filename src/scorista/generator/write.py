@@ -113,7 +113,8 @@ def render_record(rendered, settings: dict) -> dict:
         "renderer": {"name": "verovio", "version": rendered.tk.getVersion()},
         "rasteriser": {"name": "resvg_py", "version": importlib.metadata.version("resvg_py")},
         "music_font": settings["font"],
-        "text_font": render.resvg_fonts().get("serif_family", "resvg default serif"),
+        "text_font": (settings.get("engraving") or {}).get("text_face")
+        or render.resvg_fonts().get("serif_family", "resvg default serif"),
         "options": {
             "verovio": {**render.VRV_OPTIONS, **pagesettings.vrv_options(settings)},
             "page_settings": settings,
