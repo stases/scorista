@@ -41,9 +41,7 @@ afterAll(async () => {
 let padTo = 0;
 
 beforeEach(async () => {
-  standin = createStandin({
-    fixture: FIXTURE, classes: path.join(ROOT, 'src', 'scorista', 'reader', 'classes_v2.json'), readDelay: 300, marks: padTo,
-  });
+  standin = createStandin({ fixture: FIXTURE, readDelay: 300, marks: padTo });
   await new Promise<void>((resolve) => standin.listen(0, '127.0.0.1', resolve));
   service = `http://127.0.0.1:${(standin.address() as AddressInfo).port}`;
   page = await browser.newPage({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
@@ -93,12 +91,14 @@ async function dragPage(from: [number, number], to: [number, number]) {
 
 const centre = (m: Mark): [number, number] => [(m.box[0] + m.box[2]) / 2, (m.box[1] + m.box[3]) / 2];
 const notes = () => page.locator('.list.notes .row').allTextContents();
+const LOW = 'low score 0.41';
+const SHORT = 'the bar lasts 1/2, its time signature 3/4';
 const flags = () => page.locator('.sidebar .row.flag .what').allTextContents();
 const json = async (p: string) => (await fetch(service + p)).json();
 
 describe('the editor against the stand-in service', () => {
   it('shows the page, its flags, and the notes of the bar in focus', async () => {
-    expect(await flags()).toEqual(['unsure notehead, 0.41', '1/2 in a 3/4 bar']);
+    expect(await flags()).toEqual([LOW, SHORT]);
     expect(await notes()).toEqual(['D5 quarter', 'A5 eighth', 'A5 16th', 'B5 16th', 'C6 quarter']);
     await page.waitForSelector('.engraving svg');
   });
@@ -117,7 +117,7 @@ describe('the editor against the stand-in service', () => {
     await page.keyboard.press('ArrowDown');
     await saved();
     expect(await notes()).toEqual(['D5 quarter', 'G5 eighth', 'A5 16th', 'B5 16th', 'C6 quarter']);
-    expect(await flags()).toEqual(['1/2 in a 3/4 bar']);
+    expect(await flags()).toEqual([SHORT]);
     expect(await page.locator('.panel .stepper .value').textContent()).toBe('+5');
   });
 
@@ -138,31 +138,34 @@ describe('the editor against the stand-in service', () => {
     const [x, y] = [half.box[2] + 6, centre(half)[1]];
     await dragPage([x, y - 7], [x + 14, y + 7]);
     // Bar 1 now lacks its first quarter; bar 5 has its dot back.
-    expect(await flags()).toEqual(['1/2 in a 3/4 bar', 'unsure notehead, 0.41']);
+    expect(await flags()).toEqual([SHORT, LOW]);
     await page.keyboard.press('Escape');
     await clickPage(...centre(half));
     expect(await notes()).toEqual(['D5 dotted half']);
   });
 
-  it('undoes and redoes an edit', async () => {
+  it('undoes the last edit, and the one before, through the service', async () => {
     await clickPage(...centre(headOf('n1')));
     await page.keyboard.press('Delete');
     await saved();
-    expect(await notes()).toHaveLength(4);
+    await clickPage(...centre(headOf('n3')));
+    await page.keyboard.press('ArrowDown');
+    await saved();
+    expect(await notes()).toEqual(['A5 eighth', 'G5 16th', 'B5 16th', 'C6 quarter']);
     await page.keyboard.press('Control+z');
     await saved();
-    expect(await notes()).toHaveLength(5);
+    await page.keyboard.press('Control+z');
+    await saved();
+    expect(await notes()).toEqual(['D5 quarter', 'A5 eighth', 'A5 16th', 'B5 16th', 'C6 quarter']);
     expect((await json('/history')).edits).toEqual([]);
+    // Nothing left to undo, and no redo: the keys change nothing.
+    await page.keyboard.press('Control+z');
     await page.keyboard.press('Control+Shift+z');
     await saved();
-    expect(await notes()).toHaveLength(4);
+    expect(await notes()).toHaveLength(5);
   });
 
-  it('marks a bar right, accepts the page and exports MusicXML', async () => {
-    await page.locator('.sidebar .row.flag').nth(1).click();
-    await page.keyboard.press('r');
-    await saved();
-    expect(await flags()).toEqual(['unsure notehead, 0.41']);
+  it('accepts the page and exports MusicXML', async () => {
     await page.getByRole('button', { name: 'Accept page' }).click();
     await saved();
     expect(await page.locator('.pages .row[aria-pressed="true"] .muted').textContent()).toBe('accepted');
@@ -175,15 +178,16 @@ describe('the editor against the stand-in service', () => {
     expect(xml.match(/<measure /g)).toHaveLength(18);
   });
 
-  it('marks a moved staff to be read again, and reads it again on request', async () => {
+  it('reads a moved staff again, showing the job, and reads a staff again on request', async () => {
     await page.getByRole('button', { name: 'Zoom in' }).click();
     await clickPage(1500, 238.32);
     await dragPage([1500, 238.32], [1500, 250.32]);
-    await page.waitForSelector('.reread');
-    expect((await json('/project')).pages[0].stale).toEqual(['st1']);
-    await page.locator('.reread').click();
+    expect(await page.locator('.status').textContent()).toContain('Read again: one staff');
+    expect((await json('/history')).edits.map((e: { call: string }) => e.call)).toEqual(['PUT /pages/0001/layout']);
+    await page.getByRole('button', { name: 'Read again' }).click();
+    await page.waitForFunction(() => document.querySelector('.status')?.textContent?.includes('reading staves'));
     await saved();
-    expect(await page.locator('.reread').count()).toBe(0);
+    expect((await json('/history')).edits).toHaveLength(2);
   });
 
   it('adds a page from a file, with its progress shown, and opens it', async () => {

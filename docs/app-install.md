@@ -90,12 +90,12 @@ Truth and Prediction switch the two layers on and off, together or apart; with b
 
 ## 8. Edit a project
 
-Edit mode shows a project of the local service (`docs/editor/PLAN.md`, "The service"): the models' reading of each page, which you accept or correct, and then export as MusicXML. Open it with File > Open Project (Shift-Command-O); the View and Edit switch in the toolbar goes back to the bundles. The app talks to the service at `http://127.0.0.1:8765` unless you set another address: it is shown at the bottom left of the edit window, and a click on it lets you type a new one (Enter keeps it). When no service answers, the window says so and offers the same field.
+Edit mode shows a project of the local service (`docs/editor/service.md` on the service's branch): the models' reading of each page, which you accept or correct, and then export as MusicXML. Open it with File > Open Project (Shift-Command-O); the View and Edit switch in the toolbar goes back to the bundles. The app talks to the service at `http://127.0.0.1:8765` unless you set another address: it is shown at the bottom left of the edit window, and a click on it lets you type a new one (Enter keeps it). When no service answers, the window says so and offers the same field.
 
-The real service runs on the cluster for now. With it running there on port 8765, this command on the Mac forwards the port, with what you type after `ssh` in place of `name@cluster`; leave it open while you edit:
+The real service runs on the cluster as a job (`docs/editor/running.md` on the service's branch). The Mac reaches it through a tunnel, with how you reach the login node in place of `<login>`; leave it open while you edit:
 
 ```
-ssh -N -L 8765:127.0.0.1:8765 name@cluster
+ssh -N -L 8765:127.0.0.1:8765 -J <login> ivi-cn033
 ```
 
 Without the service, the app's stand-in serves one test page (the trio fixture of the repository) with two errors put in on purpose, in a second Terminal window:
@@ -105,9 +105,9 @@ cd ~/scorista/app
 npm run standin
 ```
 
-What edit mode does: the left column lists the pages with their state (read, edited, accepted) and their number of flags, adds pages from an image or a PDF (Add pages…), lists the flags of the page, and holds Accept page and Export…. The right column shows the bar in focus as it would be exported, engraved small and as a list of notes and rests, its flags with Mark right, and what is selected: a symbol's class (type to search) and a notehead's position, a barline's kind, a text block's role, or for a staff the option to read it again automatically. Every change is saved through the service at once; the status bar says Saving or Saved, or what went wrong. Help > Keyboard Shortcuts lists the keys.
+What edit mode does: the left column lists the pages with their state (read, edited, accepted) and their number of flags, adds pages from an image or a PDF (Add pages…), lists the flags of the page, and holds Accept page and Export…. The right column shows the bar in focus as it would be exported, engraved small and as a list of notes and rests, its flags, and what is selected: a symbol's class (type to search, or type a class name in full) and a notehead's position, a barline's kind, a text block's role, or for a staff Read again. A staff whose lines you move is read again at once by the service; the status bar shows the reading and then "Read again". Every change is saved through the service at once; the status bar says Saving or Saved, or what went wrong. Undo (Command-Z) takes back the service's last edit, and again the one before; there is no redo. Help > Keyboard Shortcuts lists the keys.
 
-Not yet tried on the Mac: everything in this section. On the cluster it was checked in Chromium through Playwright and once in the built Electron app under a virtual display (2026-12-05), against the stand-in only.
+Not yet tried on the Mac: everything in this section. On the cluster it was checked in Chromium through Playwright against the stand-in and against the real service in fake mode, and in the built Electron app under a virtual display against both (2026-12-05).
 
 ## 9. Update
 

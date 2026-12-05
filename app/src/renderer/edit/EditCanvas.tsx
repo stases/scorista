@@ -4,7 +4,7 @@
 // While a drag lasts the canvas shows the edit as it would be; the edit is made once, when the pointer is released.
 
 import { useCallback, useEffect, useLayoutEffect, useRef, type PointerEvent } from 'react';
-import { indexLayout, nearestStaff, staffBox } from '../../shared/geometry';
+import { indexLayout, nearestStaff } from '../../shared/geometry';
 import type { Box, TextRole } from '../../shared/stage';
 import { reveal, useDesk } from '../useDesk';
 import { draw, LINES_FROM, palette, type Palette } from './draw';
@@ -34,8 +34,6 @@ interface Props {
   newRole: TextRole;
   /** An edit made with the pointer; `select` is what to select after it. */
   onEdit(next: Doc, select: Ref[]): void;
-  stale: string[];
-  onReread(staff: string): void;
   /** Changes when the focused cell must be scrolled into view. */
   revealKey: object;
   dark: boolean;
@@ -60,7 +58,7 @@ const DRAG_FROM = 3;
 const normal = (x0: number, y0: number, x1: number, y1: number): Box => [Math.min(x0, x1), Math.min(y0, y1), Math.max(x0, x1), Math.max(y0, y1)];
 
 export function EditCanvas(props: Props) {
-  const { doc, width, pageWidth, pageHeight } = props;
+  const { width, pageWidth, pageHeight } = props;
   const { desk, sheet, record } = useDesk(width, props.onZoom, props.image);
   const canvas = useRef<HTMLCanvasElement>(null);
   const colours = useRef<Palette | null>(null);
@@ -138,7 +136,9 @@ export function EditCanvas(props: Props) {
     } else if (hit?.kind === 'ref') {
       const chosen = q.selection.some((r) => same(r, hit.ref));
       if (e.shiftKey) {
-        q.onSelect(chosen ? q.selection.filter((r) => !same(r, hit.ref)) : [...q.selection, hit.ref], q.focus);
+        // A selection holds one kind of object, so that an edit of it is one call and one undo.
+        const kept = q.selection.filter((r) => r.kind === hit.ref.kind);
+        q.onSelect(chosen ? kept.filter((r) => !same(r, hit.ref)) : [...kept, hit.ref], q.focus);
         return;
       }
       const refs = chosen ? q.selection : [hit.ref];
@@ -185,7 +185,8 @@ export function EditCanvas(props: Props) {
     else if (d.kind === 'handle' && next && d.moved) q.onEdit(next, [d.ref]);
     else if (d.kind === 'band' && rect && (rect[2] - rect[0]) * k > DRAG_FROM) {
       const found = inRect(pageIndex(q.doc), rect, q.layers);
-      q.onSelect([...d.base, ...found.filter((f) => !d.base.some((b) => b.kind === f.kind && b.id === f.id))], q.focus);
+      const base = found.length ? d.base.filter((b) => b.kind === found[0].kind) : d.base;
+      q.onSelect([...base, ...found.filter((f) => !base.some((b) => b.id === f.id))], q.focus);
     } else if (d.kind === 'draw') add(q, d.x, d.y, x, y);
     paint();
   };
@@ -200,8 +201,10 @@ export function EditCanvas(props: Props) {
   }
 
   function add(q: Props, x0: number, y0: number, x1: number, y1: number) {
-    const box = normal(x0, y0, x1, y1);
-    const small = (box[2] - box[0]) * k < DRAG_FROM || (box[3] - box[1]) * k < DRAG_FROM;
+    // A thin stroke may be drawn one pixel wide; a press without a drag adds nothing.
+    const [a0, b0, a1, b1] = normal(x0, y0, x1, y1);
+    const box: Box = [a0, b0, Math.max(a1, a0 + 1), Math.max(b1, b0 + 1)];
+    const small = Math.max(a1 - a0, b1 - b0) * k < DRAG_FROM;
     if (q.tool === 'barline') {
       const st = nearestStaff(indexLayout(q.doc.layout), x1, y1);
       if (!st) return;
@@ -236,7 +239,6 @@ export function EditCanvas(props: Props) {
       : hit?.kind === 'ref' ? 'pointer' : 'default';
   }
 
-  const index = pageIndex(doc);
   return (
     <div className="desk-wrap">
       <div className="desk" ref={desk} onScroll={() => {
@@ -247,17 +249,6 @@ export function EditCanvas(props: Props) {
           <div className="page editing" ref={sheet} style={{ width }} onPointerDown={down} onPointerMove={move} onPointerUp={up}
             onPointerCancel={up}>
             {props.image && <img src={props.image} alt="Page" draggable={false} width={pageWidth} height={pageHeight} />}
-            {props.stale.map((id) => {
-              const st = index.layout.staff.get(id);
-              if (!st) return null;
-              const [x0, y0] = staffBox(st);
-              return (
-                <button key={id} className="reread" style={{ left: `${(100 * x0) / pageWidth}%`, top: `${(100 * (y0 - st.staff_space)) / pageHeight}%` }}
-                  onPointerDown={(e) => e.stopPropagation()} onClick={() => props.onReread(id)}>
-                  Read again
-                </button>
-              );
-            })}
           </div>
         </div>
       </div>

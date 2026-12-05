@@ -1,32 +1,36 @@
-// A stand-in for the local service (docs/editor/PLAN.md, "The service"), for the app's development and tests: the
-// same calls, over HTTP, on the fixture page tests/data/fixtures/trio. Its ground truth is served as if a model had
-// read it, with two errors put in on purpose (one notehead a step too high with a low score, one augmentation dot
-// missing), so that flags and their fixes can be seen and tested. Edits and undo are kept in memory.
+// A stand-in for the local service, for the app's development and tests: the calls of docs/editor/service.md
+// (branch m2/service) with their requests and answers, over HTTP, on the fixture page tests/data/fixtures/trio. Its
+// ground truth is served as if a model had read it, with two errors put in on purpose (one notehead a step too high
+// with a low score, one augmentation dot missing), so that flags and their fixes can be seen and tested. Edits and
+// undo are kept in memory; calls that would run a model are jobs, polled through GET /jobs/{id}, as in the service.
 //
-// What it does not do: read anything. Re-reading a staff restores the stand-in's model marks of that staff, moved
-// with the staff, and keeps every mark a person added or changed. Assembly is a stand-in too: each note of the
-// fixture follows its notehead (its cell, and its pitch moved by the steps the notehead moved), a dot next to a note
-// dots it, and a notehead or rest a person adds becomes a note or rest of its own; onsets are counted again only in
-// cells whose notes changed. The real service runs the real stages.
+// What it does not do: read anything. Re-reading a staff (asked for, or after its geometry changed) restores the
+// stand-in's model marks of that staff, moved with the staff, and keeps every mark a person added or changed. A
+// stroke or curve sent without geometry gets a straight or arched one from its box. Assembly and checks are stand-ins
+// too: each note of the fixture follows its notehead (its cell, and its pitch moved by the steps the notehead moved),
+// a dot next to a note dots it, and a notehead or rest a person adds becomes a note or rest of its own; onsets are
+// counted again only in cells whose notes changed. Adding pages copies the fixture page. The real service runs the
+// real stages.
 
 import { readFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import path from 'node:path';
-import { anchor, cellAt, indexLayout, lineY, round2, sortMarks, staffXRange } from '../src/shared/geometry.ts';
+import {
+  anchor, cellAt, derivedBox, indexLayout, lineY, measuredPosition, round2, sortMarks, staffXRange,
+} from '../src/shared/geometry.ts';
 import {
   add, divisionsFor, formatFraction, fraction, measureXml, mul, parseFraction, same, scoreXml,
   type Clef, type Fraction, type MeasureAttributes,
 } from '../src/shared/notes.ts';
 import type {
-  Event, Events, Flag, Layout, Mark, Note, PageState, PageSummary, Project, Staff, Symbols,
+  Box, EditResult, Event, Events, Flag, Geometry, Job, Layout, Mark, Note, PageState, PageSummary, Point, Project, Staff,
+  Symbols, TextFile,
 } from '../src/shared/stage.ts';
 
 export interface StandinOptions {
   /** The fixture's score folder. */
   fixture: string;
-  /** The reader's class list (src/scorista/reader/classes_v2.json). */
-  classes: string;
-  /** How long reading an added page takes, in milliseconds. */
+  /** How long a model run (reading pages or staves) takes, in milliseconds. */
   readDelay?: number;
   /** Pads the page with copies of its marks, shifted a little, up to this many marks: the page for the speed test. */
   marks?: number;
@@ -37,14 +41,13 @@ interface Snapshot {
   symbols: Symbols;
   events: Events;
   state: PageState;
-  stale: string[];
-  right: string[];
+  /** Model marks the person deleted, which a re-read does not bring back. */
   deleted: string[];
 }
 
 interface PageRecord extends Snapshot {
   id: string;
-  number: number;
+  text: TextFile;
 }
 
 export interface Fixture {
@@ -56,6 +59,7 @@ export interface Fixture {
   symbols: Symbols;
   /** Fixture events, and for each note the notehead that draws it, its true position and its event. */
   events: Events;
+  text: TextFile;
   headOf: Map<string, string>;
   truePosition: Map<string, number>;
   dotted: Set<string>;
@@ -85,6 +89,7 @@ export function loadFixture(folder: string): Fixture {
   const layout: Layout = read(path.join(pageDir, 'layout.json'));
   const symbols: Symbols = read(path.join(pageDir, 'symbols.json'));
   const events: Events = read(path.join(pageDir, 'events.json'));
+  const text: TextFile = read(path.join(pageDir, 'text.json'));
   const truth = read(path.join(pageDir, 'truth.json'));
   const score = read(path.join(folder, 'score.json'));
   const model = { kind: 'model' as const, name: 'standin', version: 'trio fixture' };
@@ -127,6 +132,7 @@ export function loadFixture(folder: string): Fixture {
     },
     symbols: { ...symbols, kind: 'prediction', producer: model, edited_by: [], marks: sortMarks(predicted) },
     events,
+    text: { ...text, kind: 'prediction', producer: model, edited_by: [], blocks: text.blocks.map((b) => asModel(b)) },
     headOf, truePosition, dotted, restOf,
     parts: score.parts,
     measures: score.measures,
@@ -256,32 +262,28 @@ function assemble(fx: Fixture, layout: Layout, symbols: Symbols): Events {
 
 // ---- stand-in checks
 
+/** Flags as scorista.checks.flags gives them: {cell, kind, marks, text}. */
 function flags(fx: Fixture, page: Snapshot): Flag[] {
   const out: Flag[] = [];
-  const right = new Set(page.right);
   const events = new Map(page.events.cells.map((c) => [c.cell, c.events]));
+  const bar = `${fx.barLength.n}/${fx.barLength.d}`;
   for (const cell of page.layout.cells) {
-    if (right.has(cell.id)) continue;
     const list = events.get(cell.id) ?? [];
     if (list.length === 0) {
-      out.push({ id: `${cell.id}-empty`, cell: cell.id, code: 'empty', text: 'no notes', marks: [] });
+      out.push({ cell: cell.id, kind: 'empty', marks: [], text: 'no notes or rests read in this bar' });
       continue;
     }
-    const voices = [...new Set(list.map((e) => e.voice))].sort();
-    for (const v of voices) {
-      const total = list.filter((e) => e.voice === v && !e.grace).reduce((s, e) => add(s, parseFraction(e.duration)), fraction(0));
-      if (!same(total, fx.barLength)) {
-        const what = `${formatFraction(total)} in a ${fx.barLength.n}/${fx.barLength.d} bar`;
-        out.push({ id: `${cell.id}-duration-${v}`, cell: cell.id, code: 'duration', text: voices.length > 1 ? `voice ${v}: ${what}` : what, marks: [] });
-      }
-    }
+    const ends = [...new Set(list.map((e) => e.voice))].map((v) =>
+      list.filter((e) => e.voice === v && !e.grace).reduce((s, e) => add(s, parseFraction(e.duration)), fraction(0)));
+    const end = ends.reduce((a, b) => (a.n * b.d >= b.n * a.d ? a : b));
+    if (!same(end, fx.barLength)) out.push({ cell: cell.id, kind: 'bar_duration', marks: [], text: `the bar lasts ${formatFraction(end)}, its time signature ${bar}` });
   }
   for (const m of page.symbols.marks) {
-    if (m.by !== 'model' || m.score === null || m.score >= 0.6 || !m.cell || right.has(m.cell)) continue;
-    out.push({ id: `${m.cell}-score-${m.id}`, cell: m.cell, code: 'score', text: `unsure ${m.cls.split('.')[0]}, ${m.score.toFixed(2)}`, marks: [m.id] });
+    if (m.by !== 'model' || m.score === null || m.score >= 0.6) continue;
+    out.push({ cell: m.cell, kind: 'low_score', marks: [m.id], text: `low score ${m.score.toFixed(2)}` });
   }
   const order = new Map(page.layout.cells.map((c, i) => [c.id, i]));
-  return out.sort((a, b) => order.get(a.cell)! - order.get(b.cell)!);
+  return out.sort((a, b) => (order.get(a.cell ?? '') ?? -1) - (order.get(b.cell ?? '') ?? -1));
 }
 
 // ---- re-reading
@@ -317,6 +319,49 @@ function reread(fx: Fixture, page: Snapshot, staves: string[]): Symbols {
   return { ...page.symbols, marks: sortMarks([...kept, ...restored]) };
 }
 
+/** The geometry the service would derive for a stroke or curve sent with a box only: straight, or an arch. */
+function geometryFromBox(cls: string, box: Box): Geometry | null {
+  const [x0, y0, x1, y1] = box;
+  const f = cls.split('.')[0];
+  const cx = round2((x0 + x1) / 2), cy = round2((y0 + y1) / 2);
+  const half = (v: number) => round2(Math.max(0.5, v / 2));
+  if (f === 'stem') return { kind: 'segments', segments: [[[cx, y0], [cx, y1]]], offset: [half(x1 - x0), 0] };
+  if (f === 'beam' || f === 'ledger') return { kind: 'segments', segments: [[[x0, cy], [x1, cy]]], offset: [0, half(y1 - y0)] };
+  if (f === 'hairpin') {
+    const tip: Point = cls === 'hairpin.dim' ? [x1, cy] : [x0, cy];
+    const ends: Point[] = cls === 'hairpin.dim' ? [[x0, y0 + 1], [x0, y1 - 1]] : [[x1, y0 + 1], [x1, y1 - 1]];
+    return { kind: 'segments', segments: ends.map((e) => (tip[0] < e[0] ? [tip, e] : [e, tip]) as [Point, Point]), offset: [0, 1] };
+  }
+  if (f === 'curve') {
+    const w = round2(Math.max(1, Math.min(4, (y1 - y0) / 4))), h = w / 2;
+    const pts = [[x0 + h, y1 - h], [x0 + (x1 - x0) / 3, y0 + h], [x1 - (x1 - x0) / 3, y0 + h], [x1 - h, y1 - h]];
+    return { kind: 'curve', points: pts.map(([x, y]) => [round2(x), round2(y)]) as [Point, Point, Point, Point], width: w };
+  }
+  return null;
+}
+
+/** Marks as the service stores them: new ones get an id, strokes and curves without geometry get one, a notehead
+ * without a position is measured, every mark's cell is derived. */
+function applySymbols(layout: Layout, sent: Symbols, taken: Set<string>): Symbols {
+  const index = indexLayout(layout);
+  let n = 0;
+  const used = new Set([...taken, ...sent.marks.map((m) => m.id).filter(Boolean)]);
+  const marks = sent.marks.map((m) => {
+    let { id, geometry, box, position } = m as Omit<Mark, 'id'> & { id: string | null };
+    while (id === null) {
+      const next = `s${(++n).toString(16).padStart(8, '0')}`;
+      if (!used.has(next)) id = next;
+    }
+    used.add(id);
+    if (geometry === null && (geometry = geometryFromBox(m.cls, box))) box = derivedBox(geometry);
+    const staff = m.staff ? index.staff.get(m.staff) : undefined;
+    if (position === null && staff && m.cls.startsWith('notehead.')) position = measuredPosition(staff, box);
+    const mark = { ...m, id, geometry, box, position };
+    return { ...mark, cell: staff ? cellAt(index, staff.id, anchor(mark)[0]) : null };
+  });
+  return { ...sent, marks: sortMarks(marks) };
+}
+
 /** Marks whose staff is gone are dropped; the others take the cell their anchor lies in. */
 function rederive(layout: Layout, symbols: Symbols): Symbols {
   const index = indexLayout(layout);
@@ -325,7 +370,6 @@ function rederive(layout: Layout, symbols: Symbols): Symbols {
   return { ...symbols, marks };
 }
 
-const geometryOf = (layout: Layout) => new Map(layout.systems.flatMap((sy) => sy.staves.map((st) => [st.id, JSON.stringify(st.lines)] as const)));
 
 // ---- MusicXML of the document
 
@@ -363,6 +407,39 @@ function musicxml(fx: Fixture, pages: PageRecord[]): string {
 
 // ---- the service
 
+/** Every object with an id of a page's layout and marks, by file and id. */
+function objects(page: Snapshot): Map<string, { file: string; json: string }> {
+  const out = new Map<string, { file: string; json: string }>();
+  const put = (file: string, o: { id: string }) => out.set(o.id, { file, json: JSON.stringify(o) });
+  for (const sy of page.layout.systems) {
+    put('layout.json', { ...sy, staves: sy.staves.map((x) => x.id), barlines: sy.barlines.map((x) => x.id), groups: sy.groups.map((x) => x.id) } as never);
+    [...sy.staves, ...sy.barlines, ...sy.groups].forEach((o) => put('layout.json', o));
+  }
+  [...page.layout.cells, ...page.layout.text_blocks].forEach((o) => put('layout.json', o));
+  page.symbols.marks.forEach((o) => put('symbols.json', o));
+  return out;
+}
+
+function changes(before: Snapshot, after: Snapshot): EditResult['changes'] {
+  const a = objects(before), b = objects(after);
+  const out: EditResult['changes'] = [];
+  for (const [id, o] of b) {
+    const old = a.get(id);
+    if (!old) out.push({ file: o.file, id, op: 'add' });
+    else if (old.json !== o.json) out.push({ file: o.file, id, op: 'change' });
+  }
+  for (const [id, o] of a) if (!b.has(id)) out.push({ file: o.file, id, op: 'delete' });
+  return out;
+}
+
+class Failure extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
 export function createStandin(options: StandinOptions): Server {
   const fx = loadFixture(options.fixture);
   const original = fx.symbols.marks;
@@ -372,21 +449,18 @@ export function createStandin(options: StandinOptions): Server {
     fx.symbols.marks.push({ ...m, id: `pad${i}`, box: [m.box[0] + d, m.box[1], m.box[2] + d, m.box[3]], geometry: null, cls: m.geometry ? 'dot' : m.cls });
   }
   fx.symbols.marks = sortMarks(fx.symbols.marks);
-  const classes = [...new Set((read(options.classes).classes as { name: string }[])
-    .map((c) => c.name.replace(/_(p[+-]\d+|above|below)$/, '')))].sort();
   const pages: PageRecord[] = [];
-  const log: { page: string; label: string; before: Snapshot }[] = [];
+  const log: { id: string; page: string; call: string; files: string[]; before: Snapshot }[] = [];
+  const jobs = new Map<string, Job>();
+  let edits = 0;
+  let running: Job | null = null;
 
-  const snapshot = (p: PageRecord): Snapshot => ({
-    layout: p.layout, symbols: p.symbols, events: p.events, state: p.state, stale: p.stale, right: p.right, deleted: p.deleted,
-  });
+  const snapshot = (p: PageRecord): Snapshot =>
+    ({ layout: p.layout, symbols: p.symbols, events: p.events, state: p.state, deleted: p.deleted });
   const newPage = (): PageRecord => {
-    const number = pages.length + 1;
-    const id = String(number).padStart(4, '0');
-    const layout = { ...fx.layout, page: `standin/${id}` };
-    const symbols = { ...fx.symbols, page: layout.page };
+    const id = String(pages.length + 1).padStart(4, '0');
     const page: PageRecord = {
-      id, number, layout, symbols, events: assemble(fx, layout, symbols), state: 'read', stale: [], right: [], deleted: [],
+      id, layout: fx.layout, symbols: fx.symbols, text: fx.text, events: assemble(fx, fx.layout, fx.symbols), state: 'read', deleted: [],
     };
     pages.push(page);
     return page;
@@ -394,104 +468,141 @@ export function createStandin(options: StandinOptions): Server {
   newPage();
 
   const summary = (p: PageRecord): PageSummary => ({
-    id: p.id, number: p.number, state: p.state, flags: flags(fx, p).length, width: fx.width, height: fx.height, stale: p.stale,
+    id: p.id, page: p.layout.page, width: fx.width, height: fx.height, state: p.state, stale: [], flags: flags(fx, p).length || null,
   });
-  /** Records the page as it was, applies a change, assembles again. */
-  const change = (p: PageRecord, label: string, next: Partial<Snapshot>, state: PageState = 'edited') => {
-    log.push({ page: p.id, label, before: snapshot(p) });
-    Object.assign(p, next, { state });
+
+  /** Records the page as it was, applies a change, assembles again; the answer of an edit. */
+  const commit = (p: PageRecord, call: string, next: Partial<Snapshot>, extra: Partial<EditResult> = {}): EditResult => {
+    const before = snapshot(p);
+    Object.assign(p, next, { state: next.state ?? 'edited' });
     if (next.layout || next.symbols) p.events = assemble(fx, p.layout, p.symbols);
+    const files = [next.layout && 'layout.json', next.symbols && 'symbols.json', (next.layout || next.symbols || next.events) && 'events.json',
+      (next.layout || next.symbols) && 'flags.json'].filter((f): f is string => !!f);
+    const id = `e${++edits}`;
+    log.push({ id, page: p.id, call, files, before });
+    return { edit: id, files, changes: changes(before, snapshot(p)), assembled: true, note: null, ...extra };
+  };
+
+  /** A model run: answered at once with the job; it finishes after the read delay. */
+  const submit = (what: string, page: string[], work: () => unknown): Job => {
+    if (running) throw new Failure(409, `a model job is running (${running.id})`);
+    const job: Job = {
+      id: `j${jobs.size + 1}`, what, pages: page, state: 'running', progress: { stage: 'reading staves', done: 0, total: 1 },
+      result: null, error: null,
+    };
+    jobs.set(job.id, job);
+    running = job;
+    setTimeout(() => {
+      try {
+        job.result = work();
+        job.state = 'done';
+        job.progress = { stage: 'reading staves', done: 1, total: 1 };
+      } catch (e) {
+        job.state = 'failed';
+        job.error = { type: 'Error', message: e instanceof Error ? e.message : String(e), problems: [] };
+      }
+      running = null;
+    }, options.readDelay ?? 800);
+    return job;
+  };
+
+  const pageOf = (id: string | undefined) => {
+    const p = pages.find((x) => x.id === id);
+    if (!p) throw new Failure(404, `no page ${id}`);
+    if (running?.pages.includes(p.id)) throw new Failure(409, `page ${p.id} is being read (job ${running.id}); try again when it has finished`);
+    return p;
   };
 
   return createServer(async (req, res) => {
     try {
       await route(req, res);
     } catch (error) {
-      send(res, 500, { error: error instanceof Error ? error.message : String(error) });
+      const status = error instanceof Failure ? error.status : 500;
+      send(res, status, { error: error instanceof Error ? error.message : String(error), problems: [] });
     }
   });
 
   async function route(req: IncomingMessage, res: ServerResponse) {
     const url = new URL(req.url ?? '/', 'http://standin');
     const parts = url.pathname.split('/').filter(Boolean);
+    const json = async () => JSON.parse((await bodyOf(req)).toString('utf8') || '{}');
     if (req.method === 'OPTIONS') return send(res, 204, null);
     if (req.method === 'GET' && url.pathname === '/project') {
-      const project: Project = {
-        name: 'Trio fixture', pages: pages.map(summary), classes, history: log.length, parts: fx.parts,
-      };
+      const project: Project = { title: 'Trio fixture', fake: true, edits: log.length, job: running, pages: pages.map(summary) };
       return send(res, 200, project);
     }
+    if (req.method === 'GET' && parts[0] === 'jobs' && parts.length === 2) {
+      const job = jobs.get(parts[1]);
+      if (!job) throw new Failure(404, `no job ${parts[1]}`);
+      return send(res, 200, job);
+    }
     if (req.method === 'GET' && url.pathname === '/musicxml') {
-      return send(res, 200, musicxml(fx, pages), 'application/vnd.recordare.musicxml+xml');
+      return send(res, 200, musicxml(fx, pages), 'application/vnd.recordare.musicxml+xml; charset=utf-8');
     }
     if (req.method === 'GET' && url.pathname === '/history') {
-      return send(res, 200, { edits: log.map(({ page, label }) => ({ page, label })) });
+      return send(res, 200, { format: 'scorista-edits', version: 1, edits: log.map(({ before: _b, ...e }) => e) });
     }
     if (req.method === 'POST' && url.pathname === '/undo') {
-      const last = log.pop();
-      if (!last) return send(res, 409, { error: 'Nothing to undo.' });
+      const last = log[log.length - 1];
+      if (!last) throw new Failure(409, 'nothing to undo');
+      pageOf(last.page);
+      log.pop();
       Object.assign(pages.find((p) => p.id === last.page)!, last.before);
-      return send(res, 200, { page: last.page });
+      return send(res, 200, { undone: last.id, page: last.page, call: last.call, files: last.files });
     }
     if (req.method === 'POST' && url.pathname === '/pages') {
-      const body = await bodyOf(req);
-      if (body.length === 0) return send(res, 400, { error: 'No file.' });
-      await new Promise((r) => setTimeout(r, options.readDelay ?? 1200));
-      return send(res, 200, { pages: [newPage().id] });
+      if ((await bodyOf(req)).length === 0) throw new Failure(400, 'send the image or PDF as the request body');
+      const id = String(pages.length + 1).padStart(4, '0');
+      const job = submit(`read 1 page(s) from ${url.searchParams.get('name') ?? 'upload'}`, [id], () => ({ pages: [newPage().id] }));
+      return send(res, 202, { job, pages: [id] });
     }
-    const page = parts[0] === 'pages' ? pages.find((p) => p.id === parts[1]) : undefined;
-    if (!page) return send(res, 404, { error: `No such call: ${req.method} ${url.pathname}` });
+    if (parts[0] !== 'pages' || parts.length !== 3) throw new Failure(404, `no route ${req.method} ${url.pathname}`);
     const what = parts[2];
     if (req.method === 'GET') {
+      const page = pages.find((p) => p.id === parts[1]);
+      if (!page) throw new Failure(404, `no page ${parts[1]}`);
       if (what === 'image') return send(res, 200, readFileSync(fx.image), 'image/png');
       if (what === 'layout') return send(res, 200, page.layout);
       if (what === 'symbols') return send(res, 200, page.symbols);
       if (what === 'events') return send(res, 200, page.events);
-      if (what === 'flags') return send(res, 200, flags(fx, page));
+      if (what === 'text') return send(res, 200, page.text);
+      if (what === 'flags') return send(res, 200, { page: page.layout.page, flags: flags(fx, page) });
+      throw new Failure(404, `no route GET ${url.pathname}`);
     }
+    const page = pageOf(parts[1]);
+    const call = `${req.method} ${url.pathname}`;
     if (req.method === 'PUT' && what === 'layout') {
-      const layout: Layout = JSON.parse((await bodyOf(req)).toString('utf8'));
-      const before = geometryOf(page.layout), after = geometryOf(layout);
-      const moved = [...after.keys()].filter((id) => before.get(id) !== after.get(id));
+      const layout: Layout = await json();
+      const before = new Map(page.layout.systems.flatMap((sy) => sy.staves.map((st) => [st.id, JSON.stringify(st.lines)] as const)));
+      const moved = layout.systems.flatMap((sy) => sy.staves).filter((st) => before.get(st.id) !== JSON.stringify(st.lines)).map((st) => st.id);
       const symbols = rederive(layout, page.symbols);
-      const stale = [...new Set([...page.stale.filter((id) => after.has(id)), ...moved])];
-      const now = url.searchParams.get('reread') === 'true';
-      change(page, 'layout', { layout, symbols, stale: now ? [] : stale });
-      if (now && stale.length) {
-        page.symbols = reread(fx, page, stale);
-        page.events = assemble(fx, page.layout, page.symbols);
-      }
-      return send(res, 200, { reread: now ? stale : [], stale: page.stale });
+      if (moved.length === 0) return send(res, 200, commit(page, call, { layout, symbols }, { reread: [] }));
+      const job = submit(`read ${moved.length} staves again`, [page.id], () =>
+        commit(page, call, { layout, symbols: reread(fx, { ...snapshot(page), layout, symbols }, moved) }, { reread: moved }));
+      return send(res, 202, { job });
     }
     if (req.method === 'PUT' && what === 'symbols') {
-      const symbols: Symbols = JSON.parse((await bodyOf(req)).toString('utf8'));
+      const taken = new Set([...objects(snapshot(page)).keys()]);
+      const symbols = applySymbols(page.layout, await json(), taken);
       const ids = new Set(symbols.marks.map((m) => m.id));
       const deleted = [...new Set([...page.deleted, ...page.symbols.marks.filter((m) => !ids.has(m.id)).map((m) => m.id)])];
-      change(page, 'symbols', { symbols, deleted });
-      return send(res, 200, {});
+      return send(res, 200, commit(page, call, { symbols, deleted }));
     }
-    if (req.method === 'PUT' && what === 'events') {
-      change(page, 'events', { events: JSON.parse((await bodyOf(req)).toString('utf8')) });
-      return send(res, 200, {});
-    }
+    if (req.method === 'PUT' && what === 'events') return send(res, 200, commit(page, call, { events: await json() }));
     if (req.method === 'POST' && what === 'reread') {
-      const text = (await bodyOf(req)).toString('utf8');
-      const asked: string[] | undefined = text ? JSON.parse(text).staves : undefined;
-      const staves = asked ?? page.stale;
-      change(page, 'reread', { symbols: reread(fx, page, staves), stale: page.stale.filter((id) => !staves.includes(id)) });
-      return send(res, 200, { reread: staves });
+      const body = await json();
+      const all = page.layout.systems.flatMap((sy) => sy.staves.map((st) => st.id));
+      const staves: string[] = body.staves ?? all;
+      const unknown = staves.filter((s) => !all.includes(s));
+      if (unknown.length || !staves.length) throw new Failure(400, `no such staves on page ${page.id}: ${unknown.join(', ') || 'none given'}`);
+      const start = body.replace_person_marks
+        ? { ...snapshot(page), symbols: { ...page.symbols, marks: page.symbols.marks.filter((m) => !(m.by === 'person' && staves.includes(m.staff ?? ''))) } }
+        : snapshot(page);
+      const job = submit(`read ${staves.length} staves again`, [page.id], () => commit(page, call, { symbols: reread(fx, start, staves) }, { reread: staves }));
+      return send(res, 202, { job });
     }
-    if (req.method === 'POST' && what === 'accept') {
-      change(page, 'accept', {}, 'accepted');
-      return send(res, 200, {});
-    }
-    if (req.method === 'POST' && what === 'right') {
-      const { cell } = JSON.parse((await bodyOf(req)).toString('utf8'));
-      if (!page.layout.cells.some((c) => c.id === cell)) return send(res, 400, { error: `No cell ${cell}.` });
-      change(page, 'right', { right: [...page.right, cell] });
-      return send(res, 200, {});
-    }
-    return send(res, 404, { error: `No such call: ${req.method} ${url.pathname}` });
+    if (req.method === 'POST' && what === 'accept') return send(res, 200, { ...commit(page, call, { state: 'accepted' }), state: 'accepted' });
+    throw new Failure(404, `no route ${call}`);
   }
 }
 

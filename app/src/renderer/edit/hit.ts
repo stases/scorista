@@ -173,13 +173,15 @@ export function hitTest(p: PageIndex, x: number, y: number, tol: number, layers:
   return cell ? { kind: 'cell', id: cell } : null;
 }
 
-/** What a drag rectangle takes in: the marks and text blocks wholly inside it, of the layers that are on. */
+/**
+ * What a drag rectangle takes in: the marks wholly inside it, or where there are none the text blocks, of the layers
+ * that are on. One kind at a time, so that every edit of a selection is one call to the service and one undo.
+ */
 export function inRect(p: PageIndex, rect: Box, layers: EditLayers): Ref[] {
   const within = (b: Box) => b[0] >= rect[0] && b[1] >= rect[1] && b[2] <= rect[2] && b[3] <= rect[3];
-  return [
-    ...(layers.symbols ? p.doc.symbols.marks.filter((m) => within(m.box)).map((m) => ({ kind: 'mark' as const, id: m.id })) : []),
-    ...(layers.text ? p.doc.layout.text_blocks.filter((t) => within(t.box)).map((t) => ({ kind: 'text' as const, id: t.id })) : []),
-  ];
+  const marks = layers.symbols ? p.doc.symbols.marks.filter((m) => within(m.box)).map((m) => ({ kind: 'mark' as const, id: m.id })) : [];
+  if (marks.length) return marks;
+  return layers.text ? p.doc.layout.text_blocks.filter((t) => within(t.box)).map((t) => ({ kind: 'text' as const, id: t.id })) : [];
 }
 
 /** The cell a selection belongs to, for the note panel: the cell of a mark or text block, or of a barline's left. */

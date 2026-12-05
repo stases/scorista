@@ -2,17 +2,19 @@
 // the page shown, and the page's and the document's actions.
 
 import { useRef, useState } from 'react';
-import type { Upload } from '../../shared/service';
-import type { Flag, PageSummary } from '../../shared/stage';
+import type { Flag, Job, PageSummary } from '../../shared/stage';
 import { icon } from '../Toolbar';
 
 interface Props {
   pages: PageSummary[];
   page: string;
   onPage(id: string): void;
-  upload: Upload | null;
+  /** Pages are being added: the job reading them, once the service has started it. */
+  busy: boolean;
+  adding: Job | null;
   onAdd(file: File): void;
-  flags: Flag[];
+  /** The page's flags; null when the checks have not run on it. */
+  flags: Flag[] | null;
   current: Flag | null;
   where(flag: Flag): string;
   onFlag(flag: Flag): void;
@@ -31,23 +33,23 @@ export function Sidebar(p: Props) {
     <aside className="sidebar">
       <div className="list-head"><span>Pages</span></div>
       <div className="pages">
-        {p.pages.map((s) => (
+        {p.pages.map((s, i) => (
           <button key={s.id} className="row" aria-pressed={s.id === p.page} onClick={() => p.onPage(s.id)}>
             <span className="cls">
               <span className={`state ${s.state}`} aria-hidden="true" />
-              Page {s.number}
+              Page {i + 1}
             </span>
             <span className="meta">
               <span className="muted">{s.state}</span>
-              {s.flags > 0 && <span className="count flagged">{s.flags}</span>}
+              {!!s.flags && <span className="count flagged">{s.flags}</span>}
             </span>
           </button>
         ))}
-        {p.upload ? (
+        {p.busy ? (
           <div className="upload">
-            <span className="muted">{p.upload.phase === 'reading' ? 'Reading' : 'Sending'}</span>
-            <div className={p.upload.phase === 'reading' || p.upload.sent === null ? 'bar busy' : 'bar'}>
-              <div style={{ width: p.upload.phase === 'sending' && p.upload.sent !== null ? `${p.upload.sent * 100}%` : undefined }} />
+            <span className="muted">{p.adding?.progress?.stage ?? 'Sending'}</span>
+            <div className={p.adding?.progress?.total ? 'bar' : 'bar busy'}>
+              <div style={{ width: p.adding?.progress?.total ? `${(100 * p.adding.progress.done) / p.adding.progress.total}%` : undefined }} />
             </div>
           </div>
         ) : (
@@ -60,19 +62,19 @@ export function Sidebar(p: Props) {
         }} />
       </div>
       <div className="list-head">
-        <span>Flags <span className="muted">{p.flags.length}</span></span>
+        <span>Flags <span className="muted">{p.flags ? p.flags.length : 'not checked'}</span></span>
         <span className="group">
-          <button className="tb" aria-label="Previous flag" disabled={p.flags.length === 0} onClick={() => p.onStep(-1)}>
+          <button className="tb" aria-label="Previous flag" disabled={!p.flags?.length} onClick={() => p.onStep(-1)}>
             <svg {...icon} width="12" height="12" viewBox="0 0 14 14" strokeWidth="1.6"><path d="M9 2.5 4.5 7 9 11.5" /></svg>
           </button>
-          <button className="tb" aria-label="Next flag" disabled={p.flags.length === 0} onClick={() => p.onStep(1)}>
+          <button className="tb" aria-label="Next flag" disabled={!p.flags?.length} onClick={() => p.onStep(1)}>
             <svg {...icon} width="12" height="12" viewBox="0 0 14 14" strokeWidth="1.6"><path d="M5 2.5 9.5 7 5 11.5" /></svg>
           </button>
         </span>
       </div>
       <div className="list flags">
-        {p.flags.map((f) => (
-          <button key={f.id} className="row flag" aria-pressed={f.id === p.current?.id} onClick={() => p.onFlag(f)}>
+        {(p.flags ?? []).map((f, i) => (
+          <button key={i} className="row flag" aria-pressed={!!p.current && f.cell === p.current.cell && f.text === p.current.text} onClick={() => p.onFlag(f)}>
             <span className="where">{p.where(f)}</span>
             <span className="what">{f.text}</span>
           </button>

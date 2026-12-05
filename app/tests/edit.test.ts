@@ -9,7 +9,6 @@ import { fileURLToPath } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { cellXRange, indexLayout, measuredPosition, rawPosition, staffSpace } from '../src/shared/geometry';
 import type { Mark } from '../src/shared/stage';
-import { emptyHistory, record, redo, undo } from '../src/renderer/edit/history';
 import { boxOf, dragHandle, handles, hitTest, inRect, neighbourCell, pageIndex, type EditLayers } from '../src/renderer/edit/hit';
 import {
   addBarline, addMark, addStaff, addText, deleteRefs, marksEdited, moveBarline, moveMarks, moveRefs, moveStaff, resizeMark,
@@ -81,30 +80,34 @@ describe('marks', () => {
     expect(r.doc.symbols.marks).toHaveLength(doc.symbols.marks.length + 1);
   });
 
-  it('gives a stroke drawn as a box its geometry and the box the geometry implies', () => {
+  it('leaves the geometry of a stroke drawn as a box to the service', () => {
     const r = addMark(doc, 'stem', [700, 200, 702.5, 270]);
     const m = mark(r.doc, r.id);
-    expect(m.geometry).toEqual({ kind: 'segments', segments: [[[701.25, 200], [701.25, 270]]], offset: [1.25, 0] });
-    expect(m.box).toEqual([700, 200, 702.5, 270]);
-    expect(m.position).toBeNull();
+    expect(m).toMatchObject({ geometry: null, box: [700, 200, 702.5, 270], position: null, staff: 'st1' });
   });
 
-  it('changes a class, with geometry when the new family needs it', () => {
+  it('changes a class; a mark that changes family loses its geometry and position', () => {
     const head = heads(doc, 'c1')[0];
     const half = mark(setClass(doc, [head.id], 'notehead.half'), head.id);
     expect(half.cls).toBe('notehead.half');
     expect(half.position).toBe(head.position);
     const stem = mark(setClass(doc, [head.id], 'stem'), head.id);
-    expect(stem.geometry?.kind).toBe('segments');
-    expect(stem.position).toBeNull();
+    expect(stem).toMatchObject({ geometry: null, position: null });
+    const beam = doc.symbols.marks.find((m) => m.cls === 'beam')!;
+    expect(mark(setClass(doc, [beam.id], 'beam'), beam.id).geometry).toEqual(beam.geometry);
   });
 
-  it('resizes a curve by stretching its geometry', () => {
+  it('resizes a curve to the dragged box and leaves its geometry to the service', () => {
     const curve = doc.symbols.marks.find((m) => m.cls === 'curve')!;
     const box: Mark['box'] = [curve.box[0], curve.box[1], curve.box[2] + 40, curve.box[3]];
-    const m = mark(resizeMark(doc, curve.id, box), curve.id);
-    expect(m.box[2]).toBeGreaterThan(curve.box[2] + 30);
-    expect(m.geometry?.kind).toBe('curve');
+    expect(mark(resizeMark(doc, curve.id, box), curve.id)).toMatchObject({ box, geometry: null, by: 'person' });
+  });
+
+  it('moves a stroke with its geometry', () => {
+    const stem = doc.symbols.marks.find((m) => m.cls === 'stem')!;
+    const moved = mark(moveMarks(doc, [stem.id], 5, 0), stem.id);
+    const x = (m: Mark) => (m.geometry?.kind === 'segments' ? m.geometry.segments[0][0][0] : NaN);
+    expect(x(moved)).toBeCloseTo(x(stem) + 5, 5);
   });
 
   it('deletes marks and tells a hand edit from derived changes', () => {
@@ -223,22 +226,6 @@ describe('text', () => {
   });
 });
 
-describe('undo and redo', () => {
-  it('takes steps back and forth, and a new step drops what was undone', () => {
-    let h = emptyHistory<string>();
-    h = record(h, { page: 'p', action: 'a', entries: 1 });
-    h = record(h, { page: 'p', action: 'b', entries: 2 });
-    const u = undo(h)!;
-    expect(u.step).toMatchObject({ action: 'b', entries: 2 });
-    const r = redo(u.history)!;
-    expect(r.step.action).toBe('b');
-    expect(r.history.past.map((s) => s.action)).toEqual(['a', 'b']);
-    expect(record(u.history, { page: 'p', action: 'c', entries: 1 }).future).toEqual([]);
-    expect(undo(emptyHistory())).toBeNull();
-    expect(redo(h)).toBeNull();
-  });
-});
-
 describe('hit testing', () => {
   it('finds a notehead before the stem and the bar it lies on', () => {
     const p = pageIndex(doc);
@@ -286,6 +273,8 @@ describe('hit testing', () => {
 });
 
 // The stage-file validator of the repository (scorista.formats) on the files the edits write.
+// Strokes and curves that the app sends without geometry (resized, drawn, or of a new family) are left out: the
+// service derives their geometry before it validates.
 const python = process.env.SCORISTA_PYTHON ?? 'python3';
 const usable = spawnSync(python, ['-c', 'import sys; assert sys.version_info >= (3, 10)']).status === 0;
 
@@ -314,9 +303,8 @@ describe.runIf(usable)('the repository’s validator accepts what the edits writ
     ['a stepped notehead', (d: Doc) => stepPosition(d, head().id, -3)],
     ['a deleted mark', (d: Doc) => deleteRefs(d, [{ kind: 'mark', id: head().id }])],
     ['an added notehead', (d: Doc) => addMark(d, 'notehead.black', [600, 240, 626, 262]).doc],
-    ['an added stem, beam, curve and hairpin', (d: Doc) => ['stem', 'beam', 'curve', 'hairpin.cresc'].reduce(
-      (x, cls, i) => addMark(x, cls, [600 + 60 * i, 330, 650 + 60 * i, 345]).doc, d)],
-    ['a new class', (d: Doc) => setClass(d, [head().id], 'stem')],
+    ['a new class', (d: Doc) => setClass(d, [head().id], 'notehead.half')],
+    ['a moved stroke', (d: Doc) => moveMarks(d, [d.symbols.marks.find((m) => m.cls === 'beam')!.id], 3, -2)],
     ['a moved barline', (d: Doc) => moveBarline(d, 'b2', -190)],
     ['an added barline', (d: Doc) => addBarline(d, 'sy1', 900).doc],
     ['a deleted barline', (d: Doc) => deleteRefs(d, [{ kind: 'barline', id: 'b3' }])],

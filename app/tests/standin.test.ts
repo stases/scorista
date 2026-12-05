@@ -1,13 +1,15 @@
-// The stand-in service over HTTP: the calls the editor makes, flags that come and go with their causes, undo, and a
-// re-read that keeps what a person made.
+// The stand-in service over HTTP, through the app's client: the calls of docs/editor/service.md, jobs, flags that
+// come and go with their causes, undo of the last edit, and a re-read that keeps what a person made.
 
+import { spawn } from 'node:child_process';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { Service } from '../src/shared/service';
-import { addMark, moveStaff, stepPosition, type Doc } from '../src/renderer/edit/ops';
+import type { Job } from '../src/shared/stage';
+import { addMark, moveStaff, resizeMark, stepPosition, type Doc } from '../src/renderer/edit/ops';
 import { createStandin } from '../standin/standin';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
@@ -15,11 +17,7 @@ let server: Server;
 let service: Service;
 
 beforeEach(async () => {
-  server = createStandin({
-    fixture: path.join(ROOT, 'tests', 'data', 'fixtures', 'trio'),
-    classes: path.join(ROOT, 'src', 'scorista', 'reader', 'classes_v2.json'),
-    readDelay: 0,
-  });
+  server = createStandin({ fixture: path.join(ROOT, 'tests', 'data', 'fixtures', 'trio'), readDelay: 10 });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   service = new Service(`http://127.0.0.1:${(server.address() as AddressInfo).port}`);
 });
@@ -30,59 +28,88 @@ const doc = async (): Promise<Doc> => {
   const f = await service.page('0001');
   return { layout: f.layout, symbols: f.symbols };
 };
+const wrongHead = async () => (await service.page('0001')).flags!.find((f) => f.kind === 'low_score')!.marks[0];
 
 describe('stand-in service', () => {
-  it('serves the project, the page and the class names', async () => {
+  it('serves the project and the page', async () => {
     const p = await service.project();
-    expect(p.pages).toEqual([{ id: '0001', number: 1, state: 'read', flags: 2, width: 2480, height: 3507, stale: [] }]);
-    expect(p.classes).toContain('notehead.black');
-    expect(p.classes.some((c) => /_p[+-]\d/.test(c))).toBe(false);
+    expect(p).toMatchObject({ title: 'Trio fixture', edits: 0, job: null });
+    expect(p.pages).toEqual([{ id: '0001', page: 'fixture_trio/0001', width: 2480, height: 3507, state: 'read', stale: [], flags: 2 }]);
     const f = await service.page('0001');
-    expect(f.events.cells).toHaveLength(18);
-    expect(f.flags.map((x) => x.code)).toEqual(['score', 'duration']);
+    expect(f.events!.cells).toHaveLength(18);
+    expect(f.flags!.map((x) => x.kind)).toEqual(['low_score', 'bar_duration']);
+    expect(f.text!.blocks.find((b) => b.string === 'Violin')).toBeTruthy();
   });
 
   it('assembles again after a symbol edit, and the flag of the fixed cause goes', async () => {
-    const d = await doc();
-    const wrong = (await service.page('0001')).flags[0].marks[0];
-    await service.putSymbols('0001', stepPosition(d, wrong, -1).symbols);
+    const r = await service.putSymbols('0001', stepPosition(await doc(), await wrongHead(), -1).symbols);
+    expect(r).toMatchObject({ edit: 'e1', assembled: true });
+    expect(r.changes).toContainEqual({ file: 'symbols.json', id: expect.any(String), op: 'change' });
     const f = await service.page('0001');
-    expect(f.flags.map((x) => x.code)).toEqual(['duration']);
-    expect(f.events.cells[0].events[1].notes[0]).toMatchObject({ step: 'G', octave: 5 });
+    expect(f.flags!.map((x) => x.kind)).toEqual(['bar_duration']);
+    expect(f.events!.cells[0].events[1].notes[0]).toMatchObject({ step: 'G', octave: 5 });
     expect((await service.project()).pages[0].state).toBe('edited');
   });
 
-  it('undoes the last entry of the log', async () => {
+  it('gives a new mark an id and a stroke sent without geometry one from its box', async () => {
     const d = await doc();
-    await service.putSymbols('0001', stepPosition(d, (await service.page('0001')).flags[0].marks[0], -1).symbols);
+    const added = addMark(d, 'stem', [700, 200, 702.5, 270]);
+    const marks = added.doc.symbols.marks.map((m) => (m.id === added.id ? { ...m, id: null } : m));
+    const r = await service.putSymbols('0001', { ...added.doc.symbols, marks });
+    const id = r.changes.find((c) => c.op === 'add')!.id;
+    const stem = (await doc()).symbols.marks.find((m) => m.id === id)!;
+    expect(stem.geometry?.kind).toBe('segments');
+    const curve = d.symbols.marks.find((m) => m.cls === 'curve')!;
+    await service.putSymbols('0001', resizeMark(d, curve.id, [curve.box[0], curve.box[1], curve.box[2] + 40, curve.box[3]]).symbols);
+    expect((await doc()).symbols.marks.find((m) => m.id === curve.id)!.geometry?.kind).toBe('curve');
+  });
+
+  it('undoes the last edit of the log, one after another, and says when there is none', async () => {
+    await service.putSymbols('0001', stepPosition(await doc(), await wrongHead(), -1).symbols);
+    await service.accept('0001');
+    expect(await service.undo()).toMatchObject({ undone: 'e2', page: '0001', call: 'POST /pages/0001/accept' });
+    expect((await service.project()).pages[0].state).toBe('edited');
     await service.undo();
     expect((await service.page('0001')).flags).toHaveLength(2);
-    expect((await service.project()).history).toBe(0);
-    await expect(service.undo()).rejects.toThrow('Nothing to undo.');
+    await expect(service.undo()).rejects.toThrow('nothing to undo');
   });
 
-  it('marks a moved staff to be read again, and a re-read keeps the marks a person added', async () => {
+  it('reads a staff again as a job when its lines moved, keeping the marks a person added', async () => {
     const added = addMark(await doc(), 'notehead.black', [600, 240, 626, 262]);
-    await service.putSymbols('0001', added.doc.symbols);
-    const moved = moveStaff(await doc(), 'st1', 0, 3);
-    expect(await service.putLayout('0001', moved.layout, false)).toEqual({ reread: [], stale: ['st1'] });
-    await service.reread('0001', ['st1']);
+    const r0 = await service.putSymbols('0001', { ...added.doc.symbols, marks: added.doc.symbols.marks.map((m) => (m.id === added.id ? { ...m, id: null } : m)) });
+    const person = r0.changes.find((c) => c.op === 'add')!.id;
+    const seen: Job[] = [];
+    const before = await doc();
+    const r = await service.putLayout('0001', moveStaff(before, 'st1', 0, 3).layout, (job) => seen.push(job));
+    expect(r.reread).toEqual(['st1']);
+    expect(seen.map((j) => j.state)).toContain('running');
     const after = await doc();
-    expect(after.symbols.marks.some((m) => m.id === added.id)).toBe(true);
+    expect(after.symbols.marks.some((m) => m.id === person)).toBe(true);
     const model = after.symbols.marks.filter((m) => m.staff === 'st1' && m.by === 'model');
-    const before = added.doc.symbols.marks.filter((m) => m.staff === 'st1' && m.by === 'model');
-    expect(model).toHaveLength(before.length);
-    expect(model[0].box[1] - before.find((m) => m.id === model[0].id)!.box[1]).toBeCloseTo(3, 5);
-    expect((await service.project()).pages[0].stale).toEqual([]);
+    expect(model).toHaveLength(before.symbols.marks.filter((m) => m.staff === 'st1' && m.by === 'model').length);
+    expect(model[0].box[1] - before.symbols.marks.find((m) => m.id === model[0].id)!.box[1]).toBeCloseTo(3, 5);
   });
 
-  it('reads a moved staff again at once when asked to', async () => {
-    const moved = moveStaff(await doc(), 'st2', 0, 2);
-    expect(await service.putLayout('0001', moved.layout, true)).toEqual({ reread: ['st2'], stale: [] });
+  it('reads staves again on request', async () => {
+    expect(await service.reread('0001', ['st2'])).toMatchObject({ reread: ['st2'], edit: 'e1' });
   });
 
   it('says what it does not know', async () => {
-    await expect(service.right('0001', 'nope')).rejects.toThrow('No cell nope.');
-    await expect(service.page('0042')).rejects.toThrow('No such call: GET /pages/0042/layout');
+    await expect(service.reread('0001', ['nope'])).rejects.toThrow('no such staves on page 0001: nope');
+    await expect(service.page('0042')).rejects.toThrow('no page 0042');
+  });
+
+  it('starts from the command line as npm run standin does (Node strips the types itself)', async () => {
+    const child = spawn(process.execPath, ['--experimental-strip-types', '--no-warnings', 'standin/main.ts', '0'],
+      { cwd: fileURLToPath(new URL('..', import.meta.url)) });
+    const output = await new Promise<string>((resolve) => {
+      let text = '';
+      const done = () => resolve(text);
+      child.stdout.on('data', (d) => (text += d) && text.includes('\n') && done());
+      child.stderr.on('data', (d) => (text += d));
+      child.on('exit', done);
+    });
+    child.kill();
+    expect(output).toMatch(/^stand-in service on http:\/\/127\.0\.0\.1:\d+\n/);
   });
 });

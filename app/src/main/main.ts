@@ -181,7 +181,6 @@ function setMenu() {
       label: 'Edit',
       submenu: [
         { label: 'Undo', accelerator: 'CmdOrCtrl+Z', click: command('undo') },
-        { label: 'Redo', accelerator: 'Shift+CmdOrCtrl+Z', click: command('redo') },
         { type: 'separator' },
         { role: 'cut' },
         { role: 'copy' },
@@ -192,7 +191,6 @@ function setMenu() {
         { label: 'Delete', click: command('delete') },
         { label: 'Next Flag', click: command('next-flag') },
         { label: 'Previous Flag', click: command('previous-flag') },
-        { label: 'Mark Bar Right', click: command('mark-right') },
         { type: 'separator' },
         { label: 'Accept Page', accelerator: 'CmdOrCtrl+Enter', click: command('accept-page') },
       ],

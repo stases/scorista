@@ -15,7 +15,7 @@ const manifest = manifests.find((m) => m === `/sample/${wanted}/bundle.json`) ??
 const base = manifest?.replace(/bundle\.json$/, '');
 // The Electron menu's shortcuts with a modifier, read from the keyboard here.
 const KEYS: Record<string, Command> = {
-  '=': 'zoom-in', '+': 'zoom-in', '-': 'zoom-out', '0': 'zoom-actual', z: 'undo', Z: 'redo', Enter: 'accept-page', e: 'export',
+  '=': 'zoom-in', '+': 'zoom-in', '-': 'zoom-out', '0': 'zoom-actual', z: 'undo', Enter: 'accept-page', e: 'export',
   '/': 'keys',
 };
 const url = (path: string) => base + path.split('/').map(encodeURIComponent).join('/');
@@ -34,7 +34,7 @@ const api: ScoristaApi = {
   onBundle: () => () => {},
   onCommand: (listener) => {
     const down = (e: KeyboardEvent) => {
-      const command = (e.metaKey || e.ctrlKey) && (e.shiftKey && e.key === 'z' ? 'redo' : KEYS[e.key]);
+      const command = (e.metaKey || e.ctrlKey) && !e.shiftKey && KEYS[e.key];
       if (!command) return;
       e.preventDefault();
       listener(command);

@@ -12,20 +12,19 @@ import { hasPosition, type Ref } from './ops';
 interface Props {
   p: PageIndex;
   focus: string | null;
-  events: Map<string, Event[]>;
+  /** Events by cell; null where assembly has not run on the page. */
+  events: Map<string, Event[]> | null;
+  /** The page's events are out of date (assembly's code is missing). */
+  outOfDate: boolean;
   flags: Flag[];
   selection: Ref[];
   classes: string[];
   partName(part: string | null, staff: string): string;
-  stale: string[];
-  autoReread: boolean;
-  onAutoReread(on: boolean): void;
   onClass(ids: string[], cls: string): void;
   onStep(id: string, steps: number): void;
   onKind(id: string, kind: BarlineKind): void;
   onRole(id: string, role: TextRole): void;
   onReread(staff: string): void;
-  onRight(cell: string): void;
   onFlag(flag: Flag): void;
 }
 
@@ -36,7 +35,10 @@ const ROLE_NAMES: Record<TextRole, string> = {
 export const roleName = (r: TextRole) => ROLE_NAMES[r];
 export const kindName = (k: BarlineKind) => k.replace('_', ' ');
 
-/** A text field that filters a list of class names; Enter or a click takes one. */
+/** A class name as the formats allow it: lowercase, dot-separated, each part starting with a letter. */
+const CLASS = /^[a-z][a-z0-9]*(\.[a-z0-9]+)*$/;
+
+/** A text field that filters a list of class names; Enter takes the first match, or the name as typed in full. */
 export function ClassPicker({ value, classes, onPick }: { value: string; classes: string[]; onPick(cls: string): void }) {
   const [query, setQuery] = useState<string | null>(null);
   const list = useMemo(() => {
@@ -59,7 +61,11 @@ export function ClassPicker({ value, classes, onPick }: { value: string; classes
         onChange={(e) => setQuery(e.target.value)}
         onKeyDown={(e) => {
           e.stopPropagation();
-          if (e.key === 'Enter' && list[0]) pick(list[0]);
+          if (e.key === 'Enter') {
+            const typed = (query ?? '').trim();
+            if (list.includes(typed) || (CLASS.test(typed) && typed.includes('.'))) pick(typed);
+            else if (list[0]) pick(list[0]);
+          }
           if (e.key === 'Escape') (e.target as HTMLInputElement).blur();
         }} />
       {list.length > 0 && (
@@ -148,13 +154,7 @@ function Selected(props: Props) {
         <span className="label">Staff</span>
         <span className="muted">{props.partName(st.part, st.id)}</span>
       </div>
-      {props.stale.includes(st.id) && (
-        <div className="field"><span className="flagged">Moved</span><button className="tb text" onClick={() => props.onReread(st.id)}>Read again</button></div>
-      )}
-      <label className="check">
-        <input type="checkbox" checked={props.autoReread} onChange={(e) => props.onAutoReread(e.target.checked)} />
-        <span>Read again automatically</span>
-      </label>
+      <div className="actions"><button className="tb text" onClick={() => props.onReread(st.id)}>Read again</button></div>
     </div>
   );
 }
@@ -162,7 +162,7 @@ function Selected(props: Props) {
 export function Panel(props: Props) {
   const { p, focus } = props;
   const cell = focus ? p.layout.cell.get(focus) : undefined;
-  const events = (focus && props.events.get(focus)) || [];
+  const events = (focus && props.events?.get(focus)) || [];
   const flags = props.flags.filter((f) => f.cell === focus);
   const xml = useMemo(() => (cell && events.length ? barXml(clefOf(p, cell.id), events) : null), [p, cell, events]);
   const list = useRef<HTMLDivElement>(null);
@@ -177,7 +177,7 @@ export function Panel(props: Props) {
       <div className="head">
         <span className="part">{cell && staff ? props.partName(staff.part, staff.id) : 'No bar'}</span>
         {cell && (
-          <span className="where">{[cell.bar.number !== null && `Bar ${cell.bar.number}`, `system ${system! + 1}`].filter(Boolean).join(' · ')}</span>
+          <span className="where">{[cell.bar.number !== null && `Bar ${cell.bar.number}`, `system ${system! + 1}`, props.outOfDate && 'out of date'].filter(Boolean).join(' · ')}</span>
         )}
       </div>
       {cell && (
@@ -187,18 +187,17 @@ export function Panel(props: Props) {
       )}
       {flags.length > 0 && (
         <div className="section flags">
-          {flags.map((f) => (
-            <button key={f.id} className="row flagged" onClick={() => props.onFlag(f)}>
+          {flags.map((f, i) => (
+            <button key={i} className="row flagged" onClick={() => props.onFlag(f)}>
               <span className="flag-dot" aria-hidden="true" />
               <span>{f.text}</span>
             </button>
           ))}
-          <div className="actions"><button className="tb text" onClick={() => props.onRight(focus!)}>Mark right</button></div>
         </div>
       )}
       {cell && (
         <div className="list notes" ref={list}>
-          {events.length === 0 && <div className="row muted">No notes</div>}
+          {events.length === 0 && <div className="row muted">{props.events ? 'No notes' : 'Not assembled'}</div>}
           {voices.map(([voice, list]) => (
             <div key={voice}>
               {voices.length > 1 && <div className="voice">Voice {voice}</div>}

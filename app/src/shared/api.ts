@@ -5,7 +5,7 @@ import type { Transport } from './service';
 
 /** Menu commands. The editor's carry their shortcut in the menu, but the window reads the keys itself. */
 export const EDIT_COMMANDS = [
-  'edit-mode', 'undo', 'redo', 'delete', 'next-flag', 'previous-flag', 'mark-right', 'accept-page', 'export', 'keys',
+  'edit-mode', 'undo', 'delete', 'next-flag', 'previous-flag', 'accept-page', 'export', 'keys',
 ] as const;
 export type Command = 'zoom-in' | 'zoom-out' | 'zoom-actual' | (typeof EDIT_COMMANDS)[number];
 

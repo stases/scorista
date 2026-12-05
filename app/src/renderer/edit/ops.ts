@@ -5,7 +5,7 @@
 // canonical order of marks and text blocks. The service checks and keeps what is sent; it does not have to repair it.
 
 import {
-  anchor, cellAt, crossingX, derivedBox, indexLayout, lineY, measuredPosition, nearestStaff, positionY, rawPosition,
+  anchor, cellAt, crossingX, indexLayout, lineY, measuredPosition, nearestStaff, positionY, rawPosition,
   round2, sortMarks, sortText, staffBox, staffSpace, staffXRange, type LayoutIndex,
 } from '../../shared/geometry';
 import type {
@@ -27,7 +27,6 @@ export interface Ref {
 export const PERSON: Agent = { kind: 'person', name: 'owner' };
 
 export const family = (cls: string) => cls.split('.', 1)[0];
-const STROKES: Record<string, number> = { stem: 1, beam: 1, ledger: 1, hairpin: 2 };
 const POSITIONED = ['notehead', 'accidental', 'clef'];
 export const isNotehead = (cls: string) => family(cls) === 'notehead';
 export const hasPosition = (cls: string) => POSITIONED.includes(family(cls));
@@ -67,46 +66,6 @@ function moveGeometry(g: Geometry | null, dx: number, dy: number): Geometry | nu
   if (g === null) return null;
   if (g.kind === 'segments') return { ...g, segments: g.segments.map(([p, q]) => [translate(p, dx, dy), translate(q, dx, dy)]) };
   return { ...g, points: g.points.map((p) => translate(p, dx, dy)) as [Point, Point, Point, Point] };
-}
-
-/** The geometry a stroke or curve of a family gets when it is drawn as a box. */
-export function geometryFor(cls: string, box: Box): Geometry | null {
-  const [x0, y0, x1, y1] = box;
-  const f = family(cls);
-  const cx = round2((x0 + x1) / 2), cy = round2((y0 + y1) / 2);
-  if (f === 'stem') return { kind: 'segments', segments: [[[cx, y0], [cx, y1]]], offset: [round2(Math.max(0.5, (x1 - x0) / 2)), 0] };
-  if (f === 'beam' || f === 'ledger') {
-    return { kind: 'segments', segments: [[[x0, cy], [x1, cy]]], offset: [0, round2(Math.max(0.5, (y1 - y0) / 2))] };
-  }
-  if (f === 'hairpin') {
-    const open: [Point, Point][] = cls === 'hairpin.dim'
-      ? [[[x0, y0 + 1], [x1, cy]], [[x0, y1 - 1], [x1, cy]]]
-      : [[[x0, cy], [x1, y0 + 1]], [[x0, cy], [x1, y1 - 1]]];
-    return { kind: 'segments', segments: open.map(([p, q]) => [[round2(p[0]), round2(p[1])], [round2(q[0]), round2(q[1])]]), offset: [0, 1] };
-  }
-  if (f === 'curve') {
-    const w = round2(Math.max(1, Math.min(4, (y1 - y0) / 4)));
-    const h = w / 2;
-    return {
-      kind: 'curve',
-      points: [[x0 + h, y1 - h], [x0 + (x1 - x0) / 3, y0 + h], [x1 - (x1 - x0) / 3, y0 + h], [x1 - h, y1 - h]]
-        .map(([x, y]) => [round2(x), round2(y)]) as [Point, Point, Point, Point],
-      width: w,
-    };
-  }
-  return null;
-}
-
-/** The geometry of a mark stretched from its box to another box. */
-function fitGeometry(g: Geometry, from: Box, to: Box): Geometry {
-  const sx = from[2] > from[0] ? (to[2] - to[0]) / (from[2] - from[0]) : 1;
-  const sy = from[3] > from[1] ? (to[3] - to[1]) / (from[3] - from[1]) : 1;
-  const map = (p: Point): Point => [round2(to[0] + (p[0] - from[0]) * sx), round2(to[1] + (p[1] - from[1]) * sy)];
-  if (g.kind === 'segments') {
-    const offset: Point = [round2(g.offset[0] * sx), round2(g.offset[1] * sy)];
-    return { ...g, segments: g.segments.map(([p, q]) => [map(p), map(q)]), offset: offset[0] === 0 && offset[1] === 0 ? g.offset : offset };
-  }
-  return { ...g, points: g.points.map(map) as [Point, Point, Point, Point], width: round2(g.width * Math.min(sx, sy)) || g.width };
 }
 
 const shiftBox = (b: Box, dx: number, dy: number): Box => [round2(b[0] + dx), round2(b[1] + dy), round2(b[2] + dx), round2(b[3] + dy)];
@@ -164,41 +123,38 @@ export function moveMarks(doc: Doc, ids: string[], dx: number, dy: number): Doc 
     : m)));
 }
 
-/** Gives a mark a new box; a stroke or curve is stretched with it and keeps the box its geometry implies. */
+/**
+ * Gives a mark a new box. A stroke or curve loses its geometry: the service derives it from the box and the ink
+ * (docs/editor/service.md, PUT symbols), as it does for the reader's boxes.
+ */
 export function resizeMark(doc: Doc, id: string, box: Box): Doc {
   const index = indexLayout(doc.layout);
   const to = box.map(round2) as Box;
-  return withMarks(doc, doc.symbols.marks.map((m) => {
-    if (m.id !== id) return m;
-    const geometry = m.geometry && fitGeometry(m.geometry, m.box, to);
-    return place(index, touch({ ...m, geometry, box: geometry ? derivedBox(geometry) : to }), false);
-  }));
+  return withMarks(doc, doc.symbols.marks.map((m) => (m.id === id ? place(index, touch({ ...m, geometry: null, box: to }), false) : m)));
 }
 
-/** Adds a mark of a class drawn as a box; returns the new state and the mark's id. */
+/**
+ * Adds a mark of a class drawn as a box; returns the new state and the mark's id. The id is the app's until the
+ * service gives the mark its own (a new mark is sent without one); a stroke's or curve's geometry is the service's.
+ */
 export function addMark(doc: Doc, cls: string, box: Box): { doc: Doc; id: string } {
   const index = indexLayout(doc.layout);
   const id = freshId(doc);
-  const to = box.map(round2) as Box;
-  const geometry = geometryFor(cls, to);
   const mark: Mark = {
-    id, cls, box: geometry ? derivedBox(geometry) : to, geometry, open: [], staff: null, cell: null, position: null,
+    id, cls, box: box.map(round2) as Box, geometry: null, open: [], staff: null, cell: null, position: null,
     by: 'person', score: null,
   };
   return { doc: withMarks(doc, [...doc.symbols.marks, place(index, mark, true)]), id };
 }
 
-/** Changes the class of marks; a mark whose family changes between box and stroke gets the geometry of its box. */
+/** Changes the class of marks; a stroke or curve keeps its geometry only within its own family. */
 export function setClass(doc: Doc, ids: string[], cls: string): Doc {
   const index = indexLayout(doc.layout);
   const chosen = new Set(ids);
   return withMarks(doc, doc.symbols.marks.map((m) => {
     if (!chosen.has(m.id) || m.cls === cls) return m;
-    const keep = m.geometry !== null && (STROKES[family(cls)] !== undefined || family(cls) === 'curve')
-      && (m.geometry.kind === 'curve') === (family(cls) === 'curve');
-    const geometry = keep ? m.geometry : geometryFor(cls, m.box);
-    const position = family(m.cls) === family(cls) ? m.position : null;
-    return place(index, touch({ ...m, cls, geometry, box: geometry ? derivedBox(geometry) : m.box, position }), false);
+    const same = family(m.cls) === family(cls);
+    return place(index, touch({ ...m, cls, geometry: same ? m.geometry : null, position: same ? m.position : null }), false);
   }));
 }
 

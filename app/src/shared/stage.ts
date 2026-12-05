@@ -155,44 +155,70 @@ export interface Events extends Header {
   cells: { cell: string; events: Event[] }[];
 }
 
-/** One doubtful thing the checks found in a cell: a short code, a short text to show, and the marks it concerns. */
+/** One doubtful thing the checks found (scorista.checks.flags): its cell (null outside every cell), its kind, the
+ * marks it concerns and a short text. */
 export interface Flag {
-  id: string;
-  cell: string;
-  code: string;
-  text: string;
+  cell: string | null;
+  kind: string;
   marks: string[];
+  text: string;
+}
+
+export interface TextFile extends Header {
+  blocks: { block: string; string: string; role: TextRole; by: By; score: number | null }[];
 }
 
 export type PageState = 'read' | 'edited' | 'accepted';
 
 export interface PageSummary {
+  /** The page's folder: four digits. */
   id: string;
-  /** The page's number in the document, from 1. */
-  number: number;
-  state: PageState;
-  flags: number;
+  /** The page id the stage files carry. */
+  page: string;
   width: number;
   height: number;
-  /** Staves whose geometry changed since they were last read. */
+  state: PageState;
+  /** Stages that are out of date because their code is missing: "events", "flags". */
   stale: string[];
+  /** Number of flags; null without flags.json. */
+  flags: number | null;
+}
+
+/** A model run of the service: reading pages or staves. */
+export interface Job {
+  id: string;
+  what: string;
+  pages: string[];
+  state: 'running' | 'done' | 'failed';
+  progress: { stage: string; done: number; total: number } | null;
+  result: unknown;
+  error: { type: string; message: string; problems: string[] } | null;
 }
 
 export interface Project {
-  name: string;
-  pages: PageSummary[];
-  /** The class names the symbol reader can output, for the class list of a mark. */
-  classes: string[];
+  title: string;
+  fake: boolean;
   /** Number of entries in the edit log. */
-  history: number;
-  /** The parts of the document with their names, where known; staves without one are named by their place. */
-  parts?: { id: string; name: string }[];
+  edits: number;
+  job: Job | null;
+  pages: PageSummary[];
 }
 
-/** What a page holds for the editor. */
+/** What an edit wrote: its log entry, the files, and every object added, changed or deleted. */
+export interface EditResult {
+  edit: string | null;
+  files: string[];
+  changes: { file: string; id: string; op: 'add' | 'change' | 'delete' }[];
+  reread?: string[];
+  assembled?: boolean;
+  note?: string | null;
+}
+
+/** What a page holds for the editor; events, flags and text are null where the stage has not run. */
 export interface PageFiles {
   layout: Layout;
   symbols: Symbols;
-  events: Events;
-  flags: Flag[];
+  events: Events | null;
+  flags: Flag[] | null;
+  text: TextFile | null;
 }

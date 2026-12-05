@@ -1,8 +1,9 @@
-// The editor's client of the local service (docs/editor/PLAN.md, "The service"). Requests go through a transport:
-// the browser's fetch in the browser entry, the main process in the Electron app (so that the window itself has no
-// network access). Every call either returns what the service sent or throws with the service's own message.
+// The editor's client of the local service, as docs/editor/service.md (branch m2/service) specifies its calls.
+// Requests go through a transport: the browser's fetch in the browser entry, the main process in the Electron app
+// (so that the window itself has no network access). Calls that run a model answer 202 with a job, which is polled
+// until it is done. Every call either returns what the service sent or throws with the service's own message.
 
-import type { Events, Flag, Layout, PageFiles, Project, Symbols } from './stage';
+import type { EditResult, Events, Flag, Job, Layout, Mark, PageFiles, Project, Symbols, TextFile } from './stage';
 
 export const DEFAULT_SERVICE = 'http://127.0.0.1:8765';
 
@@ -26,58 +27,87 @@ export const fetchTransport: Transport = async ({ method, url, body, type }) => 
   return { status: r.status, type: r.headers.get('content-type') ?? '', body: await r.arrayBuffer() };
 };
 
-/** Where an addition of pages stands: sending the file (with the share sent, when known), then the models read it. */
-export type Upload = { phase: 'sending'; sent: number | null } | { phase: 'reading' };
+/** How far a model run is: what it does now, and how many of how many it has done. */
+export type Progress = (job: Job) => void;
 
-export interface PutResult {
-  /** Staves read again by this call. */
-  reread: string[];
-  /** Staves whose geometry changed and that have not been read again. */
-  stale: string[];
+/** symbols.json as sent: a new mark has no id yet (the service gives it one). */
+export type OutgoingSymbols = Omit<Symbols, 'marks'> & { marks: (Omit<Mark, 'id'> & { id: string | null })[] };
+
+/** An answer other than 2xx: the service's message and, from its validator, what is wrong. */
+export class ServiceError extends Error {
+  constructor(message: string, readonly status: number, readonly problems: string[] = []) {
+    super(problems.length ? `${message}: ${problems[0]}` : message);
+  }
 }
 
 const text = (b: ArrayBuffer) => new TextDecoder().decode(b);
+const POLL_MS = 250;
 
 export class Service {
   constructor(readonly base: string, private readonly transport: Transport = fetchTransport) {}
 
-  private async call(method: ServiceRequest['method'], path: string, body?: unknown): Promise<ServiceResponse> {
+  private async call(method: ServiceRequest['method'], path: string, body?: unknown, type?: string): Promise<ServiceResponse> {
     const request: ServiceRequest = { method, url: this.base.replace(/\/+$/, '') + path };
-    if (body instanceof ArrayBuffer) request.body = body;
+    if (body instanceof ArrayBuffer) [request.body, request.type] = [body, type];
     else if (body !== undefined) [request.body, request.type] = [JSON.stringify(body), 'application/json'];
     let r: ServiceResponse;
     try {
       r = await this.transport(request);
     } catch {
-      throw new Error(`No service at ${this.base}`);
+      throw new ServiceError(`No service at ${this.base}`, 0);
     }
     if (r.status < 200 || r.status >= 300) {
-      let message = `${method} ${path}: ${r.status}`;
+      let message = `${method} ${path}: ${r.status}`, problems: string[] = [];
       try {
-        message = JSON.parse(text(r.body)).error ?? message;
+        const e = JSON.parse(text(r.body));
+        message = e.error ?? message;
+        problems = e.problems ?? [];
       } catch { /* not JSON: keep the status */ }
-      throw new Error(message);
+      throw new ServiceError(message, r.status, problems);
     }
     return r;
   }
 
-  private async json<T>(method: ServiceRequest['method'], path: string, body?: unknown): Promise<T> {
+  /** A JSON call; a 202 answer is a job, polled until it is done, whose result is returned. */
+  private async json<T>(method: ServiceRequest['method'], path: string, body?: unknown, progress?: Progress): Promise<T> {
     const r = await this.call(method, path, body);
-    const t = text(r.body);
-    return (t ? JSON.parse(t) : {}) as T;
+    const answer = JSON.parse(text(r.body) || '{}');
+    return (r.status === 202 ? await this.wait(answer.job, progress) : answer) as T;
+  }
+
+  /** Polls a job until it is done; a failed job throws with its error. */
+  async wait(job: Job, progress?: Progress): Promise<unknown> {
+    for (;;) {
+      progress?.(job);
+      if (job.state === 'done') return job.result;
+      if (job.state === 'failed') throw new ServiceError(job.error?.message ?? `${job.what} failed`, 500, job.error?.problems);
+      await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+      job = await this.json<Job>('GET', `/jobs/${encodeURIComponent(job.id)}`);
+    }
   }
 
   project = () => this.json<Project>('GET', '/project');
 
+  /** A stage file, or null where its stage has not run (404). */
+  private async optional<T>(path: string): Promise<T | null> {
+    try {
+      return await this.json<T>('GET', path);
+    } catch (e) {
+      if (e instanceof ServiceError && e.status === 404) return null;
+      throw e;
+    }
+  }
+
   async page(id: string): Promise<PageFiles> {
     const at = `/pages/${encodeURIComponent(id)}`;
-    const [layout, symbols, events, flags] = await Promise.all([
+    const [layout, symbols, events, flags, textFile] = await Promise.all([
       this.json<Layout>('GET', `${at}/layout`),
       this.json<Symbols>('GET', `${at}/symbols`),
-      this.json<Events>('GET', `${at}/events`),
-      this.json<Flag[]>('GET', `${at}/flags`),
+      this.optional<Events>(`${at}/events`),
+      this.optional<{ page: string; flags: Flag[] }>(`${at}/flags`),
+      this.optional<TextFile>(`${at}/text`),
     ]);
-    return { layout, symbols, events, flags };
+    return { layout, symbols, events, flags: flags?.flags ?? null, text: textFile };
   }
 
   /** A URL the window can show the page image from. */
@@ -86,52 +116,32 @@ export class Service {
     return URL.createObjectURL(new Blob([r.body], { type: r.type || 'image/png' }));
   }
 
-  putLayout = (id: string, layout: Layout, reread: boolean) =>
-    this.json<PutResult>('PUT', `/pages/${encodeURIComponent(id)}/layout?reread=${reread}`, layout);
+  /** The edited layout; a staff whose geometry changed is read again (a job). */
+  putLayout = (id: string, layout: Layout, progress?: Progress) =>
+    this.json<EditResult>('PUT', `/pages/${encodeURIComponent(id)}/layout`, layout, progress);
 
-  putSymbols = (id: string, symbols: Symbols) => this.json<object>('PUT', `/pages/${encodeURIComponent(id)}/symbols`, symbols);
+  putSymbols = (id: string, symbols: OutgoingSymbols) =>
+    this.json<EditResult>('PUT', `/pages/${encodeURIComponent(id)}/symbols`, symbols);
 
-  reread = (id: string, staves?: string[]) =>
-    this.json<{ reread: string[] }>('POST', `/pages/${encodeURIComponent(id)}/reread`, staves ? { staves } : {});
+  reread = (id: string, staves: string[], progress?: Progress) =>
+    this.json<EditResult>('POST', `/pages/${encodeURIComponent(id)}/reread`, { staves }, progress);
 
-  accept = (id: string) => this.json<object>('POST', `/pages/${encodeURIComponent(id)}/accept`, {});
+  // Without a body: the service's accept call reads none.
+  accept = (id: string) => this.json<EditResult>('POST', `/pages/${encodeURIComponent(id)}/accept`);
 
-  /** Marks a cell as right as it stands: its flags go away. */
-  right = (id: string, cell: string) => this.json<object>('POST', `/pages/${encodeURIComponent(id)}/right`, { cell });
-
-  undo = () => this.json<{ page: string }>('POST', '/undo', {});
+  /** Undoes the last edit of the log (the service keeps no redo). */
+  undo = () => this.json<{ undone: string; page: string; call: string; files: string[] }>('POST', '/undo', {});
 
   async musicxml(): Promise<string> {
     return text((await this.call('GET', '/musicxml')).body);
   }
 
-  /** Sends an image or a PDF; the service reads its pages and returns their ids. */
-  async addPages(file: File, progress: (u: Upload) => void): Promise<string[]> {
-    progress({ phase: 'sending', sent: 0 });
-    const bytes = await file.arrayBuffer();
-    const path = `/pages?name=${encodeURIComponent(file.name)}`;
-    const request: ServiceRequest = { method: 'POST', url: this.base.replace(/\/+$/, '') + path, body: bytes, type: file.type || 'application/octet-stream' };
-    // The share sent is only known where the transport is the browser's.
-    const done = this.transport === fetchTransport ? xhr(request, progress) : this.transport(request);
-    if (this.transport !== fetchTransport) progress({ phase: 'reading' });
-    const r = await done.catch(() => {
-      throw new Error(`No service at ${this.base}`);
-    });
-    if (r.status < 200 || r.status >= 300) throw new Error(`Adding ${file.name}: ${r.status}`);
-    return (JSON.parse(text(r.body)) as { pages: string[] }).pages;
+  /** Sends an image or a PDF; the service reads its pages (a job) and returns their ids. */
+  async addPages(file: File, progress?: Progress): Promise<string[]> {
+    const r = await this.call('POST', `/pages?name=${encodeURIComponent(file.name)}`, await file.arrayBuffer(),
+      file.type || 'application/octet-stream');
+    const answer = JSON.parse(text(r.body));
+    if (r.status === 202) await this.wait(answer.job, progress);
+    return answer.pages;
   }
-}
-
-function xhr(request: ServiceRequest, progress: (u: Upload) => void): Promise<ServiceResponse> {
-  return new Promise((resolve, reject) => {
-    const x = new XMLHttpRequest();
-    x.open(request.method, request.url);
-    x.responseType = 'arraybuffer';
-    if (request.type) x.setRequestHeader('content-type', request.type);
-    x.upload.onprogress = (e) => progress({ phase: 'sending', sent: e.lengthComputable ? e.loaded / e.total : null });
-    x.upload.onload = () => progress({ phase: 'reading' });
-    x.onload = () => resolve({ status: x.status, type: x.getResponseHeader('content-type') ?? '', body: x.response });
-    x.onerror = () => reject(new Error('network'));
-    x.send(request.body ?? null);
-  });
 }
