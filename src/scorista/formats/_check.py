@@ -158,23 +158,24 @@ def map_of(key: Checker, value: Checker) -> Checker:
     return check
 
 
-def obj(fields: dict[str, Checker]) -> Checker:
+def obj(fields: dict[str, Checker], optional: tuple = ()) -> Checker:
     """A JSON object with exactly the keys of `fields`, in that order, each value passing
-    its checker."""
+    its checker. Keys named in `optional` may be absent (fields added after a file kind's
+    first version); the keys present keep the listed order."""
 
     def check(v, where, problems):
         if not isinstance(v, dict):
             problems.append(f"{where}: expected a JSON object, got {show(v)}")
             return False
-        missing = [k for k in fields if k not in v]
+        missing = [k for k in fields if k not in v and k not in optional]
         unknown = [k for k in v if k not in fields]
         if missing or unknown:
             problems.append(f"{where}: missing keys {missing}, unknown keys {unknown}")
             return False
-        if list(v) != list(fields):
+        if list(v) != [k for k in fields if k in v]:
             problems.append(f"{where}: keys not in the specified order {list(fields)}")
             return False
-        return all([fields[k](v[k], f"{where}.{k}", problems) for k in fields])
+        return all([fields[k](v[k], f"{where}.{k}", problems) for k in fields if k in v])
 
     return check
 

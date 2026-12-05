@@ -4,7 +4,7 @@ This file specifies the files that pipeline stages write and read: what a page i
 
 The formats follow the owner's decisions of 2026-12-04 in `docs/decisions.md`: inference-visible fields only in the symbols file, beams and stems per stroke, a layout file that maps rows to parts and cells to bars, one end-to-end example, and full provenance per rendered page. Where this file and `PLAN.md` differ, this file holds for the file formats and `docs/decisions.md` holds above both.
 
-Events and the score model (sections 10 and 11) are a first version, revised in milestone M2; section 12 lists what they cannot hold yet.
+Events (section 10) were revised in milestone M2 by additive fields; the score model (section 11) is a first version; section 12 lists what they cannot hold yet.
 
 ## 1. Terms
 
@@ -405,14 +405,14 @@ One row per cell for slicing results later (decision 5). The provenance of the c
 
 All fields except `clefs` and `key` are recomputed by the validator from symbols.json, events.json and page.json; `clefs` and `key` come from the score. Features that slices will need but the row does not hold yet (tuplets, grace notes, pickups, transposing parts) are listed in section 12.
 
-## 10. events.json (first version, revised in M2)
+## 10. events.json (revised in M2)
 
-The assembler's output: per cell, the notes and rests it reads.
+The assembler's output: per cell, the notes and rests it reads from the cell's marks, the clef, key and time signatures printed in the cell, and the ties and slurs that start in it. Ground truth written by the generator has the same structure; it carries pitches and lacks the fields marked "M2" below, which a version 1 reader treats as optional (they are absent from every ground-truth file rendered before M2, and present in every assembled file). How the assembler fills them is in `docs/assembly.md`.
 
 | Field | Type | Meaning |
 |---|---|---|
 | header | | `format` `"scorista-events"`, `version`, `page`, `kind`, `producer`, `edited_by` |
-| `cells` | list of `{cell, events}` | In layout.json's cell order, each cell at most once; in ground truth every cell, each with at least one event. |
+| `cells` | list of `{cell, events, signs, spans}` | In layout.json's cell order, each cell at most once; in ground truth every cell, each with at least one event. The assembler lists every cell, an empty one with no events. `signs` and `spans` (M2) are absent from ground truth. |
 
 | Event field | Type | Meaning |
 |---|---|---|
@@ -423,18 +423,48 @@ The assembler's output: per cell, the notes and rests it reads.
 | `voice` | integer ≥ 1 | Voice within the staff. Voice numbers are compared up to consistent renaming. |
 | `grace` | true or false | |
 | `visible` | true or false | False for events the score hides (ground truth only; every predicted event is visible). |
-| `notes` | list of notes | Low to high: by octave and step, then by alteration (an enharmonic pair such as E♯ and F lists the lower step first). A unison played on two strings lists its pitch twice, one note per notehead. |
-| `articulations` | list of strings | MusicXML articulation names: `"staccato"`, `"accent"`, `"tenuto"`, `"strong-accent"`, ... |
+| `notes` | list of notes | Low to high: by octave and step, then by alteration (an enharmonic pair such as E♯ and F lists the lower step first); without a pitch, by staff position. A unison played on two strings lists its pitch twice, one note per notehead. |
+| `articulations` | list of strings | MusicXML articulation and technical names: `"staccato"`, `"accent"`, `"tenuto"`, `"strong-accent"`, `"up-bow"`, `"breath-mark"`, ... |
+| `type` (M2) | string or null | The notated value: `"breve"`, `"whole"`, `"half"`, `"quarter"`, `"eighth"`, `"16th"`, `"32nd"`, `"64th"`, `"128th"` (MusicXML names); null for a whole-bar rest. |
+| `dots` (M2) | integer ≥ 0 | Augmentation dots. |
+| `tuplet` (M2) | `{actual, normal}` or null | The tuplet the event belongs to: `actual` notes in the time of `normal` (a triplet is 3 and 2). Where a group starts and stops follows from consecutive events with the same tuplet. |
+| `whole_bars` (M2) | integer ≥ 1 or null | Set on a rest that fills whole bars: 1 for a whole-bar rest, n for a multi-bar rest. The assembler gives it the length of the time signature printed on the page, or of the bar as the other staves read it; the score stage replaces that by the length of the time signature in force. |
+| `stem` (M2) | `"up"`, `"down"` or null | Stem direction; null without a stem. |
+| `beams` (M2) | list of `{level, value}` | Beams at the event's stem, level 1 the outermost (eighths), `value` one of `"begin"`, `"continue"`, `"end"`, `"forward hook"`, `"backward hook"` (MusicXML). |
+| `tremolo` (M2) | `{type, strokes}` or null | `type` `"single"` (strokes through one stem) or `"start"` and `"stop"` (the two notes of a fingered tremolo, each lasting half its notated value); `strokes` the number of tremolo strokes. |
+| `notations` (M2) | list of strings | Marks on the event that are not articulations, MusicXML names: `"fermata"`, `"trill-mark"`, `"turn"`, `"inverted-turn"`, `"inverted-mordent"`, `"tremblement"`. |
+| `marks` (M2) | list of mark ids | Every mark of symbols.json the event was read from: noteheads, stem, beams (a beam stroke is listed by every event it joins), flags, accidentals, dots, articulations, tremolo strokes, tuplet numbers and brackets, grace slashes. The editor selects an event's ink with it; the checks find marks that no event uses. |
 
 | Note field | Type | Meaning |
 |---|---|---|
 | `id` | id | |
-| `step` | `"A"` to `"G"` | Written pitch. |
-| `alter` | integer −3 to 3 | Chromatic alteration of the written pitch, key signature and accidentals in the bar applied: F in G major is `"F"` with alter 1; a printed natural holds to the end of the bar. |
-| `octave` | integer −1 to 10 | Written octave, scientific (C4 is middle C). Under an octave line the written pitch is given. |
-| `tie` | true or false | A tie starts at this note. Usually its end is the next note of the same pitch in the same voice, which may be in the next cell, system or page; it may also be in another voice, spelled enharmonically, or missing. Which note it ends on is `tie_to` of section 12. |
+| `step` | `"A"` to `"G"`, or null | Written pitch. Null in the assembler's output: the assembler reads staff positions, and the score stage applies clef, key, octave lines and the bar's accidentals. Step, alter and octave are all set or all null, and set in ground truth. |
+| `alter` | integer −3 to 3, or null | Chromatic alteration of the written pitch, key signature and accidentals in the bar applied: F in G major is `"F"` with alter 1; a printed natural holds to the end of the bar. |
+| `octave` | integer −1 to 10, or null | Written octave, scientific (C4 is middle C). Under an octave line the written pitch is given. |
+| `tie` | true or false | A tie starts at this note. Usually its end is the next note of the same pitch in the same voice, which may be in the next cell, system or page; it may also be in another voice, spelled enharmonically, or missing. The assembler sets it for every span of kind `"tie"` that starts at the note, including one that leaves the system. |
+| `position` (M2) | integer or null | The staff position of the notehead (section 2). Required when the pitch is null. |
+| `accidental` (M2) | string or null | The accidental printed before this notehead, MusicXML name: `"sharp"`, `"flat"`, `"natural"`, `"double-sharp"`, `"flat-flat"`; null when none is printed. A key signature's accidentals are a sign, never a note's. |
+| `head` (M2) | mark id or null | The notehead mark. |
 
-Events in a cell are sorted by onset, then voice, grace notes before the note they precede.
+A sign (M2) is a clef, key or time signature printed in the cell, whether it changes the staff's state or repeats it at a system start; the score stage decides which (score.json keeps only changes).
+
+| Sign field | Type | Meaning |
+|---|---|---|
+| `kind` | `"clef"`, `"key"`, `"time"` | |
+| `onset` | fraction | The onset of the first event printed after it in the cell (0 for signs at the cell's start); the end of the bar when nothing follows. |
+| `value` | object | As in a score.json change of the same kind: `{sign, line, octave}`, `{fifths}`, `{beats, beat_type}`. A common-time sign is 4/4, a cut-time sign 2/2. A key signature is read from its accidentals alone: n sharps is n, n flats −n, naturals before them are dropped, and naturals alone are 0. |
+| `marks` | list of mark ids | The clef, the key signature's accidentals, the time signature's digits. |
+
+A span (M2) is a curve mark that starts in the cell (its owning cell, section 7), read as a tie or a slur.
+
+| Span field | Type | Meaning |
+|---|---|---|
+| `mark` | mark id | The curve. |
+| `kind` | `"tie"` or `"slur"` | A tie joins two noteheads at one staff position and starts at the side of its first head (or after its dots); a slur is any other curve. For a fragment that leaves the system, the kind is read from the end that is on this system. |
+| `start`, `end` | note id or null | The notes at its two ends, possibly in another cell of the page. Null where the curve leaves the system (its `open` side) or where no note is near the end; the second is flagged. |
+| `open` | list of `"left"`, `"right"` | The mark's `open` sides, copied: where the stitcher must find the continuation on the next or previous system. |
+
+Events in a cell are sorted by onset, then voice, grace notes before the note they precede, then from left to right.
 
 ## 11. score.json (first version, revised in M2)
 
@@ -465,15 +495,15 @@ What the first version cannot store, for M2's revision. None of these is built n
 
 | Gap | What is missing | Fields to add in M2 |
 |---|---|---|
-| Slurs | The fixture's slur has no record after symbols; the exporter cannot write it. | Score-level `spans`: `{id, kind: "slur", start: {part, bar, event, note}, end: {...}, placement}`. |
-| Tie endpoints | `tie: true` says a tie starts, not whether its target was found; a corrected target cannot be stored. | Per note `tie_to` (note id or `"unresolved"`), and in the score the resolved target. |
+| Slurs | events.json has them per cell since M2 (`spans`); score.json does not yet. | Score-level `spans`: `{id, kind: "slur", start: {part, bar, event, note}, end: {...}, placement}`. |
+| Tie endpoints | `tie: true` says a tie starts, not whether its target was found. Since M2, events.json `spans` name both ends of a tie or slur within a page and mark the ends that leave a system; a target across a system or page break, or a corrected one, cannot be stored. | Per note `tie_to` (note id or `"unresolved"`), and in the score the resolved target. |
 | Directions | Dynamics, tempo, words ("cresc.", "pizz."), with their onset and staff. | Per measure `directions: [{onset, kind: "dynamic" | "tempo" | "words", text, placement, block}]`, `block` linking the text block. |
 | Hairpins | Start and stop of a crescendo or diminuendo. | `spans` of kind `"cresc"` / `"dim"` with start and end onsets. |
 | Barlines and repeats | Final barline style, repeat signs, first and second endings and their association with the repeat. | Per bar `barline: {left, right}` (style, repeat direction), `endings: [{number, start bar, end bar}]`. |
-| Written rhythm | Notated type, dots, tuplet ratio and bracket; durations alone cannot print a triplet. | Per event `type` (`"quarter"`, ...), `dots`, `tuplet: {actual, normal, start/stop}`. |
-| Beam grouping | Which events are beamed together and at which levels. | Per event `beams: [{level, value: begin | continue | end | forward hook | backward hook}]`. |
-| Multi-bar rest | One cell covering several bars has no export form. | An event or measure field `multirest: count`, expanded to whole-bar rests in the score. |
-| Links to marks | Events carry no reference to the marks they were read from, so the app cannot select the ink of an event, and an edit of an event cannot be traced to its marks. | Per event and note `marks: [mark ids]` in predictions (public ids only). |
+| Written rhythm | In events.json since M2 (`type`, `dots`, `tuplet`); not yet in score.json, and not in ground truth. | The same fields in score.json. |
+| Beam grouping | In events.json since M2 (`beams`); not yet in score.json. | The same field in score.json. |
+| Multi-bar rest | events.json marks it (`whole_bars`) since M2; score.json has no form. | An event or measure field `multirest: count`, expanded to whole-bar rests in the score. |
+| Links to marks | In events.json predictions since M2 (`marks` per event, `head` per note). | Nothing further for events.json. |
 | Sound of tied chains | Playback of a tied chain needs the summed duration; only per-segment durations exist. | Derived in export; no stored field. |
 | Cross-staff notes, octave lines, transposition, grace slashes, lyrics | Not representable in events or score. | Per note `drawn_staff`; per measure `octave_shift`; per part `transpose`; per event `grace_slash`; per note `lyrics`. |
 | Cell attribute coverage | Tuplets, grace notes, pickups, transposing parts and multi-bar rests are not slice attributes. | Booleans `tuplet`, `grace`, `pickup`, `transposing`, `multirest` in the attribute row. |
@@ -501,7 +531,7 @@ Checked:
 - symbols.json: canonical order; geometry as the family requires (kind, number of segments, left end first, non-zero offset); `box` equal to the geometry's box; `open` only on strokes and curves, each side once; `cell` and `position` only with `staff`; a position exactly on the positioned families (optional on accidentals); every mark on the page; `staff` and `cell` exist, the cell is on the staff, and the cell is the one the anchor rule gives; in ground truth, every notehead's `position` equals the position measured from the staff lines, and the layout is also ground truth.
 - text.json: every block exists in the layout, at most once; strings normalised; the block's owner fits the role given here; in ground truth every block has a string and the same role as in the layout.
 - cells.json: the kind's number of cells; the cells are neighbours on the cut's staff (all of them for a strip); `to_page` invertible; every cell's outline inside the cut; tight cuts end at their borders; a stored image is a PNG of the cut's size under the page folder; same `kind` as the layout.
-- events.json: cells exist, at most once, in layout order (all of them, none empty, in ground truth); rests have no notes and notes have some, low to high; durations above zero; predicted events visible; events sorted.
+- events.json: cells exist, at most once, in layout order (all of them, none empty, in ground truth); rests have no notes and notes have some, low to high (by staff position when they have no pitch); durations above zero; predicted events visible; events sorted; step, alter and octave all set or all null, set in ground truth, and a note without a pitch has a staff position; a span's start and end are notes of the file.
 - truth.json: kind is ground truth and symbols.json is ground truth; one row per mark and per cell; every `events` id is an event or note of events.json, of the kind and number the mark's family links to, in the mark's cell; beam events left to right; `level` exactly on beams; `fragment` exactly on curves and hairpins, one run per source; sources required where the family has one; `sources` covers exactly the events and notes; no mark id equals a source id; `position_from_pitch` only where a mark has a position; attribute rows agree with the marks, events and page.
 - score.json and the score folder: part ids unique; `bars[i].index` is i; measures ordered by bar then part, each once; changes ordered by onset; events as in events.json; in ground truth every part and bar present, the initial clef, key and time stated, and every page's events equal to the score's; page folders named by their page number; every page's score id is the score's; every layout part is a part of the score; every cell's bar index lies within the score's bars and its number equals that bar's number; bar indices continue from page to page; page ids unique.
 

@@ -265,6 +265,8 @@ def _unique(ids, name: str, p: list) -> None:
 
 
 def _note_key(n: dict) -> tuple:
+    if n["step"] is None:  # read, before the score stage gives it a pitch: its staff position
+        return (n["position"], 0)
     return (n["octave"] * 7 + STEPS.index(n["step"]), n["alter"])
 
 
@@ -625,8 +627,24 @@ def _check_events(o: dict, name: str, p: list) -> None:
     ids += [n["id"] for c in o["cells"] for e in c["events"] for n in e["notes"]]
     _unique(ids, name, p)
     _unique([c["cell"] for c in o["cells"]], f"{name} cells", p)
+    notes = set(ids[len([e for c in o["cells"] for e in c["events"]]) :])
     for c in o["cells"]:
-        _check_event_list(c["events"], f"{name} cell {c['cell']}", o["kind"], p)
+        where = f"{name} cell {c['cell']}"
+        _check_event_list(c["events"], where, o["kind"], p)
+        for e in c["events"]:
+            for n in e["notes"]:
+                pitch = [n["step"], n["alter"], n["octave"]]
+                if None in pitch and pitch != [None, None, None]:
+                    p.append(f"{where} note {n['id']}: step, alter and octave all set or all null")
+                elif None in pitch and (o["kind"] == "ground-truth" or n.get("position") is None):
+                    p.append(
+                        f"{where} note {n['id']}: no pitch; only a prediction may leave it to the "
+                        "score stage, and then the note has a staff position"
+                    )
+        for sp in c.get("spans", []):
+            bad = [x for x in (sp["start"], sp["end"]) if x is not None and x not in notes]
+            if bad:
+                p.append(f"{where} span of mark {sp['mark']}: {bad} are not notes of this file")
 
 
 def _check_event_list(events: list, where: str, kind: str, p: list) -> None:
