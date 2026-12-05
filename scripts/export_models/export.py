@@ -218,6 +218,10 @@ def export_onnx(local: Path, kind: str, work: Path) -> tuple[Path, dict]:
         entry = m.metadata_props.add()
         entry.key, entry.value = k, meta[k]
     m.doc_string = ""
+    # onnxslim's shape annotations of intermediate values vary from run to run (2,033 or 2,199
+    # entries for the same checkpoint) while nodes and weights do not; ONNX Runtime infers them
+    # itself, so they go and two exports of one checkpoint give the same bytes.
+    del m.graph.value_info[:]
     if meta["end2end"] != "False":
         raise ValueError(f"{kind}: the export has an end-to-end head")
     final = work / f"{kind}.onnx"
