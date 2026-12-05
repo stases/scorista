@@ -1,6 +1,7 @@
 import {
   app, BrowserWindow, dialog, ipcMain, Menu, protocol, shell, type IpcMainEvent, type IpcMainInvokeEvent, type MenuItemConstructorOptions,
 } from 'electron';
+import { existsSync } from 'node:fs';
 import { readdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { CHANNELS, type Command } from '../shared/api';
@@ -238,6 +239,12 @@ app.on('open-file', (event, file) => {
   arrive(file);
 });
 
+/** The engine's own log (requests, jobs, faults), or, before it has written one, what its process printed. */
+const engineLog = () => {
+  const own = path.join(library.projects, 'logs', 'engine.log');
+  return existsSync(own) ? own : engine.logFile;
+};
+
 async function readManifest(): Promise<AboutInfo['models']> {
   try {
     const m = JSON.parse(await readFile(path.join(models, 'manifest.json'), 'utf8'));
@@ -366,7 +373,7 @@ function setMenu() {
     {
       role: 'help',
       submenu: [
-        { label: 'Engine Log', click: () => void shell.openPath(engine.logFile) },
+        { label: 'Engine Log', click: () => void shell.openPath(engineLog()) },
         { label: 'Keyboard Shortcuts', accelerator: 'CmdOrCtrl+/', click: command('keys') },
         ...(mac ? [] : [{ label: 'About Scorista', click: command('about') }]),
       ],
@@ -467,7 +474,7 @@ function ipc() {
   handle(CHANNELS.flowRemove, (doc) => host.remove(id(doc)));
   handle(CHANNELS.flowExport, (doc, format, data) => exportDocument(id(doc), format as ExportFormat, data));
   handle(CHANNELS.flowAbout, async (): Promise<AboutInfo> => ({ version: app.getVersion(), models: await readManifest() }));
-  handle(CHANNELS.flowLog, () => shell.openPath(engine.logFile));
+  handle(CHANNELS.flowLog, () => shell.openPath(engineLog()));
   handle(CHANNELS.flowRestart, () => engine.restart().catch(() => {}));
 }
 
@@ -476,7 +483,7 @@ app.whenReady().then(async () => {
   const data = app.getPath('userData');
   library = new Library(data);
   engine = new Engine((token) => engineCommand(where, { projects: library.projects, models }, token, process.pid),
-    path.join(data, 'logs', 'engine.log'));
+    path.join(data, 'logs', 'engine-process.log'));
   host = new Host(library, engine, {
     documents: (list) => {
       documents = list;

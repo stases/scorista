@@ -218,8 +218,9 @@ export interface Job {
   id: string;
   what: string;
   pages: string[];
-  state: 'running' | 'done' | 'failed';
-  progress: { stage: string; done: number; total: number } | null;
+  state: 'running' | 'done' | 'failed' | 'cancelled';
+  /** While pages are read, also the pages of the upload done and in all, and the mean seconds a page took. */
+  progress: { stage: string; done: number; total: number; pages_done?: number; pages_total?: number; seconds_per_page?: number | null } | null;
   result: unknown;
   error: { type: string; message: string; problems: string[] } | null;
 }

@@ -93,6 +93,7 @@ export function Flow({ api, flow, dark, onTheme }: { api: ScoristaApi; flow: Flo
     <div className={theme}>
       {doc ? (
         <DocumentView key={doc.id} api={api} flow={flow} doc={doc} reading={readings.get(doc.id) ?? null} engine={engine}
+          othersReading={[...readings.values()].some((r) => r.document !== doc.id && (r.state === 'reading' || r.state === 'stopping'))}
           inset={inset} dark={dark} onTheme={onTheme} onBack={() => setOpen(null)} banner={<EngineBanner engine={engine} flow={flow} />} />
       ) : (
         <Start flow={flow} documents={documents} readings={readings} inset={inset} dark={dark} onTheme={onTheme} onOpen={openFiles}

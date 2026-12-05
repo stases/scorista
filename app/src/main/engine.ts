@@ -34,12 +34,14 @@ export interface EnginePaths {
  */
 export function engineCommand(o: { packaged: boolean; resources: string; repo: string; env: NodeJS.ProcessEnv }, paths: EnginePaths,
   token: string, parentPid: number): EngineCommand {
-  const args = ['--project-root', paths.projects, '--models', paths.models, '--port', '0', '--token', token, '--parent-pid', String(parentPid)];
-  if (o.packaged) return { command: path.join(o.resources, 'engine', 'bin', 'scorista-engine'), args };
+  const args = ['--project-root', paths.projects, '--models', paths.models, '--port', '0', '--parent-pid', String(parentPid)];
+  // The token goes in the environment (the engine reads SCORISTA_TOKEN like --token), which other users cannot see.
+  const env = { ...o.env, SCORISTA_TOKEN: token };
+  if (o.packaged) return { command: path.join(o.resources, 'engine', 'bin', 'scorista-engine'), args, env };
   if (o.env.SCORISTA_MODELS) {
-    return { command: 'uv', args: ['run', '--project', o.repo, 'python', '-m', 'scorista.service', ...args], cwd: o.repo };
+    return { command: 'uv', args: ['run', '--project', o.repo, 'python', '-m', 'scorista.service', ...args], cwd: o.repo, env };
   }
-  return { command: path.join(o.repo, '.venv', 'bin', 'python'), args: [path.join(o.repo, 'app', 'standin', 'engine.py'), ...args], cwd: o.repo };
+  return { command: path.join(o.repo, '.venv', 'bin', 'python'), args: [path.join(o.repo, 'app', 'standin', 'engine.py'), ...args], cwd: o.repo, env };
 }
 
 /** The models folder: Resources/models in the built app, SCORISTA_MODELS from the repository, else the stand-in's. */
@@ -89,7 +91,7 @@ export class Engine extends EventEmitter {
     this.setState({ state: 'starting' });
     this.token = randomBytes(24).toString('hex');
     const { command, args, cwd, env } = this.launch(this.token);
-    this.write(`\n--- ${new Date().toISOString()} ${path.basename(command)} ${args.filter((_, i) => args[i - 1] !== '--token').join(' ')}\n`);
+    this.write(`\n--- ${new Date().toISOString()} ${path.basename(command)} ${args.join(' ').replaceAll(this.token, '<token>')}\n`);
     const ready = new Promise<void>((resolve, reject) => {
       if (!existsSync(command) && path.isAbsolute(command)) {
         reject(new Error(`The engine is missing: ${command}`));
@@ -152,7 +154,7 @@ export class Engine extends EventEmitter {
     if (this.deaths > 1) {
       this.ready = Promise.reject(new Error('The engine stopped'));
       this.ready.catch(() => {});
-      this.setState({ state: 'failed', message: `The engine stopped (${how}).` });
+      this.setState({ state: 'failed', message: 'The engine stopped.' });
       return;
     }
     void this.start().catch(() => {});

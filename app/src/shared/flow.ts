@@ -110,10 +110,16 @@ export function imagesName(files: string[]): string {
   return common || names[0];
 }
 
-/** "page 2 of 5: reading staves" as the engine's job progress says it, or null when it says otherwise. */
+/** Which page of its file a reading job is on: from the engine's `pages_done` and `pages_total` where it gives them,
+ * else from its stage "page 2 of 5: reading staves"; null when it says neither. */
 export function pageOfJob(job: Job): { page: number; pages: number; stage: string } | null {
-  const m = /^page (\d+) of (\d+)(?::\s*(.*))?$/.exec(job.progress?.stage ?? '');
-  return m ? { page: Number(m[1]), pages: Number(m[2]), stage: m[3] ?? '' } : null;
+  const p: NonNullable<Job['progress']> = job.progress ?? { stage: '', done: 0, total: 0 };
+  const m = /^page (\d+) of (\d+)(?::\s*(.*))?$/.exec(p.stage ?? '');
+  const stage = m ? m[3] ?? '' : p.stage ?? '';
+  if (typeof p.pages_done === 'number' && typeof p.pages_total === 'number' && p.pages_total > 0) {
+    return { page: Math.min(p.pages_done + 1, p.pages_total), pages: p.pages_total, stage };
+  }
+  return m ? { page: Number(m[1]), pages: Number(m[2]), stage } : null;
 }
 
 /** Seconds left: the time per page so far times the pages left; null before the first page is done. */

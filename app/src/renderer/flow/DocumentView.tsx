@@ -24,6 +24,8 @@ interface Props {
   doc: DocumentInfo;
   reading: Reading | null;
   engine: EngineState;
+  /** Another document is being read: the engine opens this one when that ends. */
+  othersReading: boolean;
   inset: boolean;
   dark: boolean;
   onTheme(): void;
@@ -80,7 +82,7 @@ export function DocumentView(p: Props) {
     return () => {
       current = false;
     };
-  }, [json, pagesRead, readingState, doc.pages, p.engine.state]);
+  }, [json, pagesRead, readingState, doc.pages, p.engine.state, p.othersReading]);
 
   // Layout and flags of every page, once.
   useEffect(() => {
