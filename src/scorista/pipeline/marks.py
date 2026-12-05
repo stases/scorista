@@ -290,14 +290,19 @@ def marks_from_detections(
 
 
 def head_columns(ink: np.ndarray, box) -> list[float]:
-    """A notehead's box narrowed to the columns its ink fills (at least 30% of the box's
-    height): on scans the reader's boxes are wider than the head (it learnt boxes grown by
-    the ink of scan damage), and a stem at the head's edge must touch the box's edge."""
+    """A notehead's box narrowed to the columns its ink fills (more than half way from the
+    least inked column, staff lines only, to the most): on scans the reader's boxes are
+    wider than the head (it learnt boxes grown by the ink of scan damage), and a stem at the
+    head's edge must touch the box's edge."""
     r0, r1 = _rows(box, ink.shape[0])
     c0, c1 = max(0, int(box[0])), min(ink.shape[1], int(np.ceil(box[2])))
     if r1 <= r0 or c1 <= c0:
         return list(box)
-    cols = np.flatnonzero(ink[r0:r1, c0:c1].mean(0) >= 0.3)
+    profile = ink[r0:r1, c0:c1].mean(0)
+    low, high = float(profile.min()), float(profile.max())
+    if high - low < 0.2:
+        return list(box)
+    cols = np.flatnonzero(profile >= (low + high) / 2)
     if len(cols) < 2:
         return list(box)
     x0, x1 = max(box[0], c0 + cols[0]), min(box[2], c0 + cols[-1] + 1)
