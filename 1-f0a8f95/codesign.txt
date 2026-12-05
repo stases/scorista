@@ -1,0 +1,26 @@
+Executable=/Users/runner/work/scorista/scorista/build/mac/Scorista.app/Contents/MacOS/Scorista
+Identifier=Electron
+Format=app bundle with Mach-O thin (arm64)
+CodeDirectory v=20400 size=392 flags=0x20002(adhoc,linker-signed) hashes=9+0 location=embedded
+VersionPlatform=1
+VersionMin=851968
+VersionSDK=1705216
+Hash type=sha256 size=32
+CandidateCDHash sha256=517ab820c266abbe41758fa459cd0c600b2d34c0
+CandidateCDHashFull sha256=517ab820c266abbe41758fa459cd0c600b2d34c07559913c18dfb8ecaea4c87b
+Hash choices=sha256
+CMSDigest=517ab820c266abbe41758fa459cd0c600b2d34c07559913c18dfb8ecaea4c87b
+CMSDigestType=2
+Executable Segment base=0
+Executable Segment limit=16384
+Executable Segment flags=0x1
+Page size=4096
+CDHash=517ab820c266abbe41758fa459cd0c600b2d34c0
+Signature=adhoc
+Info.plist=not bound
+TeamIdentifier=not set
+Sealed Resources=none
+Internal requirements=none
+/Users/runner/work/scorista/scorista/build/mac/Scorista.app: code has no resources but signature indicates they must be present
+verify exit 1
+     112 Mach-O files signed

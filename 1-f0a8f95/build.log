@@ -1,0 +1,143 @@
+== models: the models branch (at 0 s)
+fatal: couldn't find remote ref models
+no models branch on origin: building without models
+== engine (at 0 s)
+Downloading cpython-3.12.16-macos-aarch64-none (download) (24.1MiB)
+ Downloaded cpython-3.12.16-macos-aarch64-none (download)
+Installed Python 3.12.16 in 1.35s
+ + cpython-3.12.16-macos-aarch64-none (python3.12)
+Using Python 3.12.16 environment at: build/mac/engine/python
+Resolved 5 packages in 147ms
+Downloading pillow (4.6MiB)
+Downloading numpy (5.3MiB)
+Downloading lxml (8.4MiB)
+Downloading opencv-python-headless (24.6MiB)
+Downloading pymupdf (22.8MiB)
+ Downloaded pillow
+ Downloaded lxml
+ Downloaded numpy
+ Downloaded pymupdf
+ Downloaded opencv-python-headless
+Prepared 5 packages in 496ms
+Installed 5 packages in 19ms
+ + lxml==6.2.1
+ + numpy==2.5.5
+ + opencv-python-headless==5.1.0.95
+ + pillow==13.0.0
+ + pymupdf==1.28.2
+== app: npm ci, build, electron-builder (at 6 s)
+npm warn deprecated rimraf@2.6.3: Rimraf versions prior to v4 are no longer supported
+npm warn deprecated inflight@1.0.6: This module is not supported, and leaks memory. Do not use it. Check out lru-cache if you want a good and tested way to coalesce async requests by a key value, which is much more comprehensive and powerful.
+npm warn deprecated glob@7.2.3: Old versions of glob are not supported, and contain widely publicized security vulnerabilities, which have been fixed in the current version. Please update. Support for old versions may be purchased (at exorbitant rates) by contacting i@izs.me
+npm warn deprecated boolean@3.2.0: Package no longer supported. Contact Support at https://www.npmjs.com/support for more info.
+
+added 327 packages, and audited 328 packages in 6s
+
+57 packages are looking for funding
+  run `npm fund` for details
+
+13 vulnerabilities (11 moderate, 1 high, 1 critical)
+
+To address issues that do not require attention, run:
+  npm audit fix
+
+To address all issues (including breaking changes), run:
+  npm audit fix --force
+
+Run `npm audit` for details.
+
+> scorista@0.1.0 build
+> tsc --noEmit && vite build && vite build -c vite.electron.config.ts --mode main && vite build -c vite.electron.config.ts --mode preload
+
+[36mvite v8.3.8 [32mbuilding client environment for production...[36m[39m
+transforming...
+[33m[plugin rolldown:vite-resolve] Module "node:module" has been externalized for browser compatibility, imported by "/Users/runner/work/scorista/scorista/app/node_modules/verovio/dist/verovio-module.mjs". See https://vite.dev/guide/troubleshooting.html#module-externalized-for-browser-compatibility for more details.[39m
+✓ 41 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                                      0.57 kB │ gzip:     0.35 kB
+dist/assets/index-BJFmauG2.css                      11.76 kB │ gzip:     3.08 kB
+dist/assets/__vite-browser-external-DqFnSqwg.js      0.09 kB │ gzip:     0.10 kB
+dist/assets/verovio-B5TLfpwM.js                      7.83 kB │ gzip:     1.79 kB
+dist/assets/index-CTbvbwsP.js                      314.88 kB │ gzip:   100.05 kB
+dist/assets/verovio-module-BUzjzbKq.js           8,335.12 kB │ gzip: 2,459.49 kB
+
+[33m[plugin builtin:vite-reporter] 
+(!) Some chunks are larger than 500 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.[39m
+[32m✓ built in 601ms[39m
+[36mvite v8.3.8 [32mbuilding ssr environment for main...[36m[39m
+transforming...
+✓ 7 modules transformed.
+rendering chunks...
+computing gzip size...
+dist-electron/main.cjs  32.48 kB │ gzip: 10.20 kB
+
+[32m✓ built in 21ms[39m
+[36mvite v8.3.8 [32mbuilding ssr environment for preload...[36m[39m
+transforming...
+✓ 3 modules transformed.
+rendering chunks...
+computing gzip size...
+dist-electron/preload.cjs  1.25 kB │ gzip: 0.52 kB
+
+[32m✓ built in 25ms[39m
+  • electron-builder  version=26.18.0 os=25.6.0
+  • loaded configuration  file=/Users/runner/work/scorista/scorista/app/electron-builder.yml
+  • executing @electron/rebuild  electronVersion=45.3.1 arch=arm64 buildFromSource=false workspaceRoot=/Users/runner/work/scorista/scorista/app projectDir=./ appDir=./
+  • installing native dependencies  arch=arm64
+  • completed installing native dependencies
+  • packaging       platform=darwin arch=arm64 electron=45.3.1 appOutDir=release/mac-arm64
+  • downloaded      label=electron progress=100%
+  • downloaded electron zip extracted successfully  output=/Users/runner/work/scorista/scorista/app/release/mac-arm64
+  • searching for node modules  pm=npm searchDir=/Users/runner/work/scorista/scorista/app
+  • no node modules found in collection, trying next search directory  pm=npm searchDir=/Users/runner/work/scorista/scorista/app
+  • searching for node modules  pm=traversal searchDir=/Users/runner/work/scorista/scorista/app
+  • using manual traversal of node_modules to build dependency tree
+  • no node modules found in collection, trying next search directory  pm=traversal searchDir=/Users/runner/work/scorista/scorista/app
+  • no node modules returned while searching directories  searchDirectories=[""]
+  • default Electron icon is used  reason=application icon is not set
+  • skipped macOS code signing  reason=identity explicitly is set to null
+== resources: engine and models into the app (at 23 s)
+== sign: ad hoc, from the inside out (at 26 s)
+112 Mach-O files
+/Users/runner/work/scorista/scorista/build/mac/Scorista.app/Contents/Resources/engine/python/lib/python3.12/site-packages/PIL/.dylibs/libz.1.3.1.zlib-ng.dylib: replacing existing signature
+/Users/runner/work/scorista/scorista/build/mac/Scorista.app/Contents/Resources/engine/python/lib/python3.12/site-packages/PIL/.dylibs/libxcb.1.1.0.dylib: replacing existing signature
+/Users/runner/work/scorista/scorista/build/mac/Scorista.app/Contents/Resources/engine/python/lib/python3.12/site-packages/PIL/.dylibs/libXau.6.dylib: replacing existing signature
+/Users/runner/work/scorista/scorista/build/mac/Scorista.app/Contents/Resources/engine/python/lib/python3.12/site-packages/PIL/.dylibs/libwebpmux.3.dylib: replacing existing signature
+/Users/runner/work/scorista/scorista/build/mac/Scorista.app/Contents/Resources/engine/python/lib/python3.12/site-packages/PIL/.dylibs/libwebpdemux.2.dylib: replacing existing signature
+/Users/runner/work/scorista/scorista/build/mac/Scorista.app/Contents/Resources/engine/python/lib/python3.12/site-packages/PIL/.dylibs/libwebp.7.dylib: replacing existing signature
+/Users/runner/work/scorista/scorista/build/mac/Scorista.app/Contents/Resources/engine/python/lib/python3.12/site-packages/PIL/.dylibs/libtiff.6.dylib: replacing existing signature
+/Users/runner/work/scorista/scorista/build/mac/Scorista.app/Contents/Resources/engine/python/lib/python3.12/site-packages/PIL/.dylibs/libsharpyuv.0.dylib: replacing existing signature
+/Users/runner/work/scorista/scorista/build/mac/Scorista.app/Contents/Resources/engine/python/lib/python3.12/site-packages/PIL/.dylibs/libpng16.16.dylib: replacing existing signature
+/Users/runner/work/scorista/scorista/build/mac/Scorista.app/Contents/Resources/engine/python/lib/python3.12/site-packages/PIL/.dylibs/libopenjp2.2.5.4.dylib: replacing existing signature
+/Users/runner/work/scorista/scorista/build/mac/Scorista.app/Contents/Resources/engine/python/lib/python3.12/site-packages/PIL/.dylibs/liblzma.5.dylib: replacing existing signature
+/Users/runner/work/scorista/scorista/build/mac/Scorista.app/Contents/Resources/engine/python/lib/python3.12/site-packages/PIL/.dylibs/liblcms2.2.dylib: replacing existing signature
+/Users/runner/work/scorista/scorista/build/mac/Scorista.app/Contents/Resources/engine/python/lib/python3.12/site-packages/PIL/.dylibs/libjpeg.62.4.0.dylib: replacing existing signature
+/Users/runner/work/scorista/scorista/build/mac/Scorista.app/Contents/Resources/engine/python/lib/python3.12/site-packages/PIL/.dylibs/libharfbuzz.0.dylib: replacing existing signature
+/Users/runner/work/scorista/scorista/build/mac/Scorista.app/Contents/Resources/engine/python/lib/python3.12/site-packages/PIL/.dylibs/libfreetype.6.dylib: replacing existing signature
+/Users/runner/work/scorista/scorista/build/mac/Scorista.app/Contents/Resources/engine/python/lib/python3.12/site-packages/PIL/.dylibs/libbrotlidec.1.2.0.dylib: replacing existing signature
+/Users/runner/work/scorista/scorista/build/mac/Scorista.app/Contents/Resources/engine/python/lib/python3.12/site-packages/PIL/.dylibs/libbrotlicommon.1.2.0.dylib: replacing existing signature
+/Users/runner/work/scorista/scorista/build/mac/Scorista.app/Contents/Resources/engine/python/lib/python3.12/site-packages/PIL/.dylibs/libavif.16.4.2.dylib: replacing existing signature
+/Users/runner/work/scorista/scorista/build/mac/Scorista.app/Contents/Resources/engine/python/lib/python3.12/site-packages/numpy/random/mtrand.cpython-312-darwin.so: replacing existing signature
+/Users/runner/work/scorista/scorista/build/mac/Scorista.app/Contents/Resources/engine/python/lib/python3.12/site-packages/numpy/random/bit_generator.cpython-312-darwin.so: replacing existing signature
+/Users/runner/work/scorista/scorista/build/mac/Scorista.app/Contents/Resources/engine/python/lib/python3.12/site-packages/numpy/random/_sfc64.cpython-312-darwin.so: replacing existing signature
+/Users/runner/work/scorista/scorista/build/mac/Scorista.app/Contents/Resources/engine/python/lib/python3.12/site-packages/numpy/random/_philox.cpython-312-darwin.so: replacing existing signature
+/Users/runner/work/scorista/scorista/build/mac/Scorista.app/Contents/Resources/engine/python/lib/python3.12/site-packages/numpy/random/_pcg64.cpython-312-darwin.so: replacing existing signature
+/Users/runner/work/scorista/scorista/build/mac/Scorista.app/Contents/Resources/engine/python/lib/python3.12/site-packages/numpy/random/_mt19937.cpython-312-darwin.so: replacing existing signature
+/Users/runner/work/scorista/scorista/build/mac/Scorista.app/Contents/Resources/engine/python/lib/python3.12/site-packages/numpy/random/_generator.cpython-312-darwin.so: replacing existing signature
+/Users/runner/work/scorista/scorista/build/mac/Scorista.app/Contents/Resources/engine/python/lib/python3.12/site-packages/numpy/random/_common.cpython-312-darwin.so: replacing existing signature
+/Users/runner/work/scorista/scorista/build/mac/Scorista.app/Contents/Resources/engine/python/lib/python3.12/site-packages/numpy/random/_bounded_integers.cpython-312-darwin.so: replacing existing signature
+/Users/runner/work/scorista/scorista/build/mac/Scorista.app/Contents/Resources/engine/python/lib/python3.12/site-packages/numpy/linalg/lapack_lite.cpython-312-darwin.so: replacing existing signature
+/Users/runner/work/scorista/scorista/build/mac/Scorista.app/Contents/Resources/engine/python/lib/python3.12/site-packages/numpy/linalg/_umath_linalg.cpython-312-darwin.so: replacing existing signature
+/Users/runner/work/scorista/scorista/build/mac/Scorista.app/Contents/Resources/engine/python/lib/python3.12/site-packages/numpy/fft/_pocketfft_umath.cpython-312-darwin.so: replacing existing signature
+/Users/runner/work/scorista/scorista/build/mac/Scorista.app/Contents/Resources/engine/python/lib/python3.12/site-packages/numpy/_core/_umath_tests.cpython-312-darwin.so: replacing existing signature
+/Users/runner/work/scorista/scorista/build/mac/Scorista.app/Contents/Resources/engine/python/lib/python3.12/site-packages/numpy/_core/_struct_ufunc_tests.cpython-312-darwin.so: replacing existing signature
+/Users/runner/work/scorista/scorista/build/mac/Scorista.app/Contents/Resources/engine/python/lib/python3.12/site-packages/numpy/_core/_simd.cpython-312-darwin.so: replacing existing signature
+/Users/runner/work/scorista/scorista/build/mac/Scorista.app/Contents/Resources/engine/python/lib/python3.12/site-packages/numpy/_core/_rational_tests.cpython-312-darwin.so: replacing existing signature
+/Users/runner/work/scorista/scorista/build/mac/Scorista.app/Contents/Resources/engine/python/lib/python3.12/site-packages/numpy/_core/_operand_flag_tests.cpython-312-darwin.so: replacing existing signature
+/Users/runner/work/scorista/scorista/build/mac/Scorista.app/Contents/Resources/engine/python/lib/python3.12/site-packages/numpy/_core/_multiarray_umath.cpython-312-darwin.so: replacing existing signature
+/Users/runner/work/scorista/scorista/build/mac/Scorista.app/Contents/Resources/engine/python/lib/python3.12/site-packages/numpy/_core/_multiarray_tests.cpython-312-darwin.so: replacing existing signature
+/Users/runner/work/scorista/scorista/build/mac/Scorista.app/Contents/Resources/engine/python/lib/python3.12/site-packages/lxml/html/diff.cpython-312-darwin.so (for architecture x86_64):: No such file or directory

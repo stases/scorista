@@ -1,0 +1,6 @@
+du: Scorista.app/Contents/Resources/models: No such file or directory
+542M	Scorista.app
+271M	Scorista.app/Contents/Resources/engine
+253M	Scorista.app/Contents/Frameworks
+ls: *.dmg: No such file or directory
+ls: *.zip: No such file or directory
