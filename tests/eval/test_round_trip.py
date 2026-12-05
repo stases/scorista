@@ -84,6 +84,8 @@ def test_real_stages_are_called_and_flags_measured(set_dir, tmp_path, monkeypatc
     assert d["cells"] == 18 and 0 < d["damaged cells"] <= 18 and d["delete"] > 0
     assert d["flagged damaged cells"] + d["flagged undamaged cells"] == 2
     assert d["fire_rate"] == d["flagged damaged cells"] / d["damaged cells"]
+    alone = {k: v for k, v in d.items() if k.startswith("only ") and not k.endswith("flagged")}
+    assert alone and all(k.startswith("only delete ") for k in alone)
 
 
 def test_predicted_marks_are_read_from_the_run_folder(set_dir, tmp_path, monkeypatch):

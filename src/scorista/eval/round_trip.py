@@ -168,6 +168,14 @@ def run_variant(job) -> dict:
                 flagged = {f["cell"] for f in fns["flags"](layout, symbols, got)}
                 damage["flagged damaged cells"] += len(flagged & damaged)
                 damage["flagged undamaged cells"] += len(flagged - damaged)
+                kinds = defaultdict(set)  # cell -> (damage, family) of its damaged marks
+                for e in log:
+                    for c in {e["cell"], e.get("new_cell")} - {None}:
+                        kinds[c].add(f"{e['op']} {e['cls'].split('.')[0]}")
+                for c, ks in kinds.items():
+                    if len(ks) == 1:  # one kind of damage only: its own fire rate
+                        damage[f"only {next(iter(ks))}"] += 1
+                        damage[f"only {next(iter(ks))} flagged"] += c in flagged
         events_out.append((page, layout, got, symbols))
         if args.mode == "marks-to-events":
             marked = with_marks(
@@ -455,7 +463,19 @@ def markdown(rep: dict) -> str:
         for k in sorted(set(rep["injected"]) | set(rep["differences"])):
             lines.append(f"| {k} | {rep['injected'].get(k, 0)} | {rep['differences'].get(k, 0)} |")
     if "damage" in rep:
-        lines += ["", "Damage: " + ", ".join(f"{k} {v}" for k, v in rep["damage"].items())]
+        d = rep["damage"]
+        plain = {k: v for k, v in d.items() if not k.startswith("only ")}
+        lines += ["", "Damage: " + ", ".join(f"{k} {v}" for k, v in plain.items())]
+        alone = sorted(
+            (k.removeprefix("only "), v, d.get(f"{k} flagged", 0))
+            for k, v in d.items()
+            if k.startswith("only ") and not k.endswith(" flagged")
+        )
+        if alone:
+            lines += ["", "Cells with one kind of damage only:", ""]
+            lines += ["| damage, family | cells | flagged |", "|---|---|---|"]
+            for kind, n, f in sorted(alone, key=lambda x: -x[1]):
+                lines.append(f"| {kind} | {n} | {f / n:.0%} |")
     lines += ["", "## Differences by kind", "", "| kind | count | scores |", "|---|---|---|"]
     for k, c in rep["categories"].items():
         lines.append(f"| {k} | {c['count']} | {c['scores']} |")
