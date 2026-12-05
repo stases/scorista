@@ -1,6 +1,6 @@
 """Rendered pages with layout boxes for the layout detector (YOLO format).
 
-    python -m scorista.layout.dataset --out $SCORISTA_DATA/derived/layout_pages_v0 --workers 32
+    python -m scorista.layout.dataset --out $SCORISTA_DATA/derived/layout_pages_v1 --workers 64
 
 Scores: the string quartets of `splits/quartets.tsv` (`render_train`, `render_validation`),
 songs of OpenScore Lieder and orchestral movements of the OpenScore Orchestra corpus. Songs
@@ -14,16 +14,22 @@ removed first. Boxes come from `labels.page_boxes`.
 
 Scale and damage. Training pages are stored clean (as PNG, and as raw uint8 arrays in `raw/`
 for the loader), at the largest staff space a loader may draw for them (`STAFF_SPACE[1]`,
-lowered so that the long side stays within `MAX_SIDE`); the loader scales them down and, when
-asked, damages them (`scorista.scanaug`), moving the boxes with the same map. Validation pages
-are stored as the model sees them, at a staff space drawn uniform in `STAFF_SPACE` (same cap),
-twice: clean in `images/val`, and damaged with a recipe from a fixed seed in
-`images/val_damaged` (drawn so that no box is cut by the page edge and every staff and barline
-keeps at least half its ink).
+lowered so that the long side stays within `MAX_SIDE`), with `versions.K` prints of the same
+page at that size (`scorista.layout.versions`: drawn again at 30 px per staff space, printed
+with the print part of an engraved preset, reduced by area averaging); the loader picks clean
+page or print (`versions.MIX`), scales it down and damages it (`scorista.scanaug`), moving the
+boxes with the same map. Validation pages are stored as the model sees them, at a staff space
+drawn uniform in `STAFF_SPACE` (same cap): clean in `images/val`; damaged with `scan_low` from
+a fixed seed in `images/val_scan_low` (drawn so that no box is cut by the page edge and every
+staff and barline keeps at least half its ink); and one fixed print per inked preset with its
+geometry, as the loader makes them, in `images/val_inked_full` and `images/val_inked_low`
+(labels whose ink vanished in the print dropped). The views of a page share the seed, so their
+staff space is the same unless a draw was repeated.
 
-Output: <out>/{data.yaml, meta.json, REPORT.json, scores.tsv, images/{train,val,val_damaged},
-labels/{train,val,val_damaged}, raw/train}, written into a temporary sibling folder that is
-renamed at the end. An existing destination is refused.
+Output: <out>/{data.yaml, meta.json, REPORT.json, scores.tsv, images/<view>, labels/<view>,
+raw/train, versions/train}, views train, val, val_scan_low, val_inked_full, val_inked_low;
+written into a temporary sibling folder that is renamed at the end. An existing destination is
+refused.
 """
 
 from __future__ import annotations
@@ -47,6 +53,7 @@ from pathlib import Path
 import numpy as np
 
 from scorista import scanaug
+from scorista.layout import versions
 from scorista.layout.labels import CLASSES, ROLE_CLASS, page_boxes, short_staves
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -56,13 +63,15 @@ SEED = 20261204
 VAL_SHARE = 0.1
 STAFF_SPACE = (7.0, 12.0)  # px
 MAX_SIDE = 1920  # px; the training image size
-ASPECT_MAX = 1.02  # the damage recipes stretch the width by up to this factor
+ASPECT_MAX = scanaug.ASPECT_MAX  # the damage recipes stretch the width by up to this factor
 TARGETS = {  # pages per split and kind
     "train": {"quartet": 1500, "song": 750, "orchestra": 750},
     "val": {"quartet": 150, "song": 75, "orchestra": 75},
 }
 SONG_PAGES = 2  # pages per song; quartets and movements share their target over all scores
 VAL_DAMAGE = scanaug.ScanDamage(STAFF_SPACE, p_clean=0.0, preset="scan_low", seed=SEED)
+VAL_PRINTED = {"val_inked_full": "engraved_inked_full", "val_inked_low": "engraved_inked_low"}
+VIEWS = ("train", "val", "val_scan_low", *VAL_PRINTED)
 INK_CHECKED = ("staff", "barline")
 TASK_TIMEOUT = 600  # s; a page that takes longer (or whose worker died) is skipped
 
@@ -218,7 +227,7 @@ def render_job(job: dict, out: Path, quartets: dict) -> dict:
         target = next(s.target_staff_space for s in damaged.steps if isinstance(s, Scale))
         views = {"val": Recipe(size, space, (Scale(target),))}
         if rejected < scanaug.DRAWS:
-            views["val_damaged"] = damaged
+            views["val_scan_low"] = damaged
     for folder, recipe in views.items():
         image = scanaug.apply(gray, recipe, rng)
         mapped, keep = scanaug.map_boxes(recipe.geometry, boxes)
@@ -227,11 +236,15 @@ def render_job(job: dict, out: Path, quartets: dict) -> dict:
         (out / "labels" / folder / f"{name}.txt").write_text(yolo_lines(mapped, keep, cls, w, h))
         if folder == "train":  # what the training loader reads (memory-mapped)
             np.save(out / "raw" / "train" / f"{name}.npy", image)
-        if folder != "val_damaged":
+        if folder != "val_scan_low":
             counts = collections.Counter(CLASSES[c] for c, ok in zip(cls, keep, strict=True) if ok)
             clean = (recipe, w, h, keep)
     recipe, w, h, keep = clean
     target = next(s.target_staff_space for s in recipe.steps if isinstance(s, Scale))
+    t0 = time.time()
+    hi, f = versions.render_print(page.svg(), zoom, space)
+    boxes_hi = np.asarray(boxes) * f
+    printed = write_prints(out, job, name, hi, boxes_hi, size, space, s_max, cls, boxes)
     return {
         "status": "ok",
         "name": name,
@@ -249,12 +262,63 @@ def render_job(job: dict, out: Path, quartets: dict) -> dict:
         "ink_check_rejected_draws": rejected,
         "staff_space_render": space,
         "staff_space": target,
-        "damaged_view": views["val_damaged"].to_dict() if "val_damaged" in views else None,
+        "damaged_view": views["val_scan_low"].to_dict() if "val_scan_low" in views else None,
+        "print_size": list(hi.shape[::-1]),
+        "seconds_print": round(time.time() - t0, 2),
+        **printed,
         "size": [w, h],
         "boxes": int(keep.sum()),
         "boxes_cut": int((~keep).sum()),
         "counts": dict(counts),
     }
+
+
+def write_prints(out, job, name, hi, boxes_hi, size, space, s_max, cls, boxes) -> dict:
+    """The prints of a page drawn at `versions.PRINT_STAFF_SPACE` (`hi`, boxes `boxes_hi`),
+    reduced to the stored size (`s_max`): for a training page `versions.K` prints, written to
+    versions/train/<name>/<k>.png with their record (seed, print recipe, the label-file lines
+    whose ink vanished) in versions/train/<name>.json; for a validation page one print per
+    inked preset, with that preset's geometry drawn as the loader draws it from the page's
+    seed (`VAL_PRINTED` views; labels whose ink vanished dropped). Returns the vanished labels
+    per class and the validation views' recipes."""
+    import cv2
+
+    from scorista.damage import Recipe
+    from scorista.damage.geometry import Scale
+
+    stored = Recipe(size, space, (Scale(s_max),)).geometry
+    w, h = stored.size
+    mapped, keep = scanaug.map_boxes(stored, boxes)
+    vanished = collections.Counter()
+    if job["split"] == "train":
+        folder = out / "versions" / "train" / name
+        folder.mkdir()
+        record = []
+        for k in range(versions.K):
+            seed = [SEED, job["seed"], k]
+            p = versions.print_page(hi, boxes_hi, (w, h), seed)
+            cv2.imwrite(str(folder / f"{k}.png"), p["image"])
+            gone = keep & p["vanished"]
+            vanished.update(CLASSES[c] for c, g in zip(cls, gone, strict=True) if g)
+            rows = yolo_lines(mapped, gone, cls, w, h).splitlines()
+            record.append({"seed": seed, "recipe": p["recipe"].to_dict(), "vanished": rows})
+        meta = {"staff_space": versions.PRINT_STAFF_SPACE, "size": [w, h], "prints": record}
+        folder.with_suffix(".json").write_text(json.dumps(meta))
+        return {"vanished_labels": dict(vanished), "print_views": None}
+    views = {}
+    for k, (view, preset) in enumerate(VAL_PRINTED.items()):
+        seed = [SEED, job["seed"], k]
+        p = versions.print_page(hi, boxes_hi, (w, h), seed)
+        rng = np.random.default_rng((SEED, job["seed"]))  # the seed of the other views
+        damage = versions.MIX_DAMAGE.damage(preset)
+        image, moved, kept, recipe = scanaug.damage_page(damage, p["image"], mapped, s_max, rng)
+        kept &= keep & ~p["vanished"]
+        vanished.update(CLASSES[c] for c, g in zip(cls, keep & p["vanished"], strict=True) if g)
+        ih, iw = image.shape
+        cv2.imwrite(str(out / "images" / view / f"{name}.png"), image)
+        (out / "labels" / view / f"{name}.txt").write_text(yolo_lines(moved, kept, cls, iw, ih))
+        views[view] = {"print_seed": seed, "print": p["recipe"].to_dict(), "scan": recipe.to_dict()}
+    return {"vanished_labels": dict(vanished), "print_views": views}
 
 
 def ink_ok(clean, damaged, recipe, cls, boxes) -> bool:
@@ -332,6 +396,11 @@ def report(results: list[dict], scores: list[dict], seconds: float) -> dict:
             ),
             "red_lyrics_removed_pages": sum(r["red_lyrics_removed"] > 0 for r in rs),
             "seconds_per_page_median": float(np.median([r["seconds"] for r in rs])),
+            "seconds_print_median": float(np.median([r["seconds_print"] for r in rs])),
+            "print_pixels_max": max(r["print_size"][0] * r["print_size"][1] for r in rs),
+            "vanished_labels_per_class": dict(
+                sum((collections.Counter(r["vanished_labels"]) for r in rs), collections.Counter())
+            ),
         }
     return rep
 
@@ -350,10 +419,11 @@ def build(out: Path, workers: int, openscore: Path, targets: dict = TARGETS) -> 
     if out.exists():
         raise SystemExit(f"{out} exists; a dataset is never replaced")
     tmp = out.with_name(f"{out.name}.tmp-{os.getpid()}")
-    for sub in ("train", "val", "val_damaged"):
+    for sub in VIEWS:
         (tmp / "images" / sub).mkdir(parents=True)
         (tmp / "labels" / sub).mkdir(parents=True)
     (tmp / "raw" / "train").mkdir(parents=True)
+    (tmp / "versions" / "train").mkdir(parents=True)
     quartets = read_quartet_splits()
     scores = find_scores(openscore, quartets)
     for s in scores:  # every score is checked before anything is rendered
@@ -383,7 +453,8 @@ def build(out: Path, workers: int, openscore: Path, targets: dict = TARGETS) -> 
             f.write(f"{s['kind']}\t{s['split']}\t{rel}\t{n.get(str(s['path']), 0)}\n")
     names = dict(enumerate(CLASSES))
     (tmp / "data.yaml").write_text(
-        "train: images/train\nval: images/val\nval_damaged: images/val_damaged\nnames:\n"
+        "".join(f"{v}: images/{v}\n" for v in VIEWS)
+        + "names:\n"
         + "".join(f"  {i}: {n}\n" for i, n in names.items())
     )
     meta = {
@@ -406,14 +477,23 @@ def build(out: Path, workers: int, openscore: Path, targets: dict = TARGETS) -> 
             "ending brackets are not labelled (the generator does not return them); their "
             "number is text_other",
             "validation pages are stored clean (images/val, at a drawn staff space) and, at the "
-            "same staff space, damaged (images/val_damaged) when every staff and barline keeps "
-            "at least half its ink (else the draw is repeated, at most 5 times, then the page "
-            "has no damaged view)",
+            "same staff space, damaged with scan_low (images/val_scan_low) when every staff and "
+            "barline keeps at least half its ink (else the draw is repeated, at most 5 times, "
+            "then the page has no scan_low view)",
+            "training pages have versions.K prints (versions/train), printed at 30 px per staff "
+            "space and reduced to the stored page by area averaging; a print has the page's "
+            "labels except those listed as vanished in its record (less than "
+            f"{versions.VANISHED} of their ink left at print resolution)",
+            "images/val_inked_full and images/val_inked_low: one print per page and preset "
+            "with that preset's geometry, drawn as the loader draws it; vanished labels dropped",
         ],
         "damage": {
-            "validation": VAL_DAMAGE.describe(),
+            "training": versions.MIX_DAMAGE.describe(),
+            "version": versions.MIX_DAMAGE.version(),
+            "val_scan_low": VAL_DAMAGE.describe(),
             "git_commit": git_commit(),
-            "note": "images/val_damaged is damaged once with this; training pages are stored clean",
+            "note": "validation views are baked once with fixed seeds; training damage is drawn "
+            "in the loader (versions.MIX_DAMAGE)",
         },
         "staff_space": {r["name"]: r["staff_space"] for r in ok},
         "pages": {

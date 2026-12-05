@@ -90,7 +90,8 @@ def choose(meta: dict) -> list[tuple[str, str]]:
         )
         val = [n for n, p in pages.items() if p["kind"] == kind and p["damaged_view"] is not None]
         add(kind, "val", val)
-        add(kind, "val_damaged", val)
+        add(kind, "val_scan_low", val)
+        add(kind, "val_inked_full", val)
     by_space = sorted(pages, key=lambda n: pages[n]["staff_space"])
     add("smallest staff space", pages[by_space[0]]["split"], by_space[:1])
     add("largest staff space", pages[by_space[-1]]["split"], by_space[-1:])
@@ -131,10 +132,10 @@ def pages_cmd(data: Path, out: Path, named: list[str]) -> None:
 
 def augmented_cmd(data: Path, out: Path, n: int, workers: int, count: int, clean: bool) -> None:
     """Dump `n` training samples as the model receives them; count the targets per class in
-    the label files and after the whole training transform chain on `count` samples; check
-    the staff space of clean draws against the drawn one; time the loader."""
+    the label files and after the whole training transform chain on `count` samples, and the
+    versions drawn; check the staff space of scale-only draws against the drawn one; time the
+    loader."""
     import collections
-    import dataclasses
     import time
 
     import numpy as np
@@ -144,10 +145,11 @@ def augmented_cmd(data: Path, out: Path, n: int, workers: int, count: int, clean
 
     from scorista import scanaug
     from scorista.layout import train as lt
-    from scorista.layout.dataset import ink_ok
-    from scorista.reader.train import label_path, raw_path, strip_classes
+    from scorista.reader.train import label_path, strip_classes
 
-    damage = dataclasses.replace(lt.DAMAGE, p_clean=1.0) if clean else lt.DAMAGE
+    damage = lt.DAMAGE
+    if clean:
+        damage = scanaug.ScanDamage(damage.staff_space, p_clean=1.0, seed=damage.seed)
     out.mkdir(parents=True, exist_ok=True)
     args = get_cfg(overrides={"imgsz": lt.IMGSZ, "rect": True, "task": "detect", **lt.AUGMENT})
     spec = check_det_dataset(str(data / "data.yaml"))
@@ -172,10 +174,10 @@ def augmented_cmd(data: Path, out: Path, n: int, workers: int, count: int, clean
         img = item["img"].numpy().transpose(1, 2, 0)[..., ::-1]  # CHW BGR -> HWC RGB
         name = Path(item["im_file"]).stem
         record = item["damage"]
-        look = "clean" if record["clean"] else "damaged"
-        tag = f"{k:02d}_{name}_s{record['staff_space']:.1f}_{look}"
+        tag = f"{k:02d}_{name}_s{record['staff_space']:.1f}_{record['version']}"
         draw(Image.fromarray(np.ascontiguousarray(img)), boxes_of(item)).save(out / f"{tag}.png")
     before, after = collections.Counter(), collections.Counter()
+    drawn, dropped = collections.Counter(), collections.Counter()
     ratios, t0 = [], time.perf_counter()
     picks = rng.choice(len(ds), count, replace=False)
     for i in picks:
@@ -184,25 +186,13 @@ def augmented_cmd(data: Path, out: Path, n: int, workers: int, count: int, clean
         before.update(CLASSES[int(line.split()[0])] for line in lines)
         boxes = boxes_of(item)
         after.update(CLASSES[c] for c, _ in boxes)
-        if item["damage"]["clean"]:
+        drawn[item["damage"]["version"]] += 1
+        dropped[item["damage"]["version"]] += item["damage"]["boxes_dropped"]
+        if item["damage"]["clean"]:  # scale only
             h = [b[3] - b[1] for c, b in boxes if CLASSES[c] == "staff"]
             if h:
                 ratios.append(float(np.median(h)) / 4 / item["damage"]["staff_space"])
     per_page = 1000 * (time.perf_counter() - t0) / count
-    damaged = rejected = 0
-    for i in picks:  # the ink check on the same draws (as the loader makes them)
-        raw = np.load(raw_path(Path(ds.im_files[i])))
-        h, w = raw.shape
-        lab = ds.labels[i]
-        b = lab["bboxes"] * [w, h, w, h]
-        xyxy = np.column_stack([b[:, :2] - b[:, 2:] / 2, b[:, :2] + b[:, 2:] / 2])
-        space = spaces[Path(ds.im_files[i]).stem]
-        r = np.random.default_rng([damage.seed, int(i), 1])
-        recipe = damage.draw_on_page((w, h), space, xyxy, r, space / 1.02)
-        img = scanaug.apply(raw, recipe, r)
-        if len(recipe.steps) > 1:
-            damaged += 1
-            rejected += not ink_ok(raw, img, recipe, lab["cls"].ravel().astype(int), xyxy)
     report = {
         "samples": int(count),
         "targets_per_class": {c: [before[c], after[c]] for c in CLASSES},
@@ -210,7 +200,8 @@ def augmented_cmd(data: Path, out: Path, n: int, workers: int, count: int, clean
         "clean_samples_checked": len(ratios),
         "staff_space_ratio_min_max": [min(ratios), max(ratios)] if ratios else None,
         "ms_per_page_one_process": per_page,
-        "ink_check": {"damaged_samples": damaged, "rejected": rejected, "floor": scanaug.INK_FLOOR},
+        "versions_drawn": dict(drawn),
+        "boxes_dropped_per_version": dict(dropped),
     }
     loader = torch.utils.data.DataLoader(
         ds,

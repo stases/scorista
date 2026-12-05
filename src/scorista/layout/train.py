@@ -6,20 +6,20 @@
 Runs live in `$SCORISTA_DATA/runs/layout/<run name>`; stopping, resuming, checkpoints, the
 BatchNorm re-estimation and the half-of-best stop are those of `scorista.reader.train`.
 
-What differs from the reader (`LayoutTask`): pages in one batch shape up to `IMGSZ`; scan damage
-drawn for every training page in the loader (`DAMAGE`, `scorista.scanaug`; seeds from (seed,
-page, epoch)), which replaces Ultralytics' augmentation; with `--clean` only its random staff
-space (`p_clean` 1); training batches dumped as received every 1000 steps; `max_det` above the
-most boxes on a dataset page; three count scores (`scorista.layout.counts`) after every
-validation on the rendered validation pages (`main/`) and every `REAL_EVERY` epochs on the 70
-real validation scans (`real/`), with validation on the damaged view of the validation pages
-(`val_damaged/`); samples of 4 rendered and 4 real pages every `SAMPLE_EVERY`
-steps; no `groups` section.
+What differs from the reader (`LayoutTask`): pages in one batch shape up to `IMGSZ`; a version
+of the page (clean or printed) and scan damage drawn for every training page in the loader
+(`DAMAGE`, `scorista.layout.versions.VersionMix`; seeds from (seed, page, epoch)), which
+replaces Ultralytics' augmentation; with `--clean` only a random staff space
+(`scanaug.ScanDamage` with `p_clean` 1); training batches dumped as received every 1000 steps;
+`max_det` above the most boxes on a dataset page; three count scores (`scorista.layout.counts`)
+after every validation on the rendered validation pages (`main/`) and every `REAL_EVERY` epochs
+on the 70 real validation scans (`real/`), with validation on each damaged view of the
+validation pages (`val_scan_low/`, `val_inked_full/`, `val_inked_low/`); samples of 4 rendered
+and 4 real pages every `SAMPLE_EVERY` steps; no `groups` section.
 """
 
 from __future__ import annotations
 
-import dataclasses
 import json
 import math
 import random
@@ -27,7 +27,7 @@ import sys
 from pathlib import Path
 
 from scorista import scanaug
-from scorista.layout import counts, real
+from scorista.layout import counts, real, versions
 from scorista.reader import train as shared
 
 IMGSZ = 1920
@@ -37,7 +37,8 @@ BN_IMAGES = 256
 REAL_EVERY = 2  # epochs between count scores on the real scans (from the first)
 REAL_BATCH = 4
 MAX_DET_MARGIN = 1.5
-DAMAGE = scanaug.ScanDamage(staff_space=(7.0, 12.0), p_clean=0.3, preset="scan_low", seed=0)
+DAMAGE = versions.MIX_DAMAGE
+DAMAGED_VIEWS = ("val_scan_low", "val_inked_full", "val_inked_low")
 AUGMENT = {**shared.AUGMENT, "degrees": 0.0, "translate": 0.0, "scale": 0.0, "hsv_v": 0.0}
 
 
@@ -57,16 +58,16 @@ class LayoutTask(shared.Task):
     def setup(self, label_dir: Path, spec: dict) -> None:
         meta = json.loads((label_dir / "meta.json").read_text())
         report = json.loads((label_dir / "REPORT.json").read_text())
-        baked = meta["damage"]["validation"]["version"]
-        if baked != self.damage.version():
+        baked = meta["damage"]["version"]
+        if baked != DAMAGE.version():
             raise SystemExit(
                 f"the validation pages were damaged by another damage version ({baked}) than "
-                f"training would use ({self.damage.version()}); rebuild the dataset"
+                f"training would use ({DAMAGE.version()}); rebuild the dataset"
             )
         self.staff_spaces = meta["staff_space"]
         self.meta = meta
-        self.val_damaged = label_dir / spec["val_damaged"]
-        self.damaged_loader = None
+        self.damaged = {v: label_dir / spec[v] for v in DAMAGED_VIEWS}
+        self.damaged_loaders = {}
         self.most_boxes = max(report[s]["max_boxes_per_page"] for s in ("train", "val"))
         self.max_det = 100 * math.ceil(MAX_DET_MARGIN * self.most_boxes / 100)
         self.real = real.load(shared.data_root())
@@ -86,7 +87,7 @@ class LayoutTask(shared.Task):
             ("quartet", spec["val"]),
             ("song", spec["val"]),
             ("orchestra", spec["val"]),
-            ("quartet", spec["val_damaged"]),
+            ("quartet", spec["val_inked_full"]),
         ):
             cands = sorted(
                 label_dir / folder / f"{n}.png"
@@ -108,17 +109,18 @@ class LayoutTask(shared.Task):
         out = {f"main/{k}": v for k, v in counts.count_scores(pred, true).items()}
         if trainer.epoch % REAL_EVERY == 0:
             out |= {f"real/{k}": v for k, v in self.real_scores(trainer).items()}
-            out |= {f"val_damaged/{k}": v for k, v in self.damaged_scores(trainer).items()}
+            for view in DAMAGED_VIEWS:
+                out |= {f"{view}/{k}": v for k, v in self.damaged_scores(trainer, view).items()}
         return out
 
-    def damaged_scores(self, trainer) -> dict:
-        """The training validation on the damaged view of the validation pages."""
-        if self.damaged_loader is None:
-            self.damaged_loader = trainer.get_dataloader(
-                str(self.val_damaged), trainer.batch_size * 2, rank=-1, mode="val"
+    def damaged_scores(self, trainer, view: str) -> dict:
+        """The training validation on a damaged view of the validation pages."""
+        if view not in self.damaged_loaders:
+            self.damaged_loaders[view] = trainer.get_dataloader(
+                str(self.damaged[view]), trainer.batch_size * 2, rank=-1, mode="val"
             )
         v = trainer.get_validator()
-        v.dataloader, v.keep_predictions = self.damaged_loader, True
+        v.dataloader, v.keep_predictions = self.damaged_loaders[view], True
         m = v(trainer=trainer)
         p, r = m["metrics/precision(B)"], m["metrics/recall(B)"]
         pred = [counts.page_counts(d) for d, _ in v.kept]
@@ -151,7 +153,7 @@ class LayoutTask(shared.Task):
     def config(self) -> dict:
         return {
             "dataset_damage": self.meta["damage"],
-            "scan_damage_in_training": self.damage.p_clean < 1,
+            "damage_in_training": self.damage.describe(),
             "rescale_staff_space_px": list(self.damage.staff_space),
             "max_det_from": f"{MAX_DET_MARGIN} x the most boxes on a page ({self.most_boxes})",
             "real_pages": len(self.real),
@@ -167,13 +169,13 @@ class LayoutTask(shared.Task):
 
 def main(argv=None) -> int:
     """Options besides the shared ones: `--clean` trains on clean pages (the random staff
-    space only, no other damage step); `--sample-every N` logs samples every N steps and
-    dumps received batches every 2N (for smoke runs; default SAMPLE_EVERY)."""
+    space only, no print, no other damage step); `--sample-every N` logs samples every N
+    steps and dumps received batches every 2N (for smoke runs; default SAMPLE_EVERY)."""
     argv = list(sys.argv[1:] if argv is None else argv)
     task = LayoutTask()
     if "--clean" in argv:
         argv.remove("--clean")
-        task.damage = dataclasses.replace(DAMAGE, p_clean=1.0)
+        task.damage = scanaug.ScanDamage(DAMAGE.staff_space, p_clean=1.0, seed=DAMAGE.seed)
     if "--sample-every" in argv:
         i = argv.index("--sample-every")
         task.sample_every = int(argv[i + 1])

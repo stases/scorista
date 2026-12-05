@@ -22,7 +22,7 @@ import cv2
 import numpy as np
 
 from scorista.damage import Recipe, sample_recipe
-from scorista.damage.geometry import Scale, Spatial, _transform
+from scorista.damage.geometry import Bend, Crop, Scale, Spatial, Translate, Warp, _transform
 from scorista.damage.pixels import (
     JPEG,
     Exposure,
@@ -42,6 +42,7 @@ DRAWS = 5  # draws tried by ScanDamage.draw_on_page
 MIN_SIDE = 2.0  # px; the smallest box side after mapping
 INK_LEVEL = 160  # grey level below which a pixel is ink, for `ink_kept`
 INK_FLOOR = 0.5  # the least share of a staff's or barline's ink a damaged page may keep
+ASPECT_MAX = 1.02  # the recipes stretch the width by up to this factor
 
 
 @dataclass(frozen=True)
@@ -57,6 +58,9 @@ class ScanDamage:
     binarise_min: float = 9.0  # px per staff space; no Threshold step below (it erases lines)
 
     def draw(self, size, staff_space: float, rng, max_staff_space: float | None = None) -> Recipe:
+        """The scan part of a recipe of `preset` (`split`; the print part of the engraved
+        presets is printed offline, `scorista.layout.versions`), redrawn at the target staff
+        space (`at_staff_space`)."""
         hi = (
             self.staff_space[1]
             if max_staff_space is None
@@ -65,10 +69,10 @@ class ScanDamage:
         target = rng.uniform(min(self.staff_space[0], hi), hi)
         if rng.random() < self.p_clean:
             return Recipe(size, staff_space, (Scale(target),))
-        recipe = sample_recipe(self.preset, size, staff_space, rng)
+        _, scan = split(sample_recipe(self.preset, size, staff_space, rng))
         steps = tuple(
-            replace(s, target_staff_space=target) if isinstance(s, Scale) else s
-            for s in recipe.steps
+            s
+            for s in at_staff_space(scan.steps, target)
             if not (isinstance(s, Threshold) and target < self.binarise_min)
         )
         return Recipe(size, staff_space, steps)
@@ -82,6 +86,13 @@ class ScanDamage:
             if on_page(recipe.geometry, boxes):
                 return recipe
         return Recipe(size, staff_space, tuple(s for s in recipe.steps if isinstance(s, Scale)))
+
+    def sample(self, raw, image, cls, xywhn, staff_space: float, rng):
+        """The loader's view of a stored page (`raw`, H x W uint8; `image`, its path, is not
+        needed here): `damage_page` of the page, with the version "clean" (scale only) or the
+        preset."""
+        out, boxes, keep, recipe = damage_page(self, raw, xyxy(xywhn, raw.shape), staff_space, rng)
+        return out, boxes, keep, recipe, "clean" if len(recipe.steps) == 1 else self.preset
 
     def describe(self) -> dict:
         return {**asdict(self), "staff_space": list(self.staff_space), "version": self.version()}
@@ -102,6 +113,24 @@ class ScanDamage:
             "preset": self.preset,
             "ranges_sha256": hashlib.sha256(ranges.encode()).hexdigest(),
         }
+
+
+def xyxy(xywhn, shape) -> np.ndarray:
+    """YOLO boxes (normalised centre, width, height) in pixels (x0, y0, x1, y1) of a page of
+    `shape` (H, W)."""
+    h, w = shape
+    b = np.asarray(xywhn, float).reshape(-1, 4) * [w, h, w, h]
+    return np.column_stack([b[:, :2] - b[:, 2:] / 2, b[:, :2] + b[:, 2:] / 2])
+
+
+def damage_page(damage: ScanDamage, pixels, boxes, staff_space: float, rng):
+    """(damaged page, boxes moved with it, boxes kept, recipe) for a stored page: a recipe of
+    `damage` that cuts no box and does not enlarge the page (`draw_on_page`)."""
+    h, w = pixels.shape
+    recipe = damage.draw_on_page((w, h), staff_space, boxes, rng, staff_space / ASPECT_MAX)
+    image = apply(np.asarray(pixels), recipe, rng)
+    mapped, keep = map_boxes(recipe.geometry, boxes)
+    return image, mapped, keep, recipe
 
 
 def code_hash() -> str:
@@ -225,6 +254,46 @@ def ink_kept(damaged, reference, boxes, dark: int = INK_LEVEL, min_ink: int = 3)
         if ref >= min_ink:
             out[k] = (damaged[sl] < dark).sum() / ref
     return out
+
+
+def split(recipe: Recipe) -> tuple[Recipe, Recipe]:
+    """(print, scan): the steps before the geometric block (ink on paper, in the clean page's
+    pixels, which leave every label where it is) and the rest (the geometric block and the
+    steps after it), both on the clean page's size and staff space. Applying the print part,
+    then the scan part, is applying the recipe."""
+    first = next((i for i, s in enumerate(recipe.steps) if isinstance(s, Spatial)), None)
+    k = len(recipe.steps) if first is None else first
+    return (
+        Recipe(recipe.size, recipe.staff_space, recipe.steps[:k]),
+        Recipe(recipe.size, recipe.staff_space, recipe.steps[k:]),
+    )
+
+
+def at_staff_space(steps: tuple, target: float) -> tuple:
+    """Steps whose first geometric step is a `Scale`, redrawn for the output staff space
+    `target`: the lengths the presets draw in output pixels (warp bends, bend, translation,
+    crop) scaled by `target` over the Scale's own target, so that the map is the same in staff
+    spaces (a warp's slope bound does not change). Angles, perspective, aspect and the
+    photometric steps are kept."""
+    scale = next((s for s in steps if isinstance(s, Spatial)), None)
+    if not isinstance(scale, Scale):
+        return steps
+    f = target / scale.target_staff_space
+    out = []
+    for s in steps:
+        match s:
+            case Scale():
+                s = replace(s, target_staff_space=target)
+            case Warp(fan, bends):
+                s = Warp(fan, tuple(b * f for b in bends))
+            case Bend(rise):
+                s = Bend(rise * f)
+            case Translate(dx, dy):
+                s = Translate(dx * f, dy * f)
+            case Crop(left, top, right, bottom):
+                s = Crop(*(round(v * f) for v in (left, top, right, bottom)))
+        out.append(s)
+    return tuple(out)
 
 
 def geometry_only(recipe: Recipe) -> Recipe:
