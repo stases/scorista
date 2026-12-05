@@ -4,7 +4,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Command, FlowApi, ScoristaApi } from '../../shared/api';
-import { active, duration, engravedPages, flaggedBars, plainError, scanColumns, type Column, type DocumentInfo, type EngineState, type ExportFormat, type Reading } from '../../shared/flow';
+import { active, cellsToCheck, duration, engravedPages, flaggedBars, plainError, scanColumns, type Column, type DocumentInfo, type EngineState, type ExportFormat, type Reading } from '../../shared/flow';
 import type { ServiceResponse } from '../../shared/service';
 import type { Box, Flag, Layout, Project, Symbols } from '../../shared/stage';
 import { icon, PageStepper, ThemeButton } from '../Toolbar';
@@ -94,8 +94,7 @@ export function DocumentView(p: Props) {
         .then(([layout, flags]) => {
           if (!current) return;
           const columns = scanColumns(layout);
-          const cells = new Set(flags.flags.flatMap((f) => (f.cell ? [f.cell] : [])));
-          setPages((old) => new Map(old).set(s.id, { layout, columns, checks: flaggedBars(columns, cells) }));
+          setPages((old) => new Map(old).set(s.id, { layout, columns, checks: flaggedBars(columns, cellsToCheck(flags.flags)) }));
         }, (e: unknown) => current && setLoadError(message(e)));
     }
     return () => {

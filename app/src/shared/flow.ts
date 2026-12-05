@@ -4,7 +4,7 @@
 // of the scan are which bars of the engraving.
 
 import { cellBox, indexLayout } from './geometry';
-import type { Box, Job, Layout } from './stage';
+import type { Box, Flag, Job, Layout } from './stage';
 
 /** A document: the pages read from one PDF, or from images opened together. */
 export interface DocumentInfo {
@@ -211,7 +211,19 @@ export function scanColumns(layout: Layout): Column[][] {
   return out;
 }
 
-/** The bars to check: the columns (bars across the system) with at least one flagged cell, as "system:column". */
+/**
+ * The kinds of flags (scorista.checks) the preview tints and counts as "to check": those that say the bar's rhythm does
+ * not work. A bar with too much or too little time, voices that overlap, or no notes and rests at all (`empty` is never
+ * a whole-bar rest, which has its rest). The other kinds (low_score, unattached, repaired, ambiguous, position, no_stem,
+ * no_head, unknown) depend on the models' scores and on how marks attach; they fire on many bars that are read right,
+ * and stay for the editor.
+ */
+export const CHECK_KINDS: ReadonlySet<string> = new Set(['bar_duration', 'overlap', 'empty']);
+
+/** The cells the preview marks to check: those with a flag of a kind in CHECK_KINDS. */
+export const cellsToCheck = (flags: Flag[]) => new Set(flags.flatMap((f) => (f.cell && CHECK_KINDS.has(f.kind) ? [f.cell] : [])));
+
+/** The bars to check: the columns (bars across the system) with at least one cell to check, as "system:column". */
 export function flaggedBars(columns: Column[][], flaggedCells: Set<string>): Set<string> {
   const out = new Set<string>();
   columns.forEach((system, s) => system.forEach((c, j) => {
