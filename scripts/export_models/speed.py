@@ -25,6 +25,8 @@ import sys
 import time
 from pathlib import Path
 
+import scorista.infer  # noqa: F401  before onnxruntime: turns its telemetry off
+
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import parity  # noqa: E402

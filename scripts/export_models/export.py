@@ -42,6 +42,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+import scorista.infer  # noqa: F401  before onnxruntime: turns its telemetry off
+
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURE_PAGE = ROOT / "tests/data/fixtures/trio/pages/0001/page.png"
 LAYOUT = "weights/layout-v1/layout-pages-v1-inked-yolo26s-best.pt"

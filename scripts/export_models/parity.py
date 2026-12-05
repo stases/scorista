@@ -33,6 +33,8 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+import scorista.infer  # noqa: F401  before onnxruntime: turns its telemetry off
+
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[0] / "scan_look"))
 import realguard  # noqa: E402

@@ -267,3 +267,49 @@ def test_provider_comes_from_the_environment_and_coreml_needs_macos(tmp_path, mo
         monkeypatch.setenv("SCORISTA_PROVIDER", value)
         with pytest.raises(infer.ModelsError, match=words):
             infer.load(folder)
+
+
+def run_python(code: str) -> subprocess.CompletedProcess:
+    return subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+
+
+def test_telemetry_is_off_before_onnxruntime_is_imported():
+    code = """
+import os, sys
+from pathlib import Path
+seen = []
+class Hook:
+    def find_spec(self, name, path=None, target=None):
+        if name == "onnxruntime":
+            seen.append(os.environ.get("ORT_DISABLE_TELEMETRY"))
+            raise ImportError("stand-in")
+sys.meta_path.insert(0, Hook())
+from scorista import infer
+try:
+    infer.session(Path("x.onnx"), None, "cpu")
+except ImportError:
+    pass
+assert seen == ["1"], seen
+"""
+    result = run_python(code)
+    assert result.returncode == 0, result.stderr
+    code = """
+import sys, types
+from pathlib import Path
+sys.modules["onnxruntime"] = types.ModuleType("onnxruntime")
+from scorista import infer
+try:
+    infer.session(Path("x.onnx"), None, "cpu")
+except infer.ModelsError as e:
+    assert "telemetry" in str(e)
+else:
+    raise AssertionError("no error")
+"""
+    result = run_python(code)
+    assert result.returncode == 0, result.stderr
+
+
+def test_threads_default_to_the_cores_at_most_eight(monkeypatch):
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(infer.os, "sched_getaffinity", lambda pid: set(range(12)), raising=False)
+    assert infer.cores() == 12 and min(infer.cores(), infer.MAX_THREADS) == 8
