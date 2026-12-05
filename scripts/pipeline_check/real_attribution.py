@@ -16,6 +16,7 @@ The causes, checked in this order, the first that applies:
 
 - layout: the bar is on one side only (missing or extra bar column), or no cell matches it.
 - reader, notehead: the cell holds fewer or more noteheads than the bar has notes.
+- reader, notehead class: the cell has more or fewer hollow noteheads than the bar.
 - reader, rest: the rests of the cell differ in number or value from the bar's.
 - reader, stem: a note that needs a stem has none, and no stem mark lies unattached in the cell.
 - geometry, stem: the same, with a stem mark in the cell that assembly attached to nothing.
@@ -113,6 +114,7 @@ def needs(evs) -> dict:
     main = [e for e in notes if not e["grace"]]
     return {
         "heads": sum(e["notes"] for e in notes),
+        "hollow": sum(e["notes"] for e in notes if e["type"] in ("half", "whole", "breve")),
         "stems": sum(1 for e in main if e["type"] in STEMMED),
         "levels": sorted(LEVELS.get(e["type"], 0) for e in main if e["type"] in STEMMED),
         "dots": sum(e["dots"] for e in main),
@@ -144,6 +146,7 @@ def has(reading) -> dict:
     loose = Counter(family(m["cls"]) for m, _ in reading.loose)
     return {
         "heads": sum(len(it.heads) for it in items),
+        "hollow": sum(1 for it in items for h in it.heads if shape(h["cls"]) != "black"),
         "stems": sum(1 for it in main if it.stem is not None),
         "levels": sorted(
             len({lv for lv, _ in it.beams})
@@ -181,6 +184,8 @@ def cause(kinds: set, need: dict, got: dict, events_ok: bool | None) -> str:
     kinds = kinds - {"time"}  # a page read alone states no meter (docs/editor/end-to-end.md)
     if need["heads"] != got["heads"]:
         return "reader: notehead " + ("missed" if got["heads"] < need["heads"] else "extra")
+    if need["hollow"] != got["hollow"]:
+        return "reader: notehead black or hollow"
     if need["rests"] != got["rests"]:
         return "reader: rest"
     if got["stems"] < need["stems"]:

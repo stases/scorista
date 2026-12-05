@@ -1020,3 +1020,38 @@ def test_one_accidental_read_twice_counts_once():
     assert ("key", {"fifths": -3}) in [(s["kind"], s["value"]) for s in entry["signs"]]
     assert entry["events"][0]["notes"][0]["accidental"] == "sharp"
     assert "ambiguous" in _kinds(c) and "unattached" not in _kinds(c)
+
+
+def test_a_dot_set_well_right_of_its_head_is_read():
+    c = Cell()
+    c.note(100, 1)  # in a space: the dot at the head's height, 1.4 spaces right of it
+    c.add("dot", [100 + 24 + 28 - 4, y_of(1) - 4, 100 + 24 + 28 + 4, y_of(1) + 4])
+    c.note(300, 0, flag="8th")
+    assert [r[1] for r in _events(c)] == ["3/8", "1/8"]
+
+
+def _scan_tie(c, a, b):
+    """A tie as a box on a scan gives it: from above one head's middle to above the next."""
+    ya, yb = min(a["ys"]) - 14, min(b["ys"]) - 14
+    return c.curve(((a["x0"] + a["x1"]) / 2, ya), ((b["x0"] + b["x1"]) / 2, yb), -12)
+
+
+def test_a_curve_hugging_two_adjacent_equal_notes_is_a_tie():
+    c = Cell()
+    a, b = c.note(100, 0, stem="down"), c.note(300, 0, stem="down")
+    _scan_tie(c, a, b)
+    assert [r[6] for r in _events(c)] == [[True], [False]]
+
+
+def test_the_same_curve_over_portato_or_over_a_note_between_is_a_slur():
+    c = Cell()
+    a, b = c.note(100, 0, stem="down"), c.note(300, 0, stem="down")
+    c.glyph("artic.staccato", a, below=True)
+    _scan_tie(c, a, b)
+    assert [r[6] for r in _events(c)] == [[False], [False]]
+    c = Cell()
+    a = c.note(100, 0, stem="down")
+    c.note(200, 2, stem="down")
+    b = c.note(300, 0, stem="down")
+    _scan_tie(c, a, b)
+    assert [r[6] for r in _events(c)] == [[False], [False], [False]]

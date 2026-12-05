@@ -109,7 +109,8 @@ LEVEL_GAP = 0.5  # strokes closer than this at a stem are one beam level (levels
 GRACE_SCALE = 0.7  # grace notes are engraved at about 70% size: their beams lie closer
 BEAM_Y = 0.5  # a beam stroke beyond the end of a stem
 FLAG_X = 0.65  # a flag's left edge to its stem (scan boxes reach 0.5 left of the stem)
-DOT_X = (0.1, 1.2)  # first dot centre right of the event's right edge
+DOT_X = (0.1, 1.6)  # first dot centre right of the event's right edge (older editions
+# print dots up to 1.5 spaces from the head; the nearest head to the left is taken)
 DOT_NEXT = (0.3, 1.0)  # a further dot right of the dot before it
 DOT_Y = 0.8
 ACC_GAP = 2.2  # accidental's right edge to its head's left edge
