@@ -6,8 +6,9 @@
 
 Modes, each measuring one part of the path from marks to MusicXML (docs/eval.md):
 
-- `events-to-musicxml`: truth layout, events, text and symbols of every page through
-  `stitch.build_score` and `export.musicxml`, against the source MusicXML (the score task);
+- `events-to-musicxml`: truth layout, events (with the links to their marks, `linked`), text
+  and symbols of every page through `stitch.build_score` and `export.musicxml`, against the
+  source MusicXML (the score task);
 - `marks-to-events`: truth layout and symbols of every page through `assemble.assemble_page`,
   against the truth events of the page with the positions and printed accidentals of their
   marks (`compare.with_marks`; the assembly task);
@@ -39,6 +40,7 @@ bar, part or cell) into `--out`, by default
 from __future__ import annotations
 
 import argparse
+import copy
 import importlib
 import json
 import multiprocessing
@@ -64,6 +66,7 @@ from .musicxml_events import read_mxl
 MODES = ("events-to-musicxml", "marks-to-events", "marks-to-musicxml", "predicted-to-musicxml")
 SPLITS = Path(__file__).parents[3] / "splits" / "quartets.tsv"
 EXAMPLES = 12
+LINKED = ("notehead", "accidental", "rest", "stem", "flag", "dot", "artic", "beam")
 
 
 def split_of(table: Path = SPLITS) -> dict:
@@ -137,7 +140,9 @@ def run_variant(job) -> dict:
     for page, layout in page_inputs:
         if args.mode == "events-to-musicxml":
             symbols = formats.load(page / "symbols.json")
-            events_out.append((page, layout, formats.load(page / "events.json"), symbols))
+            truth = formats.load(page / "truth.json")
+            events = linked(formats.load(page / "events.json"), symbols, truth)
+            events_out.append((page, layout, events, symbols))
             continue
         symbols = _symbols(page, variant, args, row)
         if args.damage:
@@ -276,8 +281,32 @@ def _add_musicxml(row, rep):
     row["problems"] += [f"export: {p}" for p in rep["problems"]["got"]]
 
 
+def linked(events: dict, symbols: dict, truth: dict) -> dict:
+    """Ground-truth events as a perfect assembler hands them to the stitcher: hidden events
+    dropped, and the marks truth.json links to each event and note listed in `marks` (on the
+    note for noteheads, on the event for the other families of LINKED), the field the
+    stitcher of m2/score reads. Pitches are kept."""
+    family = {m["id"]: m["cls"].split(".")[0] for m in symbols["marks"]}
+    links: dict = {}
+    for mid, row in truth["marks"].items():
+        if family[mid] in LINKED:
+            for target in row["events"]:
+                links.setdefault(target, []).append(mid)
+    out = copy.deepcopy(events)
+    for cell in out["cells"]:
+        cell["events"] = [e for e in cell["events"] if e["visible"]]
+        for e in cell["events"]:
+            e["marks"] = [m for m in links.get(e["id"], []) if family[m] != "notehead"]
+            for n in e["notes"]:
+                n["marks"] = links.get(n["id"], [])
+    return out
+
+
 def _omr_ned(source: Path, got_xml) -> dict:
-    """musicdiff in a subprocess of the eval environment (`.venv-eval`), with its run time."""
+    """musicdiff in a subprocess of the eval environment (`.venv-eval`), with its run time;
+    an empty output (a failed stage) is OMR-NED 1 by definition, not run."""
+    if not got_xml:
+        return {"omr_ed": None, "omr_ned": 1.0, "seconds": 0.0}
     python = Path(__file__).parents[3] / ".venv-eval" / "bin" / "python"
     with tempfile.TemporaryDirectory() as tmp:
         got = Path(tmp) / "got.musicxml"
@@ -317,6 +346,9 @@ def summarise(results: list, args) -> dict:
         totals["bars"]["exact_share"] = total["bars_exact"] / max(1, total["bars"])
         totals["bars"]["exact_notes_share"] = total["bars_exact_notes"] / max(1, total["bars"])
         neds = [r["omr_ned"] for r in rows if "omr_ned" in r and "omr_ned" in r["omr_ned"]]
+        if any("omr_ned" in r for r in rows):
+            totals["omr_ned_scores"] = len(neds)
+            totals["omr_ned_errors"] = sum("error" in r.get("omr_ned", {}) for r in rows)
         if neds:
             totals["omr_ned_mean"] = sum(n["omr_ned"] for n in neds) / len(neds)
             totals["omr_ned_seconds"] = sum(n["seconds"] for n in neds)
@@ -400,7 +432,10 @@ def markdown(rep: dict) -> str:
             f"| bars exact on notes | {b['exact_notes']} of {n} ({b['exact_notes_share']:.2%}) |"
         )
         if "omr_ned_mean" in t:
-            lines.append(f"| OMR-NED (musicdiff), mean over scores | {t['omr_ned_mean']:.4f} |")
+            lines.append(
+                f"| OMR-NED (musicdiff), mean over {t['omr_ned_scores']} scores "
+                f"({t['omr_ned_errors']} failed in musicdiff) | {t['omr_ned_mean']:.4f} |"
+            )
     lines.append(f"| stage failures (scored as empty output) | {t['stage_failures']} |")
     if rep["fields_not_compared"]:
         lines += ["", "Fields of the output not compared: " + ", ".join(rep["fields_not_compared"])]

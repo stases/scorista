@@ -139,3 +139,16 @@ def test_a_failing_stage_is_scored_as_empty_output(set_dir, tmp_path, monkeypatc
     assert rep["totals"]["stage_failures"] == 1
     assert rep["totals"]["notes"]["recall"] == 0.0 and rep["totals"]["bars"]["exact"] == 0
     assert any("cannot read this" in p for p in rep["per_score"][0]["problems"])
+
+
+def test_truth_events_get_their_mark_links():
+    page = DATA / "fixtures" / "trio" / "pages" / "0001"
+    events = round_trip.linked(
+        formats.load(page / "events.json"),
+        formats.load(page / "symbols.json"),
+        formats.load(page / "truth.json"),
+    )
+    notes = [n for c in events["cells"] for e in c["events"] for n in e["notes"]]
+    assert all(len(n["marks"]) >= 1 for n in notes)  # every note has its notehead
+    first = events["cells"][0]["events"][0]
+    assert first["marks"] and first["notes"][0]["step"] == "D"  # its stem; pitch kept
