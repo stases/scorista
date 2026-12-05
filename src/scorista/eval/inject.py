@@ -168,8 +168,8 @@ def lost_tie(root, rng, avoid=frozenset()):
 
 def swapped_voice(root, rng, avoid=frozenset()):
     """One note moved into another voice of its bar that has a visible note (so that no rest
-    of a silent voice comes into play), where its own voice keeps at least two more notes:
-    `voice`."""
+    of a silent voice comes into play), where its own voice keeps at least two more notes and
+    no pitch occurs in two voices: `voice`."""
     root = copy.deepcopy(root)
     places = []
     for p, b, n, voice in _plain_notes(root):
@@ -179,11 +179,23 @@ def swapped_voice(root, rng, avoid=frozenset()):
             if x.find("pitch") is not None and x.get("print-object") != "no"
         } - {None, n.findtext("voice")}
         heads = [x for x in voice if x.find("chord") is None]
-        if others and len(heads) >= 3:
+        if others and len(heads) >= 3 and not _shared_pitch(n.getparent()):
             places.append((p, b, n, sorted(others)))
     p, b, n, others = _pick(rng, places, avoid)
     n.find("voice").text = others[0]
     return root, {"voice": 1}, _where(p, b)
+
+
+def _shared_pitch(measure) -> bool:
+    """Two voices of the bar hold the same pitch: moving a note between them may be no more
+    than a renaming of the voices."""
+    voices = defaultdict(set)
+    for x in measure.iterfind("note"):
+        if x.find("pitch") is not None:
+            voices[tuple(x.findtext(f"pitch/{k}") for k in ("step", "alter", "octave"))].add(
+                x.findtext("voice")
+            )
+    return any(len(v) > 1 for v in voices.values())
 
 
 def missing_bar(root, rng, avoid=frozenset()):
