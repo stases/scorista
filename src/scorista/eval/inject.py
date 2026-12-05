@@ -183,7 +183,7 @@ def lost_tie_stop(root, rng, avoid=frozenset()):
 
 def doubled_final_duration(root, rng, avoid=frozenset()):
     """The duration element (what is heard) of the last note of a bar doubled, its notated
-    value kept: `sounding duration`."""
+    value kept: `sounding duration`, and the bar lasts longer: `bar length`."""
     root = copy.deepcopy(root)
     places = []
     for p, b, m in _measures(root):
@@ -201,7 +201,7 @@ def doubled_final_duration(root, rng, avoid=frozenset()):
             places.append((p, b, last))
     p, b, n = _pick(rng, places, avoid)
     n.find("duration").text = str(2 * int(n.findtext("duration")))
-    return root, {"sounding duration": 1}, _where(p, b)
+    return root, {"sounding duration": 1, "bar length": 1}, _where(p, b)
 
 
 def swapped_voice(root, rng, avoid=frozenset()):
@@ -316,10 +316,34 @@ def _forward(duration: int):
 
 
 def scale_divisions(root, rng=None, factor: int = 3):
-    """Every divisions and duration value multiplied by `factor`."""
+    """The file as a writer at `factor` times the divisions would write it: every note's
+    duration its notated value at the new divisions, rounded to a tick only where they cannot
+    express it, and backups and forwards reaching the same points as before."""
+    from .musicxml import _value  # the reader's notated value of a note
+
     root = copy.deepcopy(root)
-    for el in root.iter("divisions", "duration"):
-        el.text = str(int(el.text) * factor)
+    for part in root.iter("part"):
+        divisions = None
+        for measure in part.iter("measure"):
+            old = new = 0
+            where = {0: 0}  # old position -> new position
+            for el in measure:
+                if el.tag == "attributes" and el.findtext("divisions") is not None:
+                    divisions = int(el.findtext("divisions"))
+                    el.find("divisions").text = str(divisions * factor)
+                elif el.tag in ("backup", "forward") and divisions:
+                    d = int(el.findtext("duration")) * (-1 if el.tag == "backup" else 1)
+                    target = where.get(old + d, (old + d) * factor)
+                    el.find("duration").text = str(abs(target - new))
+                    old, new = old + d, target
+                elif el.tag == "note" and el.find("duration") is not None and divisions:
+                    d = int(el.findtext("duration"))
+                    exact = _value(el, divisions, False, "", []) * 4 * divisions * factor
+                    written = d * factor if abs(d * factor - exact) >= factor else round(exact)
+                    el.find("duration").text = str(written)
+                    if el.find("chord") is None:
+                        old, new = old + d, new + written
+                where.setdefault(old, new)
     return root
 
 

@@ -48,7 +48,7 @@ def test_parse_normalises_times_rests_and_changes():
     assert [n["accidental"] for e in third for n in e["notes"]] == [None, None, None, "sharp", None]
     assert bar(score, 0, 0)["changes"] == [
         (0, "key", 0, 1),
-        (0, "time", 0, (4, 4)),
+        (0, "time", 0, (((4,), 4),)),
         (0, "clef", 1, ("G", 2, 0)),
     ]
     assert bar(score, 1, 2)["changes"] == [(Fraction(1, 2), "clef", 1, ("C", 4, 0))]
@@ -68,6 +68,8 @@ def test_a_file_against_itself_is_perfect():
         "exact_notes_share": 1.0,
         "single_voice": 7,  # all but the violin's first bar (its third has a hidden voice)
         "single_voice_exact": 7,
+        "same_index_exact": 8,
+        "moved": 0,
     }
     assert rep["problems"] == {"expected": [], "got": []}
     assert rep["ignored"]
@@ -85,7 +87,9 @@ def test_each_injected_error_is_reported_as_its_kind(kind, seed):
     changed, want, where = inject.ERRORS[kind](root(), random.Random(seed))
     rep = compare_musicxml(CASES, changed)
     assert rep["differences"] == want, rep["mismatches"]
-    assert want == {"tie" if kind == "tie stop" else kind: 1}
+    assert want == {"tie" if kind == "tie stop" else kind: 1} | (
+        {"bar length": 1} if kind == "sounding duration" else {}
+    )
     if where["part"] is not None:
         assert {(m["part"], m["bar"]) for m in rep["mismatches"]} == {(where["part"], where["bar"])}
 
@@ -231,14 +235,20 @@ NOTE = """<note><pitch><step>{s}</step><octave>4</octave></pitch><duration>27</d
 
 def test_rounded_tuplets_keep_their_exact_onsets_at_any_divisions():
     # a run of 18 thirty-seconds in the time of 8, each 26 2/3 divisions, written as 27 (as in
-    # a real score of the set); at three times the divisions the rounding no longer looks
-    # like rounding to a reader that only asks whether the divisions can express a value
+    # a real score of the set); a writer at three or seven times the divisions writes 80 or
+    # rounds 186 2/3 to 187; written as 81, the run is heard longer than notated
     text = RUN.format(notes="".join(NOTE.format(s="CDEFGAB"[k % 7]) for k in range(18)))
     onsets = [e["onset"] for e in parse(text)["parts"][0]["bars"][0]["events"]]
     assert onsets == [Fraction(k, 72) for k in range(18)] + [Fraction(1, 4)]
     for factor in (3, 7):
         scaled = inject.scale_divisions(etree.fromstring(text.encode()), factor=factor)
         assert compare_musicxml(text, scaled)["differences"] == {}
+    heard_longer = (
+        text.replace("<divisions>480", "<divisions>1440")
+        .replace("<duration>27<", "<duration>81<")
+        .replace("<duration>480<", "<duration>1440<")
+    )
+    assert compare_musicxml(text, heard_longer)["differences"] == {"sounding duration": 18}
 
 
 def test_a_doubled_final_note_is_caught_written_or_heard():
@@ -246,12 +256,12 @@ def test_a_doubled_final_note_is_caught_written_or_heard():
     heard = root()
     last(heard).find("duration").text = "24"  # a half note that lasts a whole
     rep = compare_musicxml(CASES, heard)
-    assert rep["differences"] == {"sounding duration": 1}
+    assert rep["differences"] == {"sounding duration": 1, "bar length": 1}
     assert rep["notes"]["f1"] == 1.0 and rep["bars"]["exact"] == 7
     both = root()
     last(both).find("duration").text = "24"
     last(both).find("type").text = "whole"
-    assert compare_musicxml(CASES, both)["differences"] == {"duration": 1}
+    assert compare_musicxml(CASES, both)["differences"] == {"duration": 1, "bar length": 1}
 
 
 def test_deleted_tie_stops_are_caught():

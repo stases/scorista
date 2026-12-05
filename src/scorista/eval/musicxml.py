@@ -4,21 +4,26 @@ Both files are read by the same reader (`parse`) into one plain form, then align
 matched. The reader normalises what two correct writers may write differently:
 
 - times: onsets and durations are exact fractions of a whole note, whatever `divisions`
-  says; a note's duration is its notated value (type, dots, tuplet ratio), and its
-  `duration` element (what is heard) places it in time and is compared on its own only
-  where it differs from the notated value by more than rounding (a tick, and a sixteenth of
-  the value) as `sounding duration`; without a type, as for whole-bar rests, the `duration`
-  element is the value;
-- voices: compared up to a consistent renaming within each part and bar;
+  says (it may change inside a bar); a note's duration is its notated value (type, dots,
+  tuplet ratio), each chord member its own; its `duration` element (what is heard) places it
+  in time and is compared on its own as `sounding duration` where it differs from the
+  notated value by a tick or more (only values the divisions cannot express may be rounded);
+  without a type, as for whole-bar rests, the `duration` element is the value; a bar's length
+  (the furthest point its notes, rests and forwards reach) is compared as `bar length`, up to
+  the rounding of values the divisions cannot express;
+- pitch: the sounding pitch, the written one moved by the part's transposition, with
+  fractional alterations kept; another spelling of the same sound is the separate
+  difference `spelling`; the printed accidental is compared by name only;
+- voices: compared up to a consistent renaming within each staff of a part and bar; a note
+  on another staff is `staff`;
 - ties: a tie start or stop written as `tie`, `tied` or both is one tie start or stop;
 - hidden notes and rests (`print-object="no"`) are dropped, and so are the rests of a voice
   that holds no note in the bar, however the silence is written (hidden or visible rests,
   `forward`, a whole-bar rest);
-- clef, key and time: only changes are kept (a sign restated at a system start or as a
-  courtesy sign is dropped), and a change written at the very end of a bar is taken as the
-  first thing of the next bar;
-- spelling: notes are matched on sounding pitch; another spelling of the same pitch is the
-  separate difference `spelling`; the printed accidental is compared by name only.
+- clef, key, time and transposition: only changes are kept (a sign restated at a system
+  start or as a courtesy sign is dropped), and a change written at the very end of a bar is
+  taken as the first thing of the next bar; a key for one staff of a part with several is
+  that staff's.
 
 Not read at all, so never a difference: layout and appearance (page and system breaks,
 positions, stem directions, beams, notehead shapes, sizes, colours, fonts), tuplet brackets and
@@ -27,35 +32,33 @@ key mode, the time signature's symbol (common or cut time), slurs, dynamics, hai
 other directions and words, fermatas, ornaments, technical marks other than bowings, harmonics,
 open string, stopped and snap pizzicato, lyrics, fingerings, arpeggios, barline styles, repeats
 and endings, multi-bar rest grouping, octave lines as lines (the pitch in `pitch` is compared,
-so a lost octave line shows as `octave` differences), transposition, part names, instruments,
-credits, metadata and measure numbers.
+so a lost octave line shows as `octave` differences), part names, instruments, credits,
+metadata and measure numbers.
 
-Parts are paired in order. Bars are aligned across all parts at once by dynamic programming
-(an expected bar matched to a found bar earns 0.5 plus the number of notes and rests the two
-share; unmatched bars earn nothing), so a lost or added bar is one `missing bar` or `extra
-bar` and not a shift of every bar after it. Inside each pair of bars the events are matched as
-`scorista.eval.compare.compare_unit` describes. A bar here is one part in one bar; it is exact
-when nothing differs, clef, key and time changes included.
+Parts are paired by id when every found part's id is an expected one, else in order (said in
+`problems`). Bars are aligned across all parts at once by dynamic programming (an expected bar
+matched to a found bar earns 0.5 plus the number of notes and rests the two share; unmatched
+bars earn nothing), so a lost or added bar is one `missing bar` or `extra bar` and not a shift
+of every bar after it; the report also gives the exact bars when every bar is compared with the
+bar of the same index, and how many bars the alignment moved. Inside each pair of bars the
+events are matched as `scorista.eval.compare.compare_unit` describes. A bar here is one part in
+one bar; it is exact when nothing differs, clef, key, time, transposition and length included.
 """
 
 from __future__ import annotations
 
+import zipfile
 from collections import Counter
 from fractions import Fraction
 from pathlib import Path
 
 from lxml import etree
 
-from .compare import UnitResult, compare_unit, event, prf
+from .compare import SEMITONES, UnitResult, compare_unit, event, prf
 from .musicxml_events import TECHNICAL, TYPES, read_mxl
 
-KINDS = (
-    "pitch", "octave", "alter", "spelling", "duration", "onset", "grace", "missing note",
-    "extra note", "missing rest", "extra rest", "tie", "accidental display", "voice", "chord",
-    "articulation", "clef", "key", "time", "missing bar", "extra bar", "missing part",
-    "extra part",
-)  # fmt: skip
 BAND = 10  # bars the alignment may drift from the diagonal beyond the difference in counts
+STEPS = "CDEFGAB"
 
 
 def _root(source):
@@ -69,10 +72,10 @@ def _root(source):
 
 def parse(source) -> dict:
     """Read a score-partwise MusicXML (a Path to `.mxl` or `.musicxml`, its text, or its
-    parsed root element) into
-    `{"parts": [{"id", "name", "bars": [{"number", "events", "changes"}]}], "problems": [...]}`.
-    `changes` are `(onset, kind, staff, value)` tuples. Raises ValueError when the file is not
-    score-partwise MusicXML."""
+    parsed root element) into `{"parts": [{"id", "name", "bars": [{"number", "length",
+    "events", "changes"}]}], "problems": [...]}`. `changes` are `(onset, kind, staff, value)`
+    tuples. Raises ValueError (or the XML or archive error) when the file cannot be read as
+    score-partwise MusicXML with positive divisions."""
     root = _root(source)
     if root.tag != "score-partwise":
         raise ValueError(f"not score-partwise MusicXML: <{root.tag}>")
@@ -94,40 +97,50 @@ def _text(el, path, default=None):
     return default if v is None else v.strip()
 
 
+def _ticks(el, divisions, where) -> Fraction:
+    """The duration element of `el` in whole notes."""
+    try:
+        return Fraction(int(_text(el, "duration", "0")), 4 * divisions)
+    except ValueError as e:
+        raise ValueError(f"{where}: duration {el.findtext('duration')!r}") from e
+
+
+class _Part:
+    """What a part's attributes have set so far."""
+
+    def __init__(self):
+        self.divisions = None
+        self.staves = 1
+        self.transpose = (0, 0, 0)  # diatonic, chromatic, octave change
+        self.state: dict = {}
+
+
 def _bars(part, where, problems) -> list:
-    divisions = None
-    state: dict = {}
+    st = _Part()
     pending: list = []
     bars = []
     for b_index, measure in enumerate(part.findall("measure")):
         here = f"{where} bar {b_index}"
-        pos = end = 0
-        exact: dict = {}
+        pos = end = Fraction(0)
+        exact: dict = {"rounding": Fraction(0)}
         events, changes, last = [], pending, None
         pending = []
         for el in measure:
             if el.tag == "attributes":
-                if el.findtext("divisions") is not None:
-                    divisions = int(_text(el, "divisions"))
-                onset = Fraction(pos, 4 * (divisions or 1))
-                for k, staff, value in _attributes(el, here, problems):
-                    if state.get((k, staff)) != value:
-                        state[(k, staff)] = value
-                        changes.append((onset, k, staff, value))
+                _attributes(el, st, pos, changes, here, problems)
             elif el.tag in ("backup", "forward"):
-                pos += int(_text(el, "duration")) * (-1 if el.tag == "backup" else 1)
+                pos += _ticks(el, st.divisions or 1, here) * (-1 if el.tag == "backup" else 1)
             elif el.tag == "note":
-                if divisions is None:
+                if st.divisions is None:
                     problems.append(f"{here}: a note before any divisions; taken as 1")
-                    divisions = 1
-                last = _note(el, events, last, pos, exact, divisions, here, problems)
+                    st.divisions = 1
+                last = _note(el, events, last, pos, exact, st, here, problems)
                 if el.find("chord") is None and el.find("grace") is None:
-                    pos += int(_text(el, "duration", 0))
+                    pos += _ticks(el, st.divisions, here)
             end = max(end, pos)
-        bar_end = Fraction(end, 4 * (divisions or 1))
-        if bar_end > 0:
-            pending = [(Fraction(0), *c[1:]) for c in changes if c[0] >= bar_end]
-            changes = [c for c in changes if c[0] < bar_end]
+        if end > 0:
+            pending = [(Fraction(0), *c[1:]) for c in changes if c[0] >= end]
+            changes = [c for c in changes if c[0] < end]
         sounding = {(e["staff"], e["voice"]) for e in events if e["kind"] == "note" and e["notes"]}
         kept = []
         for e in events:
@@ -135,30 +148,61 @@ def _bars(part, where, problems) -> list:
             if e["notes"] or (
                 e["kind"] == "rest" and not hidden and (e["staff"], e["voice"]) in sounding
             ):
-                e["notes"].sort(key=lambda n: (n["octave"], "CDEFGAB".index(n["step"]), n["alter"]))
+                e["notes"].sort(key=lambda n: (n["octave"], STEPS.index(n["step"]), n["alter"]))
                 kept.append(e)
-        bars.append({"number": measure.get("number"), "events": kept, "changes": changes})
+        bars.append(
+            {
+                "number": measure.get("number"),
+                "length": end,
+                "rounding": exact["rounding"],  # how far the writer's rounding may move `end`
+                "events": kept,
+                "changes": changes,
+            }
+        )
     if pending and bars:
         bars[-1]["changes"] += pending
     return bars
 
 
-def _attributes(el, where, problems):
+def _attributes(el, st, pos, changes, where, problems):
+    if el.findtext("divisions") is not None:
+        st.divisions = int(_text(el, "divisions"))
+        if st.divisions <= 0:
+            raise ValueError(f"{where}: divisions {st.divisions}")
+    if el.findtext("staves") is not None:
+        st.staves = int(_text(el, "staves"))
+    found = []
     for key in el.iterfind("key"):
         if key.findtext("fifths") is None:
             problems.append(f"{where}: a key without fifths is not compared")
             continue
-        yield "key", 0, int(_text(key, "fifths"))
+        number = int(key.get("number", "0"))
+        found.append(("key", number if st.staves > 1 else 0, int(_text(key, "fifths"))))
     for time in el.iterfind("time"):
-        if time.findtext("beats") is None:
+        beats, types = time.findall("beats"), time.findall("beat-type")
+        if not beats or len(beats) != len(types):
             problems.append(f"{where}: a time signature without beats is not compared")
             continue
-        beats = sum(int(x) for x in _text(time, "beats").split("+"))
-        yield "time", 0, (beats, int(_text(time, "beat-type")))
+        value = tuple(
+            (tuple(int(x) for x in b.text.split("+")), int(t.text))
+            for b, t in zip(beats, types, strict=True)
+        )
+        found.append(("time", 0, value))
     for clef in el.iterfind("clef"):
         line = _text(clef, "line")
         value = (_text(clef, "sign"), line and int(line), int(_text(clef, "clef-octave-change", 0)))
-        yield "clef", int(clef.get("number", "1")), value
+        found.append(("clef", int(clef.get("number", "1")), value))
+    for tr in el.iterfind("transpose"):
+        st.transpose = (
+            int(_text(tr, "diatonic", 0)),
+            int(_text(tr, "chromatic", 0)),
+            int(_text(tr, "octave-change", 0)),
+        )
+        found.append(("transpose", 0, st.transpose))
+    for k, staff, value in found:
+        if st.state.get((k, staff), (0, 0, 0) if k == "transpose" else None) != value:
+            st.state[(k, staff)] = value
+            changes.append((pos, k, staff, value))
 
 
 def _tie(el, kind: str) -> bool:
@@ -167,7 +211,37 @@ def _tie(el, kind: str) -> bool:
     )
 
 
-def _note(el, events, last, pos, exact, divisions, where, problems):
+def _sounding(step: str, alter: Fraction, octave: int, transpose) -> tuple:
+    """The written pitch moved by a transposition (diatonic, chromatic, octave change)."""
+    diatonic, chromatic, octaves = transpose
+    if transpose == (0, 0, 0):
+        return step, alter, octave
+    midi = 12 * (octave + 1) + SEMITONES[step] + alter + chromatic + 12 * octaves
+    k = STEPS.index(step) + diatonic
+    new_step, new_octave = STEPS[k % 7], octave + k // 7 + octaves
+    return new_step, midi - 12 * (new_octave + 1) - SEMITONES[new_step], new_octave
+
+
+def _value(el, divisions, grace, where, problems) -> Fraction:
+    """The notated value of a note or rest in whole notes."""
+    typ = _text(el, "type")
+    rest = el.find("rest")
+    if typ is None or (rest is not None and rest.get("measure") == "yes"):
+        if grace:
+            problems.append(f"{where}: a grace note without type; its duration is taken as 0")
+        return _ticks(el, divisions, where)
+    if typ not in TYPES:
+        problems.append(f"{where}: note type {typ!r} unknown; its duration is taken from duration")
+        return _ticks(el, divisions, where)
+    dur = TYPES[typ] * (2 - Fraction(1, 2 ** len(el.findall("dot"))))
+    tm = el.find("time-modification")
+    if tm is not None and not grace:
+        dur = dur * int(_text(tm, "normal-notes")) / int(_text(tm, "actual-notes"))
+    return dur
+
+
+def _note(el, events, last, pos, exact, st, where, problems):
+    divisions = st.divisions
     voice = _text(el, "voice", "1")
     staff = int(_text(el, "staff", "1"))
     grace = el.find("grace") is not None
@@ -180,48 +254,44 @@ def _note(el, events, last, pos, exact, divisions, where, problems):
         if el.find("pitch") is None:
             problems.append(f"{where}: a note without pitch (unpitched) is not compared")
         else:
+            step, alter, octave = _sounding(
+                _text(el, "pitch/step"),
+                Fraction(_text(el, "pitch/alter", "0")),
+                int(_text(el, "pitch/octave")),
+                st.transpose,
+            )
             note = {
-                "step": _text(el, "pitch/step"),
-                "alter": round(float(_text(el, "pitch/alter", "0"))),
-                "octave": int(_text(el, "pitch/octave")),
+                "step": step,
+                "alter": alter,
+                "octave": octave,
                 "tie": _tie(el, "start"),
                 "tie_stop": _tie(el, "stop"),
                 "accidental": _text(el, "accidental"),
             }
+    dur = _value(el, divisions, grace, where, problems)
+    written = _ticks(el, divisions, where)
+    if not grace and (dur * 4 * divisions).denominator != 1:  # a value the ticks cannot hold
+        exact["rounding"] += abs(written - dur)
+    # heard: the duration element where it differs from the notated value by a tick or more
+    sound = None if grace or abs(written - dur) * 4 * divisions < 1 else written
     if el.find("chord") is not None and last is not None:
-        if note is not None and not hidden:
-            last["notes"].append(note)
-        last["articulations"] = tuple(sorted(set(last["articulations"]) | set(arts)))
-        return last
-    typ = _text(el, "type")
-    if typ is None or (rest is not None and rest.get("measure") == "yes"):
-        dur = Fraction(int(_text(el, "duration", 0)), 4 * divisions)
-        if grace:
-            problems.append(f"{where}: a grace note without type; its duration is taken as 0")
-    elif typ not in TYPES:
-        problems.append(f"{where}: note type {typ!r} unknown; its duration is taken from duration")
-        dur = Fraction(int(_text(el, "duration", 0)), 4 * divisions)
+        if (dur, sound) == (last["duration"], last["sound"]):
+            if note is not None and not hidden:
+                last["notes"].append(note)
+            last["articulations"] = tuple(sorted(set(last["articulations"]) | set(arts)))
+            return last
+        # a chord member of another length is a note of its own at the chord's onset
+        onset = last["onset"]
     else:
-        dur = TYPES[typ] * (2 - Fraction(1, 2 ** len(el.findall("dot"))))
-        tm = el.find("time-modification")
-        if tm is not None and not grace:
-            dur = dur * int(_text(tm, "normal-notes")) / int(_text(tm, "actual-notes"))
-    here = Fraction(pos, 4 * divisions)
-    onset, slack = exact.get(voice, (None, 0))
-    # follow the notated values of the voice while the divisions disagree by no more than the
-    # writer rounded the notes since the last agreement (their duration elements against their
-    # notated values: tuplets of 7 or 9 do not divide the divisions); a disagreement beyond
-    # that, such as a lost sixteenth, is real and the divisions win
-    if onset is None or abs(onset - here) * 4 * divisions > slack:
-        onset, slack = here, 0
-    written = int(_text(el, "duration", 0))
-    if not grace:
-        exact[voice] = (onset + dur, slack + abs(written - dur * 4 * divisions))
-    # what is heard: the duration element, where it differs from the notated value by more
-    # than a writer rounds (a tick, and a sixteenth of the value: rounded tuplets)
-    sound = None
-    if not grace and abs(written - dur * 4 * divisions) >= max(1, dur * divisions / 4):
-        sound = Fraction(written, 4 * divisions)
+        here = pos
+        onset, slack = exact.get(voice, (None, 0))
+        # follow the notated values of the voice while the divisions disagree by no more than
+        # the writer rounded the notes since the last agreement (their duration elements
+        # against their notated values); a disagreement beyond that is real
+        if onset is None or abs(onset - here) > slack:
+            onset, slack = here, 0
+        if not grace:
+            exact[voice] = (onset + dur, slack + abs(written - dur))
     e = event(
         "rest" if rest is not None else "note",
         onset,
@@ -235,7 +305,7 @@ def _note(el, events, last, pos, exact, divisions, where, problems):
     )
     e["hidden"] = hidden
     events.append(e)
-    return e
+    return e if el.find("chord") is None or last is None else last
 
 
 def _key(e):
@@ -283,12 +353,12 @@ def align(exp_cols: list, got_cols: list) -> list:
 
 
 def _changes(exp, got, res: UnitResult):
-    """Clef, key and time changes of one bar: equal ones first, then the same change at
-    another onset, then another value at the same onset; each pair one difference, each
-    change left over one."""
+    """Clef, key, time and transposition changes of one bar: equal ones first, then the same
+    change at another onset, then another value at the same onset; each pair one difference,
+    each change left over one."""
 
     def show(c):
-        return f"{c[1]} {c[3]} @{c[0]}" + (f" staff {c[2]}" if c[1] == "clef" else "")
+        return f"{c[1]} {c[3]} @{c[0]}" + (f" staff {c[2]}" if c[2] else "")
 
     left_e, left_g = list(exp), list(got)
     for same in (lambda c, d: c == d, lambda c, d: c[1:] == d[1:], lambda c, d: c[:3] == d[:3]):
@@ -306,137 +376,194 @@ def _changes(exp, got, res: UnitResult):
         res.add(d[1], d[2] or 1, "", show(d))
 
 
-def compare_musicxml(expected, got) -> dict:
+def _pair_parts(exp, found, problems) -> list:
+    """(expected part index, found part index) pairs: by id when every found id is an
+    expected one, else in order."""
+    ids = [p["id"] for p in exp["parts"]]
+    got = [p["id"] for p in found["parts"]]
+    if got and len(set(got)) == len(got) and set(got) <= set(ids):
+        return [(ids.index(g), k) for k, g in enumerate(got)]
+    if got and got != ids[: len(got)]:
+        problems.append(f"part ids differ ({ids} against {got}); parts paired in order")
+    return [(k, k) for k in range(min(len(ids), len(got)))]
+
+
+def _voices(bar) -> int:
+    return len({(e["staff"], e["voice"]) for e in bar["events"]})
+
+
+def _compare_bar(a, b, single_page_first=False) -> UnitResult:
+    res = compare_unit(a["events"], b["events"])
+    ca, cb = a["changes"], b["changes"]
+    if single_page_first:  # a meter stated at the very first bar by one side only
+        ta = [c for c in ca if c[1] == "time" and c[0] == 0]
+        tb = [c for c in cb if c[1] == "time" and c[0] == 0]
+        if bool(ta) != bool(tb):
+            ca, cb = [c for c in ca if c not in ta], [c for c in cb if c not in tb]
+    _changes(ca, cb, res)
+    if abs(a["length"] - b["length"]) > a["rounding"] + b["rounding"]:
+        res.add("bar length", 1, f"length {a['length']}", f"length {b['length']}")
+    return res
+
+
+def compare_musicxml(expected, got, single_page: bool = False) -> dict:
     """Compare a found MusicXML (`got`) with the expected one; each a Path (`.mxl`,
-    `.musicxml`) or the file's text. See the module docstring for what is normalised and what
-    is ignored.
+    `.musicxml`), the file's text or a parsed root. See the module docstring for what is
+    normalised and what is ignored.
+
+    `single_page` is for a page read alone: a time signature stated at the very first bar by
+    only one side (the page shows none; the reader assumed or the source carried one) is not
+    counted. Off by default.
 
     Returns a report: `notes` and `rests` (expected, got, found, precision, recall, F1),
-    `bars` (part-bars expected and got, exact and exact on notes, with shares of the expected;
-    and the expected bars with at most one voice, and how many of them are exact),
-    `differences` (count per kind), `mismatches` (every difference with part, bar index,
-    measure number and staff), `problems` (what either reader could not read) and `ignored`.
-    A `got` that cannot be read is scored as empty, with the error in `problems`; an
-    `expected` that cannot be read raises."""
+    `bars` (part-bars expected and got; exact and exact on notes, with shares of the expected;
+    the expected bars with at most one voice and how many are exact; `same_index_exact`, the
+    exact bars when each bar is compared with the found bar of the same index; `moved`, the
+    bars the alignment matched to another index), `differences` (count per kind),
+    `mismatches` (every difference with part, bar index, measure number and staff), `problems`
+    (what either reader could not read, how parts were paired) and `ignored`. Counts of
+    expected notes, rests and bars are taken from the whole expected file, so nothing the
+    found file lacks drops out of a denominator. A `got` that cannot be read is scored as
+    empty, with the error in `problems`; an `expected` that cannot be read raises."""
     exp = parse(expected)
     try:
         found = parse(got)
-    except (ValueError, etree.XMLSyntaxError, OSError, KeyError) as e:
+    except (ValueError, etree.XMLSyntaxError, OSError, KeyError, zipfile.BadZipFile) as e:
         found = {"parts": [], "problems": [f"cannot read: {type(e).__name__}: {e}"]}
-    totals = UnitResult()
+    problems = list(found["problems"])
+    pairs = _pair_parts(exp, found, problems)
     mismatches: list = []
-    exact = exact_notes = 0
-    single = Counter()  # expected bars with one voice: all, and exact
-    n_parts = min(len(exp["parts"]), len(found["parts"]))
+    count = Counter()
 
-    def add(res, p, i, j, bar=True):
-        nonlocal exact, exact_notes
-        for k in ("notes_expected", "notes_got", "notes_found"):
-            setattr(totals, k, getattr(totals, k) + getattr(res, k))
-        for k in ("rests_expected", "rests_got", "rests_found"):
-            setattr(totals, k, getattr(totals, k) + getattr(res, k))
-        part = (exp if p < len(exp["parts"]) else found)["parts"][p]
-        number = _bar(exp, p, i)["number"] if i is not None and p < len(exp["parts"]) else None
+    def add(res, pe, pg, i, j):
+        part = exp["parts"][pe] if pe is not None else found["parts"][pg]
+        number = part["bars"][i]["number"] if pe is not None and i is not None else None
+        count["notes_found"] += res.notes_found
+        count["rests_found"] += res.rests_found
         for d in res.differences:
             mismatches.append(
                 {
                     "kind": d["kind"],
-                    "part": p + 1,
+                    "part": (pe if pe is not None else pg) + 1,
                     "part_id": part["id"],
                     "bar": i,
                     "number": number,
                 }
                 | {"got_bar": j, "staff": d["staff"], "expected": d["expected"], "got": d["got"]}
             )
-        if bar and i is not None:
-            exact += res.exact
-            exact_notes += res.exact_notes
 
-    for i, j in align(_columns(exp, n_parts), _columns(found, n_parts)) if n_parts else []:
-        if i is not None and j is not None:
-            for p in range(n_parts):
-                a, b = _bar(exp, p, i), _bar(found, p, j)
-                res = compare_unit(a["events"], b["events"])
-                _changes(a["changes"], b["changes"], res)
-                add(res, p, i, j)
-                if len({(e["staff"], e["voice"]) for e in a["events"]}) <= 1:
-                    single["bars"] += 1
-                    single["exact"] += res.exact
+    def bar_of(score, p, k):
+        bars = score["parts"][p]["bars"]
+        return bars[k] if k is not None and k < len(bars) else None
+
+    aligned = {}  # (pe, i) -> exact, when matched to the found bar of the same index
+    exp_cols = _columns(exp, [pe for pe, _ in pairs])
+    got_cols = _columns(found, [pg for _, pg in pairs])
+    for i, j in align(exp_cols, got_cols) if pairs else []:
+        if i is None or j is None:  # a whole bar column on one side only: one difference
+            res = UnitResult()
+            if j is None:
+                res.add("missing bar", 1, f"bar {i}")
+            else:
+                res.add("extra bar", 1, "", f"bar {j}")
+            add(res, pairs[0][0] if j is None else None, pairs[0][1], i, j)
             continue
-        res = UnitResult()  # a whole bar column on one side only: one difference
-        side, k = (exp, i) if j is None else (found, j)
-        n = sum(len(e["notes"]) for p in range(n_parts) for e in _bar(side, p, k)["events"])
-        if j is None:
-            single["bars"] += sum(
-                len({(e["staff"], e["voice"]) for e in _bar(exp, p, i)["events"]}) <= 1
-                for p in range(n_parts)
-            )
-            res.notes_expected = n
-            res.add("missing bar", 1, f"bar {i} ({n} notes)")
-        else:
-            res.notes_got = n
-            res.add("extra bar", 1, "", f"bar {j} ({n} notes)")
-        add(res, 0, i, j, bar=False)
-    for p in range(n_parts, len(exp["parts"])):
+        count["moved"] += i != j
+        for pe, pg in pairs:
+            a, b = bar_of(exp, pe, i), bar_of(found, pg, j)
+            if a is None and b is None:
+                continue
+            if a is None:  # the expected part is shorter
+                add(compare_unit([], b["events"]), None, pg, None, j)
+                continue
+            if b is None:  # the found part is shorter
+                res = compare_unit(a["events"], [])
+                res.add("missing bar", 1, f"bar {i} of this part")
+            else:
+                res = _compare_bar(a, b, single_page and i == j == 0)
+            add(res, pe, pg, i, j)
+            ok = b is not None and res.exact
+            count["exact"] += ok
+            count["exact_notes"] += b is not None and res.exact_notes
+            count["single_voice_exact"] += ok and _voices(a) <= 1
+            if i == j:
+                aligned[(pe, i)] = ok
+    for pe, pg in pairs:
+        for i, a in enumerate(exp["parts"][pe]["bars"]):
+            if (pe, i) in aligned:
+                count["same_index_exact"] += aligned[(pe, i)]
+            elif (b := bar_of(found, pg, i)) is not None:
+                count["same_index_exact"] += _compare_bar(a, b, single_page and i == 0).exact
+    paired_e, paired_g = {pe for pe, _ in pairs}, {pg for _, pg in pairs}
+    if [pe for pe, _ in pairs] != sorted(pe for pe, _ in pairs):
         res = UnitResult()
-        res.notes_expected = _count_notes(exp["parts"][p])
-        res.add("missing part", 1, exp["parts"][p]["name"] or exp["parts"][p]["id"])
-        add(res, p, None, None)
-    for p in range(n_parts, len(found["parts"])):
-        res = UnitResult()
-        res.notes_got = _count_notes(found["parts"][p])
-        res.add("extra part", 1, "", found["parts"][p]["name"] or found["parts"][p]["id"])
-        add(res, p, None, None)
-    bars_exp = sum(len(p["bars"]) for p in exp["parts"])
+        res.add("part order", 1, "parts in the expected order", "another order")
+        add(res, pairs[0][0], pairs[0][1], None, None)
+    for pe, part in enumerate(exp["parts"]):
+        if pe not in paired_e:
+            res = UnitResult()
+            res.add("missing part", 1, part["name"] or part["id"])
+            add(res, pe, None, None, None)
+    for pg, part in enumerate(found["parts"]):
+        if pg not in paired_g:
+            res = UnitResult()
+            res.add("extra part", 1, "", part["name"] or part["id"])
+            add(res, None, pg, None, None)
+    totals = {}
+    for name, score in (("expected", exp), ("got", found)):
+        events = [e for p in score["parts"] for bar in p["bars"] for e in bar["events"]]
+        totals[f"notes_{name}"] = sum(len(e["notes"]) for e in events)
+        totals[f"rests_{name}"] = sum(e["kind"] == "rest" for e in events)
+        totals[f"bars_{name}"] = sum(len(p["bars"]) for p in score["parts"])
+    n = totals["bars_expected"]
+    single = sum(_voices(bar) <= 1 for p in exp["parts"] for bar in p["bars"])
     return {
-        "notes": prf(totals.notes_found, totals.notes_expected, totals.notes_got),
-        "rests": prf(totals.rests_found, totals.rests_expected, totals.rests_got),
+        "notes": prf(count["notes_found"], totals["notes_expected"], totals["notes_got"]),
+        "rests": prf(count["rests_found"], totals["rests_expected"], totals["rests_got"]),
         "bars": {
-            "expected": bars_exp,
-            "got": sum(len(p["bars"]) for p in found["parts"]),
-            "exact": exact,
-            "exact_share": exact / bars_exp if bars_exp else 1.0,
-            "exact_notes": exact_notes,
-            "exact_notes_share": exact_notes / bars_exp if bars_exp else 1.0,
-            "single_voice": single["bars"],
-            "single_voice_exact": single["exact"],
+            "expected": n,
+            "got": totals["bars_got"],
+            "exact": count["exact"],
+            "exact_share": count["exact"] / n if n else 1.0,
+            "exact_notes": count["exact_notes"],
+            "exact_notes_share": count["exact_notes"] / n if n else 1.0,
+            "single_voice": single,
+            "single_voice_exact": count["single_voice_exact"],
+            "same_index_exact": count["same_index_exact"],
+            "moved": count["moved"],
         },
         "differences": dict(Counter(m["kind"] for m in mismatches)),
         "mismatches": mismatches,
-        "problems": {"expected": exp["problems"], "got": found["problems"]},
+        "problems": {"expected": exp["problems"], "got": problems},
         "ignored": IGNORED,
     }
 
 
-def _columns(score, n_parts):
-    n = max((len(p["bars"]) for p in score["parts"][:n_parts]), default=0)
-    return [
-        [Counter(k for e in _bar(score, p, i)["events"] for k in _key(e)) for p in range(n_parts)]
-        for i in range(n)
-    ]
-
-
-def _count_notes(part):
-    return sum(len(e["notes"]) for bar in part["bars"] for e in bar["events"])
-
-
-def _bar(score, p, i):
-    bars = score["parts"][p]["bars"]
-    return bars[i] if i < len(bars) else _empty()
-
-
-def _empty():
-    return {"number": None, "events": [], "changes": []}
+def _columns(score, parts: list) -> list:
+    n = max((len(score["parts"][p]["bars"]) for p in parts), default=0)
+    out = []
+    for i in range(n):
+        col = []
+        for p in parts:
+            bars = score["parts"][p]["bars"]
+            col.append(
+                Counter(k for e in bars[i]["events"] for k in _key(e))
+                if i < len(bars)
+                else Counter()
+            )
+        out.append(col)
+    return out
 
 
 IGNORED = [
     "divisions: times are exact fractions of a whole note",
-    "the duration element of a note that has a type, within rounding of its notated value",
-    "voice numbers, up to a consistent renaming within each part and bar",
+    "the duration element of a note that has a type, within a tick of its notated value",
+    "voice numbers, up to a consistent renaming within each staff, part and bar",
     "hidden notes and rests (print-object no)",
     "rests of a voice that holds no note in the bar, however the silence is written",
     "tie written as tie, tied or both",
-    "clef, key and time restated without a change; a change at a bar's end counts at the next",
+    "clef, key, time and transposition restated without a change; a change at a bar's end"
+    " counts at the next",
     "layout and appearance: breaks, positions, stem directions, beams, notehead shapes, sizes,"
     " colours, fonts",
     "tuplet brackets and numbers, grace slashes, cue flags",
@@ -446,5 +573,5 @@ IGNORED = [
     "technical marks other than up-bow, down-bow, harmonic, open-string, stopped, snap-pizzicato",
     "barline styles, repeats, endings, multi-bar rest grouping",
     "octave lines as lines (pitch elements are compared as written)",
-    "transposition, part names, instruments, credits, metadata, measure numbers",
+    "part names, instruments, credits, metadata, measure numbers",
 ]

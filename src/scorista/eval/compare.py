@@ -89,7 +89,7 @@ def show_note(e, n) -> str:
     if n["step"] is None:
         name = f"pos{n['position']:+d}" if n.get("position") is not None else "?"
     else:
-        alter = {-2: "bb", -1: "b", 0: "", 1: "#", 2: "x"}.get(n["alter"], f"{n['alter']:+d}")
+        alter = {-2: "bb", -1: "b", 0: "", 1: "#", 2: "x"}.get(n["alter"], f"({n['alter']})")
         name = f"{n['step']}{alter}{n['octave']}"
     grace = " grace" if e["grace"] else ""
     return f"{name} @{e['onset']} {e['duration']} v{e['voice']}{grace}"
@@ -130,11 +130,16 @@ def compare_unit(expected: list, got: list, by_position: bool = False) -> UnitRe
     the clef and key give them a pitch)."""
     r = UnitResult()
     pitch = (lambda n: n["position"]) if by_position else midi
+
+    def key_pitch(n):  # a note without a position matches nothing
+        p = pitch(n)
+        return p if p is not None else ("unplaced", id(n))
+
     exp_notes = [(i, n) for i, e in enumerate(expected) if e["kind"] == "note" for n in e["notes"]]
     got_notes = [(j, n) for j, e in enumerate(got) if e["kind"] == "note" for n in e["notes"]]
     r.notes_expected, r.notes_got = len(exp_notes), len(got_notes)
     pairs = []  # (expected event index, got event index)
-    vmap = _voice_map(expected, got, pitch)
+    vmap = _voice_map(expected, got, key_pitch)
 
     def other_voice(x, y):
         e, f = expected[x[0]], got[y[0]]
@@ -197,7 +202,7 @@ def compare_unit(expected: list, got: list, by_position: bool = False) -> UnitRe
 
     def k_found(side, item):
         e = ev(side, item)
-        return (pitch(item[1]), e["onset"], e["duration"], e["grace"])
+        return (key_pitch(item[1]), e["onset"], e["duration"], e["grace"])
 
     def same_spelling_first(x, y):
         return (spelled(x[1]) != spelled(y[1]), x[1]["tie"] != y[1]["tie"], other_voice(x, y))
@@ -209,17 +214,17 @@ def compare_unit(expected: list, got: list, by_position: bool = False) -> UnitRe
         pitch_error,
     )
     match(
-        lambda s, it: (pitch(it[1]), ev(s, it)["onset"], ev(s, it)["grace"]),
+        lambda s, it: (key_pitch(it[1]), ev(s, it)["onset"], ev(s, it)["grace"]),
         None,
         other("duration"),
     )
     match(
-        lambda s, it: (pitch(it[1]), ev(s, it)["duration"], ev(s, it)["grace"]),
+        lambda s, it: (key_pitch(it[1]), ev(s, it)["duration"], ev(s, it)["grace"]),
         lambda x, y: abs(expected[x[0]]["onset"] - got[y[0]]["onset"]),
         other("onset"),
     )
     match(
-        lambda s, it: (pitch(it[1]), ev(s, it)["onset"], ev(s, it)["duration"]),
+        lambda s, it: (key_pitch(it[1]), ev(s, it)["onset"], ev(s, it)["duration"]),
         None,
         other("grace"),
     )
@@ -230,7 +235,7 @@ def compare_unit(expected: list, got: list, by_position: bool = False) -> UnitRe
         f, m = got[got_notes[b][0]], got_notes[b][1]
         r.add("extra note", f["staff"], "", show_note(f, m))
 
-    _match_rests(expected, got, r, pairs)
+    _match_rests(expected, got, r, pairs, vmap)
     _events(expected, got, r, pairs)
     return r
 
@@ -272,11 +277,16 @@ def _voice_map(expected, got, pitch) -> dict:
         Counter(
             ((expected[i]["staff"], expected[i]["voice"]), (got[j]["staff"], got[j]["voice"]))
             for i, j in pairs
+            if expected[i]["staff"] == got[j]["staff"]  # voices are renamed within a staff
         )
     )
 
 
-def _match_rests(expected, got, r, pairs):
+def _match_rests(expected, got, r, pairs, vmap):
+    def other_voice(i, j):
+        e, f = expected[i], got[j]
+        return vmap.get((e["staff"], e["voice"])) != (f["staff"], f["voice"])
+
     left_e = [i for i, e in enumerate(expected) if e["kind"] == "rest"]
     left_g = [j for j, e in enumerate(got) if e["kind"] == "rest"]
     r.rests_expected, r.rests_got = len(left_e), len(left_g)
@@ -286,9 +296,10 @@ def _match_rests(expected, got, r, pairs):
         (lambda e: e["duration"], "onset"),
     ):
         for i in list(left_e):
-            j = next((j for j in left_g if key(got[j]) == key(expected[i])), None)
-            if j is None:
+            cands = [j for j in left_g if key(got[j]) == key(expected[i])]
+            if not cands:
                 continue
+            j = min(cands, key=lambda j: other_voice(i, j))
             left_e.remove(i)
             left_g.remove(j)
             pairs.append((i, j))
@@ -320,11 +331,14 @@ def _events(expected, got, r, pairs):
     votes = Counter(
         ((expected[i]["staff"], expected[i]["voice"]), (got[j]["staff"], got[j]["voice"]))
         for i, j in main.items()
+        if expected[i]["staff"] == got[j]["staff"]
     )
     vmap = _one_to_one(votes)
     for i, j in sorted(main.items()):
         e, f = expected[i], got[j]
-        if vmap.get((e["staff"], e["voice"])) != (f["staff"], f["voice"]):
+        if e["staff"] != f["staff"]:
+            r.add("staff", e["staff"], show_event(e), f"{show_event(f)} on staff {f['staff']}")
+        elif vmap.get((e["staff"], e["voice"])) != (f["staff"], f["voice"]):
             r.add("voice", e["staff"], show_event(e), show_event(f))
         if e["sound"] != f["sound"]:
             r.add(
