@@ -3,16 +3,25 @@
 from __future__ import annotations
 
 import json
+import sys
 import threading
 import urllib.error
 import urllib.request
+from pathlib import Path
 
 import pytest
 
-from scorista import formats
 from scorista.service.app import Service
-from scorista.service.fake import FIXTURE, FakeModels, init_fake_project
+from scorista.service.fake import FakeModels, init_fake_project
 from scorista.service.server import make_server
+
+sys.path.insert(0, str(Path(__file__).parent))
+from standin import (  # noqa: E402  (also used by the engine runner)
+    BlankModels,
+    FixtureModels,
+    GatedModels,
+    ShuffledModels,
+)
 
 
 class NoModels:
@@ -25,41 +34,6 @@ class NoModels:
 
     def read(self, *a, **k):
         raise AssertionError("a model ran")
-
-
-class FixtureModels(FakeModels):
-    """Both models on the fixture page: the layout model's boxes from its true layout."""
-
-    names = {"layout": "fixture", "reader": "fixture"}
-
-    def __init__(self, fail_on_page: int | None = None):
-        super().__init__()
-        self.layout = formats.load(FIXTURE / "pages" / "0001" / "layout.json")
-        self.pages = 0
-        self.fail_on_page = fail_on_page
-
-    def detect_layout(self, gray, space=None):
-        self.pages += 1
-        if self.pages == self.fail_on_page:
-            raise RuntimeError(f"the layout model failed on page {self.pages}")
-        boxes = []
-        for s in self.layout["systems"]:
-            sts = s["staves"]
-            ys = [p[1] for st in sts for line in st["lines"] for p in line]
-            xs = [p[0] for st in sts for p in st["lines"][0]]
-            boxes.append(
-                {"cls": "system", "box": [min(xs), min(ys), max(xs), max(ys)], "score": 0.9}
-            )
-            for st in sts:
-                x0, x1 = st["lines"][0][0][0], st["lines"][0][-1][0]
-                y0, y1 = st["lines"][0][0][1], st["lines"][4][0][1]
-                boxes.append({"cls": "staff", "box": [x0, y0, x1, y1], "score": 0.9})
-                for b in s["barlines"]:
-                    for c in b["crossings"]:
-                        if c["staff"] == st["id"] and b["kind"] != "start":
-                            box = [c["x"] - 10, y0, c["x"] + 10, y1]
-                            boxes.append({"cls": "barline", "box": box, "score": 0.9})
-        return boxes, 21.26
 
 
 class StubDownstream:
@@ -96,18 +70,20 @@ class StubDownstream:
 
 
 class Client:
-    def __init__(self, port, service):
+    def __init__(self, port, service, token=None):
         self.port = port
         self.base = f"http://127.0.0.1:{port}"
         self.service = service
+        self.token = token
 
     def call(self, method, path, body=None, raw=None, ctype="application/json", headers=None):
         data = raw if raw is not None else None if body is None else json.dumps(body).encode()
         req = urllib.request.Request(self.base + path, data=data, method=method)
         if data is not None:
             req.add_header("Content-Type", ctype)
-        for k, v in (headers or {}).items():
-            req.add_header(k, v)
+        for k, v in {"X-Scorista-Token": self.token, **(headers or {})}.items():
+            if v is not None:  # None: the header is not sent
+                req.add_header(k, v)
         try:
             with urllib.request.urlopen(req) as r:
                 return r.status, dict(r.headers), r.read()
@@ -132,17 +108,17 @@ class Client:
 
 @pytest.fixture
 def served(tmp_path):
-    """start(models=None, fake=True, origins=()) -> (Client, project folder)."""
+    """start(models=None, fake=True, origins=(), token=None) -> (Client, project folder)."""
     started = []
 
-    def start(models=None, fake=True, origins=(), folder="proj"):
+    def start(models=None, fake=True, origins=(), folder="proj", token=None, service=None):
         root = tmp_path / folder
-        project = init_fake_project(root)
-        service = Service(project, models or FakeModels(), fake=fake)
-        server = make_server(service, 0, origins)
+        if service is None:
+            service = Service(init_fake_project(root), models or FakeModels(), fake=fake)
+        server = make_server(service, 0, origins, token)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         started.append(server)
-        return Client(server.server_address[1], service), root
+        return Client(server.server_address[1], service, token), root
 
     yield start
     for server in started:
@@ -167,6 +143,9 @@ def kit():
     return SimpleNamespace(
         NoModels=NoModels,
         FixtureModels=FixtureModels,
+        GatedModels=GatedModels,
+        BlankModels=BlankModels,
+        ShuffledModels=ShuffledModels,
         StubDownstream=StubDownstream,
         tree=tree,
     )

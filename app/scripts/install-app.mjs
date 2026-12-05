@@ -1,9 +1,11 @@
-// Builds Scorista.app from this folder and installs it in /Applications, or in ~/Applications when that fails.
+// Builds Scorista.app from this folder, with the engine and models folders named by SCORISTA_ENGINE_DIR and
+// SCORISTA_MODELS_DIR (scripts/build-app.mjs), and installs it in /Applications, or in ~/Applications when that fails.
 // macOS only. The new copy is made next to the installed one and swapped in by renaming, so an installed app is
 // only replaced by a complete copy, and is put back if the swap fails.
 
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs';
+import { build } from './build-app.mjs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -17,11 +19,9 @@ if (process.platform !== 'darwin') {
   process.exit(1);
 }
 
-// A clean output folder, so that the app found below is the one this build made.
+// A clean output folder (build() empties it), so that the app found below is the one this build made.
 const release = path.join(root, 'release');
-rmSync(release, { recursive: true, force: true });
-run('npm', ['run', 'build']);
-run('npx', ['electron-builder', '--mac', 'dir', '--publish', 'never']);
+build(['--mac', 'dir']);
 const built = readdirSync(release)
   .filter((dir) => dir.startsWith('mac'))
   .map((dir) => path.join(release, dir, APP))

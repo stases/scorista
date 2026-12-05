@@ -16,17 +16,34 @@ the folders it moves in) are first written to `.journal/` with a manifest, then 
 the journal is removed. A project opened with a journal left behind by a crash applies it
 again before anything else (all files of the transaction, or none when the manifest was not
 complete), so the files never mix two states.
+
+After the manifest is applied the journal is renamed to `.journal-done` in one step and only
+then deleted, so a journal with a manifest always holds all its files. Files are written
+through temporary files named `.<name>.tmp-<random>`, which an opening removes when a crash left
+them behind, as it removes `.staging/`, `.trash/` and `.scratch/` (validation copies).
+
+A project whose folder does not exist yet is made on first use: it reads as an empty document
+and its folder and files are written by the first change (adding pages, or `ensure`).
+
+One process at a time may hold a project: a project takes an exclusive lock on `.lock` in its
+folder (`flock`, released by the system when the process ends, also when it is killed) before
+it recovers or changes anything, and another process opening it gets `Locked`. Inside one
+process the lock is shared by every `Project` of that folder, and only the first one recovers.
+A project folder holding a symbolic link anywhere is refused: nothing is read, written or
+deleted through a link.
 """
 
 from __future__ import annotations
 
 import contextlib
 import datetime
+import fcntl
 import os
 import re
 import shutil
 import tempfile
 import threading
+import weakref
 from pathlib import Path
 
 from scorista import formats
@@ -34,7 +51,8 @@ from scorista.formats.schema import SCHEMAS, VERSION
 
 PROJECT = "scorista-project"
 EDITS = "scorista-edits"
-STATES = ("read", "edited", "accepted")
+STATES = ("read", "edited", "accepted", "no_music", "not_read")
+UNREAD = ("no_music", "not_read")  # pages kept with their image but without a reading
 PAGE_FILES = ("page.json", "layout.json", "symbols.json", "text.json", "events.json", "flags.json")
 DIFFED = ("layout.json", "symbols.json", "events.json", "text.json")
 PAGE_ID = re.compile(r"\d{4}")
@@ -58,6 +76,60 @@ class ProjectError(ValueError):
         self.status = status
 
 
+class Locked(ProjectError):
+    """A folder that another process holds."""
+
+    def __init__(self, folder: Path):
+        super().__init__(f"{folder} is in use by another Scorista engine", status=409)
+
+
+LOCK_NAME = ".lock"
+_held: dict[Path, list] = {}  # folder -> [file descriptor, holders] of this process
+_held_lock = threading.Lock()
+
+
+def hold(folder: Path) -> None:
+    """Take the exclusive lock on `folder` (made when missing) for this process, or raise
+    `Locked`; held until `release` was called as often as `hold`, or the process ends."""
+    folder = Path(folder)
+    with _held_lock:
+        if folder in _held:
+            _held[folder][1] += 1
+            return
+        folder.mkdir(parents=True, exist_ok=True)
+        fd = os.open(folder / LOCK_NAME, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o644)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            os.close(fd)
+            raise Locked(folder) from None
+        _held[folder] = [fd, 1]
+
+
+def release(folder: Path, remove: bool = False) -> None:
+    """Give one hold of `folder` back; `remove` deletes the lock file with the last one."""
+    with _held_lock:
+        entry = _held.get(Path(folder))
+        if entry is None:
+            return
+        entry[1] -= 1
+        if entry[1] == 0:
+            if remove:
+                (Path(folder) / LOCK_NAME).unlink(missing_ok=True)
+            os.close(entry[0])
+            del _held[Path(folder)]
+
+
+def links_in(folder: Path) -> list[str]:
+    """Symbolic links anywhere in `folder`, by their path in it."""
+    found = []
+    for top, dirs, files in os.walk(folder):
+        for name in dirs + files:
+            if os.path.islink(os.path.join(top, name)):
+                found.append(os.path.relpath(os.path.join(top, name), folder))
+    return found
+
+
 def _umask() -> int:
     mask = os.umask(0)
     os.umask(mask)
@@ -75,9 +147,12 @@ def _fsync_dir(path: Path) -> None:
         os.close(fd)
 
 
+TEMP_MARK = ".tmp-"  # in the names of write_atomic's temporary files
+
+
 def write_atomic(path: Path, data: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+    fd, tmp = tempfile.mkstemp(prefix=f".{path.name}{TEMP_MARK}", dir=path.parent)
     try:
         os.fchmod(fd, FILE_MODE)
         with os.fdopen(fd, "wb") as f:
@@ -145,31 +220,73 @@ def object_changes(
     return out
 
 
-def new_page_entry(pid: str, stale: list[str]) -> dict:
-    return {"id": pid, "state": "read", **{k: [] for k in PAGE_FIELDS}, "stale": stale}
+def new_page_entry(pid: str, stale: list[str], state: str = "read", reason: str | None = None):
+    """A page's entry in project.json; a page in an UNREAD state says why in `reason`."""
+    entry = {"id": pid, "state": state, **{k: [] for k in PAGE_FIELDS}, "stale": stale}
+    if reason is not None:
+        entry["reason"] = reason
+    return entry
 
 
 class Project:
-    def __init__(self, root: str | Path, title: str | None = None):
+    def __init__(self, root: str | Path, title: str | None = None, lock=None):
+        """The project in folder `root`; `lock` is shared by the projects one service opens
+        in turn. A folder that does not exist is made on first use."""
         self.root = Path(root).resolve()
-        self.lock = threading.RLock()
-        self.root.mkdir(parents=True, exist_ok=True)
-        self._recover()
-        if not (self.root / "project.json").exists():
-            info = {
+        self.title = title or self.root.name
+        self.lock = lock or threading.RLock()
+        self._holding = False
+        if not self.root.exists():
+            return
+        first = self._hold()
+        try:
+            links = links_in(self.root)
+            if links:
+                raise ProjectError(f"{self.root} holds symbolic links; it is not opened", links)
+            if first:
+                self._recover()
+            self.ensure()
+            problems = check_project(self.info(), self.edits())
+            if problems:
+                raise ProjectError(f"{self.root}: not a project folder", problems)
+            if first:
+                self._clean_history()
+        except BaseException:
+            self.close()
+            raise
+
+    def _hold(self) -> bool:
+        """Hold the folder's lock (making the folder); whether this was its first holder in
+        this process (which then recovers it)."""
+        if self._holding:
+            return False
+        first = self.root not in _held
+        hold(self.root)
+        self._holding = True
+        self._finalizer = weakref.finalize(self, release, self.root)
+        return first
+
+    def close(self) -> None:
+        """Give the folder's lock back (the process's last holder releases it)."""
+        if self._holding:
+            self._finalizer()
+            self._holding = False
+
+    def ensure(self) -> None:
+        """Write the folder and the project's files where they are missing."""
+        with self.lock:
+            self._transaction({})
+
+    def _defaults(self) -> dict[str, dict]:
+        return {
+            "project.json": {
                 "format": PROJECT,
                 "version": VERSION,
-                "title": title or self.root.name,
+                "title": self.title,
                 "pages": [],
-            }
-            self._transaction({"project.json": encode(info)})
-        if not (self.root / "edits.json").exists():
-            log = {"format": EDITS, "version": VERSION, "edits": [], "undone": []}
-            self._transaction({"edits.json": encode(log)})
-        problems = check_project(self.info(), self.edits())
-        if problems:
-            raise ProjectError(f"{self.root}: not a project folder", problems)
-        self._clean_history()
+            },
+            "edits.json": {"format": EDITS, "version": VERSION, "edits": [], "undone": []},
+        }
 
     # ---- paths and transactions
     def path(self, rel: str) -> Path:
@@ -181,7 +298,15 @@ class Project:
 
     def _transaction(self, writes: dict[str, bytes | None], moves=()) -> None:
         """Write (None: remove) the files `writes` maps by their path in the project and move
-        the folders `moves` lists, all or none (see the module's docstring)."""
+        the folders `moves` lists, all or none (see the module's docstring). The project's
+        own files are written with it where they are missing."""
+        self._hold()
+        missing = {
+            n: encode(d) for n, d in self._defaults().items() if not (self.root / n).exists()
+        }
+        writes = {**missing, **writes}
+        if not writes and not moves:
+            return
         journal = self.root / ".journal"
         if journal.exists():
             shutil.rmtree(journal)
@@ -195,12 +320,16 @@ class Project:
                 write_atomic(journal / name, data)
             manifest["writes"].append([rel, name])
         for s, d in moves:
-            self.path(s), self.path(d)
+            if not self.path(s).is_dir() or self.path(d).exists():
+                shutil.rmtree(journal)
+                raise ProjectError(f"cannot move {s} to {d}: no source, or the target exists")
         write_atomic(journal / "manifest.json", encode(manifest))
         _fsync_dir(self.root)
         self._apply(journal)
 
     def _apply(self, journal: Path) -> None:
+        """Apply a journal (again, after a crash: each step can be repeated), then retire it:
+        renamed in one step, then deleted."""
         manifest = formats.load(journal / "manifest.json")
         for src, dst in manifest["moves"]:
             s, d = self.path(src), self.path(dst)
@@ -208,14 +337,20 @@ class Project:
                 d.parent.mkdir(parents=True, exist_ok=True)
                 os.replace(s, d)
                 _fsync_dir(d.parent)
+            elif not d.exists():  # neither side: the folder was lost, say so
+                raise ProjectError(f"{self.root}: {src} and {dst} are both missing", status=500)
         for rel, name in manifest["writes"]:
             target = self.path(rel)
             if name is None:
                 target.unlink(missing_ok=True)
             else:
                 write_atomic(target, (journal / name).read_bytes())
-        shutil.rmtree(journal)
+        done = self.root / ".journal-done"
+        if done.exists():
+            shutil.rmtree(done)
+        os.replace(journal, done)
         _fsync_dir(self.root)
+        shutil.rmtree(done)
 
     def _recover(self) -> None:
         journal = self.root / ".journal"
@@ -223,25 +358,36 @@ class Project:
             self._apply(journal)
         elif journal.exists():
             shutil.rmtree(journal)  # the crash came before the manifest: nothing was applied
-        if (self.root / ".staging").exists():
-            shutil.rmtree(self.root / ".staging")
+        for left in (".journal-done", ".staging", ".trash", ".scratch"):
+            if (self.root / left).exists():
+                shutil.rmtree(self.root / left)
+        for top, _, files in os.walk(self.root):
+            for name in files:
+                if name.startswith(".") and TEMP_MARK in name:
+                    os.unlink(os.path.join(top, name))
+
+    def scratch(self) -> Path:
+        """A folder for validation copies, inside the project (removed when it is opened)."""
+        return self.path(".scratch")
 
     def _clean_history(self) -> None:
         """Remove history folders no edit refers to (a transaction cut short)."""
         log = self.edits()
         keep = {e["id"] for e in log["edits"] + log["undone"]}
         history = self.root / "history"
-        if history.exists():
+        if history.is_dir():
             for d in history.iterdir():
                 if d.name not in keep:
                     shutil.rmtree(d) if d.is_dir() and not d.is_symlink() else d.unlink()
 
     # ---- reading
     def info(self) -> dict:
-        return formats.load(self.root / "project.json")
+        path = self.root / "project.json"
+        return formats.load(path) if path.exists() else self._defaults()["project.json"]
 
     def edits(self) -> dict:
-        return formats.load(self.root / "edits.json")
+        path = self.root / "edits.json"
+        return formats.load(path) if path.exists() else self._defaults()["edits.json"]
 
     def pages(self) -> list[dict]:
         return self.info()["pages"]
@@ -276,26 +422,69 @@ class Project:
 
     def stage_page(self, job: str, pid: str, files: dict[str, dict], image: bytes) -> None:
         """Write a new page into the job's staging folder, validated; `add_pages` publishes."""
+        self._hold()
         folder = self.staging(job) / pid
-        check_page(folder, files, image)
+        check_page(folder, files, image, scratch=self.scratch())
         folder.mkdir(parents=True, exist_ok=True)
         (folder / formats.IMAGE_NAME).write_bytes(image)
         for name, obj in files.items():
             (folder / name).write_bytes(encode(obj))
 
     def add_pages(self, job: str, entries: list[dict]) -> None:
-        """Publish the staged pages of a job together (not an edit: it cannot be undone)."""
+        """Publish the staged pages of a job together, after the pages there are (not an edit:
+        it cannot be undone)."""
         with self.lock:
             info = self.info()
             have = {p["id"] for p in info["pages"]}
             if any(e["id"] in have for e in entries):
                 raise ProjectError("a staged page exists already", status=409)
-            info["pages"] = sorted(info["pages"] + entries, key=lambda p: p["id"])
+            info["pages"] = info["pages"] + entries
             moves = [(f".staging/{job}/{e['id']}", f"pages/{e['id']}") for e in entries]
             self._transaction({"project.json": encode(info), "score.json": None}, moves)
-            shutil.rmtree(self.staging(job), ignore_errors=True)
-            with contextlib.suppress(OSError):  # empty when no other job stages pages
-                self.path(".staging").rmdir()
+            self.discard(job)
+
+    def discard(self, job: str) -> None:
+        """Remove a job's staging folder; a folder made only for it goes too."""
+        shutil.rmtree(self.staging(job), ignore_errors=True)
+        with contextlib.suppress(OSError):  # empty when no other job stages pages
+            self.path(".staging").rmdir()
+        if not (self.root / "project.json").exists() and self._holding:
+            self.close()
+            if self.root not in _held:
+                shutil.rmtree(self.root / ".scratch", ignore_errors=True)
+                (self.root / LOCK_NAME).unlink(missing_ok=True)
+                with contextlib.suppress(OSError):
+                    self.root.rmdir()
+
+    def delete_page(self, pid: str) -> None:
+        """Remove a page with its edits (from the log, undone ones too, and their history).
+        Not an edit: it cannot be undone. Edits of other pages stay as they are, since an edit
+        writes only its own page's files and entry."""
+        with self.lock:
+            self.page(pid)
+            info, log = self.info(), self.edits()
+            dropped = [e["id"] for e in log["edits"] + log["undone"] if e["page"] == pid]
+            info["pages"] = [p for p in info["pages"] if p["id"] != pid]
+            for side in ("edits", "undone"):
+                log[side] = [e for e in log[side] if e["page"] != pid]
+            self._transaction(
+                {"project.json": encode(info), "edits.json": encode(log), "score.json": None},
+                [(f"pages/{pid}", f".trash/{pid}")],
+            )
+            shutil.rmtree(self.path(".trash"), ignore_errors=True)
+            for eid in dropped:
+                shutil.rmtree(self.path(f"history/{eid}"), ignore_errors=True)
+
+    def set_order(self, ids: list[str]) -> None:
+        """Put the pages in the order `ids` (every page id once): the order of the document
+        and of its MusicXML. Not an edit: it cannot be undone."""
+        with self.lock:
+            info = self.info()
+            by_id = {p["id"]: p for p in info["pages"]}
+            if len(ids) != len(by_id) or set(ids) != set(by_id):
+                raise ProjectError(f"the order names every page once: {sorted(by_id)}")
+            info["pages"] = [by_id[i] for i in ids]
+            self._transaction({"project.json": encode(info), "score.json": None})
 
     # ---- edits
     def commit(
@@ -330,6 +519,7 @@ class Project:
                 folder,
                 {n: files[n] for n in changed if files[n] is not None},
                 removed=[n for n in changed if files[n] is None],
+                scratch=self.scratch(),
             )
             log = self.edits()
             number = 1 + max((int(e["id"][1:]) for e in log["edits"] + log["undone"]), default=0)
@@ -437,6 +627,7 @@ def check_project(info, log) -> list[str]:
             or not PAGE_ID.fullmatch(str(x.get("id")))
             or x.get("state") not in STATES
             or any(not isinstance(x.get(k), t) for k, t in PAGE_FIELDS.items())
+            or not isinstance(x.get("reason", ""), str)
         ):
             p.append(f"project.json: page entry {x!r} is not valid")
     if not isinstance(log, dict) or log.get("format") != EDITS or log.get("version") != VERSION:
@@ -452,17 +643,28 @@ def check_project(info, log) -> list[str]:
 
 
 def check_page(
-    folder: Path, files: dict[str, object], image: bytes | None = None, removed: tuple | list = ()
+    folder: Path,
+    files: dict[str, object],
+    image: bytes | None = None,
+    removed: tuple | list = (),
+    scratch: Path | None = None,
 ) -> None:
     """Validate a page folder as it would be with `files` written (and `removed` gone):
-    each stage file on its own and against the others. Raises ProjectError."""
-    with tempfile.TemporaryDirectory() as d:
+    each stage file on its own and against the others. Raises ProjectError. The copies go
+    into a folder in `scratch` (the project's, so that nothing of a page is left outside it),
+    the files that stay as hard links."""
+    if scratch is not None:
+        scratch.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=scratch) as d:
         tmp = Path(d)
         if folder.exists():
             for name in (*PAGE_FILES, formats.IMAGE_NAME):
                 f = folder / name
                 if f.exists() and name not in removed and name not in files:
-                    (tmp / name).symlink_to(f)
+                    try:
+                        os.link(f, tmp / name)
+                    except OSError:  # another file system, or no hard links
+                        shutil.copyfile(f, tmp / name)
         if image is not None:
             (tmp / formats.IMAGE_NAME).write_bytes(image)
         for name, obj in files.items():

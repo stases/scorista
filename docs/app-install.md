@@ -1,5 +1,7 @@
 # Installing the viewer app on a Mac
 
+Since 2026-12-05 the app is the standalone Scorista: it opens on its start screen, reads PDFs and images with its own engine and models, and exports MusicXML (`app/README.md`); it is installed from the `.dmg` of the release (`docs/app/INSTALL.md`). Building it from the repository as below needs the engine bundle and the models folder (step 3). The bundle viewer this guide describes is under View > Bundle Viewer, and edit mode under View > Editor.
+
 The viewer is a desktop app, `Scorista.app`, that shows score pages with their labels: the correct labels where they exist, the models' predictions, or both compared. It reads bundles: folders of page images and label files made on the cluster (format in [bundle-format.md](bundle-format.md)). The app needs no cluster, GPU or Python on the Mac.
 
 The app is on the main branch, in the folder `app/`.
@@ -27,10 +29,10 @@ git clone 'https://github.com/stases/scorista.git' scorista
 ```
 cd ~/scorista/app
 npm install
-npm run app
+SCORISTA_ENGINE_DIR=<engine bundle> SCORISTA_MODELS_DIR=<models folder> npm run app
 ```
 
-`npm install` downloads the app's dependencies into `app/node_modules` (the first time takes a few minutes). `npm run app` builds the app and installs `Scorista.app` into `/Applications`, or into `Applications` in your home folder when it cannot write to `/Applications`; its last line says where.
+The two folders are the engine bundle made by `packaging/engine/build.sh` and a models folder with its `manifest.json`; `npm run app` stops with a message naming what is missing. `npm install` downloads the app's dependencies into `app/node_modules` (the first time takes a few minutes). `npm run app` builds the app and installs `Scorista.app` into `/Applications`, or into `Applications` in your home folder when it cannot write to `/Applications`; its last line says where.
 
 To run the app from the repository without installing it, use `npm start` in the same folder instead of `npm run app`.
 

@@ -42,14 +42,15 @@ interface Props {
 
 export const icon = { 'aria-hidden': true, fill: 'none', stroke: 'currentColor', strokeLinecap: 'round', strokeLinejoin: 'round' } as const;
 
-export function PageStepper({ page, pages, onPage }: { page: number; pages: number; onPage(index: number): void }) {
+/** Page k of n; `last` is the last page that can be shown, when pages are still to come. */
+export function PageStepper({ page, pages, last = pages - 1, onPage }: { page: number; pages: number; last?: number; onPage(index: number): void }) {
   return (
     <div className="group">
       <button className="tb" aria-label="Previous page" disabled={page === 0} onClick={() => onPage(page - 1)}>
         <svg {...icon} width="14" height="14" viewBox="0 0 14 14" strokeWidth="1.6"><path d="M9 2.5 4.5 7 9 11.5" /></svg>
       </button>
       <span className="counter">{page + 1} <span className="of">/ {pages}</span></span>
-      <button className="tb" aria-label="Next page" disabled={page === pages - 1} onClick={() => onPage(page + 1)}>
+      <button className="tb" aria-label="Next page" disabled={page >= last} onClick={() => onPage(page + 1)}>
         <svg {...icon} width="14" height="14" viewBox="0 0 14 14" strokeWidth="1.6"><path d="M5 2.5 9.5 7 5 11.5" /></svg>
       </button>
     </div>
