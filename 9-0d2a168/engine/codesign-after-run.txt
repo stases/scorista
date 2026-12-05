@@ -1,0 +1,22 @@
+--prepared:/Users/runner/work/scorista/scorista/build/mac/Smoke Test/Scorista.app/Contents/Frameworks/Electron Framework.framework/Versions/Current/.
+--prepared:/Users/runner/work/scorista/scorista/build/mac/Smoke Test/Scorista.app/Contents/Frameworks/Electron Framework.framework/Versions/Current/Helpers/app_shim_loader
+--validated:/Users/runner/work/scorista/scorista/build/mac/Smoke Test/Scorista.app/Contents/Frameworks/Electron Framework.framework/Versions/Current/Helpers/app_shim_loader
+--prepared:/Users/runner/work/scorista/scorista/build/mac/Smoke Test/Scorista.app/Contents/Frameworks/Electron Framework.framework/Versions/Current/Helpers/chrome_crashpad_handler
+--validated:/Users/runner/work/scorista/scorista/build/mac/Smoke Test/Scorista.app/Contents/Frameworks/Electron Framework.framework/Versions/Current/Helpers/chrome_crashpad_handler
+--validated:/Users/runner/work/scorista/scorista/build/mac/Smoke Test/Scorista.app/Contents/Frameworks/Electron Framework.framework/Versions/Current/.
+--prepared:/Users/runner/work/scorista/scorista/build/mac/Smoke Test/Scorista.app/Contents/Frameworks/Scorista Helper.app
+--prepared:/Users/runner/work/scorista/scorista/build/mac/Smoke Test/Scorista.app/Contents/Frameworks/Squirrel.framework/Versions/Current/.
+--prepared:/Users/runner/work/scorista/scorista/build/mac/Smoke Test/Scorista.app/Contents/Frameworks/ReactiveObjC.framework/Versions/Current/.
+--validated:/Users/runner/work/scorista/scorista/build/mac/Smoke Test/Scorista.app/Contents/Frameworks/Scorista Helper.app
+--validated:/Users/runner/work/scorista/scorista/build/mac/Smoke Test/Scorista.app/Contents/Frameworks/ReactiveObjC.framework/Versions/Current/.
+--validated:/Users/runner/work/scorista/scorista/build/mac/Smoke Test/Scorista.app/Contents/Frameworks/Squirrel.framework/Versions/Current/.
+--prepared:/Users/runner/work/scorista/scorista/build/mac/Smoke Test/Scorista.app/Contents/Frameworks/Scorista Helper (Plugin).app
+--validated:/Users/runner/work/scorista/scorista/build/mac/Smoke Test/Scorista.app/Contents/Frameworks/Scorista Helper (Plugin).app
+--prepared:/Users/runner/work/scorista/scorista/build/mac/Smoke Test/Scorista.app/Contents/Frameworks/Mantle.framework/Versions/Current/.
+--prepared:/Users/runner/work/scorista/scorista/build/mac/Smoke Test/Scorista.app/Contents/Frameworks/Scorista Helper (Renderer).app
+--validated:/Users/runner/work/scorista/scorista/build/mac/Smoke Test/Scorista.app/Contents/Frameworks/Mantle.framework/Versions/Current/.
+--validated:/Users/runner/work/scorista/scorista/build/mac/Smoke Test/Scorista.app/Contents/Frameworks/Scorista Helper (Renderer).app
+--prepared:/Users/runner/work/scorista/scorista/build/mac/Smoke Test/Scorista.app/Contents/Frameworks/Scorista Helper (GPU).app
+--validated:/Users/runner/work/scorista/scorista/build/mac/Smoke Test/Scorista.app/Contents/Frameworks/Scorista Helper (GPU).app
+/Users/runner/work/scorista/scorista/build/mac/Smoke Test/Scorista.app: valid on disk
+/Users/runner/work/scorista/scorista/build/mac/Smoke Test/Scorista.app: satisfies its Designated Requirement

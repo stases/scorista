@@ -1,0 +1,3656 @@
+{
+ "format": "scorista-symbols",
+ "version": 1,
+ "page": "smoke/0001",
+ "kind": "prediction",
+ "producer": {
+  "kind": "model",
+  "name": "scorista.pipeline",
+  "version": "0.1.0 reader-v2-a-e020-last"
+ },
+ "edited_by": [],
+ "vocabulary": "glyph-1",
+ "marks": [
+  {
+   "id": "mcca74147",
+   "cls": "clef.f",
+   "box": [
+    72.62,
+    1151.62,
+    129.37,
+    1225.23
+   ],
+   "geometry": null,
+   "open": [],
+   "staff": "st6",
+   "cell": "c16",
+   "position": 2,
+   "by": "model",
+   "score": 0.9811
+  },
+  {
+   "id": "m3e70f16a",
+   "cls": "clef.g",
+   "box": [
+    72.79,
+    775.69,
+    127.16,
+    928.16
+   ],
+   "geometry": null,
+   "open": [],
+   "staff": "st4",
+   "cell": "c10",
+   "position": -2,
+   "by": "model",
+   "score": 0.9891
+  },
+  {
+   "id": "mff7b118e",
+   "cls": "clef.c",
+   "box": [
+    72.8,
+    978.4,
+    126.14,
+    1060.23
+   ],
+   "geometry": null,
+   "open": [],
+   "staff": "st5",
+   "cell": "c13",
+   "position": 0,
+   "by": "model",
+   "score": 0.9885
+  },
+  {
+   "id": "mbaf3897a",
+   "cls": "accidental.sharp",
+   "box": [
+    150.58,
+    778.53,
+    171.35,
+    835.07
+   ],
+   "geometry": null,
+   "open": [],
+   "staff": "st4",
+   "cell": "c10",
+   "position": 4,
+   "by": "model",
+   "score": 0.9608
+  },
+  {
+   "id": "meece328b",
+   "cls": "accidental.sharp",
+   "box": [
+    150.63,
+    959.27,
+    171.23,
+    1015.45
+   ],
+   "geometry": null,
+   "open": [],
+   "staff": "st5",
+   "cell": "c13",
+   "position": 3,
+   "by": "model",
+   "score": 0.9596
+  },
+  {
+   "id": "m9a6a5f92",
+   "cls": "accidental.sharp",
+   "box": [
+    150.73,
+    1144.3,
+    171.3,
+    1200.75
+   ],
+   "geometry": null,
+   "open": [],
+   "staff": "st6",
+   "cell": "c16",
+   "position": 2,
+   "by": "model",
+   "score": 0.9601
+  },
+  {
+   "id": "m534097ca",
+   "cls": "curve",
+   "box": [
+    178.63,
+    852.18,
+    201.02,
+    867.25
+   ],
+   "geometry": {
+    "kind": "curve",
+    "points": [
+     [
+      181.29,
+      854.83
+     ],
+     [
+      185.56,
+      867.85
+     ],
+     [
+      194.09,
+      867.85
+     ],
+     [
+      198.36,
+      854.83
+     ]
+    ],
+    "width": 5.31
+   },
+   "open": [
+    "left"
+   ],
+   "staff": "st4",
+   "cell": "c10",
+   "position": null,
+   "by": "model",
+   "score": 0.9083
+  },
+  {
+   "id": "mb421eaeb",
+   "cls": "curve",
+   "box": [
+    179.31,
+    736.49,
+    219.52,
+    764.38
+   ],
+   "geometry": {
+    "kind": "curve",
+    "points": [
+     [
+      181.97,
+      761.72
+     ],
+     [
+      190.69,
+      731.62
+     ],
+     [
+      208.14,
+      731.62
+     ],
+     [
+      216.86,
+      761.72
+     ]
+    ],
+    "width": 5.31
+   },
+   "open": [
+    "left"
+   ],
+   "staff": "st4",
+   "cell": "c10",
+   "position": null,
+   "by": "model",
+   "score": 0.9305
+  },
+  {
+   "id": "m8c1745a7",
+   "cls": "ledger",
+   "box": [
+    197.4,
+    1128.55,
+    236.26,
+    1131.91
+   ],
+   "geometry": {
+    "kind": "segments",
+    "segments": [
+     [
+      [
+       197.4,
+       1130.23
+      ],
+      [
+       236.26,
+       1130.23
+      ]
+     ]
+    ],
+    "offset": [
+     0.0,
+     1.68
+    ]
+   },
+   "open": [],
+   "staff": "st6",
+   "cell": "c16",
+   "position": null,
+   "by": "model",
+   "score": 0.8549
+  },
+  {
+   "id": "mded733e8",
+   "cls": "ledger",
+   "box": [
+    197.85,
+    783.47,
+    236.0,
+    787.43
+   ],
+   "geometry": {
+    "kind": "segments",
+    "segments": [
+     [
+      [
+       197.85,
+       785.45
+      ],
+      [
+       236.0,
+       785.45
+      ]
+     ]
+    ],
+    "offset": [
+     0.0,
+     1.98
+    ]
+   },
+   "open": [],
+   "staff": "st4",
+   "cell": "c10",
+   "position": null,
+   "by": "model",
+   "score": 0.8116
+  },
+  {
+   "id": "m101fbccc",
+   "cls": "stem",
+   "box": [
+    203.0,
+    792.35,
+    205.0,
+    920.57
+   ],
+   "geometry": {
+    "kind": "segments",
+    "segments": [
+     [
+      [
+       204.0,
+       792.35
+      ],
+      [
+       204.0,
+       920.57
+      ]
+     ]
+    ],
+    "offset": [
+     1.0,
+     0.0
+    ]
+   },
+   "open": [],
+   "staff": "st4",
+   "cell": "c10",
+   "position": null,
+   "by": "model",
+   "score": 0.7701
+  },
+  {
+   "id": "m1beb3711",
+   "cls": "notehead.half",
+   "box": [
+    203.0,
+    997.75,
+    230.0,
+    1020.05
+   ],
+   "geometry": null,
+   "open": [],
+   "staff": "st5",
+   "cell": "c13",
+   "position": 1,
+   "by": "model",
+   "score": 0.9528
+  },
+  {
+   "id": "m7d41e602",
+   "cls": "stem",
+   "box": [
+    203.0,
+    1012.23,
+    205.0,
+    1082.52
+   ],
+   "geometry": {
+    "kind": "segments",
+    "segments": [
+     [
+      [
+       204.0,
+       1012.23
+      ],
+      [
+       204.0,
+       1082.52
+      ]
+     ]
+    ],
+    "offset": [
+     1.0,
+     0.0
+    ]
+   },
+   "open": [],
+   "staff": "st5",
+   "cell": "c13",
+   "position": null,
+   "by": "model",
+   "score": 0.8211
+  },
+  {
+   "id": "m966e1277",
+   "cls": "stem",
+   "box": [
+    203.0,
+    1123.12,
+    205.0,
+    1193.61
+   ],
+   "geometry": {
+    "kind": "segments",
+    "segments": [
+     [
+      [
+       204.0,
+       1123.12
+      ],
+      [
+       204.0,
+       1193.61
+      ]
+     ]
+    ],
+    "offset": [
+     1.0,
+     0.0
+    ]
+   },
+   "open": [],
+   "staff": "st6",
+   "cell": "c16",
+   "position": null,
+   "by": "model",
+   "score": 0.8309
+  },
+  {
+   "id": "meac1c14f",
+   "cls": "notehead.black",
+   "box": [
+    203.37,
+    838.01,
+    227.0,
+    860.68
+   ],
+   "geometry": null,
+   "open": [],
+   "staff": "st4",
+   "cell": "c10",
+   "position": 0,
+   "by": "model",
+   "score": 0.9498
+  },
+  {
+   "id": "m49a3e80e",
+   "cls": "notehead.black",
+   "box": [
+    204.0,
+    1108.38,
+    229.0,
+    1130.84
+   ],
+   "geometry": null,
+   "open": [],
+   "staff": "st6",
+   "cell": "c16",
+   "position": 7,
+   "by": "model",
+   "score": 0.9503
+  },
+  {
+   "id": "m30e9c5cc",
+   "cls": "notehead.black",
+   "box": [
+    207.0,
+    774.11,
+    227.0,
+    796.82
+   ],
+   "geometry": null,
+   "open": [],
+   "staff": "st4",
+   "cell": "c10",
+   "position": 6,
+   "by": "model",
+   "score": 0.9525
+  },
+  {
+   "id": "m4d2b9deb",
+   "cls": "dot",
+   "box": [
+    237.26,
+    1004.58,
+    245.68,
+    1012.97
+   ],
+   "geometry": null,
+   "open": [],
+   "staff": "st5",
+   "cell": "c13",
+   "position": null,
+   "by": "model",
+   "score": 0.9044
+  },
+  {
+   "id": "m38c1962e",
+   "cls": "stem",
+   "box": [
+    284.0,
+    799.4,
+    287.0,
+    873.29
+   ],
+   "geometry": {
+    "kind": "segments",
+    "segments": [
+     [
+      [
+       285.5,
+       799.4
+      ],
+      [
+       285.5,
+       873.29
+      ]
+     ]
+    ],
+    "offset": [
+     1.5,
+     0.0
+    ]
+   },
+   "open": [],
+   "staff": "st4",
+   "cell": "c10",
+   "position": null,
+   "by": "model",
+   "score": 0.8164
+  },
+  {
+   "id": "m9148624f",
+   "cls": "beam",
+   "box": [
+    284.28,
+    864.78,
+    340.54,
+    881.44
+   ],
+   "geometry": {
+    "kind": "segments",
+    "segments": [
+     [
+      [
+       284.28,
+       870.28
+      ],
+      [
+       340.54,
+       875.94
+      ]
+     ]
+    ],
+    "offset": [
+     0.0,
+     5.5
+    ]
+   },
+   "open": [],
+   "staff": "st4",
+   "cell": "c10",
+   "position": null,
+   "by": "model",
+   "score": 0.9589
+  },
+  {
+   "id": "m3d15eef7",
+   "cls": "notehead.black",
+   "box": [
+    286.0,
+    784.89,
+    311.0,
+    807.46
+   ],
+   "geometry": null,
+   "open": [],
+   "staff": "st4",
+   "cell": "c10",
+   "position": 5,
+   "by": "model",
+   "score": 0.9608
+  },
+  {
+   "id": "m71eacd05",
+   "cls": "notehead.half",
+   "box": [
+    286.0,
+    1225.02,
+    312.0,
+    1247.42
+   ],
+   "geometry": null,
+   "open": [],
+   "staff": "st6",
+   "cell": "c16",
+   "position": -4,
+   "by": "model",
+   "score": 0.9582
+  },
+  {
+   "id": "m1775336d",
+   "cls": "stem",
+   "box": [
+    310.0,
+    1161.14,
+    312.0,
+    1232.88
+   ],
+   "geometry": {
+    "kind": "segments",
+    "segments": [
+     [
+      [
+       311.0,
+       1161.14
+      ],
+      [
+       311.0,
+       1232.88
+      ]
+     ]
+    ],
+    "offset": [
+     1.0,
+     0.0
+    ]
+   },
+   "open": [],
+   "staff": "st6",
+   "cell": "c16",
+   "position": null,
+   "by": "model",
+   "score": 0.8242
+  },
+  {
+   "id": "mf7b0b7d2",
+   "cls": "notehead.black",
+   "box": [
+    338.0,
+    795.59,
+    363.0,
+    818.16
+   ],
+   "geometry": null,
+   "open": [],
+   "staff": "st4",
+   "cell": "c10",
+   "position": 4,
+   "by": "model",
+   "score": 0.9597
+  },
+  {
+   "id": "mcda8056c",
+   "cls": "stem",
+   "box": [
+    338.0,
+    810.15,
+    340.0,
+    878.78
+   ],
+   "geometry": {
+    "kind": "segments",
+    "segments": [
+     [
+      [
+       339.0,
+       810.15
+      ],
+      [
+       339.0,
+       878.78
+      ]
+     ]
+    ],
+    "offset": [
+     1.0,
+     0.0
+    ]
+   },
+   "open": [],
+   "staff": "st4",
+   "cell": "c10",
+   "position": null,
+   "by": "model",
+   "score": 0.8174
+  },
+  {
+   "id": "md82c07cd",
+   "cls": "clef.g",
+   "box": [
+    340.14,
+    186.81,
+    394.27,
+    337.41
+   ],
+   "geometry": null,
+   "open": [],
+   "staff": "st1",
+   "cell": "c1",
+   "position": -2,
+   "by": "model",
+   "score": 0.9946
+  },
+  {
+   "id": "m85776e9a",
+   "cls": "clef.f",
+   "box": [
+    340.24,
+    557.38,
+    396.46,
+    630.9
+   ],
+   "geometry": null,
+   "open": [],
+   "staff": "st3",
+   "cell": "c7",
+   "position": 2,
+   "by": "model",
+   "score": 0.9845
+  },
+  {
+   "id": "m9a164106",
+   "cls": "clef.c",
+   "box": [
+    340.35,
+    388.94,
+    393.13,
+    470.15
+   ],
+   "geometry": null,
+   "open": [],
+   "staff": "st2",
+   "cell": "c4",
+   "position": 0,
+   "by": "model",
+   "score": 0.9875
+  },
+  {
+   "id": "m247a8333",
+   "cls": "stem",
+   "box": [
+    391.0,
+    820.94,
+    393.0,
+    891.96
+   ],
+   "geometry": {
+    "kind": "segments",
+    "segments": [
+     [
+      [
+       392.0,
+       820.94
+      ],
+      [
+       392.0,
+       891.96
+      ]
+     ]
+    ],
+    "offset": [
+     1.0,
+     0.0
+    ]
+   },
+   "open": [],
+   "staff": "st4",
+   "cell": "c10",
+   "position": null,
+   "by": "model",
+   "score": 0.8406
+  },
+  {
+   "id": "mcd9d2b7d",
+   "cls": "notehead.black",
+   "box": [
+    392.0,
+    806.33,
+    417.0,
+    828.85
+   ],
+   "geometry": null,
+   "open": [],
+   "staff": "st4",
+   "cell": "c10",
+   "position": 3,
+   "by": "model",
+   "score": 0.9566
+  },
+  {
+   "id": "m42af9fc3",
+   "cls": "accidental.sharp",
+   "box": [
+    417.36,
+    550.35,
+    438.37,
+    606.59
+   ],
+   "geometry": null,
+   "open": [],
+   "staff": "st3",
+   "cell": "c7",
+   "position": 2,
+   "by": "model",
+   "score": 0.9628
+  },
+  {
+   "id": "m629f6fbe",
+   "cls": "accidental.sharp",
+   "box": [
+    417.43,
+    189.07,
+    438.37,
+    245.22
+   ],
+   "geometry": null,
+   "open": [],
+   "staff": "st1",
+   "cell": "c1",
+   "position": 4,
+   "by": "model",
+   "score": 0.9609
+  },
+  {
+   "id": "me6f4590b",
+   "cls": "accidental.sharp",
+   "box": [
+    417.48,
+    369.39,
+    438.34,
+    425.64
+   ],
+   "geometry": null,
+   "open": [],
+   "staff": "st2",
+   "cell": "c4",
+   "position": 3,
+   "by": "model",
+   "score": 0.9613
+  },
+  {
+   "id": "mc2094cac",
+   "cls": "timesig.4",
+   "box": [
+    459.19,
+    259.78,
+    496.12,
+    301.65
+   ],
+   "geometry": null,
+   "open": [],
+   "staff": "st1",
+   "cell": "c1",
+   "position": null,
+   "by": "model",
+   "score": 0.9578
+  },
+  {
+   "id": "m259f4329",
+   "cls": "timesig.4",
+   "box": [
+    459.27,
+    429.8,
+    496.03,
+    471.62
+   ],
+   "geometry": null,
+   "open": [],
+   "staff": "st2",
+   "cell": "c4",
+   "position": null,
+   "by": "model",
+   "score": 0.9578
+  },
+  {
+   "id": "m0ff18e02",
+   "cls": "timesig.4",
+   "box": [
+    459.46,
+    599.97,
+    495.89,
+    641.76
+   ],
+   "geometry": null,
+   "open": [],
+   "staff": "st3",
+   "cell": "c7",
+   "position": null,
+   "by": "model",
+   "score": 0.9603
+  },
+  {
+   "id": "me3e70682",
+   "cls": "timesig.3",
+   "box": [
+    462.7,
+    217.7,
+    492.63,
+    258.65
+   ],
+   "geometry": null,
+   "open": [],
+   "staff": "st1",
+   "cell": "c1",
+   "position": null,
+   "by": "model",
+   "score": 0.9558
+  },
+  {
+   "id": "m4f65d4d9",
+   "cls": "timesig.3",
+   "box": [
+    462.7,
+    387.8,
+    492.64,
+    428.66
+   ],
+   "geometry": null,
+   "open": [],
+   "staff": "st2",
+   "cell": "c4",
+   "position": null,
+   "by": "model",
+   "score": 0.9566
+  },
+  {
+   "id": "mce164dba",
+   "cls": "timesig.3",
+   "box": [
+    462.8,
+    557.85,
+    492.76,
+    598.82
+   ],
+   "geometry": null,
+   "open": [],
+   "staff": "st3",
+   "cell": "c7",
+   "position": null,
+   "by": "model",
+   "score": 0.9552
+  },
+  {
+   "id": "m98a6416d",
+   "cls": "ledger",
+   "box": [
+    489.75,
+    1255.68,
+    527.68,
+    1258.8
+   ],
+   "geometry": {
+    "kind": "segments",
+    "segments": [
+     [
+      [
+       489.75,
+       1257.24
+      ],
+      [
+       527.68,
+       1257.24
+      ]
+     ]
+    ],
+    "offset": [
+     0.0,
+     1.56
+    ]
+   },
+   "open": [],
+   "staff": "st6",
+   "cell": "c17",
+   "position": null,
+   "by": "model",
+   "score": 0.8855
+  },
+  {
+   "id": "m8b0163c1",
+   "cls": "hairpin.cresc",
+   "box": [
+    494.83,
+    908.91,
+    658.78,
+    942.89
+   ],
+   "geometry": {
+    "kind": "segments",
+    "segments": [
+     [
+      [
+       494.83,
+       925.9
+      ],
+      [
+       658.78,
+       910.18
+      ]
+     ],
+     [
+      [
+       494.83,
+       925.9
+      ],
+      [
+       658.78,
+       941.62
+      ]
+     ]
+    ],
+    "offset": [
+     0.0,
+     1.27
+    ]
+   },
+   "open": [],
+   "staff": "st4",
+   "cell": "c11",
+   "position": null,
+   "by": "model",
+   "score": 0.9702
+  },
+  {
+   "id": "m72ae2244",
+   "cls": "stem",
+   "box": [
+    495.0,
+    831.25,
+    497.0,
+    902.93
+   ],
+   "geometry": {
+    "kind": "segments",
+    "segments": [
+     [
+      [
+       496.0,
+       831.25
+      ],
+      [
+       496.0,
+       902.93
+      ]
+     ]
+    ],
+    "offset": [
+     1.0,
+     0.0
+    ]
+   },
+   "open": [],
+   "staff": "st4",
+   "cell": "c11",
+   "position": null,
+   "by": "model",
+   "score": 0.8182
+  },
+  {
+   "id": "m8d1fd9b7",
+   "cls": "stem",
+   "box": [
+    495.0,
+    1012.05,
+    497.0,
+    1082.93
+   ],
+   "geometry": {
+    "kind": "segments",
+    "segments": [
+     [
+      [
+       496.0,
+       1012.05
+      ],
+      [
+       496.0,
+       1082.93
+      ]
+     ]
+    ],
+    "offset": [
+     1.0,
+     0.0
+    ]
+   },
+   "open": [],
+   "staff": "st5",
+   "cell": "c14",
+   "position": null,
+   "by": "model",
+   "score": 0.8303
+  },
+  {
+   "id": "m1759edc3",
+   "cls": "notehead.half",
+   "box": [
+    495.1,
+    816.93,
+    521.0,
+    839.49
+   ],
+   "geometry": null,
+   "open": [],
+   "staff": "st4",
+   "cell": "c11",
+   "position": 2,
+   "by": "model",
+   "score": 0.9671
+  },
+  {
+   "id": "m4a84eb03",
+   "cls": "notehead.black",
+   "box": [
+    497.0,
+    997.62,
+    521.0,
+    1019.98
+   ],
+   "geometry": null,
+   "open": [],
+   "staff": "st5",
+   "cell": "c14",
+   "position": 1,
+   "by": "model",
+   "score": 0.9573
+  },
+  {
+   "id": "mcc457821",
+   "cls": "notehead.half",
+   "box": [
+    497.0,
+    1245.97,
+    522.89,
+    1268.54
+   ],
+   "geometry": null,
+   "open": [],
+   "staff": "st6",
+   "cell": "c17",
+   "position": -6,
+   "by": "model",
+   "score": 0.9646
+  },
+  {
+   "id": "m6288e1a5",
+   "cls": "stem",
+   "box": [
+    520.0,
+    1182.4,
+    523.0,
+    1254.16
+   ],
+   "geometry": {
+    "kind": "segments",
+    "segments": [
+     [
+      [
+       521.5,
+       1182.4
+      ],
+      [
+       521.5,
+       1254.16
+      ]
+     ]
+    ],
+    "offset": [
+     1.5,
+     0.0
+    ]
+   },
+   "open": [],
+   "staff": "st6",
+   "cell": "c17",
+   "position": null,
+   "by": "model",
+   "score": 0.8098
+  },
+  {
+   "id": "m5129fb7c",
+   "cls": "curve",
+   "box": [
+    526.12,
+    1261.07,
+    758.79,
+    1276.59
+   ],
+   "geometry": {
+    "kind": "curve",
+    "points": [
+     [
+      528.77,
+      1263.71
+     ],
+     [
+      585.62,
+      1277.36
+     ],
+     [
+      699.3,
+      1277.36
+     ],
+     [
+      756.15,
+      1263.71
+     ]
+    ],
+    "width": 5.29
+   },
+   "open": [],
+   "staff": "st6",
+   "cell": "c17",
+   "position": null,
+   "by": "model",
+   "score": 0.95
+  },
+  {
+   "id": "m935ddd72",
+   "cls": "dot",
+   "box": [
+    529.18,
+    1242.58,
+    537.67,
+    1250.71
+   ],
+   "geometry": null,
+   "open": [],
+   "staff": "st6",
+   "cell": "c17",
+   "position": null,
+   "by": "model",
+   "score": 0.8751
+  },
+  {
+   "id": "m149818d1",
+   "cls": "dot",
+   "box": [
+    529.29,
+    813.21,
+    537.82,
+    821.63
+   ],
+   "geometry": null,
+   "open": [],
+   "staff": "st4",
+   "cell": "c11",
+   "position": null,
+   "by": "model",
+   "score": 0.9016
+  },
+  {
+   "id": "m0a5d2f34",
+   "cls": "notehead.black",
+   "box": [
+    552.0,
+    227.11,
+    577.0,
+    249.53
+   ],
+   "geometry": null,
+   "open": [],
+   "staff": "st1",
+   "cell": "c1",
+   "position": 2,
+   "by": "model",
+   "score": 0.9601
+  },
+  {
+   "id": "m6baa9455",
+   "cls": "stem",
+   "box": [
+    552.0,
+    241.37,
+    554.0,
+    313.3
+   ],
+   "geometry": {
+    "kind": "segments",
+    "segments": [
+     [
+      [
+       553.0,
+       241.37
+      ],
+      [
+       553.0,
+       313.3
+      ]
+     ]
+    ],
+    "offset": [
+     1.0,
+     0.0
+    ]
+   },
+   "open": [],
+   "staff": "st1",
+   "cell": "c1",
+   "position": null,
+   "by": "model",
+   "score": 0.8231
+  },
+  {
+   "id": "meb2083e6",
+   "cls": "notehead.half",
+   "box": [
+    553.0,
+    630.89,
+    580.0,
+    653.43
+   ],
+   "geometry": null,
+   "open": [],
+   "staff": "st3",
+   "cell": "c7",
+   "position": -4,
+   "by": "model",
+   "score": 0.9586
+  },
+  {
+   "id": "m19488dec",
+   "cls": "notehead.half",
+   "box": [
+    554.0,
+    428.99,
+    579.93,
+    451.39
+   ],
+   "geometry": null,
+   "open": [],
+   "staff": "st2",
+   "cell": "c4",
+   "position": -1,
+   "by": "model",
+   "score": 0.9557
+  },
+  {
+   "id": "mb4e1357d",
+   "cls": "accidental.natural",
+   "box": [
+    556.79,
+    960.06,
+    571.24,
+    1014.56
+   ],
+   "geometry": null,
+   "open": [],
+   "staff": "st5",
+   "cell": "c14",
+   "position": 3,
+   "by": "model",
+   "score": 0.9446
+  },
+  {
+   "id": "mbad640fb",
+   "cls": "stem",
+   "box": [
+    577.0,
+    365.41,
+    580.0,
+    437.02
+   ],
+   "geometry": {
+    "kind": "segments",
+    "segments": [
+     [
+      [
+       578.5,
+       365.41
+      ],
+      [
+       578.5,
+       437.02
+      ]
+     ]
+    ],
+    "offset": [
+     1.5,
+     0.0
+    ]
+   },
+   "open": [],
+   "staff": "st2",
+   "cell": "c4",
+   "position": null,
+   "by": "model",
+   "score": 0.8202
+  },
+  {
+   "id": "m8c778ea6",
+   "cls": "stem",
+   "box": [
+    577.0,
+    566.96,
+    580.0,
+    638.79
+   ],
+   "geometry": {
+    "kind": "segments",
+    "segments": [
+     [
+      [
+       578.5,
+       566.96
+      ],
+      [
+       578.5,
+       638.79
+      ]
+     ]
+    ],
+    "offset": [
+     1.5,
+     0.0
+    ]
+   },
+   "open": [],
+   "staff": "st3",
+   "cell": "c7",
+   "position": null,
+   "by": "model",
+   "score": 0.8214
+  },
+  {
+   "id": "m8c25166a",
+   "cls": "notehead.black",
+   "box": [
+    577.0,
+    976.52,
+    603.0,
+    998.95
+   ],
+   "geometry": null,
+   "open": [],
+   "staff": "st5",
+   "cell": "c14",
+   "position": 3,
+   "by": "model",
+   "score": 0.9554
+  },
+  {
+   "id": "m1ff39849",
+   "cls": "stem",
+   "box": [
+    577.0,
+    990.85,
+    579.0,
+    1061.66
+   ],
+   "geometry": {
+    "kind": "segments",
+    "segments": [
+     [
+      [
+       578.0,
+       990.85
+      ],
+      [
+       578.0,
+       1061.66
+      ]
+     ]
+    ],
+    "offset": [
+     1.0,
+     0.0
+    ]
+   },
+   "open": [],
+   "staff": "st5",
+   "cell": "c14",
+   "position": null,
+   "by": "model",
+   "score": 0.8222
+  },
+  {
+   "id": "m552f233a",
+   "cls": "stem",
+   "box": [
+    658.0,
+    990.96,
+    660.0,
+    1061.78
+   ],
+   "geometry": {
+    "kind": "segments",
+    "segments": [
+     [
+      [
+       659.0,
+       990.96
+      ],
+      [
+       659.0,
+       1061.78
+      ]
+     ]
+    ],
+    "offset": [
+     1.0,
+     0.0
+    ]
+   },
+   "open": [],
+   "staff": "st5",
+   "cell": "c14",
+   "position": null,
+   "by": "model",
+   "score": 0.8161
+  },
+  {
+   "id": "md080e66e",
+   "cls": "notehead.black",
+   "box": [
+    660.0,
+    976.51,
+    684.0,
+    998.89
+   ],
+   "geometry": null,
+   "open": [],
+   "staff": "st5",
+   "cell": "c14",
+   "position": 3,
+   "by": "model",
+   "score": 0.9613
+  },
+  {
+   "id": "m42485e3a",
+   "cls": "stem",
+   "box": [
+    727.0,
+    209.71,
+    729.0,
+    277.91
+   ],
+   "geometry": {
+    "kind": "segments",
+    "segments": [
+     [
+      [
+       728.0,
+       209.71
+      ],
+      [
+       728.0,
+       277.91
+      ]
+     ]
+    ],
+    "offset": [
+     1.0,
+     0.0
+    ]
+   },
+   "open": [],
+   "staff": "st1",
+   "cell": "c1",
+   "position": null,
+   "by": "model",
+   "score": 0.8407
+  },
+  {
+   "id": "m82e2e662",
+   "cls": "beam",
+   "box": [
+    727.4,
+    270.07,
+    925.57,
+    280.69
+   ],
+   "geometry": {
+    "kind": "segments",
+    "segments": [
+     [
+      [
+       727.4,
+       275.38
+      ],
+      [
+       925.57,
+       275.38
+      ]
+     ]
+    ],
+    "offset": [
+     0.0,
+     5.31
+    ]
+   },
+   "open": [],
+   "staff": "st1",
+   "cell": "c1",
+   "position": null,
+   "by": "model",
+   "score": 0.9106
+  },
+  {
+   "id": "mf728b4fa",
+   "cls": "notehead.black",
+   "box": [
+    729.0,
+    195.16,
+    752.0,
+    217.65
+   ],
+   "geometry": null,
+   "open": [],
+   "staff": "st1",
+   "cell": "c1",
+   "position": 5,
+   "by": "model",
+   "score": 0.9542
+  },
+  {
+   "id": "mfe43c49e",
+   "cls": "stem",
+   "box": [
+    738.0,
+    806.68,
+    741.0,
+    890.64
+   ],
+   "geometry": {
+    "kind": "segments",
+    "segments": [
+     [
+      [
+       739.5,
+       806.68
+      ],
+      [
+       739.5,
+       890.64
+      ]
+     ]
+    ],
+    "offset": [
+     1.5,
+     0.0
+    ]
+   },
+   "open": [],
+   "staff": "st4",
+   "cell": "c12",
+   "position": null,
+   "by": "model",
+   "score": 0.154
+  },
+  {
+   "id": "m3dfabc08",
+   "cls": "ledger",
+   "box": [
+    757.66,
+    1255.25,
+    795.1,
+    1259.17
+   ],
+   "geometry": {
+    "kind": "segments",
+    "segments": [
+     [
+      [
+       757.66,
+       1257.21
+      ],
+      [
+       795.1,
+       1257.21
+      ]
+     ]
+    ],
+    "offset": [
+     0.0,
+     1.96
+    ]
+   },
+   "open": [],
+   "staff": "st6",
+   "cell": "c18",
+   "position": null,
+   "by": "model",
+   "score": 0.7962
+  },
+  {
+   "id": "mec188efb",
+   "cls": "stem",
+   "box": [
+    762.0,
+    991.1,
+    765.0,
+    1061.69
+   ],
+   "geometry": {
+    "kind": "segments",
+    "segments": [
+     [
+      [
+       763.5,
+       991.1
+      ],
+      [
+       763.5,
+       1061.69
+      ]
+     ]
+    ],
+    "offset": [
+     1.5,
+     0.0
+    ]
+   },
+   "open": [],
+   "staff": "st5",
+   "cell": "c15",
+   "position": null,
+   "by": "model",
+   "score": 0.8104
+  },
+  {
+   "id": "m51ef1922",
+   "cls": "notehead.half",
+   "box": [
+    763.0,
+    859.43,
+    790.0,
+    881.83
+   ],
+   "geometry": null,
+   "open": [],
+   "staff": "st4",
+   "cell": "c12",
+   "position": -2,
+   "by": "model",
+   "score": 0.9585
+  },
+  {
+   "id": "m4a5308cc",
+   "cls": "notehead.half",
+   "box": [
+    764.0,
+    1245.95,
+    790.0,
+    1268.48
+   ],
+   "geometry": null,
+   "open": [],
+   "staff": "st6",
+   "cell": "c18",
+   "position": -6,
+   "by": "model",
+   "score": 0.9742
+  },
+  {
+   "id": "m8a5006c1",
+   "cls": "notehead.black",
+   "box": [
+    765.0,
+    976.57,
+    787.0,
+    998.93
+   ],
+   "geometry": null,
+   "open": [],
+   "staff": "st5",
+   "cell": "c15",
+   "position": 3,
+   "by": "model",
+   "score": 0.9603
+  },
+  {
+   "id": "me005b860",
+   "cls": "stem",
+   "box": [
+    788.0,
+    795.61,
+    790.0,
+    867.35
+   ],
+   "geometry": {
+    "kind": "segments",
+    "segments": [
+     [
+      [
+       789.0,
+       795.61
+      ],
+      [
+       789.0,
+       867.35
+      ]
+     ]
+    ],
+    "offset": [
+     1.0,
+     0.0
+    ]
+   },
+   "open": [],
+   "staff": "st4",
+   "cell": "c12",
+   "position": null,
+   "by": "model",
+   "score": 0.8295
+  },
+  {
+   "id": "m2f120554",
+   "cls": "stem",
+   "box": [
+    788.0,
+    1182.21,
+    790.0,
+    1253.71
+   ],
+   "geometry": {
+    "kind": "segments",
+    "segments": [
+     [
+      [
+       789.0,
+       1182.21
+      ],
+      [
+       789.0,
+       1253.71
+      ]
+     ]
+    ],
+    "offset": [
+     1.0,
+     0.0
+    ]
+   },
+   "open": [],
+   "staff": "st6",
+   "cell": "c18",
+   "position": null,
+   "by": "model",
+   "score": 0.843
+  },
+  {
+   "id": "m820865d6",
+   "cls": "dot",
+   "box": [
+    796.5,
+    855.82,
+    805.15,
+    864.18
+   ],
+   "geometry": null,
+   "open": [],
+   "staff": "st4",
+   "cell": "c12",
+   "position": null,
+   "by": "model",
+   "score": 0.8886
+  },
+  {
+   "id": "m307bf326",
+   "cls": "dot",
+   "box": [
+    796.53,
+    1242.58,
+    804.98,
+    1250.79
+   ],
+   "geometry": null,
+   "open": [],
+   "staff": "st6",
+   "cell": "c18",
+   "position": null,
+   "by": "model",
+   "score": 0.8778
+  },
+  {
+   "id": "m7c65c1e5",
+   "cls": "ledger",
+   "box": [
+    835.78,
+    194.28,
+    874.3,
+    197.38
+   ],
+   "geometry": {
+    "kind": "segments",
+    "segments": [
+     [
+      [
+       835.78,
+       195.83
+      ],
+      [
+       874.3,
+       195.83
+      ]
+     ]
+    ],
+    "offset": [
+     0.0,
+     1.55
+    ]
+   },
+   "open": [],
+   "staff": "st1",
+   "cell": "c1",
+   "position": null,
+   "by": "model",
+   "score": 0.8709
+  },
+  {
+   "id": "m67a9c378",
+   "cls": "stem",
+   "box": [
+    841.0,
+    199.49,
+    844.0,
+    277.85
+   ],
+   "geometry": {
+    "kind": "segments",
+    "segments": [
+     [
+      [
+       842.5,
+       199.49
+      ],
+      [
+       842.5,
+       277.85
+      ]
+     ]
+    ],
+    "offset": [
+     1.5,
+     0.0
+    ]
+   },
+   "open": [],
+   "staff": "st1",
+   "cell": "c1",
+   "position": null,
+   "by": "model",
+   "score": 0.8079
+  },
+  {
+   "id": "meb1167b3",
+   "cls": "notehead.black",
+   "box": [
+    841.31,
+    184.65,
+    866.0,
+    207.1
+   ],
+   "geometry": null,
+   "open": [],
+   "staff": "st1",
+   "cell": "c1",
+   "position": 6,
+   "by": "model",
+   "score": 0.9609
+  },
+  {
+   "id": "mc8a70639",
+   "cls": "beam",
+   "box": [
+    843.12,
+    254.2,
+    925.71,
+    264.94
+   ],
+   "geometry": {
+    "kind": "segments",
+    "segments": [
+     [
+      [
+       843.12,
+       259.57
+      ],
+      [
+       925.71,
+       259.57
+      ]
+     ]
+    ],
+    "offset": [
+     0.0,
+     5.37
+    ]
+   },
+   "open": [],
+   "staff": "st1",
+   "cell": "c1",
+   "position": null,
+   "by": "model",
+   "score": 0.9031
+  },
+  {
+   "id": "m3405095c",
+   "cls": "notehead.half",
+   "box": [
+    846.0,
+    1018.9,
+    871.0,
+    1041.22
+   ],
+   "geometry": null,
+   "open": [],
+   "staff": "st5",
+   "cell": "c15",
+   "position": -1,
+   "by": "model",
+   "score": 0.9576
+  },
+  {
+   "id": "mf6be1f72",
+   "cls": "stem",
+   "box": [
+    869.0,
+    955.76,
+    872.0,
+    1026.8
+   ],
+   "geometry": {
+    "kind": "segments",
+    "segments": [
+     [
+      [
+       870.5,
+       955.76
+      ],
+      [
+       870.5,
+       1026.8
+      ]
+     ]
+    ],
+    "offset": [
+     1.5,
+     0.0
+    ]
+   },
+   "open": [],
+   "staff": "st5",
+   "cell": "c15",
+   "position": null,
+   "by": "model",
+   "score": 0.8253
+  },
+  {
+   "id": "md4713d60",
+   "cls": "ledger",
+   "box": [
+    918.34,
+    194.11,
+    957.09,
+    197.41
+   ],
+   "geometry": {
+    "kind": "segments",
+    "segments": [
+     [
+      [
+       918.34,
+       195.76
+      ],
+      [
+       957.09,
+       195.76
+      ]
+     ]
+    ],
+    "offset": [
+     0.0,
+     1.65
+    ]
+   },
+   "open": [],
+   "staff": "st1",
+   "cell": "c1",
+   "position": null,
+   "by": "model",
+   "score": 0.8535
+  },
+  {
+   "id": "m4da5e709",
+   "cls": "stem",
+   "box": [
+    923.0,
+    188.87,
+    926.0,
+    277.55
+   ],
+   "geometry": {
+    "kind": "segments",
+    "segments": [
+     [
+      [
+       924.5,
+       188.87
+      ],
+      [
+       924.5,
+       277.55
+      ]
+     ]
+    ],
+    "offset": [
+     1.5,
+     0.0
+    ]
+   },
+   "open": [],
+   "staff": "st1",
+   "cell": "c1",
+   "position": null,
+   "by": "model",
+   "score": 0.8064
+  },
+  {
+   "id": "mf7c1bd87",
+   "cls": "notehead.black",
+   "box": [
+    925.0,
+    174.04,
+    950.0,
+    196.5
+   ],
+   "geometry": null,
+   "open": [],
+   "staff": "st1",
+   "cell": "c1",
+   "position": 7,
+   "by": "model",
+   "score": 0.9587
+  },
+  {
+   "id": "m7a024204",
+   "cls": "ledger",
+   "box": [
+    1000.23,
+    194.15,
+    1038.98,
+    197.37
+   ],
+   "geometry": {
+    "kind": "segments",
+    "segments": [
+     [
+      [
+       1000.23,
+       195.76
+      ],
+      [
+       1038.98,
+       195.76
+      ]
+     ]
+    ],
+    "offset": [
+     0.0,
+     1.61
+    ]
+   },
+   "open": [],
+   "staff": "st1",
+   "cell": "c1",
+   "position": null,
+   "by": "model",
+   "score": 0.8514
+  },
+  {
+   "id": "m5ba91faf",
+   "cls": "ledger",
+   "box": [
+    1000.37,
+    172.97,
+    1038.46,
+    176.19
+   ],
+   "geometry": {
+    "kind": "segments",
+    "segments": [
+     [
+      [
+       1000.37,
+       174.58
+      ],
+      [
+       1038.46,
+       174.58
+      ]
+     ]
+    ],
+    "offset": [
+     0.0,
+     1.61
+    ]
+   },
+   "open": [],
+   "staff": "st1",
+   "cell": "c1",
+   "position": null,
+   "by": "model",
+   "score": 0.8785
+  },
+  {
+   "id": "me443df78",
+   "cls": "notehead.black",
+   "box": [
+    1006.0,
+    163.34,
+    1031.0,
+    185.87
+   ],
+   "geometry": null,
+   "open": [],
+   "staff": "st1",
+   "cell": "c1",
+   "position": 8,
+   "by": "model",
+   "score": 0.9634
+  },
+  {
+   "id": "m9558867f",
+   "cls": "stem",
+   "box": [
+    1006.0,
+    178.13,
+    1008.0,
+    259.47
+   ],
+   "geometry": {
+    "kind": "segments",
+    "segments": [
+     [
+      [
+       1007.0,
+       178.13
+      ],
+      [
+       1007.0,
+       259.47
+      ]
+     ]
+    ],
+    "offset": [
+     1.0,
+     0.0
+    ]
+   },
+   "open": [],
+   "staff": "st1",
+   "cell": "c1",
+   "position": null,
+   "by": "model",
+   "score": 0.8166
+  },
+  {
+   "id": "me61a441c",
+   "cls": "notehead.black",
+   "box": [
+    1006.0,
+    407.71,
+    1032.0,
+    430.15
+   ],
+   "geometry": null,
+   "open": [],
+   "staff": "st2",
+   "cell": "c4",
+   "position": 1,
+   "by": "model",
+   "score": 0.9583
+  },
+  {
+   "id": "m12e0c8b2",
+   "cls": "stem",
+   "box": [
+    1006.0,
+    422.12,
+    1008.0,
+    493.42
+   ],
+   "geometry": {
+    "kind": "segments",
+    "segments": [
+     [
+      [
+       1007.0,
+       422.12
+      ],
+      [
+       1007.0,
+       493.42
+      ]
+     ]
+    ],
+    "offset": [
+     1.0,
+     0.0
+    ]
+   },
+   "open": [],
+   "staff": "st2",
+   "cell": "c4",
+   "position": null,
+   "by": "model",
+   "score": 0.8314
+  },
+  {
+   "id": "m03983ca8",
+   "cls": "notehead.black",
+   "box": [
+    1006.0,
+    588.38,
+    1031.0,
+    610.95
+   ],
+   "geometry": null,
+   "open": [],
+   "staff": "st3",
+   "cell": "c7",
+   "position": 0,
+   "by": "model",
+   "score": 0.9545
+  },
+  {
+   "id": "mea7e9d49",
+   "cls": "stem",
+   "box": [
+    1006.0,
+    603.12,
+    1008.0,
+    670.73
+   ],
+   "geometry": {
+    "kind": "segments",
+    "segments": [
+     [
+      [
+       1007.0,
+       603.12
+      ],
+      [
+       1007.0,
+       670.73
+      ]
+     ]
+    ],
+    "offset": [
+     1.0,
+     0.0
+    ]
+   },
+   "open": [],
+   "staff": "st3",
+   "cell": "c7",
+   "position": null,
+   "by": "model",
+   "score": 0.8106
+  },
+  {
+   "id": "md9b8a714",
+   "cls": "stem",
+   "box": [
+    1179.0,
+    389.13,
+    1183.0,
+    471.07
+   ],
+   "geometry": {
+    "kind": "segments",
+    "segments": [
+     [
+      [
+       1181.0,
+       389.13
+      ],
+      [
+       1181.0,
+       471.07
+      ]
+     ]
+    ],
+    "offset": [
+     2.0,
+     0.0
+    ]
+   },
+   "open": [],
+   "staff": "st2",
+   "cell": "c5",
+   "position": null,
+   "by": "model",
+   "score": 0.3178
+  },
+  {
+   "id": "m17e0aa3c",
+   "cls": "stem",
+   "box": [
+    1179.0,
+    561.17,
+    1183.0,
+    641.64
+   ],
+   "geometry": {
+    "kind": "segments",
+    "segments": [
+     [
+      [
+       1181.0,
+       561.17
+      ],
+      [
+       1181.0,
+       641.64
+      ]
+     ]
+    ],
+    "offset": [
+     2.0,
+     0.0
+    ]
+   },
+   "open": [],
+   "staff": "st3",
+   "cell": "c8",
+   "position": null,
+   "by": "model",
+   "score": 0.2082
+  },
+  {
+   "id": "me87a1613",
+   "cls": "ledger",
+   "box": [
+    1223.13,
+    194.19,
+    1261.54,
+    197.43
+   ],
+   "geometry": {
+    "kind": "segments",
+    "segments": [
+     [
+      [
+       1223.13,
+       195.81
+      ],
+      [
+       1261.54,
+       195.81
+      ]
+     ]
+    ],
+    "offset": [
+     0.0,
+     1.62
+    ]
+   },
+   "open": [],
+   "staff": "st1",
+   "cell": "c2",
+   "position": null,
+   "by": "model",
+   "score": 0.8698
+  },
+  {
+   "id": "m81332876",
+   "cls": "notehead.half",
+   "box": [
+    1228.0,
+    174.0,
+    1255.0,
+    196.49
+   ],
+   "geometry": null,
+   "open": [],
+   "staff": "st1",
+   "cell": "c2",
+   "position": 7,
+   "by": "model",
+   "score": 0.9609
+  },
+  {
+   "id": "m37ebdcd9",
+   "cls": "stem",
+   "box": [
+    1228.0,
+    193.85,
+    1230.0,
+    346.29
+   ],
+   "geometry": {
+    "kind": "segments",
+    "segments": [
+     [
+      [
+       1229.0,
+       193.85
+      ],
+      [
+       1229.0,
+       346.29
+      ]
+     ]
+    ],
+    "offset": [
+     1.0,
+     0.0
+    ]
+   },
+   "open": [],
+   "staff": "st1",
+   "cell": "c2",
+   "position": null,
+   "by": "model",
+   "score": 0.6961
+  },
+  {
+   "id": "m5487ce1e",
+   "cls": "notehead.black",
+   "box": [
+    1228.0,
+    418.3,
+    1254.0,
+    440.53
+   ],
+   "geometry": null,
+   "open": [],
+   "staff": "st2",
+   "cell": "c5",
+   "position": 0,
+   "by": "model",
+   "score": 0.9476
+  },
+  {
+   "id": "maf19922a",
+   "cls": "stem",
+   "box": [
+    1228.0,
+    432.78,
+    1230.0,
+    500.72
+   ],
+   "geometry": {
+    "kind": "segments",
+    "segments": [
+     [
+      [
+       1229.0,
+       432.78
+      ],
+      [
+       1229.0,
+       500.72
+      ]
+     ]
+    ],
+    "offset": [
+     1.0,
+     0.0
+    ]
+   },
+   "open": [],
+   "staff": "st2",
+   "cell": "c5",
+   "position": null,
+   "by": "model",
+   "score": 0.8206
+  },
+  {
+   "id": "m23a7711a",
+   "cls": "notehead.half",
+   "box": [
+    1228.06,
+    269.65,
+    1230.0,
+    292.1
+   ],
+   "geometry": null,
+   "open": [],
+   "staff": "st1",
+   "cell": "c2",
+   "position": -2,
+   "by": "model",
+   "score": 0.9605
+  },
+  {
+   "id": "m48268673",
+   "cls": "notehead.half",
+   "box": [
+    1228.22,
+    227.08,
+    1244.0,
+    249.63
+   ],
+   "geometry": null,
+   "open": [],
+   "staff": "st1",
+   "cell": "c2",
+   "position": 2,
+   "by": "model",
+   "score": 0.9634
+  },
+  {
+   "id": "m78de5857",
+   "cls": "notehead.half",
+   "box": [
+    1230.0,
+    396.98,
+    1255.94,
+    419.53
+   ],
+   "geometry": null,
+   "open": [],
+   "staff": "st2",
+   "cell": "c5",
+   "position": 2,
+   "by": "model",
+   "score": 0.9587
+  },
+  {
+   "id": "mb83e90ec",
+   "cls": "notehead.black",
+   "box": [
+    1232.0,
+    630.85,
+    1254.0,
+    653.43
+   ],
+   "geometry": null,
+   "open": [],
+   "staff": "st3",
+   "cell": "c8",
+   "position": -4,
+   "by": "model",
+   "score": 0.9639
+  },
+  {
+   "id": "m8f4ff31e",
+   "cls": "stem",
+   "box": [
+    1253.0,
+    343.48,
+    1256.0,
+    405.22
+   ],
+   "geometry": {
+    "kind": "segments",
+    "segments": [
+     [
+      [
+       1254.5,
+       343.48
+      ],
+      [
+       1254.5,
+       405.22
+      ]
+     ]
+    ],
+    "offset": [
+     1.5,
+     0.0
+    ]
+   },
+   "open": [],
+   "staff": "st2",
+   "cell": "c5",
+   "position": null,
+   "by": "model",
+   "score": 0.7836
+  },
+  {
+   "id": "md71037d1",
+   "cls": "stem",
+   "box": [
+    1253.0,
+    566.77,
+    1256.0,
+    638.84
+   ],
+   "geometry": {
+    "kind": "segments",
+    "segments": [
+     [
+      [
+       1254.5,
+       566.77
+      ],
+      [
+       1254.5,
+       638.84
+      ]
+     ]
+    ],
+    "offset": [
+     1.5,
+     0.0
+    ]
+   },
+   "open": [],
+   "staff": "st3",
+   "cell": "c8",
+   "position": null,
+   "by": "model",
+   "score": 0.8282
+  },
+  {
+   "id": "m66194cb1",
+   "cls": "clef.c.change",
+   "box": [
+    1368.79,
+    547.44,
+    1408.81,
+    607.85
+   ],
+   "geometry": null,
+   "open": [],
+   "staff": "st3",
+   "cell": "c8",
+   "position": 2,
+   "by": "model",
+   "score": 0.9719
+  },
+  {
+   "id": "m19c78df4",
+   "cls": "stem",
+   "box": [
+    1419.0,
+    432.91,
+    1421.0,
+    500.14
+   ],
+   "geometry": {
+    "kind": "segments",
+    "segments": [
+     [
+      [
+       1420.0,
+       432.91
+      ],
+      [
+       1420.0,
+       500.14
+      ]
+     ]
+    ],
+    "offset": [
+     1.0,
+     0.0
+    ]
+   },
+   "open": [],
+   "staff": "st2",
+   "cell": "c5",
+   "position": null,
+   "by": "model",
+   "score": 0.7166
+  },
+  {
+   "id": "mb5d32b16",
+   "cls": "stem",
+   "box": [
+    1419.0,
+    571.28,
+    1421.0,
+    642.35
+   ],
+   "geometry": {
+    "kind": "segments",
+    "segments": [
+     [
+      [
+       1420.0,
+       571.28
+      ],
+      [
+       1420.0,
+       642.35
+      ]
+     ]
+    ],
+    "offset": [
+     1.0,
+     0.0
+    ]
+   },
+   "open": [],
+   "staff": "st3",
+   "cell": "c8",
+   "position": null,
+   "by": "model",
+   "score": 0.7748
+  },
+  {
+   "id": "md3290a4c",
+   "cls": "notehead.black",
+   "box": [
+    1421.0,
+    556.5,
+    1444.0,
+    579.07
+   ],
+   "geometry": null,
+   "open": [],
+   "staff": "st3",
+   "cell": "c8",
+   "position": 3,
+   "by": "model",
+   "score": 0.952
+  },
+  {
+   "id": "m5a921187",
+   "cls": "notehead.black",
+   "box": [
+    1422.0,
+    418.3,
+    1444.0,
+    440.84
+   ],
+   "geometry": null,
+   "open": [],
+   "staff": "st2",
+   "cell": "c5",
+   "position": 0,
+   "by": "model",
+   "score": 0.9525
+  },
+  {
+   "id": "m6f25e2a2",
+   "cls": "stem",
+   "box": [
+    1594.0,
+    443.41,
+    1597.0,
+    507.86
+   ],
+   "geometry": {
+    "kind": "segments",
+    "segments": [
+     [
+      [
+       1595.5,
+       443.41
+      ],
+      [
+       1595.5,
+       507.86
+      ]
+     ]
+    ],
+    "offset": [
+     1.5,
+     0.0
+    ]
+   },
+   "open": [],
+   "staff": "st2",
+   "cell": "c5",
+   "position": null,
+   "by": "model",
+   "score": 0.6468
+  },
+  {
+   "id": "mc8f8e3d0",
+   "cls": "stem",
+   "box": [
+    1594.0,
+    560.61,
+    1597.0,
+    631.74
+   ],
+   "geometry": {
+    "kind": "segments",
+    "segments": [
+     [
+      [
+       1595.5,
+       560.61
+      ],
+      [
+       1595.5,
+       631.74
+      ]
+     ]
+    ],
+    "offset": [
+     1.5,
+     0.0
+    ]
+   },
+   "open": [],
+   "staff": "st3",
+   "cell": "c8",
+   "position": null,
+   "by": "model",
+   "score": 0.7023
+  },
+  {
+   "id": "mab0c1681",
+   "cls": "notehead.black",
+   "box": [
+    1594.19,
+    545.8,
+    1620.0,
+    568.33
+   ],
+   "geometry": null,
+   "open": [],
+   "staff": "st3",
+   "cell": "c8",
+   "position": 4,
+   "by": "model",
+   "score": 0.9621
+  },
+  {
+   "id": "m23c6612f",
+   "cls": "rest.quarter",
+   "box": [
+    1594.25,
+    225.56,
+    1614.35,
+    287.57
+   ],
+   "geometry": null,
+   "open": [],
+   "staff": "st1",
+   "cell": "c2",
+   "position": null,
+   "by": "model",
+   "score": 0.9523
+  },
+  {
+   "id": "m50f24455",
+   "cls": "notehead.black",
+   "box": [
+    1596.0,
+    429.28,
+    1620.0,
+    451.59
+   ],
+   "geometry": null,
+   "open": [],
+   "staff": "st2",
+   "cell": "c5",
+   "position": -1,
+   "by": "model",
+   "score": 0.9574
+  },
+  {
+   "id": "m9c6316b9",
+   "cls": "notehead.black",
+   "box": [
+    1597.0,
+    407.79,
+    1619.0,
+    430.24
+   ],
+   "geometry": null,
+   "open": [],
+   "staff": "st2",
+   "cell": "c5",
+   "position": 1,
+   "by": "model",
+   "score": 0.9559
+  },
+  {
+   "id": "ma3f2c9bf",
+   "cls": "stem",
+   "box": [
+    1620.0,
+    351.1,
+    1622.0,
+    416.19
+   ],
+   "geometry": {
+    "kind": "segments",
+    "segments": [
+     [
+      [
+       1621.0,
+       351.1
+      ],
+      [
+       1621.0,
+       416.19
+      ]
+     ]
+    ],
+    "offset": [
+     1.0,
+     0.0
+    ]
+   },
+   "open": [],
+   "staff": "st2",
+   "cell": "c5",
+   "position": null,
+   "by": "model",
+   "score": 0.8306
+  },
+  {
+   "id": "mc17c6279",
+   "cls": "stem",
+   "box": [
+    1768.0,
+    217.84,
+    1771.0,
+    301.35
+   ],
+   "geometry": {
+    "kind": "segments",
+    "segments": [
+     [
+      [
+       1769.5,
+       217.84
+      ],
+      [
+       1769.5,
+       301.35
+      ]
+     ]
+    ],
+    "offset": [
+     1.5,
+     0.0
+    ]
+   },
+   "open": [],
+   "staff": "st1",
+   "cell": "c3",
+   "position": null,
+   "by": "model",
+   "score": 0.2781
+  },
+  {
+   "id": "me9bb17bc",
+   "cls": "stem",
+   "box": [
+    1768.0,
+    387.86,
+    1771.0,
+    471.28
+   ],
+   "geometry": {
+    "kind": "segments",
+    "segments": [
+     [
+      [
+       1769.5,
+       387.86
+      ],
+      [
+       1769.5,
+       471.28
+      ]
+     ]
+    ],
+    "offset": [
+     1.5,
+     0.0
+    ]
+   },
+   "open": [],
+   "staff": "st2",
+   "cell": "c6",
+   "position": null,
+   "by": "model",
+   "score": 0.2337
+  },
+  {
+   "id": "ma0116be5",
+   "cls": "stem",
+   "box": [
+    1768.0,
+    558.46,
+    1771.0,
+    641.99
+   ],
+   "geometry": {
+    "kind": "segments",
+    "segments": [
+     [
+      [
+       1769.5,
+       558.46
+      ],
+      [
+       1769.5,
+       641.99
+      ]
+     ]
+    ],
+    "offset": [
+     1.5,
+     0.0
+    ]
+   },
+   "open": [],
+   "staff": "st3",
+   "cell": "c9",
+   "position": null,
+   "by": "model",
+   "score": 0.6283
+  },
+  {
+   "id": "m9e4d6e3c",
+   "cls": "stem",
+   "box": [
+    1816.0,
+    231.03,
+    1819.0,
+    301.85
+   ],
+   "geometry": {
+    "kind": "segments",
+    "segments": [
+     [
+      [
+       1817.5,
+       231.03
+      ],
+      [
+       1817.5,
+       301.85
+      ]
+     ]
+    ],
+    "offset": [
+     1.5,
+     0.0
+    ]
+   },
+   "open": [],
+   "staff": "st1",
+   "cell": "c3",
+   "position": null,
+   "by": "model",
+   "score": 0.8387
+  },
+  {
+   "id": "m3458a748",
+   "cls": "stem",
+   "box": [
+    1816.0,
+    432.9,
+    1819.0,
+    500.67
+   ],
+   "geometry": {
+    "kind": "segments",
+    "segments": [
+     [
+      [
+       1817.5,
+       432.9
+      ],
+      [
+       1817.5,
+       500.67
+      ]
+     ]
+    ],
+    "offset": [
+     1.5,
+     0.0
+    ]
+   },
+   "open": [],
+   "staff": "st2",
+   "cell": "c6",
+   "position": null,
+   "by": "model",
+   "score": 0.8372
+  },
+  {
+   "id": "m004ae545",
+   "cls": "stem",
+   "box": [
+    1816.0,
+    560.45,
+    1819.0,
+    631.84
+   ],
+   "geometry": {
+    "kind": "segments",
+    "segments": [
+     [
+      [
+       1817.5,
+       560.45
+      ],
+      [
+       1817.5,
+       631.84
+      ]
+     ]
+    ],
+    "offset": [
+     1.5,
+     0.0
+    ]
+   },
+   "open": [],
+   "staff": "st3",
+   "cell": "c9",
+   "position": null,
+   "by": "model",
+   "score": 0.8294
+  },
+  {
+   "id": "m1846d424",
+   "cls": "notehead.black",
+   "box": [
+    1817.0,
+    216.56,
+    1843.0,
+    239.03
+   ],
+   "geometry": null,
+   "open": [],
+   "staff": "st1",
+   "cell": "c3",
+   "position": 3,
+   "by": "model",
+   "score": 0.9518
+  },
+  {
+   "id": "mf77383c1",
+   "cls": "notehead.black",
+   "box": [
+    1817.0,
+    418.3,
+    1842.0,
+    440.87
+   ],
+   "geometry": null,
+   "open": [],
+   "staff": "st2",
+   "cell": "c6",
+   "position": 0,
+   "by": "model",
+   "score": 0.9549
+  },
+  {
+   "id": "m9ca5499d",
+   "cls": "notehead.black",
+   "box": [
+    1817.0,
+    545.76,
+    1842.0,
+    568.34
+   ],
+   "geometry": null,
+   "open": [],
+   "staff": "st3",
+   "cell": "c9",
+   "position": 4,
+   "by": "model",
+   "score": 0.96
+  },
+  {
+   "id": "mcca5a5a1",
+   "cls": "artic.staccato",
+   "box": [
+    1827.13,
+    203.15,
+    1833.87,
+    209.89
+   ],
+   "geometry": null,
+   "open": [],
+   "staff": "st1",
+   "cell": "c3",
+   "position": null,
+   "by": "model",
+   "score": 0.8773
+  },
+  {
+   "id": "mfcbd04c3",
+   "cls": "notehead.black",
+   "box": [
+    1992.0,
+    205.81,
+    2017.0,
+    228.33
+   ],
+   "geometry": null,
+   "open": [],
+   "staff": "st1",
+   "cell": "c3",
+   "position": 4,
+   "by": "model",
+   "score": 0.9624
+  },
+  {
+   "id": "m40212ef7",
+   "cls": "stem",
+   "box": [
+    1992.0,
+    220.76,
+    1994.0,
+    292.55
+   ],
+   "geometry": {
+    "kind": "segments",
+    "segments": [
+     [
+      [
+       1993.0,
+       220.76
+      ],
+      [
+       1993.0,
+       292.55
+      ]
+     ]
+    ],
+    "offset": [
+     1.0,
+     0.0
+    ]
+   },
+   "open": [],
+   "staff": "st1",
+   "cell": "c3",
+   "position": null,
+   "by": "model",
+   "score": 0.8183
+  },
+  {
+   "id": "m7a1d5006",
+   "cls": "notehead.black",
+   "box": [
+    1992.0,
+    407.67,
+    2017.0,
+    430.2
+   ],
+   "geometry": null,
+   "open": [],
+   "staff": "st2",
+   "cell": "c6",
+   "position": 1,
+   "by": "model",
+   "score": 0.958
+  },
+  {
+   "id": "m8d723104",
+   "cls": "stem",
+   "box": [
+    1992.0,
+    422.34,
+    1994.0,
+    492.92
+   ],
+   "geometry": {
+    "kind": "segments",
+    "segments": [
+     [
+      [
+       1993.0,
+       422.34
+      ],
+      [
+       1993.0,
+       492.92
+      ]
+     ]
+    ],
+    "offset": [
+     1.0,
+     0.0
+    ]
+   },
+   "open": [],
+   "staff": "st2",
+   "cell": "c6",
+   "position": null,
+   "by": "model",
+   "score": 0.8204
+  },
+  {
+   "id": "md3fbf47a",
+   "cls": "notehead.half",
+   "box": [
+    1992.0,
+    556.4,
+    2019.0,
+    579.08
+   ],
+   "geometry": null,
+   "open": [],
+   "staff": "st3",
+   "cell": "c9",
+   "position": 3,
+   "by": "model",
+   "score": 0.9668
+  },
+  {
+   "id": "m7e5b1e7f",
+   "cls": "stem",
+   "box": [
+    1992.0,
+    571.12,
+    1994.0,
+    641.81
+   ],
+   "geometry": {
+    "kind": "segments",
+    "segments": [
+     [
+      [
+       1993.0,
+       571.12
+      ],
+      [
+       1993.0,
+       641.81
+      ]
+     ]
+    ],
+    "offset": [
+     1.0,
+     0.0
+    ]
+   },
+   "open": [],
+   "staff": "st3",
+   "cell": "c9",
+   "position": null,
+   "by": "model",
+   "score": 0.8237
+  },
+  {
+   "id": "mde1b372a",
+   "cls": "curve",
+   "box": [
+    2022.01,
+    548.73,
+    2340.86,
+    564.16
+   ],
+   "geometry": {
+    "kind": "curve",
+    "points": [
+     [
+      2024.67,
+      561.5
+     ],
+     [
+      2103.05,
+      548.02
+     ],
+     [
+      2259.82,
+      548.02
+     ],
+     [
+      2338.2,
+      561.5
+     ]
+    ],
+    "width": 5.32
+   },
+   "open": [
+    "right"
+   ],
+   "staff": "st3",
+   "cell": "c9",
+   "position": null,
+   "by": "model",
+   "score": 0.9489
+  },
+  {
+   "id": "me8e5216a",
+   "cls": "stem",
+   "box": [
+    2167.0,
+    211.65,
+    2169.0,
+    330.74
+   ],
+   "geometry": {
+    "kind": "segments",
+    "segments": [
+     [
+      [
+       2168.0,
+       211.65
+      ],
+      [
+       2168.0,
+       330.74
+      ]
+     ]
+    ],
+    "offset": [
+     1.0,
+     0.0
+    ]
+   },
+   "open": [],
+   "staff": "st1",
+   "cell": "c3",
+   "position": null,
+   "by": "model",
+   "score": 0.7771
+  },
+  {
+   "id": "mfb97d435",
+   "cls": "notehead.black",
+   "box": [
+    2167.0,
+    248.22,
+    2192.0,
+    270.8
+   ],
+   "geometry": null,
+   "open": [],
+   "staff": "st1",
+   "cell": "c3",
+   "position": 0,
+   "by": "model",
+   "score": 0.9532
+  },
+  {
+   "id": "mdd84f39e",
+   "cls": "notehead.black",
+   "box": [
+    2167.0,
+    397.09,
+    2192.0,
+    419.58
+   ],
+   "geometry": null,
+   "open": [],
+   "staff": "st2",
+   "cell": "c6",
+   "position": 2,
+   "by": "model",
+   "score": 0.9591
+  },
+  {
+   "id": "m71545a13",
+   "cls": "stem",
+   "box": [
+    2167.0,
+    411.53,
+    2169.0,
+    483.32
+   ],
+   "geometry": {
+    "kind": "segments",
+    "segments": [
+     [
+      [
+       2168.0,
+       411.53
+      ],
+      [
+       2168.0,
+       483.32
+      ]
+     ]
+    ],
+    "offset": [
+     1.0,
+     0.0
+    ]
+   },
+   "open": [],
+   "staff": "st2",
+   "cell": "c6",
+   "position": null,
+   "by": "model",
+   "score": 0.8255
+  },
+  {
+   "id": "m88561712",
+   "cls": "notehead.black",
+   "box": [
+    2168.0,
+    195.02,
+    2193.0,
+    217.59
+   ],
+   "geometry": null,
+   "open": [],
+   "staff": "st1",
+   "cell": "c3",
+   "position": 5,
+   "by": "model",
+   "score": 0.9573
+  },
+  {
+   "id": "mb4862b21",
+   "cls": "curve",
+   "box": [
+    2177.68,
+    144.49,
+    2338.01,
+    185.24
+   ],
+   "geometry": {
+    "kind": "curve",
+    "points": [
+     [
+      2180.33,
+      182.59
+     ],
+     [
+      2219.09,
+      135.32
+     ],
+     [
+      2296.61,
+      135.32
+     ],
+     [
+      2335.37,
+      182.59
+     ]
+    ],
+    "width": 5.29
+   },
+   "open": [
+    "right"
+   ],
+   "staff": "st1",
+   "cell": "c3",
+   "position": null,
+   "by": "model",
+   "score": 0.9664
+  },
+  {
+   "id": "mcf6a659e",
+   "cls": "curve",
+   "box": [
+    2197.05,
+    262.88,
+    2338.32,
+    278.51
+   ],
+   "geometry": {
+    "kind": "curve",
+    "points": [
+     [
+      2199.69,
+      265.52
+     ],
+     [
+      2233.69,
+      279.31
+     ],
+     [
+      2301.68,
+      279.31
+     ],
+     [
+      2335.68,
+      265.52
+     ]
+    ],
+    "width": 5.29
+   },
+   "open": [
+    "right"
+   ],
+   "staff": "st1",
+   "cell": "c3",
+   "position": null,
+   "by": "model",
+   "score": 0.9487
+  },
+  {
+   "id": "m55485822",
+   "cls": "clef.f",
+   "box": [
+    2354.15,
+    557.27,
+    2410.73,
+    631.82
+   ],
+   "geometry": null,
+   "open": [],
+   "staff": "st3",
+   "cell": null,
+   "position": 2,
+   "by": "model",
+   "score": 0.8867
+  }
+ ]
+}
