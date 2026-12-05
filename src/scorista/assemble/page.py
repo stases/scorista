@@ -34,6 +34,7 @@ from .cell import (
 PRODUCER = {"kind": "rule", "name": "scorista.assemble", "version": __version__}
 ALIGN_X = 0.3  # stems of two voices in one column
 WHOLE = ("whole", "doublewhole")
+SLUR_X, SLUR_Y = 1.0, 4.5  # a slur end beside and above or below its note, in spaces
 
 
 @dataclass
@@ -424,8 +425,13 @@ def _curve_end(heads, p, s, side):
         bx0, by0, bx1, by1 = it.box
         if it.stem is not None:
             by0, by1 = min(by0, it.stem.top), max(by1, it.stem.bottom)
-        d = max(bx0 - p[0], 0, p[0] - bx1) + max(by0 - p[1], 0, p[1] - by1)
-        if d <= 1.5 * s and (best is None or (d, abs(cy - p[1])) < best[0]):
+        dx, dy = max(bx0 - p[0], 0, p[0] - bx1), max(by0 - p[1], 0, p[1] - by1)
+        d = 2 * dx + dy  # a slur clears what is printed over its notes: far above, not aside
+        if (
+            dx <= SLUR_X * s
+            and dy <= SLUR_Y * s
+            and (best is None or (d, abs(cy - p[1])) < best[0])
+        ):
             best = ((d, abs(cy - p[1])), h, it)
     if best_tie is not None:
         return (best_tie[1], best_tie[2]), True
