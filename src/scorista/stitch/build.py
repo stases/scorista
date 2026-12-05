@@ -452,10 +452,13 @@ class _Builder:
         if clefs:
             self.clef[part] = clefs[-1][2]
         self.cell_evs[(page.k, cid)] = evs
-        # a clef or key printed after the last note (before the barline) holds from the next bar
+        # a clef or key printed after the bar's last note (only rests or nothing after it,
+        # before the barline) holds from the next bar
+        last_note = max((ev.onset for ev in evs if ev.notes), default=None)
         measure_signs = []
         for onset, _, kind, value in signs:
-            if kind != "time" and onset >= end > 0:
+            after_notes = last_note is None or onset > last_note
+            if kind != "time" and onset > 0 and (onset >= end or after_notes):
                 self.carried.setdefault((part, bar + count), []).append((Fraction(0), kind, value))
             else:
                 measure_signs.append((onset, kind, value))
