@@ -24,7 +24,7 @@ def test_every_call(served, without_downstream):
     page = proj["pages"][0]
     assert page["state"] == "read" and page["stale_staves"] == [] and page["right"] == []
     assert "notehead.black" in proj["classes"] and not any("_" in k for k in proj["classes"])
-    assert proj["undo"] is None and proj["redo"] is None
+    assert proj["undo"] is None and proj["redo"] is None and proj["score_flags"] is None
 
     status, headers, data = c.call("GET", "/pages/0001/image")
     assert status == 200 and headers["Content-Type"] == "image/png" and data.startswith(PNG)
@@ -358,6 +358,7 @@ def test_downstream_stages_are_called_through_the_adapter(served, monkeypatch, k
     assert status == 200 and xml == b"<score-partwise/>"
     assert "musicxml" in headers["Content-Type"]
     assert json.loads((root / "score.json").read_text()) == {"pages": 1}
+    assert c.json("GET", "/project")[1]["score_flags"] == []
 
     # an event edit refreshes the flags; an undo removes the score of the undone state
     _, ev = c.json("GET", "/pages/0001/events")
@@ -431,3 +432,16 @@ def test_requests_from_web_pages_are_refused(served, kit):
     dev = {"Origin": "http://127.0.0.1:41234", "Sec-Fetch-Site": "same-site"}
     assert c.call("GET", "/project", headers=dev)[0] == 200
     assert c.call("GET", "/project", headers={"Origin": "http://127.0.0.1.evil:1"})[0] == 403
+
+
+def test_musicxml_through_the_real_stages(served):
+    """Assembly, checks, stitcher and writer of the other tasks, through the adapter."""
+    c, root = served()
+    _, sym = c.json("GET", "/pages/0001/symbols")
+    sym["marks"][3]["by"], sym["marks"][3]["score"] = "person", None
+    res = c.finish(c.json("PUT", "/pages/0001/symbols", sym))
+    assert res["assembled"] is True, res["note"]
+    status, headers, xml = c.call("GET", "/musicxml")
+    assert status == 200 and b"<score-partwise" in xml
+    flags = c.json("GET", "/project")[1]["score_flags"]
+    assert isinstance(flags, list) and (root / "score.json").exists()

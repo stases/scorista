@@ -2,6 +2,47 @@
 
 The editor talks to one local HTTP service (`python -m scorista.service`, calls in `service.md`). Today it runs on the cluster, where the models have a GPU, and the Mac reaches it through an SSH tunnel. It binds to 127.0.0.1 on the node, so nothing else on the network can reach it.
 
+## The steps, in short
+
+On the cluster, from the checkout that holds this code (until it is merged into main, the integration worktree `~/GitHub/scorista-wt/m2-integration`), with a project folder (the demo projects are `demo-haydn` and `demo-op96`):
+
+```
+cd ~/GitHub/scorista-wt/m2-integration
+export SCORISTA_DATA=/nvmestore/$USER/scorista SCORISTA_LOGS=$HOME/scorista-logs
+sbatch -o "$SCORISTA_LOGS/%x-%j.out" jobs/service.sbatch "$SCORISTA_DATA/projects/demo-haydn" 8765
+squeue -u $USER -n scorista_service
+```
+
+When the job runs, its log starts with the node and the port; wait for the line `scorista service on`:
+
+```
+cat "$SCORISTA_LOGS"/scorista_service-*.out
+```
+
+On the Mac, in one Terminal window, with your ssh name of the login node in place of `<login>`; leave it open:
+
+```
+ssh -N -L 8765:127.0.0.1:8765 -J <login> ivi-cn033
+```
+
+On the Mac, in a second window, update and start the app (the branch to pull is the one that holds this code: main once it is merged):
+
+```
+cd ~/Documents/scorista
+git pull
+cd app
+npm install
+npm run app
+```
+
+In the app: File > Open Project (Shift-Command-O). The app reaches `http://127.0.0.1:8765`, shows the project's pages and their flags, and saves every change through the service. Export… in the left column writes the MusicXML of the whole project. When done, stop the service on the cluster:
+
+```
+scancel -n scorista_service
+```
+
+Checked on the cluster on 2026-12-05: the service job on a demo project, the `ssh -L` hop from the login node to the node, and the calls the app makes, through that tunnel (curl). The editor in a browser was checked against the same service and project (two screenshots in `~/scorista-logs/m2-integration/`). Never tried on a Mac: the tunnel from the Mac, the app's Open Project against the real service, Export, and the update steps above on `~/Documents/scorista`.
+
 ## On the cluster, with the models
 
 From the repository root on the login node:

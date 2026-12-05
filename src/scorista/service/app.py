@@ -24,6 +24,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+from scorista import formats
 from scorista.formats.schema import EVENTS, LAYOUT, SYMBOLS
 from scorista.pipeline import downstream, edit
 from scorista.pipeline.downstream import NotAvailable
@@ -95,7 +96,17 @@ class Service:
             "undo": log["edits"][-1]["id"] if log["edits"] else None,
             "redo": log["undone"][-1]["id"] if log["undone"] else None,
             "classes": CLASSES,
+            "score_flags": self._score_flags(),
         }
+
+    def _score_flags(self) -> list | None:
+        """What the stitcher flagged ({kind, part, bar, detail}) when the document's MusicXML
+        was last made, or None when it has not been made since the last change (any edit,
+        undo or redo removes score.json)."""
+        path = self.project.path("score.json")
+        if not path.exists():
+            return None
+        return formats.load(path).get("flags", [])
 
     def image(self, pid: str) -> bytes:
         return (self.project.folder(pid) / "page.png").read_bytes()
