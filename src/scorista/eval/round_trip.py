@@ -6,7 +6,7 @@
 
 Modes, each measuring one part of the path from marks to MusicXML (docs/eval.md):
 
-- `events-to-musicxml`: truth layout, events and text of every page through
+- `events-to-musicxml`: truth layout, events, text and symbols of every page through
   `stitch.build_score` and `export.musicxml`, against the source MusicXML (the score task);
 - `marks-to-events`: truth layout and symbols of every page through `assemble.assemble_page`,
   against the truth events of the page (the assembly task);
@@ -14,8 +14,12 @@ Modes, each measuring one part of the path from marks to MusicXML (docs/eval.md)
   the source MusicXML (both);
 - `predicted-to-musicxml`: as `marks-to-musicxml` with predicted symbols (`--predictions`).
 
-`--predictions RUN_DIR` holds `<score>/<variant>/pages/<page>/symbols.json`, as a run folder of
-docs/formats.md section 3. `--damage` damages the symbols of every page with
+`stitch.build_score` gets one (layout, events, text, symbols) per page: the plan names the
+first three, the stitcher of the score task also reads the marks.
+
+`--predictions RUN_DIR` holds `<score>/<variant>/pages/<page>/symbols.json`, a run folder of
+docs/formats.md section 3; a page without one is read as a page without marks and named in
+the score's problems. `--damage` damages the symbols of every page with
 `mark_damage.damage_marks` (seed from `--seed` and the page) before assembly; when
 `scorista.checks.flags` exists, the report adds how often a damaged cell, and an undamaged one,
 is flagged.
@@ -131,10 +135,11 @@ def run_variant(job) -> dict:
     events_out = []
     for page, layout in page_inputs:
         if args.mode == "events-to-musicxml":
-            events_out.append((page, layout, formats.load(page / "events.json")))
+            symbols = formats.load(page / "symbols.json")
+            events_out.append((page, layout, formats.load(page / "events.json"), symbols))
             continue
         symbols = _symbols(page, variant, args, row)
-        if args.damage and symbols is not None:
+        if args.damage:
             seed = f"{args.seed}/{sid}/{variant.name}/{page.name}"
             symbols, log = damage_marks(symbols, layout, **args.damage, seed=seed)
             damaged = damaged_cells(log)
@@ -147,15 +152,13 @@ def run_variant(job) -> dict:
             got = truth
             if args.stand_in == "corrupt" and args.mode == "marks-to-events":
                 got = _corrupt_events(truth, f"{args.seed}/{sid}/{page.name}", injected)
-        elif symbols is None:
-            got = {**truth, "cells": []}
         else:
             got = fns["assemble"](layout, symbols)
             if args.damage and fns.get("flags"):
                 flagged = {f["cell"] for f in fns["flags"](layout, symbols, got)}
                 damage["flagged damaged cells"] += len(flagged & damaged)
                 damage["flagged undamaged cells"] += len(flagged - damaged)
-        events_out.append((page, layout, got))
+        events_out.append((page, layout, got, symbols))
         if args.mode == "marks-to-events":
             rep = compare_events(truth, got)
             _add_events(row, rep)
@@ -178,8 +181,8 @@ def run_variant(job) -> dict:
             got_xml = etree.tostring(root, xml_declaration=True, encoding="UTF-8")
         else:
             pages_in = [
-                (layout, events, formats.load(page / "text.json"))
-                for page, layout, events in events_out
+                (layout, events, formats.load(page / "text.json"), symbols)
+                for page, layout, events, symbols in events_out
             ]
             got_xml = fns["export"](fns["build"](pages_in))
         rep = compare_musicxml(source, got_xml)
@@ -203,8 +206,10 @@ def _symbols(page, variant, args, row):
         return formats.load(page / "symbols.json")
     path = args.predictions / variant.parent.name / variant.name / "pages" / page.name
     if not (path / "symbols.json").exists():
-        row["problems"].append(f"page {page.name}: no predicted symbols; scored as empty")
-        return None
+        row["problems"].append(
+            f"page {page.name}: no predicted symbols; read as a page without marks"
+        )
+        return {**formats.load(page / "symbols.json"), "kind": "prediction", "marks": []}
     return formats.load(path / "symbols.json")
 
 

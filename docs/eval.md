@@ -1,0 +1,139 @@
+# Evaluation: comparing events and MusicXML, and the round trip
+
+The instruments of milestone M2 that measure the path from marks to MusicXML (`docs/editor/PLAN.md`): two comparisons, a runner that applies them to a rendered set, a tool that damages marks on purpose, and the self-checks that show the comparisons report what they should. Code in `src/scorista/eval/`, tests in `tests/eval/`.
+
+| Name | What it does |
+|---|---|
+| `scorista.eval.compare_musicxml(expected, got) -> report` | Two MusicXML files of one score, note by note (`musicxml.py`). |
+| `scorista.eval.compare_events(expected, got) -> report` | Two events.json of one page, cell by cell (`compare.py`). |
+| `scorista.eval.round_trip` | The runner over a rendered set; `jobs/round_trip.sbatch <set> <mode>`. |
+| `scorista.eval.mark_damage.damage_marks(symbols, layout, delete=, shift=, relabel=, seed=)` | Deleted, moved or relabelled marks at given rates. |
+| `scorista.eval.inject` | Known errors and harmless rewrites of a MusicXML file or an events.json, for the self-checks. |
+| `scorista.eval.selfcheck` | The self-check on real scores; `jobs/eval_selfcheck.sbatch`. |
+| `scorista.eval.musicxml_events` | The older independent check of the generator's score.json against the source (`jobs/check_events.sbatch`); its reader and note-type table are reused here. |
+
+Terms used below. A voice is one line of music within a staff (a staff can hold two at once, for example a melody with stems up and an accompaniment with stems down). A chord is several notes struck together in one voice. A tie joins two notes of the same pitch into one longer sound. Spelling is the letter and accidental a pitch is written with: E sharp and F sound the same but are spelled differently (enharmonic). A grace note is a small ornamental note that takes no time of its own in the notation. A clef, a key signature and a time signature set how a staff is read; a change of one inside a piece is a change.
+
+## 1. `compare_musicxml`
+
+Inputs: the expected file and the found file, each a path (`.mxl` or `.musicxml`), the file's text, or a parsed root element. A found file that cannot be read is scored as empty (every expected note missing) with the error in `problems`; an expected file that cannot be read raises.
+
+### Reading and normalising
+
+Both files go through the same reader (`musicxml.parse`), which turns each part and bar into a list of events (a note, a chord or a rest, with onset, duration, voice, staff, grace flag, notes and articulations) and a list of clef, key and time changes. What it normalises:
+
+- Times are exact fractions of a whole note, whatever `divisions` says. A note's duration is its notated value: type, dots and tuplet ratio. The `duration` element only places notes in time, and it is used as the duration only when a note has no type (whole-bar rests). An onset follows the notes of its voice exactly and falls back to the `divisions` count where the two disagree by more than the rounding of notes the divisions cannot express (tuplets of 7 or 9).
+- Voices are compared up to a consistent renaming within each part and bar.
+- A tie start written as `tie`, `tied` or both is one tie start. Tie stops are not read (they follow from the starts).
+- Hidden notes and rests (`print-object="no"`) are dropped. So are the rests of a voice that has no note in the bar, however that silence is written (hidden or visible rests, `forward`, a whole-bar rest): a silent voice compares as silence.
+- Clef, key and time: only changes are kept. A sign restated at a system start or as a courtesy sign is not a change. A change written at the very end of a bar (after its last note) counts as the first thing of the next bar.
+- Pitch: notes are matched on sounding pitch (the MIDI number of `step`, `alter`, `octave`); another spelling of the same pitch is the separate difference `spelling`. The printed accidental (`accidental` element) is compared by name only.
+
+### What it ignores
+
+Never read, so never a difference: `divisions` itself; voice numbers (up to renaming); hidden notes and rests; rests of silent voices; how a tie is written; restated signs; layout and appearance (page and system breaks, positions, stem directions, beams, notehead shapes, sizes, colours, fonts); tuplet brackets and numbers; grace slashes; cue flags; accidental attributes (cautionary, editorial, parentheses); key mode; the time signature's symbol (common or cut time); slurs, dynamics, hairpins, tempo marks and other directions and words, fermatas, ornaments, fingerings, arpeggios, lyrics; technical marks other than up-bow, down-bow, harmonic, open string, stopped and snap pizzicato (these count as articulations); barline styles, repeats and endings; how multi-bar rests are grouped; octave lines as lines (the pitch in `pitch` is compared, so a lost octave line shows as `octave` differences); transposition; part names, instruments, credits, metadata and measure numbers. The same list is in the report (`ignored`).
+
+Not handled, and reported in `problems` rather than dropped silently: notes without pitch (percussion; they are left out, so they show as missing), keys without `fifths`, time signatures without beats, grace notes without a type. Score-timewise MusicXML raises. Parts are paired in order, not by name; a part with two staves (piano) is read, with the staff kept on every event, but has not been tested.
+
+### Alignment and matching
+
+Parts are paired in order; a part on one side only is one `missing part` or `extra part`. Bars are aligned across all parts at once by dynamic programming: matching an expected bar with a found bar earns 0.5 plus the number of notes and rests the two bars share (in every part), leaving a bar unmatched earns nothing, and the alignment may drift up to 10 bars from the diagonal beyond the difference in bar counts. So a lost or added bar is one `missing bar` or `extra bar`, and the bars after it still compare with their partners.
+
+Inside each pair of bars (one part in one bar) the events are matched in this order (`compare.compare_unit`):
+
+1. A note is found when the other side has a note with the same sounding pitch, onset, duration and grace flag. Found notes are the true positives of the note precision, recall and F1. A found note can still differ in `spelling`, `tie` (tie start) or `accidental display`.
+2. Of the notes left over, pairs with the same onset, duration and grace flag are pitch errors: `octave`, `alter` or `pitch` (definitions below).
+3. Then pairs with the same pitch, onset and grace flag: `duration`.
+4. Then pairs with the same pitch, duration and grace flag, nearest onset first: `onset`.
+5. Then pairs with the same pitch, onset and duration: `grace`.
+6. What is left is a `missing note` or an `extra note`.
+
+Rests are matched the same way on onset and duration. Voices are mapped one to one, first from the notes and rests that occur exactly once on both sides, then over all paired events; a paired event in another voice than the mapped one is one `voice` difference. Chords and articulations are compared over the paired events.
+
+A note with two things wrong (say pitch and duration) is not paired by any rule, so it counts as one missing and one extra note. A wrong duration in the middle of a voice moves the onsets of the notes after it, which then count as `onset` differences; the comparison does not try to undo such a cascade.
+
+### Difference kinds
+
+| Kind | Meaning |
+|---|---|
+| `pitch` | A note at the right time and length has another letter, so it sits on another line or space of the staff. |
+| `octave` | Same letter and alteration, another octave. |
+| `alter` | Same letter and octave, another sharp, flat or natural: the sound differs by semitones. |
+| `spelling` | Same sound, another spelling (E sharp for F). The note counts as found. |
+| `duration` | Same pitch and onset, another length. |
+| `onset` | Same pitch and length, another position in the bar. |
+| `grace` | A grace note on one side is a normal note on the other. |
+| `missing note`, `extra note` | A note on one side only (not paired by any rule above). |
+| `missing rest`, `extra rest`, and `duration` or `onset` of a rest | The same for rests of voices that hold notes. |
+| `tie` | A found note starts a tie on one side only. |
+| `accidental display` | A found note prints another accidental, or one side prints one and the other none. |
+| `voice` | A paired event is in another voice than the rest of its voice's events. |
+| `chord` | An expected chord was found split over several events, or a found event joins notes of several expected events. |
+| `articulation` | A paired event has other articulations (staccato, accent, bowings and so on). |
+| `clef`, `key`, `time` | A change on one side only, or the same change at another onset, or another value at the same onset; each is one difference. |
+| `missing bar`, `extra bar` | A whole bar (all parts) on one side only. Its notes count in the note recall or precision, but not as `missing note` or `extra note`. |
+| `missing part`, `extra part` | A whole part on one side only. |
+
+### Numbers in the report
+
+- `notes`: expected, got, found (true positives), precision = found / got, recall = found / expected, F1. A note is one notehead's pitch at one onset with one duration; chord members are separate notes, a tied note is two notes, rests are not notes, and grace notes are notes with the grace flag in the key.
+- `rests`: the same for rests of voices with notes.
+- `bars`: a bar here is one part in one bar (so a quartet bar is four). `exact` counts expected bars with no difference of any kind, clef, key and time changes included; `exact_notes` counts expected bars whose notes are all found and that have no extra note (spelling, ties, accidentals, voices, rests and signs may still differ). Shares are of the expected bars; lost bars and parts count as not exact.
+- `differences`: count per kind; `mismatches`: every difference with part, bar index (0-based, in the expected file), measure number, the found file's bar index, staff, and readable `expected` and `got`.
+
+## 2. `compare_events`
+
+The same matching one level lower: two events.json contents of one page, compared cell by cell (cells by id). Events the score hides (`visible` false) are dropped from both sides, since no reader can see them. Voice numbers are compared up to a renaming within each cell; ids, the order of events and the order of a chord's notes are ignored. There are no printed accidentals and no signs in events.json, so `accidental display`, `clef`, `key` and `time` do not occur; a cell on one side only is `missing cell` or `extra cell` and its notes count as missing or extra notes in the F1.
+
+The difference kinds are those of section 1. For events, `pitch` is the staff-position error: the note was read on another line or space (an `octave` error is a position off by seven steps); `alter` is a wrong or missed sharp, flat or natural.
+
+The report has `cells` (expected, got, exact, exact share, exact on notes), `notes` and `rests` as above, `differences`, `per_cell` (exact, exact on notes and counts per kind of every cell), `mismatches` (each with its cell) and `fields_not_compared`: fields of events or notes that version 1 of events.json does not define (such as links to marks) are named there and not compared.
+
+## 3. The round trip
+
+    sbatch -o "$SCORISTA_LOGS/%x-%j.out" jobs/round_trip.sbatch <set> <mode> [options]
+
+Runs on `delta` (the data is there), 4 CPUs. Modes:
+
+| Mode | Stages run | Compared with | Measures |
+|---|---|---|---|
+| `events-to-musicxml` | `stitch.build_score`, `export.musicxml` on the truth layout, events, text and symbols of every page | the source MusicXML (`<score>/<score>.mxl`) | the score task |
+| `marks-to-events` | `assemble.assemble_page` on the truth layout and symbols | the truth events.json of the page | the assembly task |
+| `marks-to-musicxml` | assembly, then stitching and export | the source MusicXML | both |
+| `predicted-to-musicxml` | as above, on predicted symbols from `--predictions <run folder>` | the source MusicXML | the real path with perfect layout |
+
+Options: `--split` (default `render_validation`; use `render_train` while developing), `--scores` (some scores only), `--damage delete=R,shift=R,relabel=R` (damage the marks before assembly; with `scorista.checks.flags` present, the report adds how many damaged and undamaged cells were flagged), `--omr-ned` (musicdiff's number, below), `--stand-in identity|corrupt`, `--out`. Without `--out` the report goes to `$SCORISTA_DATA/derived/round_trip/<set>/<split>/<mode>[-<stand-in>][-damage]/`: `report.json`, `report.md` (totals, injected against found counts for `corrupt`, damage counts, kinds with counts, a row per score, up to 12 examples per kind spread over scores) and `mismatches.jsonl` (every difference with score, page, bar index and number, part, and the cell for events).
+
+`build_score` is called with one (layout, events, text, symbols) per page: the plan names three, the stitcher on `m2/score` also reads the marks. A predicted page without symbols is read as a page without marks and named in the score's problems.
+
+Stand-ins replace every stage of the mode until the stages exist: `identity` passes the truth through (truth events as the assembly's output, the source MusicXML as the export), so it proves the runner's plumbing and that the comparison of the truth with itself is clean; `corrupt` then injects one error of every kind (`inject.EVENT_ERRORS` per page, `inject.ERRORS` per score, each in a place of its own) and the report sets the injected counts next to the found ones.
+
+## 4. The damage tool
+
+```python
+from scorista.eval.mark_damage import damage_marks, damaged_cells
+damaged, log = damage_marks(symbols, layout, delete=0.05, shift=0.05, relabel=0.05, seed=1)
+cells = damaged_cells(log)   # cells a check should flag
+```
+
+Every mark draws one uniform number: below `delete` it is deleted, below `delete + shift` it moves, below `delete + shift + relabel` it gets another class, else it stays; so each rate is the share of marks with that damage and the three exclude each other. The same seed gives the same damage. A moved mark goes half a staff space up, down, left or right (chosen at random), keeps its stated `position` (so a notehead moved up or down disagrees by one step with the position measured from the staff lines) and gets the cell the anchor rule gives (it may land in the next cell). A relabelled mark gets another class of its family from vocabulary `glyph-1` (a black notehead may become a half notehead, an eighth rest a quarter rest), keeping the `small` variant; families with one class (stems, beams, ledger lines, curves, dots) are never relabelled, so the relabel rate is a share of all marks of which only some can change. The result is a valid symbols.json of kind `prediction`, changed marks by `rule`, the rule in `edited_by`. The log has one entry per damaged mark: `op`, `mark`, `cls`, `cell`, and `new_cls` or `new_cell`.
+
+What the tool does not model: a mark the reader adds that is not on the page (an extra mark), a wrong staff, and errors in stroke geometry other than a shift.
+
+## 5. OMR-NED through musicdiff
+
+musicdiff 6.0 (with music21 10.5.2 and converter21 4.0.2) installs cleanly from PyPI with Python 3.12. It is the optional dependency group `musicdiff`, installed into its own environment `.venv-eval` (so that `make test`, which syncs `.venv` without the group, does not remove it); `jobs/round_trip.sbatch` builds it when given `--omr-ned`, and `scorista.eval.selfcheck.omr_ned(got, expected)` returns its OMR edit distance and OMR-NED.
+
+OMR-NED is musicdiff's edit distance between the two scores' symbols divided by the symbols of both (a lower number is better, 0 is equal). It counts symbols, not notes: one injected wrong pitch cost an edit distance of 6 in both files measured, because the pitch, the accidental and the beam and stem around it are separate symbols. It is a second number for comparison with published OMR results, not the diagnostic one.
+
+Cost, measured on `delta` CPU: 9.4 s for a Mozart movement of 16,483 symbols (3,408 notes) against itself, 17.6 s and 44 s for two others through the self-check (CPU time on a shared node); `compare_musicxml` takes about 1 to 2 s on the same files.
+
+## 6. Self-checks
+
+`tests/eval/` (fast, no data): the comparisons of a file with itself are perfect; every injected error kind (`pitch`, `octave`, `alter`, `duration`, `missing note`, `extra note`, `tie`, `voice`, `key`, `missing bar`, `extra bar` in MusicXML; `pitch`, `duration`, `missing note`, `voice`, `chord` in events), at four random places each, is reported as exactly that kind with count one at the right part and bar or cell; every harmless rewrite (divisions times 3, appearance stripped, ties written as `tied` only, voices 1 and 2 swapped, clef, key and time restated every 7 bars, hidden rests written as `forward`, and all of them together) compares as equal; plus spelling, accidental display, articulation, a clef change at another onset, a change at a bar's end, a time signature, a missing part, an unreadable file and unpitched notes. The test file is `tests/data/eval_cases.musicxml` (two parts, four bars, written for this) and the fixture page.
+
+`jobs/eval_selfcheck.sbatch` runs the same on real scores of the quartet set, three places per error kind, and adds a re-export through music21 (a second MusicXML writer) and musicdiff. Results are in section 7.
+
+## 7. Results
+
+To be filled from the self-check and the first measurements.

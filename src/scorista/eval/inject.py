@@ -167,13 +167,17 @@ def lost_tie(root, rng, avoid=frozenset()):
 
 
 def swapped_voice(root, rng, avoid=frozenset()):
-    """One note moved into the other voice of its bar, where its own voice keeps at least two
-    more notes: `voice`."""
+    """One note moved into another voice of its bar that has a visible note (so that no rest
+    of a silent voice comes into play), where its own voice keeps at least two more notes:
+    `voice`."""
     root = copy.deepcopy(root)
     places = []
     for p, b, n, voice in _plain_notes(root):
-        others = {x.findtext("voice") for x in n.getparent().iterfind("note")} - {None}
-        others.discard(n.findtext("voice"))
+        others = {
+            x.findtext("voice")
+            for x in n.getparent().iterfind("note")
+            if x.find("pitch") is not None and x.get("print-object") != "no"
+        } - {None, n.findtext("voice")}
         heads = [x for x in voice if x.find("chord") is None]
         if others and len(heads) >= 3:
             places.append((p, b, n, sorted(others)))

@@ -121,7 +121,7 @@ def _echo(layout, symbols):
 
 
 def _build(pages):
-    assert [len(p) for p in pages] == [3]
+    assert [len(p) for p in pages] == [4]
     return {"parts": []}
 
 
