@@ -24,6 +24,15 @@ if [[ $(uname -s) != Darwin || $(uname -m) != arm64 ]]; then
   exit 1
 fi
 
+need() { echo "build-mac.sh: $1" >&2; exit 1; }
+command -v git > /dev/null || need "needs git: run xcode-select --install"
+command -v node > /dev/null && command -v npm > /dev/null \
+  || need "needs Node.js 22 or later with npm: install the LTS release from nodejs.org"
+node_major=$(node -p 'process.versions.node.split(".")[0]')
+(( node_major >= 22 )) || need "needs Node.js 22 or later, found $(node --version): install the LTS release from nodejs.org"
+command -v uv > /dev/null \
+  || need "needs uv: curl -LsSf https://astral.sh/uv/install.sh | sh, then open a new Terminal window"
+
 root=$(cd "$(dirname "$0")/.." && pwd)
 out="$root/build/mac"
 app="$out/Scorista.app"

@@ -142,9 +142,15 @@ def cores() -> int:
     """Physical cores this process may use: on macOS `hw.physicalcpu` (on Apple silicon every
     core is a physical one), on Linux the CPUs of the process's affinity (a Slurm job's CPUs)."""
     if sys.platform == "darwin":
-        out = subprocess.run(["sysctl", "-n", "hw.physicalcpu"], capture_output=True, text=True)
-        if out.returncode == 0 and out.stdout.strip().isdigit():
-            return int(out.stdout)
+        # by absolute path: an app started from Finder, and the engine, run with a bare PATH
+        try:
+            out = subprocess.run(
+                ["/usr/sbin/sysctl", "-n", "hw.physicalcpu"], capture_output=True, text=True
+            )
+            if out.returncode == 0 and out.stdout.strip().isdigit():
+                return int(out.stdout)
+        except OSError:
+            pass
     if hasattr(os, "sched_getaffinity"):
         return len(os.sched_getaffinity(0))
     return os.cpu_count() or 1

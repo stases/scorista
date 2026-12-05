@@ -107,16 +107,19 @@ gatekeeper)
   echo "exit $?" >> "$results/spctl-app.txt"
   cat "$results/spctl-app.txt"
 
+  # As a user gets it: the dmg downloaded by a browser (quarantine attribute), the app dragged
+  # out of it into a folder.
   q="$build/Quarantine"
   rm -rf "$q"
-  mkdir -p "$q/Applications" "$q/mnt"
+  mkdir -p "$q/Applications" "$q/Cleared" "$q/mnt"
   cp "$(ls "$build"/*.dmg)" "$q/Scorista.dmg"
   mark="0083;$(printf '%x' "$(date +%s)");Safari;$(uuidgen)"
   xattr -w com.apple.quarantine "$mark" "$q/Scorista.dmg"
-  limit 120 hdiutil attach -nobrowse -readonly -mountpoint "$q/mnt" "$q/Scorista.dmg"
+  limit 120 hdiutil attach -nobrowse -readonly -mountpoint "$q/mnt" "$q/Scorista.dmg" > /dev/null
   echo "quarantine on the app inside the mounted dmg: $(xattr -p com.apple.quarantine "$q/mnt/Scorista.app" 2>&1)"
   ditto "$q/mnt/Scorista.app" "$q/Applications/Scorista.app"
-  limit 60 hdiutil detach "$q/mnt"
+  ditto "$q/mnt/Scorista.app" "$q/Cleared/Scorista.app"
+  limit 60 hdiutil detach "$q/mnt" > /dev/null
   qapp="$q/Applications/Scorista.app"
   if xattr -p com.apple.quarantine "$qapp" > /dev/null 2>&1; then
     echo "the copied app carries the quarantine attribute (inherited from the dmg)"
@@ -129,30 +132,56 @@ gatekeeper)
   echo "exit $?" >> "$results/spctl-quarantined.txt"
   cat "$results/spctl-quarantined.txt"
 
+  # First open with the attribute: `open` waits for the user's answer to the dialog, so it runs
+  # in the background; a launch held by Gatekeeper shows up as a process of a translocated copy.
   since=$(date '+%Y-%m-%d %H:%M:%S')
-  limit 30 open "$qapp" > "$results/open-quarantined.txt" 2>&1
-  echo "open exit $?" >> "$results/open-quarantined.txt"
-  sleep 12
+  open "$qapp" > "$results/open-quarantined.txt" 2>&1 &
+  opener=$!
+  sleep 15
   screenshot "$results/open-quarantined.png"
-  pids=$(pgrep -f "$qapp/Contents/MacOS/Scorista" || true)
-  echo "app processes after open with quarantine: ${pids:-none}" | tee -a "$results/open-quarantined.txt"
-  pgrep -fl 'CoreServicesUIAgent|AppTranslocation' >> "$results/open-quarantined.txt" 2>&1
-  cat "$results/open-quarantined.txt"
-  for p in $pids; do quit_app "$p"; done
+  {
+    echo "open still waiting after 15 s: $(kill -0 "$opener" 2> /dev/null && echo yes || echo no)"
+    echo "engine processes: $(pgrep -fl 'scorista-engine' || echo none)"
+    echo "processes of the app:"
+    pgrep -fl 'Scorista.app/Contents/MacOS/Scorista' || echo none
+  } | tee -a "$results/open-quarantined.txt"
+  kill "$opener" 2> /dev/null
+  pkill -9 -f 'AppTranslocation/.*/Scorista.app' 2> /dev/null
   killall CoreServicesUIAgent 2> /dev/null
+  sleep 3
   limit 90 log show --start "$since" --style compact \
     --predicate 'process == "syspolicyd" OR process == "CoreServicesUIAgent"' 2>&1 \
     | grep -iE 'scorista|gatekeeper|quarantin|notari|assess|translocat' | tail -80 > "$results/gatekeeper-log.txt"
 
-  xattr -dr com.apple.quarantine "$qapp"
-  limit 30 open "$qapp" > "$results/open-cleared.txt" 2>&1
+  # Open after `xattr -dr com.apple.quarantine` (a fresh copy, so that nothing of the held
+  # launch above is reused): the app must start and start its engine, with Finder's bare PATH.
+  capp="$q/Cleared/Scorista.app"
+  xattr -dr com.apple.quarantine "$capp"
+  limit 60 spctl -a -vv -t exec "$capp" > "$results/spctl-cleared.txt" 2>&1
+  echo "exit $?" >> "$results/spctl-cleared.txt"
+  limit 30 open "$capp" > "$results/open-cleared.txt" 2>&1
   echo "open exit $?" >> "$results/open-cleared.txt"
-  sleep 12
+  engine=""
+  for _ in $(seq 60); do
+    engine=$(pgrep -f "$capp/Contents/Resources/engine" || true)
+    [[ -n $engine ]] && break
+    sleep 1
+  done
+  sleep 3
   screenshot "$results/open-cleared.png"
-  pids=$(pgrep -f "$qapp/Contents/MacOS/Scorista" || true)
-  echo "app processes after open without quarantine: ${pids:-none}" | tee -a "$results/open-cleared.txt"
+  pids=$(pgrep -f "$capp/Contents/MacOS/Scorista" || true)
+  {
+    echo "app processes: ${pids:-none}"
+    echo "engine processes of this copy: ${engine:-none}"
+  } | tee -a "$results/open-cleared.txt"
+  [[ -n $pids ]] && check "the app runs after the quarantine attribute was removed" \
+    || bad "the app did not start after the quarantine attribute was removed"
+  [[ -n $engine ]] && check "its engine started (opened through LaunchServices)" \
+    || bad "the app opened through LaunchServices started no engine within 60 s"
   for p in $pids; do quit_app "$p"; done
-  [[ -n $pids ]] || bad "the app did not start after the quarantine attribute was removed"
+  sleep 3
+  left=$(engine_left)
+  [[ -z $left ]] && check "no engine process after quit" || bad "engine left after quit: $left"
   ;;
 
 *)

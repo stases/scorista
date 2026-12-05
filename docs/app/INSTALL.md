@@ -14,13 +14,13 @@ Double-click the dmg and drag Scorista onto the Applications folder in its windo
 
 ## The first open
 
-The app is not signed with an Apple developer certificate, so macOS refuses the first open of a downloaded copy. Right-click and Open no longer gets past this on current macOS. Do this once:
+The app has no Apple developer signature, so macOS refuses the first open of a downloaded copy. Right-click and Open no longer get past this. Do this once:
 
-1. Double-click Scorista in Applications. macOS says it cannot verify the app. Click Done.
-2. Open System Settings, then Privacy & Security, and scroll down to Security. It says that Scorista was blocked. Click Open Anyway and confirm with your password or Touch ID.
+1. Double-click Scorista in Applications. macOS shows "“Scorista” Not Opened: Apple could not verify “Scorista” is free of malware that may harm your Mac or compromise your privacy." Click Done, not Move to Trash.
+2. Open System Settings, then Privacy & Security, and scroll down to Security. It says "“Scorista” was blocked to protect your Mac." Click Open Anyway and confirm with your password or Touch ID.
 3. Click Open Anyway in the dialog that follows.
 
-From then on Scorista opens like any other app. Instead of these steps you can remove the download mark in Terminal and then open the app normally:
+From then on Scorista opens like any other app. Instead of these steps you can remove the download mark in Terminal; the app then opens at once:
 
 ```
 xattr -dr com.apple.quarantine /Applications/Scorista.app
