@@ -29,6 +29,11 @@ whose notes were found in two or more events, or a found event that joins notes 
 expected events, counts once as `chord`. Paired events with other articulations count once as
 `articulation`. A unit is exact when nothing differs; it is exact on notes when every note is
 found and nothing is extra (the true positives alone).
+
+Events read from marks may give a staff position instead of a pitch; `compare_unit(...,
+by_position=True)` then uses the position wherever the rules above say pitch, `pitch` means
+another line or space, `octave` a position off by a multiple of seven, and `alter` and
+`spelling` do not occur.
 """
 
 from __future__ import annotations

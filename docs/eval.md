@@ -138,4 +138,27 @@ Cost, measured on `delta` CPU (one core per score): 9.4 s for a Mozart movement 
 
 ## 7. Results
 
-To be filled from the self-check and the first measurements.
+### Self-check on real scores
+
+SELF_CHECK_RESULTS
+
+### Stand-ins on the validation set
+
+The runner with `--stand-in identity` and `--stand-in corrupt` on the 18 rendered validation scores of `m1-quartets-v2` (595 pages; one of the 19 validation scores has no render), 2026-12-05:
+
+| Mode | Identity | Corrupt: injected and found |
+|---|---|---|
+| `events-to-musicxml`, `marks-to-musicxml` | no difference | 18 each of pitch, octave, alter, duration, missing note, extra note, missing bar, extra bar, key; 17 tie; 10 voice: all found, plus one extra rest (an injection into a silent voice, since excluded) |
+| `marks-to-events` | no difference | 595 pitch, 595 duration, 595 missing note, 417 chord, 50 voice: all found, nothing else |
+
+### First measurements of the other tasks' code
+
+Measured on 2026-12-05 on the 18 validation scores, with read-only copies of the committed packages of `m2/assembly` (c53532c) and `m2/score` (2c5d4e9) laid over this branch (nothing merged). Reports under `$SCORISTA_DATA/derived/round_trip/m1-quartets-v2/render_validation/first-1205-1329/` and `first-1205-1332/`.
+
+| Measurement | Notes F1 | Exact | Remarks |
+|---|---|---|---|
+| Assembly, truth marks to events (`marks-to-events`) | 0.9947 (171,840 notes; matched on position, onset and duration) | 46,621 of 47,196 cells (98.78%) | the largest kinds: articulation 1,391 (950 of them `other-articulation` in one score), onset 400, missing note 380, extra note 348 |
+| Score, truth events to MusicXML (`events-to-musicxml`) | 0.9917 | 46,670 of 47,196 bars (98.89%); bars of one voice 98.89% | pitch 1,347 in one score (a viola passage after a clef change), octave 75 in one score, clef 39, time 14 |
+| Assembly with 2% of marks deleted, 2% moved and 2% relabelled | | 73.0% of damaged cells flagged; 1.7% of undamaged cells flagged | by kind in the report; noteheads 85 to 100%, stems 83 to 100%, accidentals, clefs, ledger lines, curves and articulations under 5% |
+
+The both-stages mode (`marks-to-musicxml`) and the predicted mode need assembly and score in one tree, which exists only after a merge; they were proven with stand-ins only. OMR-NED of the score task's export (commit 56e9b42, an earlier one): mean 0.034 over 17 scores, musicdiff failed on one.
