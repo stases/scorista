@@ -50,10 +50,10 @@ Calls that run a model answer `202 {"job": job, ...}` at once. Poll `GET /jobs/{
  "classes": ["accidental.doubleflat", "...", "notehead.black", "..."],
  "pages": [{"id": "0001", "page": "title/0001", "width": 4817, "height": 6762,
             "state": "edited", "stale": ["events", "flags"], "stale_staves": ["st3"],
-            "right": ["c12"], "flags": null}]}
+            "right": ["c12"], "flags": 7, "flags_open": 5}]}
 ```
 
-`state` is `read`, `edited` or `accepted`. `stale` names the stages that are out of date because their code is missing (assembly, checks); `stale_staves` the staves whose geometry changed without being read again (`?reread=false`); `right` the cells marked as right; `flags` the number of flags, null without flags.json. `undo` and `redo` name the edit the next undo or redo would apply, null when there is none. `classes` are the mark classes of symbols.json the reader can give (its class names without the staff position), sorted.
+`state` is `read`, `edited` or `accepted`. `stale` names the stages that are out of date because their code is missing (assembly, checks); `stale_staves` the staves whose geometry changed without being read again (`?reread=false`); `right` the cells marked as right; `flags` the number of flags and `flags_open` the number of those not on a cell marked as right (what the editor still shows), both null without flags.json. `undo` and `redo` name the edit the next undo or redo would apply, null when there is none. `classes` are the mark classes of symbols.json the reader can give (its class names without the staff position), sorted.
 
 `POST /pages[?name=file.pdf]`: the body is the file itself (PNG, JPEG, TIFF, or PDF; `Content-Type` as for the file). Before anything is decoded the sizes of all pages are read from the file's headers and checked: at most 400 pages, 150 million pixels a page and 4,000 million in all (else 400). A PDF page whose only visible content is one scanned image is read at the image's own resolution; any other page is rasterised at 300 dpi. Answers `202 {"job": ..., "pages": ["0003", "0004"]}`. The job reads the pages one at a time, runs assembly and checks on each, and publishes all pages together when every one has been read; when one fails, none is added. Its result is `{"pages": [...], "assembled": true|false, "note": "..."}` (`note` says which stage was not available).
 

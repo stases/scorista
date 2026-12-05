@@ -24,11 +24,11 @@ import numpy as np
 from PIL import Image
 
 from scorista import __version__
-from scorista.formats.schema import PAGE, SYMBOLS, VERSION
+from scorista.formats.schema import PAGE, SYMBOLS, VERSION, family
 from scorista.formats.validate import sort_marks
 
 from .layout import STRUCTURE_SCORE, all_ids, build_layout, producer
-from .marks import marks_from_detections
+from .marks import marks_from_detections, relink
 from .staves import ink_mask
 
 SECOND_PASS = 0.15  # relative staff-space error of the first pass that calls for a second
@@ -101,6 +101,31 @@ def detect_staves(gray: Image.Image, layout: dict, staff_ids, models) -> list[di
     return dets
 
 
+def open_system_repeats(layout: dict, marks: list[dict]) -> list[dict]:
+    """Apply the format's exception for a repeat sign printed after the clef and key at a
+    system's start (docs/formats.md, Cell): when the first barline of a system after its start
+    is a `repeat_start` and the stretch before it holds no notehead or rest on any staff, that
+    stretch is no cell's; the repeat sign opens the first bar. Returns the marks relinked."""
+    heads = {m["cell"] for m in marks if family(m["cls"]) in ("notehead", "rest")}
+    drop = set()
+    for system in layout["systems"]:
+        inner = [b for b in system["barlines"] if b["kind"] != "start"]
+        if not inner or inner[0]["kind"] != "repeat_start":
+            continue
+        first = [c for c in layout["cells"] if c["right"] == inner[0]["id"]]
+        after = {c["staff"] for c in layout["cells"] if c["left"] == inner[0]["id"]}
+        if (
+            first
+            and all(c["staff"] in after for c in first)
+            and not any(c["id"] in heads for c in first)
+        ):
+            drop |= {c["id"] for c in first}
+    if not drop:
+        return marks
+    layout["cells"] = [c for c in layout["cells"] if c["id"] not in drop]
+    return relink(layout, marks)
+
+
 def symbols_file(page_id: str, marks: list[dict], names: dict) -> dict:
     return sort_marks(
         {
@@ -163,6 +188,7 @@ def read_page(
     staves = [st["id"] for s in layout["systems"] for st in s["staves"]]
     report("reading staves", 0, len(staves))
     marks = read_staves(gray, ink, layout, staves, models, all_ids(layout), random.Random(seed))
+    marks = open_system_repeats(layout, marks)
     report("reading staves", len(staves), len(staves))
     return {
         "page.json": page_file(page_id, gray.size, page_number),

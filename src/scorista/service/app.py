@@ -80,7 +80,10 @@ class Service:
                         "stale": p["stale"],
                         "stale_staves": p["stale_staves"],
                         "right": p["right"],
-                        "flags": flag_count(self.project.file(p["id"], "flags.json")),
+                        "flags": flag_count(flags := self.project.file(p["id"], "flags.json")),
+                        "flags_open": None
+                        if flags is None
+                        else sum(f["cell"] not in p["right"] for f in flags["flags"]),
                     }
                 )
         return {
@@ -471,6 +474,7 @@ class Service:
                         self.project.file(p["id"], "layout.json"),
                         events,
                         self.project.file(p["id"], "text.json"),
+                        self.project.file(p["id"], "symbols.json"),
                     )
                 )
             score, xml = edit.rescore(pages)

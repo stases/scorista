@@ -377,11 +377,33 @@ def tails(staves: list[dict], barlines: list[dict], boxes: list[dict]) -> set[st
 # ---------------------------------------------------------------- cells
 
 
-def derive_cells(layout: dict, tail: set[str], old_cells: list[dict] | None = None) -> list[dict]:
+def opening_repeats(layout: dict, before: list[dict]) -> set[tuple[str, str]]:
+    """(staff, barline) of the repeat signs that open a cell without closing one: a barline
+    of kind `repeat_start` in `layout` that, in the cells `before` an edit, is the left border
+    of a cell of that staff and the right border of none (printed after a stretch of clef, key
+    or time signature that belongs to no cell; docs/formats.md, Cell)."""
+    kinds = {b["id"]: b["kind"] for s in layout["systems"] for b in s["barlines"]}
+    rights = {(c["staff"], c["right"]) for c in before}
+    return {
+        (c["staff"], c["left"])
+        for c in before
+        if kinds.get(c["left"]) == "repeat_start" and (c["staff"], c["left"]) not in rights
+    }
+
+
+def derive_cells(
+    layout: dict,
+    tail: set[str],
+    old_cells: list[dict] | None = None,
+    before: list[dict] | None = None,
+) -> list[dict]:
     """The cells of a layout from its staves and barlines (docs/formats.md, Cell): per staff,
     one cell between each pair of neighbouring borders, and one after the last barline for the
-    staves in `tail`. A cell keeps the id and bar of an old cell with the same staff and
-    borders; new cells get fresh ids."""
+    staves in `tail`. A repeat sign that opened a cell without closing one in the cells
+    `before` the edit (default `old_cells`) still does: the cell before it ends at the border
+    before it and the stretch between belongs to no cell (`opening_repeats`). A cell keeps the
+    id and bar of an old cell with the same staff and borders; new cells get fresh ids."""
+    opening = opening_repeats(layout, before if before is not None else old_cells or [])
     old = {(c["staff"], c["left"], c["right"]): c for c in old_cells or []}
     used = all_ids(layout) - {c["id"] for c in old_cells or []}
     taken = {c["id"] for c in old.values()}
@@ -395,9 +417,10 @@ def derive_cells(layout: dict, tail: set[str], old_cells: list[dict] | None = No
             borders = [b["id"] for b in crossing if b["kind"] != "start"]
             pairs = []
             for b in borders:
-                pairs.append((left, b))
+                if (st["id"], b) not in opening:
+                    pairs.append((left, b))
                 left = b
-            if st["id"] in tail or not borders:
+            if st["id"] in tail or not pairs:
                 pairs.append((left, None))
             for lft, rgt in pairs:
                 prev = old.get((st["id"], lft, rgt))

@@ -36,7 +36,8 @@ def flags(layout: dict, symbols: dict, events: dict) -> list:
 
 
 def build_score(pages: list[tuple]) -> dict:
-    """score.json from the ordered (layout, events, text) of a document's pages."""
+    """score.json from the ordered (layout, events, text or None, symbols) of a document's
+    pages."""
     return _function("scorista.stitch", "build_score")(pages)
 
 

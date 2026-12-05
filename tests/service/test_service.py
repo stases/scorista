@@ -349,6 +349,11 @@ def test_downstream_stages_are_called_through_the_adapter(served, monkeypatch, k
     assert status == 200 and fl["flags"][0]["kind"] == "stub"
     _, proj = c.json("GET", "/project")
     assert proj["pages"][0]["flags"] == 1 and proj["pages"][0]["stale"] == []
+    flagged = c.json("GET", "/pages/0001/flags")[1]["flags"][0]["cell"]
+    c.finish(c.json("POST", "/pages/0001/right", {"cell": flagged}))
+    page = c.json("GET", "/project")[1]["pages"][0]
+    assert page["flags"] == 1 and page["flags_open"] == 0
+    c.json("POST", "/undo")
     status, headers, xml = c.call("GET", "/musicxml")
     assert status == 200 and xml == b"<score-partwise/>"
     assert "musicxml" in headers["Content-Type"]

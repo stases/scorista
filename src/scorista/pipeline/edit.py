@@ -140,7 +140,9 @@ def apply_layout_edit(old: dict, new: dict, ink: np.ndarray) -> tuple[dict, set[
         prev = old_systems.get(s["id"])
         if prev is None or _own_fields(s) != _own_fields(prev):
             _person(s)
-    layout["cells"] = derive_cells(layout, tail_staves(new) & set(staves), new["cells"])
+    layout["cells"] = derive_cells(
+        layout, tail_staves(new) & set(staves), new["cells"], before=old["cells"]
+    )
     idx = geo.LayoutIndex(layout)
     ruled = copy.deepcopy(layout)
     assign_text_owners(ruled)
@@ -301,6 +303,6 @@ def drop_lost_cells(events: dict, layout: dict) -> dict:
 
 
 def rescore(pages: list[tuple]) -> tuple[dict, str]:
-    """(score.json, MusicXML) of a document from its pages' (layout, events, text)."""
+    """(score.json, MusicXML) of a document from its pages' (layout, events, text, symbols)."""
     score = downstream.build_score(pages)
     return score, downstream.musicxml(score)

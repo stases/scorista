@@ -22,7 +22,12 @@ first three, the stitcher of the score task also reads the marks.
 
 `--predictions RUN_DIR` holds `<score>/<variant>/pages/<page>/symbols.json`, a run folder of
 docs/formats.md section 3; a page without one is read as a page without marks and named in
-the score's problems. `--damage` damages the symbols of every page with
+the score's problems. When the page folder also holds a predicted layout.json (the full
+pipeline: `scripts/pipeline_check/predict_rendered.py --layout predicted`), that layout is
+used and the page's text is left out (its transcriptions name the truth layout's blocks);
+bars are then matched only by `compare_musicxml`'s alignment.
+
+`--damage` damages the symbols of every page with
 `mark_damage.damage_marks` (seed from `--seed` and the page) before assembly; when
 `scorista.checks.flags` exists, the report adds how often a damaged cell, and an undamaged one,
 is flagged.
@@ -146,6 +151,7 @@ def run_variant(job) -> dict:
             events_out.append((page, layout, events, symbols))
             continue
         symbols = _symbols(page, variant, args, row)
+        layout = _layout(page, variant, args, layout)
         if args.damage:
             seed = f"{args.seed}/{sid}/{variant.name}/{page.name}"
             symbols, log = damage_marks(symbols, layout, **args.damage, seed=seed)
@@ -210,7 +216,7 @@ def run_variant(job) -> dict:
             got_xml = etree.tostring(root, xml_declaration=True, encoding="UTF-8")
         else:
             pages_in = [
-                (layout, events, formats.load(page / "text.json"), symbols)
+                (layout, events, _text(page, layout), symbols)
                 for page, layout, events, symbols in events_out
             ]
             try:
@@ -237,6 +243,23 @@ def run_variant(job) -> dict:
 def _failed(row, stage, e):
     row["problems"].append(f"{stage} failed: {type(e).__name__}: {e}")
     row["failures"] = row.get("failures", 0) + 1
+
+
+def _layout(page, variant, args, layout):
+    """The predicted layout of a page when the run folder holds one (the full pipeline), else
+    the truth layout."""
+    if args.mode != "predicted-to-musicxml":
+        return layout
+    path = args.predictions / variant.parent.name / variant.name / "pages" / page.name
+    return formats.load(path / "layout.json") if (path / "layout.json").exists() else layout
+
+
+def _text(page, layout):
+    """The truth transcriptions, which name the truth layout's text blocks: None with a
+    predicted layout."""
+    if layout["kind"] == "prediction":
+        return None
+    return formats.load(page / "text.json")
 
 
 def _symbols(page, variant, args, row):
