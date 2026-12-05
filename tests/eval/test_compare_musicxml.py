@@ -212,3 +212,30 @@ def test_two_mistakes_in_one_note_are_a_miss_and_an_extra():
     note.addnext(copy.deepcopy(etree.fromstring("<forward><duration>3</duration></forward>")))
     rep = compare_musicxml(CASES, r)
     assert rep["differences"] == {"missing note": 1, "extra note": 1}
+
+
+SEPTUPLET = """<score-partwise version="4.0">
+  <part-list><score-part id="P1"><part-name>V</part-name></score-part></part-list>
+  <part id="P1"><measure number="1">
+    <attributes><divisions>12</divisions><time><beats>2</beats><beat-type>4</beat-type></time>
+      <clef><sign>G</sign><line>2</line></clef></attributes>
+    {notes}
+    <note><pitch><step>C</step><octave>5</octave></pitch><duration>12</duration>
+      <voice>1</voice><type>quarter</type></note>
+  </measure></part>
+</score-partwise>"""
+NOTE = """<note><pitch><step>{s}</step><octave>4</octave></pitch><duration>{d}</duration>
+  <voice>1</voice><type>16th</type><time-modification><actual-notes>7</actual-notes>
+  <normal-notes>4</normal-notes></time-modification></note>"""
+
+
+def test_rounded_tuplets_keep_their_exact_onsets_at_any_divisions():
+    # seven sixteenths in the time of four: 12/7 divisions each, written rounded
+    ticks = [2, 2, 2, 1, 2, 2, 1]
+    text = SEPTUPLET.format(
+        notes="".join(NOTE.format(s=s, d=d) for s, d in zip("CDEFGAB", ticks, strict=True))
+    )
+    onsets = [e["onset"] for e in parse(text)["parts"][0]["bars"][0]["events"]]
+    assert onsets == [Fraction(k, 28) for k in range(7)] + [Fraction(1, 4)]
+    scaled = inject.scale_divisions(etree.fromstring(text.encode()))  # 36: still rounded
+    assert compare_musicxml(text, scaled)["differences"] == {}
