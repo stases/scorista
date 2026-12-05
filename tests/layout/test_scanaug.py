@@ -107,7 +107,7 @@ def test_draw_on_page_never_cuts_a_box():
     edge = np.array([[2.0, 2.0, 60.0, 30.0], [W - 40.0, H - 20.0, W - 1.0, H - 1.0]])
     rng = np.random.default_rng(3)
     for _ in range(50):
-        recipe = damage.draw_on_page((W, H), SPACE, edge, rng, max_staff_space=SPACE)
+        recipe, _ = damage.draw_on_page((W, H), SPACE, edge, rng, max_staff_space=SPACE)
         assert scanaug.on_page(recipe.geometry, edge)
         _, keep = scanaug.map_boxes(recipe.geometry, edge)
         assert keep.all()

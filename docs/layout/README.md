@@ -59,3 +59,4 @@ The real validation set is two works with about 276 systems; it cannot separate 
 | `04-geometry-and-hybrid.md` | Geometry-first prototype, measured |
 | `05-task-formulation.md` | How to pose the task; required accuracy; metrics |
 | `06-risks-and-experiment-plan.md` | Risks; cost; experiment plan |
+| `versions.md` | Printed versions of the training pages and the loader's version mix (2026-12-05) |
