@@ -34,15 +34,24 @@ from PIL import Image
 
 from scorista import formats
 from scorista.formats.schema import EVENTS, LAYOUT, SYMBOLS
+from scorista.layout.predict import NoStaffLines
 from scorista.pipeline import downstream, edit
 from scorista.pipeline.downstream import NotAvailable
 from scorista.pipeline.marks import decode, fresh_id, relink
-from scorista.pipeline.read import read_page
+from scorista.pipeline.read import has_music, page_file, read_page
 from scorista.pipeline.source import Upload
 from scorista.pipeline.staves import ink_mask
 
 from .jobs import Busy, Jobs, NotRunning, TooLate
-from .project import Project, ProjectError, check_page, flag_count, new_page_entry, structure
+from .project import (
+    UNREAD,
+    Project,
+    ProjectError,
+    check_page,
+    flag_count,
+    new_page_entry,
+    structure,
+)
 
 LOGS = "logs"  # the engine's log folder in the root (casefolded)
 STAGES = {
@@ -109,6 +118,7 @@ class Service:
                         "width": page["width"],
                         "height": page["height"],
                         "state": p["state"],
+                        "reason": p.get("reason"),
                         "stale": p["stale"],
                         "stale_staves": p["stale_staves"],
                         "right": p["right"],
@@ -162,7 +172,12 @@ class Service:
             return self._images[pid]
 
     def _free(self, pid: str) -> None:
-        """Busy (409, with the job) while a job works on the page."""
+        """Busy (409, with the job) while a job works on the page; 409 for a page that has no
+        reading (no music on it, or not read), which cannot be edited."""
+        entry = self.project.page(pid)
+        if entry["state"] in UNREAD:
+            why = "has no music" if entry["state"] == "no_music" else "was not read"
+            raise ProjectError(f"page {pid} {why}; it cannot be edited", status=409)
         job = self.jobs.running()
         if job is not None and pid in job["pages"]:
             raise Busy(job)
@@ -224,7 +239,7 @@ class Service:
             project = self.project
 
             def work(progress):
-                entries, notes = [], set()
+                entries, notes, no_music, not_read = [], set(), [], []
                 n, start = len(ids), time.monotonic()
                 try:
                     for k, (pid, image) in enumerate(zip(ids, upload.pages(), strict=True)):
@@ -240,21 +255,37 @@ class Service:
                         def step(stage, done, total, k=k, pages=pages):
                             progress(f"page {k + 1} of {n}: {stage}", done, total, **pages)
 
-                        files = read_page(image, self.models, f"{title}/{pid}", int(pid), step)
-                        try:
-                            events, flags = edit.reassemble(
-                                files["layout.json"], files["symbols.json"], None, set()
-                            )
-                            files["events.json"] = events
-                            files["flags.json"] = {"page": f"{title}/{pid}", "flags": flags}
-                            stale = []
-                        except NotAvailable as e:
-                            notes.add(str(e))
-                            stale = ["events", "flags"]
                         buf = io.BytesIO()
                         image.save(buf, "PNG")
-                        project.stage_page(staging, pid, files, buf.getvalue())
-                        entries.append(new_page_entry(pid, stale))
+                        png = buf.getvalue()
+                        page_id = f"{title}/{pid}"
+                        state, files, stale, why = self._read_one(
+                            image, page_id, int(pid), step, notes
+                        )
+                        if state == "read":
+                            try:
+                                project.stage_page(staging, pid, files, png)
+                            except ProjectError as e:
+                                state = "not_read"
+                                why = "; ".join([str(e).split(";")[0], *e.problems[:3]])
+                        if state != "read":  # the page stays, with what of it is valid
+                            kept = {k: files[k] for k in ("page.json", "layout.json") if k in files}
+                            kept.setdefault("page.json", page_file(page_id, image.size, int(pid)))
+                            try:
+                                project.stage_page(staging, pid, kept, png)
+                            except ProjectError:
+                                only = {"page.json": kept["page.json"]}
+                                project.stage_page(staging, pid, only, png)
+                            stale = []
+                        if state == "no_music":
+                            no_music.append(pid)
+                        elif state == "not_read":
+                            not_read.append({"page": pid, "reason": why})
+                        entries.append(new_page_entry(pid, stale, state, why))
+                    if len(no_music) == n:
+                        raise NoStaffLines("no staff lines found")
+                    if len(no_music) + len(not_read) == n:
+                        raise ValueError(f"no page could be read: {not_read[0]['reason']}")
                     progress.final()  # from here on the job publishes; too late to cancel
                     seconds = round((time.monotonic() - start) / n, 2)
                     progress(
@@ -264,10 +295,38 @@ class Service:
                 except BaseException:
                     project.discard(staging)
                     raise
-                return {"pages": ids, "assembled": not notes, "note": "; ".join(sorted(notes))}
+                return {
+                    "pages": ids,
+                    "assembled": not notes,
+                    "note": "; ".join(sorted(notes)),
+                    "no_music": no_music,
+                    "not_read": not_read,
+                }
 
             job = self.jobs.submit(f"read {len(ids)} page(s) from {name}", ids, work)
         return {"job": job, "pages": ids}
+
+    def _read_one(self, image, page_id: str, number: int, step, notes: set) -> tuple:
+        """(state, files, stale, reason) of one new page: "read" with its stage files,
+        "no_music" (no staff on it), or "not_read" with the reason (a model or assembly
+        failed on it; what it has of a layout is kept)."""
+        try:
+            files = read_page(image, self.models, page_id, number, step)
+        except Exception as e:  # one page must not cost the document
+            return "not_read", {}, [], f"{type(e).__name__}: {e}"
+        if not has_music(files["layout.json"]):
+            return "no_music", files, [], None
+        try:
+            layout, symbols = files["layout.json"], files["symbols.json"]
+            events, flags = edit.reassemble(layout, symbols, None, set())
+        except NotAvailable as e:
+            notes.add(str(e))
+            return "read", files, ["events", "flags"], None
+        except Exception as e:
+            return "not_read", files, [], f"assembly failed: {type(e).__name__}: {e}"
+        files["events.json"] = events
+        files["flags.json"] = {"page": page_id, "flags": flags}
+        return "read", files, [], None
 
     # ---------------------------------------------------------------- edits
     def put_layout(self, pid: str, body, reread: bool = True) -> dict:
@@ -659,9 +718,13 @@ class Service:
         return (name[:120] or "score") + ".musicxml"
 
     def musicxml(self) -> str:
+        """The document's MusicXML from its pages with music, in order; pages with no music
+        or not read are left out."""
         with self.project.lock:
             pages = []
             for p in self.project.pages():
+                if p["state"] in UNREAD:
+                    continue
                 events = self.project.file(p["id"], "events.json")
                 if events is None or "events" in p["stale"]:
                     raise NotAvailable(
@@ -675,6 +738,8 @@ class Service:
                         self.project.file(p["id"], "symbols.json"),
                     )
                 )
+            if not pages:
+                raise ProjectError("no page of the document has music that was read", status=409)
             score, xml = edit.rescore(pages)
             self.project.write_score(score)
             return xml

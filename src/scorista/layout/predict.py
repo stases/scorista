@@ -32,6 +32,10 @@ NMS_IOU = 0.7  # when the checkpoint's head is not end-to-end (both checkpoints 
 PAD_VALUE = 114
 
 
+class NoStaffLines(ValueError):
+    """A page without staff lines (a title page, a preface, a blank page)."""
+
+
 def estimate_staff_space(gray: np.ndarray, columns: int = 400) -> float:
     """Staff space of a page in pixels from vertical runs of ink: the most frequent length of
     an ink run plus the paper run after it, over `columns` evenly spaced columns (the staff
@@ -48,7 +52,7 @@ def estimate_staff_space(gray: np.ndarray, columns: int = 400) -> float:
         pitch = starts[1:] - starts[:-1]  # ink run plus the paper after it
         counts.update(p for p in pitch.tolist() if 3 <= p <= h // 20)
     if not counts:
-        raise ValueError("no staff lines found")
+        raise NoStaffLines("no staff lines found")
     best = max(counts, key=lambda p: (counts[p - 1] + counts[p] + counts[p + 1], counts[p]))
     near = {p: counts[p] for p in (best - 1, best, best + 1)}
     return sum(p * n for p, n in near.items()) / sum(near.values())

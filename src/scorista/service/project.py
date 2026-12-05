@@ -51,7 +51,8 @@ from scorista.formats.schema import SCHEMAS, VERSION
 
 PROJECT = "scorista-project"
 EDITS = "scorista-edits"
-STATES = ("read", "edited", "accepted")
+STATES = ("read", "edited", "accepted", "no_music", "not_read")
+UNREAD = ("no_music", "not_read")  # pages kept with their image but without a reading
 PAGE_FILES = ("page.json", "layout.json", "symbols.json", "text.json", "events.json", "flags.json")
 DIFFED = ("layout.json", "symbols.json", "events.json", "text.json")
 PAGE_ID = re.compile(r"\d{4}")
@@ -219,8 +220,12 @@ def object_changes(
     return out
 
 
-def new_page_entry(pid: str, stale: list[str]) -> dict:
-    return {"id": pid, "state": "read", **{k: [] for k in PAGE_FIELDS}, "stale": stale}
+def new_page_entry(pid: str, stale: list[str], state: str = "read", reason: str | None = None):
+    """A page's entry in project.json; a page in an UNREAD state says why in `reason`."""
+    entry = {"id": pid, "state": state, **{k: [] for k in PAGE_FIELDS}, "stale": stale}
+    if reason is not None:
+        entry["reason"] = reason
+    return entry
 
 
 class Project:
@@ -622,6 +627,7 @@ def check_project(info, log) -> list[str]:
             or not PAGE_ID.fullmatch(str(x.get("id")))
             or x.get("state") not in STATES
             or any(not isinstance(x.get(k), t) for k, t in PAGE_FIELDS.items())
+            or not isinstance(x.get("reason", ""), str)
         ):
             p.append(f"project.json: page entry {x!r} is not valid")
     if not isinstance(log, dict) or log.get("format") != EDITS or log.get("version") != VERSION:

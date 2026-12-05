@@ -35,6 +35,13 @@ def png(size=(24, 24)) -> bytes:
     return buf.getvalue()
 
 
+def tiff(n: int) -> bytes:
+    page = Image.open(PAGE).convert("L")
+    buf = io.BytesIO()
+    page.save(buf, "TIFF", save_all=True, append_images=[page.copy() for _ in range(n - 1)])
+    return buf.getvalue()
+
+
 def concrete(pattern: str) -> str:
     """A path that a route's pattern matches."""
     path = re.sub(r"\(\?P<pid>[^)]*\)", "0001", pattern)
@@ -268,3 +275,98 @@ def test_no_project_and_a_service_without_root_project(tmp_path):
     with pytest.raises(ProjectError) as e:
         service.summary()
     assert e.value.status == 409
+
+
+def test_pages_without_music_are_kept_and_left_out_of_the_musicxml(served, kit, monkeypatch):
+    """A title page and a blank page around a page of music: all three are kept, the two
+    without music in their own state, and the MusicXML is made from the page with music."""
+    c, root = served(kit.BlankModels(blank={1, 3}), fake=False)
+    kit.StubDownstream(monkeypatch, c.json("GET", "/pages/0001/events")[1])
+    status, obj = c.json("POST", "/pages", raw=tiff(3), ctype="image/tiff")
+    job = c.service.jobs.wait(obj["job"]["id"], timeout=120)
+    assert job["state"] == "done", job["error"]
+    assert job["result"]["no_music"] == ["0002", "0004"] and job["result"]["not_read"] == []
+    pages = c.json("GET", "/project")[1]["pages"]
+    assert [(p["id"], p["state"]) for p in pages] == [
+        ("0001", "read"),
+        ("0002", "no_music"),
+        ("0003", "read"),
+        ("0004", "no_music"),
+    ]
+    layout = c.json("GET", "/pages/0002/layout")[1]
+    assert layout["systems"] == [] and c.call("GET", "/pages/0002/image")[0] == 200
+    status, obj = c.json("POST", "/pages/0002/accept")
+    assert status == 409 and "has no music" in obj["error"]
+    assert c.json("POST", "/pages/0002/reread")[0] == 409
+
+    import scorista.export
+    import scorista.stitch
+
+    seen = []
+
+    def build_score(pages):
+        seen.append([layout["page"].rsplit("/", 1)[1] for layout, *_ in pages])
+        return {"flags": []}
+
+    monkeypatch.setattr(scorista.stitch, "build_score", build_score, raising=False)
+    monkeypatch.setattr(scorista.export, "musicxml", lambda s: "<score-partwise/>", raising=False)
+    assert c.call("GET", "/musicxml")[0] == 200 and seen == [["0001", "0003"]]
+
+
+def test_a_file_without_music_is_refused_with_its_message(served, kit):
+    c, root = served(kit.BlankModels(blank={1, 2}), fake=False)
+    before = kit.tree(root, skip=())
+    status, obj = c.json("POST", "/pages", raw=tiff(2), ctype="image/tiff")
+    job = c.service.jobs.wait(obj["job"]["id"], timeout=120)
+    assert job["state"] == "failed" and job["error"]["message"] == "no staff lines found"
+    assert kit.tree(root, skip=()) == before
+
+
+def test_a_page_that_would_not_be_valid_is_kept_with_its_layout(served, kit, monkeypatch):
+    """Assembly or validation failing on one page (as for a layout with systems side by side)
+    keeps the page, with its image and layout, as not read; the others are read."""
+    c, root = served(kit.FixtureModels(), fake=False)
+    kit.StubDownstream(monkeypatch, c.json("GET", "/pages/0001/events")[1])
+    check = project_module.check_page
+    problem = "layout.json: systems sy2, sy3 not ordered top to bottom"
+
+    def picky(folder, files, *args, **kwargs):
+        if Path(folder).name == "0003" and "symbols.json" in files:
+            raise ProjectError("the page would not be valid; nothing was changed", [problem])
+        return check(folder, files, *args, **kwargs)
+
+    monkeypatch.setattr(project_module, "check_page", picky)
+    status, obj = c.json("POST", "/pages", raw=tiff(2), ctype="image/tiff")
+    job = c.service.jobs.wait(obj["job"]["id"], timeout=120)
+    assert job["state"] == "done", job["error"]
+    reason = f"the page would not be valid; {problem}"
+    assert job["result"]["not_read"] == [{"page": "0003", "reason": reason}]
+    files = sorted(p.name for p in (root / "pages" / "0003").iterdir())
+    assert files == ["layout.json", "page.json", "page.png"]
+    assert c.json("GET", "/project")[1]["pages"][2]["state"] == "not_read"
+
+
+def test_one_image_reads_the_same_whatever_order_the_models_answer_in(kit):
+    """The same page read five times by models that return their detections in another order
+    each time: the stage files are identical."""
+    from scorista.pipeline.read import read_page
+
+    image = Image.open(PAGE).convert("L")
+    seen = set()
+    for seed in range(5):
+        files = read_page(image, kit.ShuffledModels(seed), "t/0001", 1)
+        seen.add(json.dumps(files, sort_keys=True))
+    assert len(seen) == 1
+
+
+def test_encrypted_and_broken_pdfs_are_told_apart():
+    import pymupdf
+
+    doc = pymupdf.open()
+    doc.new_page(width=72, height=72)
+    locked = doc.tobytes(encryption=pymupdf.PDF_ENCRYPT_AES_256, user_pw="u", owner_pw="o")
+    with pytest.raises(ValueError, match="encrypted: it opens only with a password"):
+        source.Upload(locked, "application/pdf")
+    with pytest.raises(ValueError, match="not a readable PDF") as e:
+        source.Upload(b"%PDF-1.7\nthis is not a PDF at all", "application/pdf")
+    assert "encrypted" not in str(e.value)

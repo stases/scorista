@@ -295,8 +295,8 @@ def test_no_project_open_and_a_project_made_on_first_use(served, kit, tmp_path, 
     assert c.service.jobs.wait(obj["job"]["id"])["state"] == "done"
     assert (lazy / "project.json").exists() and (lazy / "pages" / "0001" / "page.png").exists()
 
-    gone = tmp_path / "gone"  # a failed first upload leaves no folder behind
-    service = Service(Project(gone), kit.FixtureModels(fail_on_page=2))
+    gone = tmp_path / "gone"  # a refused first upload leaves no folder behind
+    service = Service(Project(gone), kit.BlankModels(blank={1, 2}))
     c, _ = served(service=service)
     status, obj = c.json("POST", "/pages", raw=tiff(2), ctype="image/tiff")
     assert c.service.jobs.wait(obj["job"]["id"])["state"] == "failed"

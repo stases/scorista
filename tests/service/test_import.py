@@ -32,7 +32,13 @@ def test_new_pages_are_assembled_and_published_together(served, monkeypatch, kit
     assert status == 202 and obj["pages"] == ["0002", "0003"]
     job = c.service.jobs.wait(obj["job"]["id"], timeout=120)
     assert job["state"] == "done", job["error"]
-    assert job["result"] == {"pages": ["0002", "0003"], "assembled": True, "note": ""}
+    assert job["result"] == {
+        "pages": ["0002", "0003"],
+        "assembled": True,
+        "note": "",
+        "no_music": [],
+        "not_read": [],
+    }
     assert stub.calls.count("assemble") == 2 and stub.calls.count("flags") == 2
     _, proj = c.json("GET", "/project")
     new = [p for p in proj["pages"] if p["id"] != "0001"]
@@ -52,13 +58,35 @@ def test_without_assembly_new_pages_say_so(served, kit, without_downstream):
     assert proj["pages"][1]["stale"] == ["events", "flags"]
 
 
-def test_a_failing_page_publishes_none(served, kit):
+def test_a_page_a_model_fails_on_is_kept_as_not_read(served, kit, monkeypatch):
+    """One bad page does not cost the document: it is kept, with its image and the reason."""
     c, root = served(kit.FixtureModels(fail_on_page=2), fake=False)
+    kit.StubDownstream(monkeypatch, c.json("GET", "/pages/0001/events")[1])
+    status, obj = upload(c, two_page_tiff())
+    job = c.service.jobs.wait(obj["job"]["id"], timeout=120)
+    assert job["state"] == "done", job["error"]
+    assert job["result"]["not_read"] == [
+        {"page": "0003", "reason": "RuntimeError: the layout model failed on page 2"}
+    ]
+    pages = {p["id"]: p for p in c.json("GET", "/project")[1]["pages"]}
+    assert (pages["0002"]["state"], pages["0003"]["state"]) == ("read", "not_read")
+    assert "failed on page 2" in pages["0003"]["reason"] and pages["0002"]["reason"] is None
+    assert c.call("GET", "/pages/0003/image")[0] == 200
+    assert formats.validate_page_set(root / "pages" / "0003") == []
+    status, obj = c.json("POST", "/pages/0003/accept")
+    assert status == 409 and "was not read" in obj["error"]
+
+
+def test_a_file_none_of_whose_pages_can_be_read_is_refused(served, kit):
+    class Failing(kit.FixtureModels):
+        def detect_layout(self, gray, space=None):
+            raise RuntimeError("the layout model failed")
+
+    c, root = served(Failing(), fake=False)
     before = kit.tree(root, skip=())
     status, obj = upload(c, two_page_tiff())
     job = c.service.jobs.wait(obj["job"]["id"], timeout=120)
-    assert job["state"] == "failed" and "page 2" in job["error"]["message"]
-    assert [p["id"] for p in c.json("GET", "/project")[1]["pages"]] == ["0001"]
+    assert job["state"] == "failed" and "no page could be read" in job["error"]["message"]
     assert kit.tree(root, skip=()) == before
 
 
