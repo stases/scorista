@@ -321,6 +321,11 @@ def page_layout(page: Page, mei: str, settings: dict | None = None) -> PageLayou
         systems.append(System(i, s["box"], s["ink"], start, staves, hidden, groups))
 
     first_measure = {i: mids[0] for i, mids in measures_of.items()}
+    # Verovio draws a measure's left barline before its right one: of two, the first is left
+    measure_barlines = {}
+    for lab in page.labels:
+        if lab.cls == "barline" and lab.measure in by_measure and lab.staff is None:
+            measure_barlines.setdefault(lab.measure, []).append(lab.id)
     barlines, by_side, start_ids = [], {}, {}
     for lab in page.labels:
         if lab.cls == "other:systemStartLine" and lab.system in first_measure:
@@ -328,7 +333,13 @@ def page_layout(page: Page, mei: str, settings: dict | None = None) -> PageLayou
         elif lab.cls == "barline" and lab.measure in by_measure and lab.staff is None:
             si = next(iter(by_measure[lab.measure].values()))
             mid, kind = lab.measure, barline_kind(lab, space)
-            side = "left" if (lab.box[0] + lab.box[2]) / 2 < (si.x0 + si.x1) / 2 else "right"
+            ids = measure_barlines[mid]
+            if len(ids) == 2:
+                side = "left" if lab.id == ids[0] else "right"
+            elif len(ids) == 1:
+                side = "left" if (lab.box[0] + lab.box[2]) / 2 < (si.x0 + si.x1) / 2 else "right"
+            else:
+                raise ValueError(f"measure {mid} draws {len(ids)} barlines: {ids}")
         else:
             continue
         broken = kind.endswith(("dashed", "dotted"))  # a dash or dot apart is still one stroke

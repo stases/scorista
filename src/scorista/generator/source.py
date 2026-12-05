@@ -412,9 +412,11 @@ def _meter_of(el) -> tuple | None:
     return sum(int(p) for p in count.split("+")), int(unit)
 
 
-def notated(el, ratio: Fraction) -> Fraction:
+def notated(el, ratio: Fraction | None) -> Fraction:
     """Duration of a note, chord, rest or space from @dur and @dots, scaled by the tuplets
-    around it."""
+    around it; None inside a tuplet without num and numbase, which only MusicXML values time."""
+    if ratio is None:
+        raise ScoreError(f"<{_local(el)}> {el.get(XMLID)} is in a tuplet without num and numbase")
     d = el.get("dur")
     base = DURATIONS.get(d) or (Fraction(1, int(d)) if d and d.isdigit() else None)
     if base is None:
@@ -448,7 +450,7 @@ class _Layer:
         self.visible = visible  # False in a staff the score hides in this bar
         self.events, self.clefs = [], []  # clefs: (onset, document order, clef)
 
-    def run(self, node, t: Fraction, ratio: Fraction, tremolo: int = 1) -> Fraction:
+    def run(self, node, t: Fraction, ratio: Fraction | None, tremolo: int = 1) -> Fraction:
         for ch in node:
             if not isinstance(ch.tag, str):
                 continue
@@ -458,13 +460,17 @@ class _Layer:
             elif tag == "space" and _hidden_rest(self.walk.xml.get(ch.get(XMLID))):
                 self.walk.hidden_rests.add(ch.get(XMLID))
                 t = self.event(ch, tag, t, ratio, tremolo)  # an invisible rest of the voice
+            elif tag == "space" and ch.get("dur") is None and ch.get("dur.ppq") == "0":
+                pass  # Verovio fills a rounding gap of a MusicXML voice with an empty space
             elif tag in ("space", "mSpace"):
                 t += self.bar_len if tag == "mSpace" else notated(ch, ratio)
             elif tag == "clef":
                 if ch.get("sameas") is None:  # a sameas clef repeats one of another layer
                     self.clefs.append((t, len(self.clefs), _clef_of(ch)))
-            elif tag == "tuplet":
-                t = self.run(ch, t, ratio * Fraction(int(ch.get("numbase")), int(ch.get("num"))))
+            elif tag == "tuplet":  # without num and numbase, only MusicXML values time it
+                num, base = ch.get("num"), ch.get("numbase")
+                inner = ratio * Fraction(int(base), int(num)) if ratio and num and base else None
+                t = self.run(ch, t, inner)
             elif tag == "fTrem":
                 t = self.run(ch, t, ratio, tremolo=2)
             elif tag in ("beam", "graceGrp", "bTrem"):
@@ -501,6 +507,7 @@ class _Layer:
             pitches = [self.walk.pitch(n, self.n) for n in notes]
         if dur is None:  # a whole-bar rest lasts the bar, or the bars
             dur = self.bar_len * int(el.get("num", "1"))
+        pitches.sort(key=lambda p: (p.octave * 7 + STEPS.index(p.step), p.alter))  # low to high
         kind = "note" if notes else "rest"
         self.events.append(
             Event(el.get(XMLID), kind, t, dur, self.voice, grace, visible, pitches, arts)
