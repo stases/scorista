@@ -1,5 +1,5 @@
 import {
-  app, BrowserWindow, dialog, ipcMain, Menu, protocol, shell, type IpcMainEvent, type IpcMainInvokeEvent, type MenuItemConstructorOptions,
+  app, BrowserWindow, dialog, ipcMain, Menu, protocol, session, shell, type IpcMainEvent, type IpcMainInvokeEvent, type MenuItemConstructorOptions,
 } from 'electron';
 import { existsSync } from 'node:fs';
 import { readdir, readFile, rename, writeFile } from 'node:fs/promises';
@@ -480,6 +480,14 @@ function ipc() {
 
 app.whenReady().then(async () => {
   protocol.handle(SCHEME, serve);
+  // The windows reach nothing on the network: only the app's own pages, the page images it hands them, and data the
+  // window made itself. (The main process talks to the engine on 127.0.0.1 only; the app has no updater, crash
+  // reporter or spell-check dictionary to download.)
+  session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
+    const allowed = /^(scorista|blob|data|devtools):/.test(details.url);
+    if (!allowed) console.error(`blocked request: ${details.url.slice(0, 200)}`);
+    callback({ cancel: !allowed });
+  });
   const data = app.getPath('userData');
   library = new Library(data);
   engine = new Engine((token) => engineCommand(where, { projects: library.projects, models }, token, process.pid),
