@@ -57,6 +57,8 @@ Objects that a model proposes and a person may change carry two more fields: sys
 | `by` | `"generator"`, `"model"`, `"rule"` or `"person"` | Who last made or changed this object. |
 | `score` | number from 0 to 1, or null | The model's confidence. Required when `by` is `"model"`, null when `by` is `"generator"` or `"person"`, optional for `"rule"`. |
 
+In predictions of the pipeline (`scorista.pipeline`, docs/editor/service.md) `by` is the origin the editor shows: `"model"` for what the models proposed, with the model's score (a staff: its staff box's score; a barline: the best score of the layout boxes that proposed it; a mark: the reader's score), `"rule"` with a null score for objects found on the pixels alone (a system's start line, the system of a staff that lies in no system box), and `"person"` for what the user added or changed in the editor. No other field records the origin.
+
 Rules that tie these together: in a ground-truth file `producer.kind` and every `by` are `"generator"` or `"person"`; a ground-truth cells.json may also be produced by a `"rule"` (a cutter applied to a ground-truth layout). No editor appears twice in `edited_by`. For every kind of agent that last changed an object while not being the producer, `edited_by` names an editor of that kind. A person who corrects a prediction in the app sets `by` to `"person"` and `score` to null on each object they change or add, and appends themselves to `edited_by` once; deleting objects also appends them. So an edited file is always distinguishable from an untouched one, and every object says who last changed it. Version 1 keeps only the latest state: a model's original confidence of a corrected object, and objects a person deleted, survive only if the untouched file is kept next to the edited one.
 
 ## 3. Folders
@@ -579,3 +581,35 @@ Decisions taken in this specification, with the reason, after an independent rev
 | One class per visible glyph | Added after the review: a reader output that merges a hollow and a filled head loses the duration; the rule makes the class carry what the ink shows, and nothing the ink does not. |
 | Slur and tie one class | They are drawn alike; whether a curve is a tie depends on the notes it joins, which the assembler sees. |
 | Revision of 2026-12-04, from the first quartet renders | A beam hook links the one event it belongs to and grace events under a beam share their onset in printed order (4,356 hooks and 1,014 grace strokes of 24 scores had no valid form); a repeat start after clef and key opens a cell (15 systems); an accidental over an ornament has no position (19 marks); a unison keeps one note per notehead (11 chords); a tie flag records a start whatever its end (16 ties end in another voice or on an enharmonic note); page ids carry the variant. |
+
+## 18. The editor's project folder: project.json and edits.json
+
+The service (`scorista.service`, docs/editor/service.md) keeps one document in a project folder: `pages/<4 digits>/` page folders as in section 3 (page.png, page.json, layout.json, symbols.json, and once assembly has run events.json and flags.json; the fake mode also text.json), and next to them `project.json`, `edits.json`, `history/` and, once MusicXML was asked for, `score.json`. The service writes these files; they are not stage files and `scorista.formats` does not validate them (the service checks their format and version when it opens a project). Both are canonical JSON as in section 2.
+
+project.json:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `format`, `version` | | `"scorista-project"`, 1 |
+| `title` | string | The document's name; read pages get the page id `<title>/<page folder>`. |
+| `pages` | list | In page order: `id` (the folder name, also the page's name in the service's URLs), `state` (`"read"`, `"edited"` or `"accepted"`), `stale` (list of `"events"`, `"flags"`: stages out of date because their code was missing when the page last changed). |
+
+edits.json:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `format`, `version` | | `"scorista-edits"`, 1 |
+| `edits` | list | Every edit, oldest first. |
+
+| Edit field | Type | Meaning |
+|---|---|---|
+| `id` | string | `e` and a number, increasing. |
+| `time` | string | ISO 8601, UTC, seconds. |
+| `page` | string | The page folder. |
+| `call` | string | The service call that made it, for example `"PUT /pages/0001/symbols"`. |
+| `files` | list of strings | The page's files the edit changed, including those changed as its consequence (symbols.json after a layout edit, events.json and flags.json after assembly). |
+| `state` | `[before, after]` | The page's state before and after. |
+| `changes` | list | Every object with an id in layout.json, symbols.json, events.json or text.json that the edit added, changed or deleted: `file`, `id`, `op` (`"add"`, `"change"`, `"delete"`), `before` and `after` (the object, or null; objects with ids nested in it are given by their id) for the file the person sent in the call (layout.json, symbols.json or events.json); changes that follow from it (marks read again by the model, cells of marks, events from assembly) carry only `file`, `id` and `op`, their old content being in `history/`. |
+
+`history/<edit id>/` holds the bytes of every file the edit changed as they were before it, project.json, and `absent.json` (the files that did not exist). Undoing the last edit writes them back, deletes the files that were absent, removes the edit from edits.json and deletes its history folder, so that the folder is byte for byte as before the edit. Only the last edit can be undone, repeatedly; there is no redo.
+

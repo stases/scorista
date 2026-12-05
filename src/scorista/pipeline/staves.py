@@ -16,7 +16,9 @@ fit works on the ink of the full page:
 3. Every line is then measured again in each strip near the model (darkness centroid within
    0.35 staff spaces), which places thick lines by their centre, and the model is refitted.
 4. The staff's left and right ends are where at least three of the five lines carry ink, in
-   the longest run that overlaps the box (gaps up to one staff space are bridged).
+   the longest run that overlaps the box (gaps up to one staff space are bridged). Columns
+   inked from the top to the bottom line (a barline, a bracket) do not count as lines; a run
+   that reaches one is extended over it, so a staff ends on its start and final barlines.
 
 The result is sampled every `SAMPLE_SPACES` staff spaces as the polylines of layout.json.
 """
@@ -34,6 +36,8 @@ TOLERANCE = 0.15  # staff spaces: a point further from the model is dropped
 CENTROID_WINDOW = 0.35  # staff spaces either side of a line for its centroid
 HITS_MIN = 3  # lines that must carry ink in a column inside the staff
 GAP_MAX = 1.0  # staff spaces of a broken stretch still inside the staff
+EXTENT_SPACES = 8.0  # how far beyond the box the lines' ends are looked for
+STROKE_COVER = 0.8  # share of a column between top and bottom line inked by a vertical stroke
 
 
 def ink_mask(gray: np.ndarray) -> np.ndarray:
@@ -80,19 +84,28 @@ def _robust_lstsq(a: np.ndarray, y: np.ndarray, tol: float) -> tuple[np.ndarray,
 
 
 class _Model:
-    """y of line k (0 = top) at x: top(x) + k * space(x)."""
+    """y of line k (0 = top) at x: top(x) + k * space(x); straight beyond the fitted x."""
 
     def __init__(self, x, k, y, degree, tol):
         self.xc = float(np.mean(x))
         self.xs = max(float(np.ptp(x)) / 2, 1.0)
+        self.lo, self.hi = float(np.min(x)), float(np.max(x))
         self.degree = degree
         a = _model_matrix(x, k, degree, self.xc, self.xs)
         self.coef, self.keep = _robust_lstsq(a, y, tol)
 
+    def _poly(self, x, k):
+        return _model_matrix(x, k, self.degree, self.xc, self.xs) @ self.coef
+
     def y(self, x, k):
         xa = np.atleast_1d(np.asarray(x, float))
         ka = np.broadcast_to(np.asarray(k, float), xa.shape)
-        out = _model_matrix(xa, ka, self.degree, self.xc, self.xs) @ self.coef
+        xc = np.clip(xa, self.lo, self.hi)
+        out = self._poly(xc, ka)
+        beyond = xa != xc
+        if beyond.any():  # continue along the end's tangent
+            d = (self._poly(xc + 0.5, ka) - self._poly(xc - 0.5, ka))[beyond]
+            out[beyond] += d * (xa - xc)[beyond]
         return out if np.ndim(x) else float(out[0])
 
     def space(self, x):
@@ -167,7 +180,10 @@ def fit_staff(
         return _sampled(model, *x_range, guess)
 
     # 4. extent: columns where at least three lines carry ink
-    cols = np.arange(gx0, gx1)
+    cols = np.arange(
+        max(0, math.floor(x0 - EXTENT_SPACES * guess)),
+        min(w, math.ceil(x1 + EXTENT_SPACES * guess)),
+    )
     hits = np.zeros(len(cols), int)
     thick = max(1, round(0.12 * guess))
     for kk in range(5):
@@ -177,7 +193,18 @@ def fit_staff(
             yy = np.clip(ys + d, 0, h - 1)
             ok |= ink[yy, cols]
         hits += ok
-    inside = hits >= HITS_MIN
+    # a vertical stroke (barline, bracket) inks every row: it is no evidence of lines, but a
+    # staff that reaches it ends on it
+    t = np.clip(np.floor(model.y(cols + 0.5, 0)).astype(int), 0, h)
+    b = np.clip(np.floor(model.y(cols + 0.5, 4)).astype(int) + 1, 0, h)
+    r0, r1 = int(t.min()), int(b.max())
+    band = ink[r0:r1, cols[0] : cols[-1] + 1]
+    cs = np.vstack([np.zeros((1, len(cols)), np.int32), np.cumsum(band, axis=0, dtype=np.int32)])
+    t, b = t - r0, b - r0
+    span = np.maximum(b - t, 1)
+    i = np.arange(len(cols))
+    stroke = (cs[b, i] - cs[t, i]) / span >= STROKE_COVER
+    inside = (hits >= HITS_MIN) & ~stroke
     runs, start, gap = [], None, 0
     for i, v in enumerate(inside):
         if v:
@@ -194,6 +221,10 @@ def fit_staff(
     if not runs:
         raise StaffFitError(f"staff lines in box {box} carry no ink")
     a, b = max(runs, key=lambda r: r[1] - r[0])
+    while a > 0 and stroke[a - 1]:
+        a -= 1
+    while b < len(cols) - 1 and stroke[b + 1]:
+        b += 1
     sx0, sx1 = float(cols[a]), float(cols[b] + 1)
     if sx1 - sx0 < 4 * guess:
         raise StaffFitError(f"staff in box {box} is shorter than four staff spaces")

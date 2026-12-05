@@ -45,10 +45,20 @@ class ProjectError(ValueError):
         self.status = status
 
 
+def _umask() -> int:
+    mask = os.umask(0)
+    os.umask(mask)
+    return mask
+
+
+FILE_MODE = 0o666 & ~_umask()  # as a plain open() would create it
+
+
 def write_atomic(path: Path, data: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
     try:
+        os.fchmod(fd, FILE_MODE)
         with os.fdopen(fd, "wb") as f:
             f.write(data)
             f.flush()
@@ -89,8 +99,11 @@ def _flatten(obj, out: dict) -> object:
     return obj
 
 
-def object_changes(name: str, before: dict | None, after: dict | None) -> list[dict]:
-    """Objects with ids added, changed or deleted between two versions of a file."""
+def object_changes(
+    name: str, before: dict | None, after: dict | None, detail: bool = True
+) -> list[dict]:
+    """Objects with ids added, changed or deleted between two versions of a file; with
+    `detail` each with the object before and after."""
     a: dict = {}
     b: dict = {}
     if before is not None:
@@ -103,7 +116,10 @@ def object_changes(name: str, before: dict | None, after: dict | None) -> list[d
         if x == y:
             continue
         op = "add" if x is None else "delete" if y is None else "change"
-        out.append({"file": name, "id": oid, "op": op, "before": x, "after": y})
+        change = {"file": name, "id": oid, "op": op}
+        if detail:
+            change.update(before=x, after=y)
+        out.append(change)
     return out
 
 
@@ -184,11 +200,13 @@ class Project:
         files: dict[str, object | None],
         state: str | None = None,
         stale: list[str] | None = None,
+        person: tuple[str, ...] = (),
     ) -> dict | None:
         """Apply one edit of page `pid`: `files` maps file names of the page folder to their
-        new content (None: remove the file). Stage files are validated together with the
-        page's other files first; nothing is written when a problem is found. Returns the
-        edit's entry, or None when nothing changed."""
+        new content (None: remove the file); the changes of the files in `person` (what the
+        person sent) are logged with their objects, the others by id only. Stage files are
+        validated together with the page's other files first; nothing is written when a
+        problem is found. Returns the edit's entry, or None when nothing changed."""
         with self.lock:
             folder = self.folder(pid)
             old = {n: (folder / n).read_bytes() if (folder / n).exists() else None for n in files}
@@ -217,7 +235,7 @@ class Project:
             for n in changed:
                 if n in DIFFED:
                     a = None if old[n] is None else formats.loads(old[n].decode("utf-8"))
-                    changes += object_changes(n, a, files[n])
+                    changes += object_changes(n, a, files[n], detail=n in person)
             entry = {
                 "id": eid,
                 "time": datetime.datetime.now(datetime.UTC).isoformat(timespec="seconds"),

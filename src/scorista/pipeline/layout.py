@@ -42,7 +42,8 @@ JOIN_COVER = 0.9  # share of the gap between two staves inked by a barline drawn
 CLUSTER_SPACES = 0.75  # candidates closer than this (staff spaces) are one column
 SEARCH_SPACES = 1.0  # a candidate's stroke may be this far from it
 GROUP_GAP_SPACES = 0.8  # strokes of one barline (double, final, repeat) are this close
-EDGE_SPACES = 1.0  # candidates this close to a staff's start are the start line
+FIRST_BAR_SPACES = 3.0  # the first bar (clef and more) is at least this long
+MIN_BAR_SPACES = 1.5  # two barlines closer than this are one
 TAIL_SPACES = 1.5  # a stretch after the last barline shorter than this is no bar
 DYNAMIC_MAX_SPACES = 3.0  # an expression text this wide or narrower is a dynamic
 ROLE = {
@@ -201,10 +202,15 @@ def _start_line(ink: np.ndarray, staves: list[dict]) -> dict | None:
     cols = np.arange(math.floor(x0 - 0.5 * s), math.ceil(x0 + 0.5 * s) + 1)
     first, last = staves[0], staves[-1]
     cov = _coverage(ink, cols, top(first, x0) + 0 * cols, bottom(last, x0) + 0 * cols)
-    if cov.max(initial=0) < STROKE_COVER:
+    on = np.concatenate([[False], cov >= STROKE_COVER, [False]]).astype(np.int8)
+    runs = list(
+        zip(np.flatnonzero(np.diff(on) == 1), np.flatnonzero(np.diff(on) == -1), strict=True)
+    )
+    if not runs:
         return None
-    on = cols[cov >= STROKE_COVER]
-    xa, xb = float(on.min()), float(on.max()) + 1
+    # the stroke nearest the staves' start (a bracket beside it is another stroke)
+    a, b = min(runs, key=lambda r: abs((cols[r[0]] + cols[r[1] - 1] + 1) / 2 - x0))
+    xa, xb = float(cols[a]), float(cols[b - 1]) + 1
     x = (xa + xb) / 2
     return {
         "kind": "start",
@@ -266,7 +272,7 @@ def find_barlines(ink: np.ndarray, staves: list[dict], boxes: list[dict]) -> lis
         groups = {}
         for st in staves:
             xa, xb = x_range(st)
-            if xa + EDGE_SPACES * st["staff_space"] < cx <= xb + 0.5 * st["staff_space"]:
+            if xa + FIRST_BAR_SPACES * st["staff_space"] < cx <= xb + 0.5 * st["staff_space"]:
                 g = stroke_group(ink, st, cx)
                 if g is not None:
                     groups[st["id"]] = g
@@ -309,11 +315,16 @@ def find_barlines(ink: np.ndarray, staves: list[dict], boxes: list[dict]) -> lis
                 "score": round(max(c[1] for c in cluster), 4),
             }
         )
-    # keep barlines strictly left to right on every staff they share
+    # left to right on every staff, a bar at least MIN_BAR_SPACES long and the first one at
+    # least FIRST_BAR_SPACES (a bracket or brace beside the start line is no barline)
     kept: list[dict] = []
+    space = {st["id"]: st["staff_space"] for st in staves}
     for b in out:
         last = {c["staff"]: c["x"] for k in kept for c in k["crossings"]}
-        if all(c["x"] > last.get(c["staff"], -math.inf) + 1 for c in b["crossings"]):
+        if b["kind"] == "start" or all(
+            c["x"] > last.get(c["staff"], -math.inf) + MIN_BAR_SPACES * space[c["staff"]]
+            for c in b["crossings"]
+        ):
             kept.append(b)
     return kept
 

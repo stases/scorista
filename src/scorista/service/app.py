@@ -224,6 +224,7 @@ class Service:
             pid,
             f"PUT /pages/{pid}/layout",
             {"layout.json": layout, "symbols.json": symbols, **files},
+            person=("layout.json",),
             stale=stale,
         )
         return self._result(entry, {"reread": reread, "assembled": not stale, "note": note})
@@ -250,7 +251,11 @@ class Service:
                 raise ProjectError(f"the marks cannot be applied: {e}") from e
             files, stale, note = self._assembled(pid, layout, layout, old, symbols)
             entry = self.project.commit(
-                pid, f"PUT /pages/{pid}/symbols", {"symbols.json": symbols, **files}, stale=stale
+                pid,
+                f"PUT /pages/{pid}/symbols",
+                {"symbols.json": symbols, **files},
+                stale=stale,
+                person=("symbols.json",),
             )
             return self._result(entry, {"assembled": not stale, "note": note})
 
@@ -270,7 +275,9 @@ class Service:
                 k: v for k, v in old.items() if k != "edited_by"
             }:
                 edit.add_editor(events)
-            entry = self.project.commit(pid, f"PUT /pages/{pid}/events", {"events.json": events})
+            entry = self.project.commit(
+                pid, f"PUT /pages/{pid}/events", {"events.json": events}, person=("events.json",)
+            )
             return self._result(entry, {})
 
     def reread(
