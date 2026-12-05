@@ -1,0 +1,3 @@
+stdout: scorista service on iad20-gt1023-1e47a029-23a9-49b4-93bb-ddd2e09d8f1d-EA38BFFB490D.local, http://127.0.0.1:49205, project /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/smoke project tr0ub391/fake project (fake)
+127.0.0.1 "GET /project HTTP/1.1" 200 -
+127.0.0.1 "GET /musicxml HTTP/1.1" 200 -

@@ -1,0 +1,6 @@
+du: Scorista.app/Contents/Resources/models: No such file or directory
+543M	Scorista.app
+270M	Scorista.app/Contents/Resources/engine
+252M	Scorista.app/Contents/Frameworks
+-rw-r--r--@ 1 runner  staff  250668704 Dec  5 16:21 Scorista-0.1.0-arm64.dmg
+-rw-r--r--  1 runner  staff  231194084 Dec  5 16:21 Scorista-0.1.0-arm64.zip

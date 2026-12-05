@@ -1,0 +1,22 @@
+{
+ "platform": "darwin",
+ "machine": "arm64",
+ "fake": {
+  "start_seconds": 0.77,
+  "musicxml_seconds": 0.04,
+  "peak_rss_mb": 60.9,
+  "pages": 1,
+  "musicxml": {
+   "parts": 3,
+   "measures": [
+    6,
+    6,
+    6
+   ],
+   "notes": 46,
+   "rests": 1,
+   "sha256": "ad3e880ebc50056856748a9a41145d18d15f0c4538e7c39dd565af27e5913b19"
+  }
+ },
+ "failures": []
+}

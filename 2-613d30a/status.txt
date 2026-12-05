@@ -1,0 +1,11 @@
+cancelled
+checkout: success
+node: success
+uv: success
+electron-cache: success
+build: success
+engine: success
+app: success
+gatekeeper: cancelled
+artifact: skipped
+release: skipped
