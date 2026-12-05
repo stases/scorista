@@ -483,6 +483,9 @@ app.whenReady().then(async () => {
   // The windows reach nothing on the network: only the app's own pages, the page images it hands them, and data the
   // window made itself. (The main process talks to the engine on 127.0.0.1 only; the app has no updater, crash
   // reporter or spell-check dictionary to download.)
+  // Chromium's spell checker would download its dictionaries (measured on Linux: redirector.gvt1.com at start).
+  session.defaultSession.setSpellCheckerEnabled(false);
+  if (!mac) session.defaultSession.setSpellCheckerLanguages([]);
   session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
     const allowed = /^(scorista|blob|data|devtools):/.test(details.url);
     if (!allowed) console.error(`blocked request: ${details.url.slice(0, 200)}`);
