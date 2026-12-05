@@ -1,21 +1,23 @@
 // A document: its pages in a strip (they appear as they are read), and for the selected page the scan next to what was
-// read: the notes engraved, or the scan with the models' boxes. Bars the checks flag are tinted on the scan and
+// read: the notes engraved, or the scan with the models' boxes. The staves of bars whose rhythm does not add up are tinted
+// on the scan and
 // counted in the strip. Export writes MusicXML (the engine's), or MIDI and a PDF from the engraving.
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Command, FlowApi, ScoristaApi } from '../../shared/api';
-import { active, cellsToCheck, duration, engravedPages, flaggedBars, plainError, scanColumns, type Column, type DocumentInfo, type EngineState, type ExportFormat, type Reading } from '../../shared/flow';
+import { active, cellsToCheck, duration, engravedPages, plainError, scanColumns, type Column, type DocumentInfo, type EngineState, type ExportFormat, type Reading } from '../../shared/flow';
 import type { ServiceResponse } from '../../shared/service';
 import type { Box, Flag, Layout, Project, Symbols } from '../../shared/stage';
 import { icon, PageStepper, ThemeButton } from '../Toolbar';
+import { cellBox, indexLayout } from '../../shared/geometry';
 import { ScanView } from './ScanView';
-import { Score, useEngraving } from './Score';
+import { Score, useEngraving, type CheckPlace } from './Score';
 import { ExportSheet } from './Sheets';
 
 interface PageData {
   layout: Layout;
   columns: Column[][];
-  /** Bars to check: the bars (across the system) of the cells the checks flag, as "system:column". */
+  /** Cells (one staff in one bar) to check: those whose rhythm the checks find wrong (CHECK_KINDS). */
   checks: Set<string>;
 }
 
@@ -94,7 +96,7 @@ export function DocumentView(p: Props) {
         .then(([layout, flags]) => {
           if (!current) return;
           const columns = scanColumns(layout);
-          setPages((old) => new Map(old).set(s.id, { layout, columns, checks: flaggedBars(columns, cellsToCheck(flags.flags)) }));
+          setPages((old) => new Map(old).set(s.id, { layout, columns, checks: cellsToCheck(flags.flags) }));
         }, (e: unknown) => current && setLoadError(message(e)));
     }
     return () => {
@@ -150,15 +152,25 @@ export function DocumentView(p: Props) {
     };
   }, [view, pageId, symbols, json]);
 
-  // The bars to check, as boxes on the scan from the staff above to the staff below.
-  const checkBoxes = useMemo(() => {
-    if (!data) return [];
-    const pad = (data.layout.systems.flatMap((s) => s.staves)[0]?.staff_space ?? 10) * 1.2;
-    return [...data.checks].map((key) => {
-      const [s, j] = key.split(':').map(Number);
-      const b = data.columns[s][j].box;
-      return [b[0], b[1] - pad, b[2], b[3] + pad] as Box;
-    });
+  // The cells to check: boxes on the scan a little above and below the staff, and their place on the engraving (the
+  // bar's column and the staff's place in its system).
+  const { checkBoxes, checkPlaces } = useMemo(() => {
+    if (!data) return { checkBoxes: [] as Box[], checkPlaces: [] as CheckPlace[] };
+    const index = indexLayout(data.layout);
+    const column = new Map<string, [number, number]>();
+    data.columns.forEach((sys, s) => sys.forEach((c, j) => c.cells.forEach((id) => column.set(id, [s, j]))));
+    const boxes: Box[] = [], places: CheckPlace[] = [];
+    for (const id of data.checks) {
+      const cell = index.cell.get(id);
+      if (!cell) continue;
+      const staff = index.staff.get(cell.staff)!;
+      const b = cellBox(index, cell), pad = staff.staff_space * 0.75;
+      boxes.push([b[0], b[1] - pad, b[2], b[3] + pad]);
+      const at = column.get(id);
+      const system = index.systemOfStaff.get(cell.staff)!;
+      if (at) places.push({ column: `${at[0]}:${at[1]}`, staff: system.staves.findIndex((st) => st.id === cell.staff) });
+    }
+    return { checkBoxes: boxes, checkPlaces: places };
   }, [data]);
   const ready = summaries.every((s) => pages.has(s.id));
   const engravedPage = useMemo(() => {
@@ -233,8 +245,12 @@ export function DocumentView(p: Props) {
   const display = Math.max(200, Math.round(panes.width * zoom));
   const k = summary ? display / summary.width : 1;
   const noStaves = data && data.layout.systems.length === 0;
-  const onScanHover = (cell: string | null) => setHover(cell ? columnOfCell.get(cell) ?? null : null);
-  const hoverChecked = !!hover && !!data?.checks.has(`${hover[0]}:${hover[1]}`);
+  const [hoverCell, setHoverCell] = useState<string | null>(null);
+  const onScanHover = (cell: string | null) => {
+    setHoverCell(cell);
+    setHover(cell ? columnOfCell.get(cell) ?? null : null);
+  };
+  const hoverChecked = !!hoverCell && !!data?.checks.has(hoverCell);
 
   let reader: ReactNode;
   if (!summary || !data) reader = null;
@@ -252,7 +268,7 @@ export function DocumentView(p: Props) {
   else {
     reader = (
       <Score tk={engraving.tk} page={engravedPage} columns={data.columns} display={display} height={summary.height * k} k={k}
-        checks={data.checks} hover={hover} onHover={setHover} />
+        checks={checkPlaces} hover={hover} onHover={setHover} />
     );
   }
 

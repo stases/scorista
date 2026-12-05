@@ -223,15 +223,6 @@ export const CHECK_KINDS: ReadonlySet<string> = new Set(['bar_duration', 'overla
 /** The cells the preview marks to check: those with a flag of a kind in CHECK_KINDS. */
 export const cellsToCheck = (flags: Flag[]) => new Set(flags.flatMap((f) => (f.cell && CHECK_KINDS.has(f.kind) ? [f.cell] : [])));
 
-/** The bars to check: the columns (bars across the system) with at least one cell to check, as "system:column". */
-export function flaggedBars(columns: Column[][], flaggedCells: Set<string>): Set<string> {
-  const out = new Set<string>();
-  columns.forEach((system, s) => system.forEach((c, j) => {
-    if (c.cells.some((id) => flaggedCells.has(id))) out.add(`${s}:${j}`);
-  }));
-  return out;
-}
-
 /**
  * Which engraved bar is which bar of the scan, on one page: `measures[s]` is the number of bars Verovio drew in system
  * s. A system is matched only when the page has as many systems as the scan and the system as many bars as its

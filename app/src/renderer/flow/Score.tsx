@@ -35,6 +35,12 @@ export function useEngraving(xml: string | null): Engraving {
   return engraving;
 }
 
+export interface CheckPlace {
+  /** "system:column" */
+  column: string;
+  staff: number;
+}
+
 interface Props {
   tk: Toolkit;
   /** Page of the engraving (from 1). */
@@ -44,8 +50,8 @@ interface Props {
   display: number;
   height: number;
   k: number;
-  /** Bars to check, as "system:column". */
-  checks: Set<string>;
+  /** Cells to check: a bar's column and the staff's place (from the top) in its system. */
+  checks: CheckPlace[];
   /** The scan's bar under the pointer, as [system, column]. */
   hover: [number, number] | null;
   onHover(column: [number, number] | null): void;
@@ -102,19 +108,24 @@ export function Score({ tk, page, columns, display, height, k, checks, hover, on
     });
   }, [svg, columns, k, width, display]);
 
-  // The bars to check, tinted behind their notes.
+  // The cells to check, tinted behind their notes: the same staff of the same bar, from a little above its top line to a
+  // little below its bottom line.
   useLayoutEffect(() => {
     const all = [...box.current!.querySelectorAll('g.measure')];
     box.current!.querySelectorAll('rect.check').forEach((r) => r.remove());
-    for (const key of checks) {
-      for (const i of match.toMeasures.get(key) ?? []) {
-        const m = all[i] as SVGGraphicsElement | undefined;
-        if (!m) continue;
-        const b = m.getBBox();
+    for (const { column, staff } of checks) {
+      for (const i of match.toMeasures.get(column) ?? []) {
+        const st = all[i]?.querySelectorAll(':scope > g.staff')[staff];
+        const lines = st ? [...st.querySelectorAll(':scope > path')] as SVGGraphicsElement[] : [];
+        if (lines.length < 2) continue;
+        const top = lines[0].getBBox(), bottom = lines[lines.length - 1].getBBox();
+        const pad = ((bottom.y - top.y) / (lines.length - 1)) * 0.75;
         const rect = document.createElementNS(SVG, 'rect');
         rect.setAttribute('class', 'check');
-        for (const [a, v] of [['x', b.x], ['y', b.y], ['width', b.width], ['height', b.height]] as const) rect.setAttribute(a, String(v));
-        m.insertBefore(rect, m.firstChild);
+        for (const [a, v] of [['x', top.x], ['y', top.y - pad], ['width', top.width], ['height', bottom.y + bottom.height - top.y + 2 * pad]] as const) {
+          rect.setAttribute(a, String(v));
+        }
+        st!.insertBefore(rect, st!.firstChild);
       }
     }
   }, [checks, match, svg]);
