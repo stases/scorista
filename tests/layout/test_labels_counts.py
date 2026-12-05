@@ -11,7 +11,6 @@ from scorista.layout.labels import (
     BARLINE_WIDTH,
     CLASS_ID,
     CLASSES,
-    barline_boxes,
     join_on_line,
     page_boxes,
     short_staves,
@@ -142,11 +141,76 @@ def test_count_scores_hand_made():
     assert (s["staves_exact"], s["bars_exact"]) == (pytest.approx(2 / 3), pytest.approx(3 / 5))
 
 
-def test_barline_pieces_closer_than_a_staff_space_are_one_box():
-    b = SimpleNamespace(
-        box=(99.0, 0.0, 101.0, 300.0), x=100.0, spans=[(0, 90), (95, 200), (240, 300)]
+@pytest.mark.parametrize("form,kind", [("single", "single"), ("rptboth", "repeat_both")])
+def test_word_crossing_a_group_barline(tmp_path, form, kind):
+    score = (DATA / "layout_quartet.mei").read_text()
+    # Staff one stays independent. The word crosses the connector between rows two and three.
+    score = score.replace('<staffGrp symbol="bracket">', '<staffGrp bar.thru="false">')
+    score = score.replace(
+        '<staffDef xml:id="sd2"', '<staffGrp bar.thru="true"><staffDef xml:id="sd2"'
     )
-    assert [(y0, y1) for _, y0, _, y1 in barline_boxes(b, 10.0)] == [(0, 200), (240, 300)]
+    score = score.replace("</staffGrp>", "</staffGrp></staffGrp>")
+    score = score.replace('right="rptend"', f'right="{form}"')
+    key_change = '<scoreDef><staffGrp><staffDef n="1" keysig="2s"/></staffGrp></scoreDef>'
+    score = score.replace('<measure xml:id="m3"', key_change + '<measure xml:id="m3"')
+    measure_end = score.index("</measure>", score.index('<measure xml:id="m3"'))
+    word = '<dir staff="2" tstamp="4.9" place="below">con espressione</dir>'
+    path = tmp_path / "crossing.mei"
+    path.write_text(score[:measure_end] + word + score[measure_end:])
+    lay = render_layout(path)
+    (mark,) = [b for b in lay.barlines if b.measure == "m3" and b.side == "right"]
+    (word,) = [t for t in lay.texts if t.text == "con espressione"]
+    assert mark.kind == kind and word.box[0] <= mark.x <= word.box[2]
+    assert len(mark.spans) > 2  # the engraver left a gap for the word
+    rows = lay.systems[0].staves
+    # Inspect the detector targets at this border, including the outermost repeat dots.
+    boxes = [
+        b
+        for b in of(page_boxes(lay), "barline")
+        if b[0] <= mark.x <= b[2] and b[1] <= rows[-1].line_ys[-1]
+    ]
+    separate, connected = boxes
+    assert separate[1::2] == pytest.approx((rows[0].line_ys[0], rows[0].line_ys[-1]))
+    assert connected[1::2] == pytest.approx((rows[1].line_ys[0], rows[-1].line_ys[-1]))
+    assert all(b[0] <= mark.box[0] and b[2] >= mark.box[2] for b in boxes)
+
+
+@pytest.mark.parametrize(
+    "old,new",
+    [
+        ('<staff n="2">', '<staff n="2" visible="false">'),
+        ('xml:id="sd2"', 'xml:id="sd2" bar.method="takt"'),
+    ],
+)
+def test_gap_at_a_hidden_staff_or_short_barline_stays_open(tmp_path, old, new):
+    score = (DATA / "layout_quartet.mei").read_text().replace(old, new)
+    path = tmp_path / "gap.mei"
+    path.write_text(score)
+    lay = render_layout(path, barlines="group")
+    (mark,) = [b for b in lay.barlines if b.kind == "single"]
+    assert len(mark.spans) >= 2
+    assert mark.mark_spans == mark.spans
+
+
+def test_verse_labels_follow_their_lyric_staff(tmp_path):
+    score = (DATA / "layout_quartet.mei").read_text().replace("Violin I</label>", "1.</label>")
+    note = '<note pname="d" oct="4" dur="2"'
+    score = score.replace(
+        note + "/>",
+        note + '><verse n="1"><label>1.</label><syl>Sing</syl></verse>'
+        '<verse n="2"><label>2.</label><syl>Come</syl></verse></note>',
+        1,
+    )
+    path = tmp_path / "verses.mei"
+    path.write_text(score)
+    lay = render_layout(path)
+    numbers = [t for t in lay.texts if t.text in ("1.", "2.")]
+    assert sorted((t.text, t.role, t.staves) for t in numbers) == [
+        ("1.", "instrument_name", [1]),
+        ("1.", "lyric", [2]),
+        ("2.", "lyric", [2]),
+    ]
+    assert all(t.box in of(page_boxes(lay), "text_lyric") for t in numbers if t.role == "lyric")
 
 
 def test_expression_marks_on_one_line_join():

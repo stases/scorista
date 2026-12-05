@@ -126,6 +126,7 @@ class Barline:
     spans: list  # vertical ink spans [(y0, y1)], top to bottom, each one unbroken stroke
     connects: list  # per span, the staff @n it runs through
     separates: list  # staff @n on which it is drawn inside the staff lines
+    mark_spans: list  # connected marks, including gaps left clear for crossing text
 
 
 @dataclass
@@ -201,6 +202,8 @@ def _score_index(mei_root) -> tuple[dict, dict, list, set, list]:
     names = []
     for lab in mei_root.iter(f"{ns}label", f"{ns}labelAbbr"):
         parent = lab.getparent()
+        if parent.tag not in (f"{ns}staffDef", f"{ns}staffGrp"):
+            continue
         defs = [parent] if parent.tag == f"{ns}staffDef" else parent.iter(f"{ns}staffDef")
         ns_ = sorted(int(d.get("n")) for d in defs if d.get("n"))
         names.append(("other:" + etree.QName(lab).localname, "".join(_text(lab).split()), ns_))
@@ -265,6 +268,56 @@ def _merge(intervals: list, gap: float = GAP_PX) -> list:
         else:
             out.append([a, b])
     return [tuple(v) for v in out]
+
+
+def _through_groups(score):
+    """Staff number to its connected barline group. Nested groups inherit bar.thru."""
+    ns = staffpos.MEI
+    groups = {}
+
+    def visit(group, through):
+        if group.get("bar.thru") == "false":
+            through = None
+        elif group.get("bar.thru") == "true" and through is None:
+            through = group
+        for child in group:
+            if child.tag == f"{ns}staffGrp":
+                visit(child, through)
+            elif child.tag == f"{ns}staffDef" and child.get("n"):
+                groups[int(child.get("n"))] = through
+
+    for group in score.findall(f"{ns}scoreDef/{ns}staffGrp"):
+        visit(group, None)
+    return groups
+
+
+def _mark_spans(spans, rows, groups, measure):
+    """Fill the connector between full staff strokes in the same bar.thru group."""
+    if len(spans) < 2:
+        return spans
+    visible = {
+        int(st.get("n"))
+        for st in measure.findall(f"{staffpos.MEI}staff")
+        if st.get("visible") != "false"
+    }
+    joined = list(spans)
+    previous_group, previous_bottom = None, None
+    for n, group in groups.items():
+        if n not in visible:  # an omitted or explicitly hidden staff breaks the connector
+            previous_group = None
+            continue
+        if n not in rows:  # an empty staff condensed by the engraver takes up no row
+            continue
+        top, bottom = rows[n].line_ys[0], rows[n].line_ys[-1]
+        if group is None or not any(
+            y0 <= top + GAP_PX and y1 >= bottom - GAP_PX for y0, y1 in spans
+        ):
+            previous_group = None
+            continue
+        if group is previous_group:
+            joined.append((previous_bottom, top))
+        previous_group, previous_bottom = group, bottom
+    return _merge(joined)
 
 
 def _strokes(label) -> list:
@@ -359,6 +412,10 @@ def page_layout(page: Page, mei: str, settings: dict | None = None) -> PageLayou
     whose MEI (`toolkit.getMEI()`, the one the page was rendered from) is `mei`."""
     root = etree.fromstring(mei.encode())
     staff_n, by_id, names, all_n, score_groups = _score_index(root)
+    # Verovio keeps the score's staff groups through mid-score key and meter changes.
+    through_by_score = {
+        score: _through_groups(score) for score in root.iter(f"{staffpos.MEI}score")
+    }
     measure_n = {m.get(staffpos.XMLID): m.get("n", "") for m in root.iter(f"{staffpos.MEI}measure")}
     space = statistics.median(
         (s.line_ys[-1] - s.line_ys[0]) / 4 for s in page.staves.values() if len(s.line_ys) == 5
@@ -437,7 +494,11 @@ def page_layout(page: Page, mei: str, settings: dict | None = None) -> PageLayou
             continue
         broken = kind.endswith(("dashed", "dotted"))  # a dash or dot apart is still one stroke
         spans = _merge([(b[1], b[3]) for _, b in _strokes(lab)], space if broken else GAP_PX)
-        staves = sorted(by_measure[mid].items(), key=lambda t: t[1].line_ys[0])
+        rows = sorted(
+            ((staff_n[sid], page.staves[sid]) for sid in page.measures[mid]["staves"]),
+            key=lambda row: row[1].line_ys[0],
+        )
+        staves = [(n, st) for n, st in rows if len(st.line_ys) == 5]
         connects = [
             [
                 n
@@ -448,7 +509,9 @@ def page_layout(page: Page, mei: str, settings: dict | None = None) -> PageLayou
             for y0, y1 in spans
         ]
         x = (lab.box[0] + lab.box[2]) / 2
-        bl = Barline(lab.id, lab.system, mid, side, kind, x, lab.box, spans, connects, [])
+        score = next(mei_measure[mid].iterancestors(f"{staffpos.MEI}score"))
+        marks = _mark_spans(spans, dict(rows), through_by_score[score], mei_measure[mid])
+        bl = Barline(lab.id, lab.system, mid, side, kind, x, lab.box, spans, connects, [], marks)
         bl.separates = sorted({n for c in connects for n in c})
         barlines.append(bl)
         if kind == "start":
@@ -493,11 +556,17 @@ def page_layout(page: Page, mei: str, settings: dict | None = None) -> PageLayou
             return "other"
         if lab.cls in ("other:pgHead", "other:pgFoot"):
             return HEAD_ROLES.get(rend_label, "other")
+        if lab.cls in ("other:label", "other:labelAbbr") and lab.id in by_id:
+            parent = by_id[lab.id].getparent().tag
+            if parent == f"{staffpos.MEI}verse":
+                return "lyric"
+            if parent not in (f"{staffpos.MEI}staffGrp", f"{staffpos.MEI}staffDef"):
+                return "other"
         return TEXT_ROLES.get(lab.cls, "other")
 
     def run(role, text, box, lab):
         staves = []
-        if lab is not None and lab.cls in ("other:label", "other:labelAbbr"):
+        if role in ("instrument_name", "instrument_name_abbreviated"):
             staves = _name_staves(lab.cls, text, box, rows_of.get(lab.system, []), names)
         elif lab is not None and lab.staff in staff_n:
             staves = [staff_n[lab.staff]]
@@ -520,7 +589,7 @@ def page_layout(page: Page, mei: str, settings: dict | None = None) -> PageLayou
     with_text = {id(p.owner) for p in page.texts}
     for lab in page.labels:
         if lab.cls in TEXT_ROLES and id(lab) not in with_text and lab.id in by_id:
-            texts.append(run(TEXT_ROLES[lab.cls], _text(by_id[lab.id]), lab.box, lab))
+            texts.append(run(role_of(lab), _text(by_id[lab.id]), lab.box, lab))
 
     boxes = [lab.box for lab in page.labels] + [s.ink for s in systems] + [t.box for t in texts]
     fits = all(
