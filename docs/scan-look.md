@@ -190,4 +190,4 @@ From the repository root, with `SCORISTA_DATA` and `SCORISTA_LOGS` exported, one
 - Beam spacing needs a Verovio change or an SVG edit that moves secondary beams and lengthens stems.
 - The fast path reaches its page target only when the page is rendered near its final staff space; rendering at 300 dpi and scaling up by half doubles the output pixels.
 - The renders' content density is a layout matter (`pagesettings`), not a look matter.
-- The layout loader (`scorista.scanaug`) cannot use the engraved or inked presets: it has no OpenCV version of their keyed print steps, drops every threshold below 9 px per space, and stores its training pages at 12 px per space or less, where the print stage's sub-pixel spread, thinning and edge bumps do nothing.
+- Closed 2026-12-05: the layout loader could not use the engraved or inked presets (no OpenCV version of their keyed print steps, training pages stored at 12 px per space or less). The print is now made offline at 30 px per space and stored as versions of each page; the loader draws only the geometry (`docs/layout/versions.md`).

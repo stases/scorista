@@ -38,7 +38,8 @@ for stale statistics.
 
 What differs between detectors trained with this script is a `Task`: `READER` here, the layout
 detector's in `scorista.layout.train`. A task can add scan damage drawn afresh for every
-training image (`Task.damage`, a `scorista.scanaug.ScanDamage`; off for the reader).
+training image (`Task.damage`, a `scorista.scanaug.ScanDamage` or a
+`scorista.layout.versions.VersionMix`; off for the reader).
 """
 
 from __future__ import annotations
@@ -128,7 +129,7 @@ class Task:
     sample_every = SAMPLE_EVERY
     bn_images = BN_STRIPS
     group_section = True  # log the `groups` section
-    damage = None  # scorista.scanaug.ScanDamage drawn for every training image, or None
+    damage = None  # drawn for every training image (ScanDamage or VersionMix), or None
     staff_spaces: dict | None = None  # {image stem: staff space px}, needed with `damage`
     keep_predictions = False  # the validator keeps each image's boxes (`StripValidator.kept`)
     received_every: int | None = None  # steps between dumps of training batches as received
@@ -471,9 +472,10 @@ def strip_classes():
                 seed.append(self.epoch)
             label = deepcopy(self.labels[index])
             label.pop("shape", None)
-            raw = np.load(raw_path(Path(self.im_files[index])), mmap_mode="r")
-            stem = Path(self.im_files[index]).stem
-            label = damage_label(label, raw, self.damage, self.staff_spaces[stem], seed)
+            image = Path(self.im_files[index])
+            raw = np.load(raw_path(image), mmap_mode="r")
+            space = self.staff_spaces[image.stem]
+            label = damage_label(label, raw, image, self.damage, space, seed)
             label["rect_shape"] = rect = self.batch_shapes[self.batch[index]]
             assert label["img"].shape[0] <= rect[0] and label["img"].shape[1] <= rect[1]
             return self.update_labels_info(label)
@@ -510,21 +512,18 @@ def strip_classes():
             fraction=fraction,
         )
 
-    def damage_label(label, raw, damage, staff_space: float, seed) -> dict:
+    def damage_label(label, raw, image, damage, staff_space: float, seed) -> dict:
         """Fill a YOLO label dict (normalised xywh boxes) with the damaged page and its moved
-        boxes. Recipes never cut a box (`ScanDamage.draw_on_page`) and never enlarge the page
-        beyond its stored size."""
+        boxes (`damage.sample` of the stored page `raw` at path `image`). Recipes never cut a
+        box (`ScanDamage.draw_on_page`) and never enlarge the page beyond its stored size."""
         import cv2
 
         from scorista import scanaug
 
         rng = np.random.default_rng(seed)
-        h, w = raw.shape
-        b = label["bboxes"] * [w, h, w, h]
-        xyxy = np.column_stack([b[:, :2] - b[:, 2:] / 2, b[:, :2] + b[:, 2:] / 2])
-        recipe = damage.draw_on_page((w, h), staff_space, xyxy, rng, staff_space / 1.02)
-        gray = scanaug.apply(np.asarray(raw), recipe, rng)
-        boxes, keep = scanaug.map_boxes(recipe.geometry, xyxy)
+        gray, boxes, keep, recipe, record = damage.sample(
+            raw, image, label["cls"], label["bboxes"], staff_space, rng
+        )
         H, W = gray.shape
         xywh = np.column_stack([(boxes[:, :2] + boxes[:, 2:]) / 2, boxes[:, 2:] - boxes[:, :2]])
         label["bboxes"] = (xywh / [W, H, W, H])[keep].astype(np.float32)
@@ -536,7 +535,10 @@ def strip_classes():
         label["damage"] = {
             "seed": list(seed),
             "staff_space": scale.target_staff_space,
-            "clean": len(recipe.steps) == 1,
+            "clean": record["version"] == "clean",
+            "scale_only": len(recipe.steps) == 1,
+            "geometry_fallback": record["fallback"],
+            "version": record["version"],
             "boxes_dropped": int((~keep).sum()),
         }
         return label
@@ -1182,6 +1184,11 @@ def damage_scalars(records: list[dict]) -> dict:
         "train/damage_staff_space_p50": float(np.percentile(space, 50)),
         "train/damage_staff_space_p95": float(np.percentile(space, 95)),
         "train/damage_clean_share": float(np.mean([r["clean"] for r in records])),
+        "train/damage_fallback_share": float(np.mean([r["geometry_fallback"] for r in records])),
+        **{
+            f"train/damage_share_{v}": float(np.mean([r["version"] == v for r in records]))
+            for v in sorted({r["version"] for r in records})
+        },
         "train/damage_boxes_dropped": int(sum(r["boxes_dropped"] for r in records)),
     }
 
