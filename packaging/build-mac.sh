@@ -86,7 +86,7 @@ stage "sign: ad hoc, from the inside out"
 # deepest first; then the app. Nothing in the app may change after this.
 find "$app/Contents" -type f -print0 \
   | xargs -0 file -N -F $'\t' \
-  | awk -F '\t' '$2 ~ /Mach-O/ {print $1}' \
+  | awk -F '\t' '$2 ~ /Mach-O/ && $1 !~ /\(for architecture / {print $1}' \
   | awk -F / '{print NF "\t" $0}' | sort -rn -k1,1 | cut -f2- > "$out/macho.txt"
 echo "$(wc -l < "$out/macho.txt" | tr -d ' ') Mach-O files"
 while IFS= read -r file; do
@@ -104,7 +104,12 @@ if [[ $mode == dmg ]]; then
   staging=$(mktemp -d)
   ditto "$app" "$staging/Scorista.app"
   ln -s /Applications "$staging/Applications"
-  hdiutil create -volname Scorista -srcfolder "$staging" -fs HFS+ -format UDZO -ov "$out/$name.dmg"
+  # hdiutil sometimes fails with "Resource busy" right after the copy; it works when tried again.
+  for attempt in 1 2 3; do
+    hdiutil create -volname Scorista -srcfolder "$staging" -fs HFS+ -format UDZO -ov "$out/$name.dmg" && break
+    [[ $attempt == 3 ]] && exit 1
+    sleep 5
+  done
   rm -rf "$staging"
   ditto -c -k --keepParent "$app" "$out/$name.zip"
   ls -l "$out/$name.dmg" "$out/$name.zip"

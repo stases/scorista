@@ -15,6 +15,7 @@ import argparse
 import hashlib
 import json
 import os
+import secrets
 import shutil
 import socket
 import subprocess
@@ -22,12 +23,14 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 EXPECTED = HERE / "expected.json"
+REFERENCE = HERE / "reference"  # marks and MusicXML of the Linux run
 
 
 def free_port() -> int:
@@ -39,9 +42,11 @@ def free_port() -> int:
 class Engine:
     """The engine as a child process, with its stdout read line by line and its memory sampled."""
 
-    def __init__(self, cmd: list[str], log: Path):
+    def __init__(self, cmd: list[str], log: Path, env: dict | None = None):
         self.log = log.open("w")
-        self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=self.log, text=True)
+        self.proc = subprocess.Popen(
+            cmd, stdout=subprocess.PIPE, stderr=self.log, text=True, env=env
+        )
         self.lines: list[str] = []
         self.peak_kb = 0
         threading.Thread(target=self._read, daemon=True).start()
@@ -133,28 +138,153 @@ def run_fake(engine_dir: Path, out: Path) -> dict:
     }
 
 
+INPUTS = {"page.png": "image/png", "pages.pdf": "application/pdf"}
+BOX_TOLERANCE = 1.0  # pixels
+SCORE_TOLERANCE = 0.01
+
+
+def read_input(engine_dir: Path, models: Path, name: str, out: Path, env: dict) -> dict:
+    """One engine with a fresh project reads one input; its marks and MusicXML go to `out`."""
+    project = Path(tempfile.mkdtemp(prefix="smoke project ")) / "project"
+    token = secrets.token_hex(16)
+    cmd = [str(engine_dir / "bin" / "scorista-engine"), "--project", str(project)]
+    cmd += ["--models", str(models), "--port", "0", "--token", token]
+    cmd += ["--parent-pid", str(os.getpid())]
+    out.mkdir(parents=True, exist_ok=True)
+    t0 = time.monotonic()
+    engine = Engine(cmd, out / "engine.log", env)
+    try:
+        port = json.loads(engine.wait_for(lambda line: line.startswith("{"), 300))["port"]
+        started = time.monotonic() - t0
+        try:
+            call(port, "/project")
+            refused = None
+        except urllib.error.HTTPError as e:
+            refused = e.code
+        auth = {"X-Scorista-Token": token}
+        body = (HERE / name).read_bytes()
+        answer = json.loads(
+            call(port, f"/pages?name={name}", {**auth, "Content-Type": INPUTS[name]}, "POST", body)
+        )
+        job = answer["job"]
+        while job["state"] not in ("done", "failed"):
+            time.sleep(0.5)
+            job = json.loads(call(port, f"/jobs/{job['id']}", auth))
+        if job["state"] == "failed":
+            raise RuntimeError(f"reading {name} failed: {job['error']}")
+        for pid in answer["pages"]:
+            (out / f"{pid}.symbols.json").write_bytes(call(port, f"/pages/{pid}/symbols", auth))
+        xml = call(port, "/musicxml", auth)
+    finally:
+        engine.stop()
+        shutil.rmtree(project.parent, ignore_errors=True)
+    (out / "score.musicxml").write_bytes(xml)
+    return {
+        "start_seconds": round(started, 2),
+        "read_seconds": round(job["seconds"], 2),
+        "seconds_per_page": round(job["seconds"] / len(answer["pages"]), 2),
+        "peak_rss_mb": round(engine.peak_kb / 1024, 1),
+        "pages": answer["pages"],
+        "without_token": refused,
+        "musicxml": musicxml_counts(xml),
+    }
+
+
+def compare_marks(ours: Path, reference: Path) -> list[str]:
+    """Differences between the marks of two runs: same classes, staves, cells and positions in
+    the same order; boxes within BOX_TOLERANCE pixels, scores within SCORE_TOLERANCE."""
+    a = json.loads(ours.read_text())["marks"]
+    b = json.loads(reference.read_text())["marks"]
+    if len(a) != len(b):
+        return [f"{ours.name}: {len(a)} marks, reference {len(b)}"]
+    diffs = []
+    for i, (m, r) in enumerate(zip(a, b)):
+        for key in ("cls", "staff", "cell", "position"):
+            if m[key] != r[key]:
+                diffs.append(f"{ours.name} mark {i} {key}: {m[key]} vs {r[key]}")
+        box = max(abs(x - y) for x, y in zip(m["box"], r["box"]))
+        if box > BOX_TOLERANCE:
+            diffs.append(f"{ours.name} mark {i} box differs by {box:.2f} px")
+        if abs((m["score"] or 0) - (r["score"] or 0)) > SCORE_TOLERANCE:
+            diffs.append(f"{ours.name} mark {i} score: {m['score']} vs {r['score']}")
+    return diffs
+
+
+def parity(run: Path, reference: Path) -> list[str]:
+    diffs = []
+    for f in sorted(reference.glob("*.symbols.json")):
+        diffs += compare_marks(run / f.name, f)
+    if (run / "score.musicxml").read_bytes() != (reference / "score.musicxml").read_bytes():
+        diffs.append("MusicXML differs from the reference")
+    return diffs
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--engine", required=True, type=Path)
+    ap.add_argument("--models", type=Path)
     ap.add_argument("--out", required=True, type=Path)
     ap.add_argument("--fake", action="store_true")
+    ap.add_argument("--coreml", action="store_true", help="also read page.png with CoreML")
     ap.add_argument("--write-expected", action="store_true")
     args = ap.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
-
     result = {"platform": sys.platform, "machine": os.uname().machine}
-    result["fake"] = run_fake(args.engine, args.out)
-
     failures = []
-    if args.write_expected:
-        expected = {"fake": {"musicxml": result["fake"]["musicxml"]}}
-        EXPECTED.write_text(json.dumps(expected, indent=1) + "\n")
+
+    if args.fake:
+        result["fake"] = run_fake(args.engine, args.out)
+        if args.write_expected:
+            expected = {"fake": {"musicxml": result["fake"]["musicxml"]}}
+            EXPECTED.write_text(json.dumps(expected, indent=1) + "\n")
+        else:
+            expected = json.loads(EXPECTED.read_text())
+            want, got = expected["fake"]["musicxml"], result["fake"]["musicxml"]
+            for key in ("parts", "measures", "notes", "rests", "sha256"):
+                if want[key] != got[key]:
+                    failures.append(f"fake musicxml {key}: expected {want[key]}, got {got[key]}")
     else:
-        expected = json.loads(EXPECTED.read_text())
-        want, got = expected["fake"]["musicxml"], result["fake"]["musicxml"]
-        for key in ("parts", "measures", "notes", "rests", "sha256"):
-            if want[key] != got[key]:
-                failures.append(f"fake musicxml {key}: expected {want[key]}, got {got[key]}")
+        manifest = json.loads((args.models / "manifest.json").read_text())
+        result["models"] = {k: f"{manifest[k]['name']} {manifest[k]['version']}" for k in ("layout", "reader")}
+        cpu = {**os.environ, "SCORISTA_PROVIDER": "cpu"}
+        for name in INPUTS:
+            run = args.out / name
+            result[name] = read_input(args.engine, args.models, name, run, cpu)
+            if result[name]["without_token"] not in (401, 403):
+                failures.append(f"{name}: a request without token got {result[name]['without_token']}")
+            if args.write_expected:
+                reference = REFERENCE / name
+                shutil.rmtree(reference, ignore_errors=True)
+                shutil.copytree(run, reference, ignore=shutil.ignore_patterns("engine.log"))
+            else:
+                diffs = parity(run, REFERENCE / name)
+                result[name]["parity"] = diffs or "same marks and MusicXML as the reference"
+                failures += diffs
+        if args.write_expected:
+            expected = {"models": result["models"]}
+            expected |= {name: {"musicxml": result[name]["musicxml"]} for name in INPUTS}
+            EXPECTED.write_text(json.dumps(expected, indent=1) + "\n")
+        else:
+            expected = json.loads(EXPECTED.read_text())
+            if expected["models"] != result["models"]:
+                failures.append(f"models {result['models']}, expected {expected['models']}")
+            for name in INPUTS:
+                want, got = expected[name]["musicxml"], result[name]["musicxml"]
+                for key in ("parts", "measures", "notes", "rests"):
+                    if want[key] != got[key]:
+                        failures.append(f"{name} {key}: expected {want[key]}, got {got[key]}")
+        if args.coreml:
+            # Reported, never a failure: CoreML is used only where it gives the CPU's results.
+            run = args.out / "coreml" / "page.png"
+            env = {**os.environ, "SCORISTA_PROVIDER": "coreml"}
+            try:
+                result["coreml"] = read_input(args.engine, args.models, "page.png", run, env)
+                diffs = parity(run, args.out / "page.png")
+                result["coreml"]["same_as_cpu"] = not diffs
+                result["coreml"]["differences"] = diffs[:20]
+            except Exception as e:  # noqa: BLE001 - reported, not failed
+                result["coreml"] = {"error": repr(e)}
+
     result["failures"] = failures
     (args.out / "summary.json").write_text(json.dumps(result, indent=1) + "\n")
     print(json.dumps(result, indent=1))

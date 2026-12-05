@@ -1,0 +1,69 @@
+# Installing Scorista on a Mac
+
+Scorista runs on Macs with Apple silicon (M1 or later). Everything it needs is inside the app: the reading engine and both models. It reads your files on the Mac and sends nothing anywhere.
+
+## Download
+
+The app comes as `Scorista-<version>-arm64.dmg`. Take it from the Releases page of the scorista repository on GitHub, under the newest `app-v…` release. Between releases, every build of the workflow "Mac app" keeps its disk image for 30 days: open the repository's Actions tab, click the newest green run of "Mac app", and download the file under Artifacts at the bottom of the page (it arrives as a zip holding the dmg; double-click it).
+
+When GitHub cannot build it, build it on the Mac itself, as described at the end.
+
+## Install
+
+Double-click the dmg and drag Scorista onto the Applications folder in its window. Then eject the disk image.
+
+## The first open
+
+The app is not signed with an Apple developer certificate, so macOS refuses the first open of a downloaded copy. Right-click and Open no longer gets past this on current macOS. Do this once:
+
+1. Double-click Scorista in Applications. macOS says it cannot verify the app. Click Done.
+2. Open System Settings, then Privacy & Security, and scroll down to Security. It says that Scorista was blocked. Click Open Anyway and confirm with your password or Touch ID.
+3. Click Open Anyway in the dialog that follows.
+
+From then on Scorista opens like any other app. Instead of these steps you can remove the download mark in Terminal and then open the app normally:
+
+```
+xattr -dr com.apple.quarantine /Applications/Scorista.app
+```
+
+## Your documents
+
+Each document you open in Scorista is kept as a project folder here:
+
+```
+open ~/Library/Application\ Support/Scorista/projects
+```
+
+## Update
+
+Download the new dmg and drag Scorista onto Applications again; choose Replace. Your documents stay where they are. A downloaded update needs the first-open step again.
+
+## Remove
+
+Drag Scorista from Applications to the Trash. To remove your documents and settings as well:
+
+```
+rm -rf ~/Library/Application\ Support/Scorista
+```
+
+## The log
+
+When a reading fails, the app offers its log. You can also open it directly:
+
+```
+open ~/Library/Logs/Scorista
+```
+
+## Known limits
+
+The app reads printed scores; handwriting is not supported. Correcting what it read (the edit mode) is not in this version. The app is built and tested on GitHub's Mac machines, not on every macOS version.
+
+## Building it on your Mac
+
+You need Node.js 22 or later (from nodejs.org) and uv (from astral.sh/uv); git and the rest come with macOS and its command line tools. From the repository folder, one command builds the app, signs it for this Mac and installs it in /Applications:
+
+```
+packaging/build-mac.sh
+```
+
+The build fetches the models from the repository's `models` branch and downloads its own Python, so it needs the network; it takes about ten minutes. A copy built this way opens without the first-open step.

@@ -23,11 +23,11 @@ bad() { echo "FAIL $*"; fail=1; }
 
 engine_left() { pgrep -fl 'scorista-engine|scorista\.service' || true; }
 
-quit_app() {  # $1: pid of the app's main process
-  osascript -e 'tell application id "org.scorista.viewer" to quit' || true
-  for _ in $(seq 30); do kill -0 "$1" 2>/dev/null || return 0; sleep 0.5; done
-  echo "the app did not quit within 15 s; killing it"
+quit_app() {  # $1: pid of the app's main process; SIGTERM makes Electron quit as from the menu
   kill "$1"
+  for _ in $(seq 30); do kill -0 "$1" 2>/dev/null || return 0; sleep 0.5; done
+  echo "the app did not quit within 15 s of SIGTERM; killing it"
+  kill -9 "$1"
 }
 
 case $step in
