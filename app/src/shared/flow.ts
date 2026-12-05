@@ -160,6 +160,7 @@ export function plainError(message: string): string {
   if (/image; send PDF, PNG, JPEG or TIFF/i.test(message)) return 'Images are read as PNG, JPEG or TIFF.';
   if (/not a readable PDF|not a PDF|unsupported|cannot identify image|not an image|Content-Type/i.test(message)) return 'This file is not a PDF or an image.';
   if (/has no pages/i.test(message)) return 'The file has no pages.';
+  if (/no page could be read/i.test(message)) return 'No page of this file could be read.';
   if (/no staff lines found|no staves/i.test(message)) return 'No music was found in it.';
   if (/too large|at most \d+ (pages|px)|per upload/i.test(message)) return 'The file is too large to read.';
   if (/already open/i.test(message)) return message;
@@ -168,6 +169,9 @@ export function plainError(message: string): string {
   if (/cannot be opened/i.test(message)) return 'The file cannot be opened.';
   return 'Something in this file could not be read.';
 }
+
+/** Whether a page has music that was read: it has a reading and is part of the MusicXML. */
+export const hasReading = (s: { state: string }) => s.state !== 'no_music' && s.state !== 'not_read';
 
 export const pagesLabel = (n: number) => `${n} ${n === 1 ? 'page' : 'pages'}`;
 

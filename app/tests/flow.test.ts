@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
-  cellsToCheck, duration, engravedPages, groupFiles, plainError, imagesName, matchBars, pageOfJob, scanColumns, secondsLeft, shortDate, type Column,
+  cellsToCheck, duration, engravedPages, hasReading, groupFiles, plainError, imagesName, matchBars, pageOfJob, scanColumns, secondsLeft, shortDate, type Column,
 } from '../src/shared/flow';
 import type { Job, Layout } from '../src/shared/stage';
 import { readingLabel } from '../src/renderer/flow/Start';
@@ -110,6 +110,11 @@ describe('bars of the scan and of the engraving', () => {
     expect(off.toColumn.slice(0, 4)).toEqual([null, null, null, null]);
     expect(off.toColumn.slice(4)).toEqual([[1, 0], [1, 1], [1, 2]]);
     expect(matchBars(columns, [6]).toColumn).toEqual([null, null, null, null, null, null]);
+  });
+
+  it('tells pages with a reading from pages without music or not read', () => {
+    expect(['read', 'edited', 'accepted', 'no_music', 'not_read'].map((state) => hasReading({ state }))).toEqual([true, true, true, false, false]);
+    expect(plainError('no page could be read: RuntimeError: x')).toBe('No page of this file could be read.');
   });
 
   it('marks to check only the kinds that say the rhythm does not work', () => {

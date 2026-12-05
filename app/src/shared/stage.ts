@@ -193,7 +193,9 @@ export interface TextFile extends Header {
   blocks: { block: string; string: string; role: TextRole; by: By; score: number | null }[];
 }
 
-export type PageState = 'read' | 'edited' | 'accepted';
+/** A page's state; `no_music` (no staff on it) and `not_read` (a model, assembly or validation failed on it) are kept
+ * with their image, left out of the MusicXML, and cannot be edited. */
+export type PageState = 'read' | 'edited' | 'accepted' | 'no_music' | 'not_read';
 
 export interface PageSummary {
   /** The page's folder: four digits. */
@@ -203,6 +205,8 @@ export interface PageSummary {
   width: number;
   height: number;
   state: PageState;
+  /** Why a page was not read (technical, the engine's words); null for the other states. */
+  reason?: string | null;
   /** Stages that are out of date because their code is missing: "events", "flags". */
   stale: string[];
   /** Staves whose lines changed without being read again. */

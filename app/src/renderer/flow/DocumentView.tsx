@@ -5,7 +5,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Command, FlowApi, ScoristaApi } from '../../shared/api';
-import { active, cellsToCheck, duration, engravedPages, plainError, scanColumns, type Column, type DocumentInfo, type EngineState, type ExportFormat, type Reading } from '../../shared/flow';
+import { active, cellsToCheck, duration, engravedPages, hasReading, plainError, scanColumns, type Column, type DocumentInfo, type EngineState, type ExportFormat, type Reading } from '../../shared/flow';
 import type { ServiceResponse } from '../../shared/service';
 import type { Box, Flag, Layout, Project, Symbols } from '../../shared/stage';
 import { icon, PageStepper, ThemeButton } from '../Toolbar';
@@ -47,6 +47,12 @@ function refusal(r: ServiceResponse): string {
     return `The engine answered ${r.status}.`;
   }
 }
+
+/** The layout of a page that has none: no systems, cells or text. */
+const emptyLayout = (page: string): Layout => ({
+  format: 'scorista-layout', version: 1, page, kind: 'prediction', producer: { kind: 'model', name: '', version: '' }, edited_by: [],
+  systems: [], cells: [], text_blocks: [],
+});
 
 const ZOOMS = [0.6, 0.8, 1, 1.25, 1.6, 2, 2.5, 3];
 
@@ -92,10 +98,15 @@ export function DocumentView(p: Props) {
     let current = true;
     for (const s of project?.pages ?? []) {
       if (pages.has(s.id)) continue;
-      Promise.all([json<Layout>(`/pages/${s.id}/layout`), json<{ flags: Flag[] }>(`/pages/${s.id}/flags`).catch(() => ({ flags: [] }))])
+      // A page without music or not read has no flags, and may have no layout.
+      const read = hasReading(s);
+      Promise.all([
+        read ? json<Layout>(`/pages/${s.id}/layout`) : json<Layout>(`/pages/${s.id}/layout`).catch(() => emptyLayout(s.page)),
+        read ? json<{ flags: Flag[] }>(`/pages/${s.id}/flags`).catch(() => ({ flags: [] })) : { flags: [] },
+      ])
         .then(([layout, flags]) => {
           if (!current) return;
-          const columns = scanColumns(layout);
+          const columns = read ? scanColumns(layout) : [];
           setPages((old) => new Map(old).set(s.id, { layout, columns, checks: cellsToCheck(flags.flags) }));
         }, (e: unknown) => current && setLoadError(message(e)));
     }
@@ -175,7 +186,7 @@ export function DocumentView(p: Props) {
   const ready = summaries.every((s) => pages.has(s.id));
   const engravedPage = useMemo(() => {
     if (!ready || !engraving || 'error' in engraving) return null;
-    const bars = summaries.map((s) => pages.get(s.id)!.columns.flat().reduce((n, c) => n + c.count, 0));
+    const bars = summaries.map((s) => (hasReading(s) ? pages.get(s.id)!.columns.flat().reduce((n, c) => n + c.count, 0) : 0));
     return engravedPages(bars, engraving.pages)[Math.min(selected, summaries.length - 1)];
   }, [ready, engraving, summaries, pages, selected]);
 
@@ -245,6 +256,7 @@ export function DocumentView(p: Props) {
   const display = Math.max(200, Math.round(panes.width * zoom));
   const k = summary ? display / summary.width : 1;
   const noStaves = data && data.layout.systems.length === 0;
+  const skipped = summaries.filter((s) => !hasReading(s)).length;
   const [hoverCell, setHoverCell] = useState<string | null>(null);
   const onScanHover = (cell: string | null) => {
     setHoverCell(cell);
@@ -254,7 +266,9 @@ export function DocumentView(p: Props) {
 
   let reader: ReactNode;
   if (!summary || !data) reader = null;
-  else if (noStaves) reader = <Note>No staves found on this page</Note>;
+  else if (summary.state === 'no_music') reader = <Note>No music on this page</Note>;
+  else if (summary.state === 'not_read') reader = <Note title={summary.reason ?? undefined}>This page could not be read</Note>;
+  else if (noStaves) reader = <Note>No music on this page</Note>;
   else if (view === 'boxes') {
     reader = (
       <ScanView image={imageOf(summary.id)} width={summary.width} height={summary.height} display={display} layout={data.layout}
@@ -317,7 +331,7 @@ export function DocumentView(p: Props) {
             const d = pages.get(s.id);
             return (
               <Thumb key={s.id} index={i} selected={i === selected} image={imageOf(s.id)} onVisible={() => loadImage(s.id)}
-                ratio={s.height / s.width} checks={reading ? 0 : d?.checks.size ?? 0} empty={!!d && d.layout.systems.length === 0}
+                ratio={s.height / s.width} checks={reading ? 0 : d?.checks.size ?? 0} state={s.state} reason={s.reason ?? null}
                 onClick={() => goTo(i)} />
             );
           })}
@@ -327,6 +341,7 @@ export function DocumentView(p: Props) {
               <span className="number">{summaries.length + i + 1}</span>
             </div>
           ))}
+          {skipped > 0 && !reading && <div className="skipped">{skipped === 1 ? '1 page skipped' : `${skipped} pages skipped`}</div>}
           {summaries.length > 0 && errors.map((e, i) => (
             <div key={i} className="file-error"><span>{e.file} cannot be read</span><span className="muted">{plainError(e.message)}</span></div>
           ))}
@@ -359,9 +374,9 @@ export function DocumentView(p: Props) {
   );
 }
 
-function Note({ children, detail, muted }: { children: ReactNode; detail?: string; muted?: boolean }) {
+function Note({ children, detail, muted, title }: { children: ReactNode; detail?: string; muted?: boolean; title?: string }) {
   return (
-    <div className={muted ? 'pane-note muted' : 'pane-note'}>
+    <div className={muted ? 'pane-note muted' : 'pane-note'} title={title}>
       <div>{children}</div>
       {detail && <div className="muted detail">{detail}</div>}
     </div>
@@ -391,7 +406,10 @@ function BackButton({ onBack }: { onBack(): void }) {
   );
 }
 
-function Thumb(p: { index: number; selected: boolean; image: string | null; ratio: number; checks: number; empty: boolean; onVisible(): void; onClick(): void }) {
+function Thumb(p: {
+  index: number; selected: boolean; image: string | null; ratio: number; checks: number; state: string; reason: string | null;
+  onVisible(): void; onClick(): void;
+}) {
   const ref = useRef<HTMLButtonElement>(null);
   const { onVisible } = p;
   useEffect(() => {
@@ -404,7 +422,10 @@ function Thumb(p: { index: number; selected: boolean; image: string | null; rati
       <div className="paper" style={{ aspectRatio: `1 / ${p.ratio}` }}>
         {p.image && <img src={p.image} alt="" draggable={false} />}
       </div>
-      <span className="number">{p.empty ? `${p.index + 1} · No staves` : p.checks ? `${p.index + 1} · ${p.checks} to check` : p.index + 1}</span>
+      <span className="number" title={p.state === 'not_read' ? p.reason ?? undefined : undefined}>
+        {p.state === 'no_music' ? `${p.index + 1} · no music` : p.state === 'not_read' ? `${p.index + 1} · not read`
+          : p.checks ? `${p.index + 1} · ${p.checks} to check` : p.index + 1}
+      </span>
     </button>
   );
 }

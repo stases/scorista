@@ -518,3 +518,4 @@ html, body, #root { margin: 0; height: 100%; }
 .pane-note .detail { font-size: 12px; overflow-wrap: anywhere; }
 .file-errors { display: flex; flex-direction: column; align-items: center; gap: 18px; }
 .file-errors .another { height: 30px; padding: 0 16px; }
+.strip .skipped { font-size: 11.5px; color: var(--muted); text-align: center; }
