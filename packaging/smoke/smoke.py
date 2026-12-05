@@ -38,6 +38,7 @@ REFERENCE = HERE / "reference"  # marks and MusicXML of the Linux run
 INPUTS = {"page.png": "image/png", "pages.pdf": "application/pdf"}
 BOX_TOLERANCE = 1.0  # pixels
 SCORE_TOLERANCE = 0.01
+READ_LIMIT = 300  # seconds for one input
 LSOF = shutil.which("lsof")
 
 
@@ -146,7 +147,10 @@ def read_input(engine_dir: Path, models: Path, name: str, out: Path, provider: s
         call(port, token, "POST", "/projects", {"folder": "smoke"})
         answer = call(port, token, "POST", f"/pages?name={name}", (HERE / name).read_bytes(), INPUTS[name])
         job = answer["job"]
+        deadline = time.monotonic() + READ_LIMIT
         while job["state"] not in ("done", "failed"):
+            if time.monotonic() > deadline:
+                raise RuntimeError(f"reading {name} took more than {READ_LIMIT} s")
             time.sleep(0.2)
             job = call(port, token, "GET", f"/jobs/{job['id']}")
         if job["state"] == "failed":
