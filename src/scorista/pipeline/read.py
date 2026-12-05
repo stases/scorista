@@ -60,6 +60,21 @@ class Models:
         return self.reader.read_page(gray, staves)
 
 
+def load_models(folder: str | Path, device: str | None = None, threads: int | None = None):
+    """The models of a models folder: ONNX Runtime (`scorista.infer`) when it holds a
+    manifest.json, else torch on `device` from its `layout.pt` and `reader.pt` (the cluster).
+    `threads` is for ONNX Runtime only."""
+    folder = Path(folder)
+    if (folder / "manifest.json").exists():
+        from scorista import infer
+
+        return infer.load(folder, threads=threads)
+    weights = [folder / "layout.pt", folder / "reader.pt"]
+    if not all(w.is_file() for w in weights):
+        raise FileNotFoundError(f"{folder} holds neither manifest.json nor layout.pt and reader.pt")
+    return Models(*(w.resolve() for w in weights), device)
+
+
 def to_reader_staff(st: dict):
     from scorista.reader.predict import Staff
 

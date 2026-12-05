@@ -80,31 +80,44 @@ class LayoutModel:
         from ultralytics.utils.nms import non_max_suppression
 
         gray = page.convert("L")
-        space = space or estimate_staff_space(np.asarray(gray))
-        k = scale_for(gray.width, gray.height, space)
-        size = (max(1, round(gray.width * k)), max(1, round(gray.height * k)))
-        small = np.asarray(gray.resize(size, Image.Resampling.LANCZOS))
-        stride = max(int(self.model.stride.max()), 32)
-        h, w = (math.ceil(v / stride) * stride for v in small.shape)
-        batch = np.full((1, h, w, 3), PAD_VALUE, dtype=np.uint8)
-        batch[0, : small.shape[0], : small.shape[1]] = small[:, :, None]
+        batch, size, space = prepare(gray, space, max(int(self.model.stride.max()), 32))
         x = torch.from_numpy(batch).to(self.device).permute(0, 3, 1, 2).float() / 255
         with torch.no_grad(), torch.autocast(self.device.type, enabled=self.device.type == "cuda"):
             preds = self.model(x)
         rows = non_max_suppression(preds, score_min, 0.7, max_det=MAX_DET, end2end=self.end2end)
-        sx, sy = gray.width / size[0], gray.height / size[1]
-        out = []
-        for x0, y0, x1, y1, score, c in rows[0][:, :6].float().cpu().numpy().tolist():
-            box = [
-                max(0.0, x0 * sx),
-                max(0.0, y0 * sy),
-                min(float(gray.width), x1 * sx),
-                min(float(gray.height), y1 * sy),
-            ]
-            if box[2] > box[0] and box[3] > box[1]:
-                out.append({"cls": self.names[int(c)], "box": box, "score": round(score, 4)})
-        out.sort(key=lambda d: -d["score"])
-        return out, space
+        return to_page(rows[0][:, :6].float().cpu().numpy(), self.names, gray.size, size), space
+
+
+def prepare(gray: Image.Image, space: float | None, stride: int = 32):
+    """(the model's input as one uint8 image (1, h, w, 3), the scaled page size, the staff space
+    used): the page scaled to STAFF_SPACE px per staff space (`scale_for`), padded with
+    PAD_VALUE at the bottom and right to a multiple of `stride`."""
+    space = space or estimate_staff_space(np.asarray(gray))
+    k = scale_for(gray.width, gray.height, space)
+    size = (max(1, round(gray.width * k)), max(1, round(gray.height * k)))
+    small = np.asarray(gray.resize(size, Image.Resampling.LANCZOS))
+    h, w = (math.ceil(v / stride) * stride for v in small.shape)
+    batch = np.full((1, h, w, 3), PAD_VALUE, dtype=np.uint8)
+    batch[0, : small.shape[0], : small.shape[1]] = small[:, :, None]
+    return batch, size, space
+
+
+def to_page(rows: np.ndarray, names: dict[int, str], page_size, size) -> list[dict]:
+    """Rows x0 y0 x1 y1 score class in the scaled page (`prepare`) to boxes in page pixels,
+    clipped to the page, best first."""
+    sx, sy = page_size[0] / size[0], page_size[1] / size[1]
+    out = []
+    for x0, y0, x1, y1, score, c in rows.tolist():
+        box = [
+            max(0.0, x0 * sx),
+            max(0.0, y0 * sy),
+            min(float(page_size[0]), x1 * sx),
+            min(float(page_size[1]), y1 * sy),
+        ]
+        if box[2] > box[0] and box[3] > box[1]:
+            out.append({"cls": names[int(c)], "box": box, "score": round(score, 4)})
+    out.sort(key=lambda d: -d["score"])
+    return out
 
 
 def main(argv=None) -> int:
