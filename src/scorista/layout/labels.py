@@ -8,11 +8,9 @@ Classes and their boxes, in the pixels of the rendered page:
   the staff's whole width in the system.
 * `bar`: one staff in one bar, from printed barline to printed barline, staff height. A
   courtesy signature after the last barline of a system is outside the last bar.
-* `barline`: one box per stroke of a printed barline, with its vertical ink span, widened
-  about its centre to at least `BARLINE_WIDTH` staff spaces. Pieces of one barline less than
-  `BARLINE_JOIN` staff spaces apart (where a word or a dashed line crosses it) are one stroke,
-  so a barline drawn through a group is one box; barlines drawn per staff are one box per
-  staff. The line that joins the staves at the start of a system is a barline too.
+* `barline`: one box per connected mark, enclosing its strokes and repeat dots. The minimum
+  width is `BARLINE_WIDTH` staff spaces. A mark drawn through a group keeps its full height
+  where other ink crosses it. The line that opens a system is also a barline.
 * `bracket`, `brace`: the group symbols (a square bracket is a bracket; a plain line is not
   labelled).
 * `text_<kind>`: text runs by role (`ROLE_CLASS`). Dynamics and directions are one class,
@@ -59,7 +57,6 @@ ROLE_CLASS = {
 }
 GROUP_CLASS = {"bracket": "bracket", "square": "bracket", "brace": "brace"}
 BARLINE_WIDTH = 1.0  # staff spaces
-BARLINE_JOIN = 1.0  # staff spaces
 EXPRESSION_JOIN = 0.5  # staff spaces
 
 
@@ -68,19 +65,11 @@ def staff_box(staff) -> tuple:
 
 
 def barline_boxes(barline, space: float) -> list[tuple]:
-    """One box per stroke (spans less than BARLINE_JOIN staff spaces apart joined): the
-    stroke's vertical span, the barline's ink extent widened about its centre to at least
-    BARLINE_WIDTH staff spaces."""
+    """One box per connected mark, enclosing all its strokes and repeat dots."""
     half = BARLINE_WIDTH * space / 2
     x0 = min(barline.box[0], barline.x - half)
     x1 = max(barline.box[2], barline.x + half)
-    strokes = []
-    for y0, y1 in sorted(barline.spans):
-        if strokes and y0 - strokes[-1][1] < BARLINE_JOIN * space:
-            strokes[-1][1] = max(strokes[-1][1], y1)
-        else:
-            strokes.append([y0, y1])
-    return [(x0, y0, x1, y1) for y0, y1 in strokes]
+    return [(x0, y0, x1, y1) for y0, y1 in barline.mark_spans]
 
 
 def join_on_line(boxes: list, gap: float) -> list:
