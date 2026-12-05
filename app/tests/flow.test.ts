@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
-  duration, engravedPages, groupFiles, imagesName, matchBars, pageOfJob, scanColumns, secondsLeft, shortDate, type Column,
+  duration, engravedPages, flaggedBars, groupFiles, plainError, imagesName, matchBars, pageOfJob, scanColumns, secondsLeft, shortDate, type Column,
 } from '../src/shared/flow';
 import type { Job, Layout } from '../src/shared/stage';
 import { readingLabel } from '../src/renderer/flow/Start';
@@ -75,6 +75,16 @@ describe('progress', () => {
   });
 });
 
+describe('words', () => {
+  it('says in plain words why a file was not read', () => {
+    expect(plainError('not a readable PDF: Failed to open stream')).toBe('This file is not a PDF or an image.');
+    expect(plainError('no staff lines found')).toBe('No music was found in it.');
+    expect(plainError('Reading could not start.')).toBe('Reading could not start.');
+    expect(plainError('The engine stopped while reading it.')).toBe('Reading stopped before this file was done.');
+    expect(plainError('the page would not be valid; nothing was changed')).toBe('Something in this file could not be read.');
+  });
+});
+
 describe('bars of the scan and of the engraving', () => {
   const columns = scanColumns(layout);
 
@@ -96,6 +106,11 @@ describe('bars of the scan and of the engraving', () => {
     expect(off.toColumn.slice(0, 4)).toEqual([null, null, null, null]);
     expect(off.toColumn.slice(4)).toEqual([[1, 0], [1, 1], [1, 2]]);
     expect(matchBars(columns, [6]).toColumn).toEqual([null, null, null, null, null, null]);
+  });
+
+  it('counts bars to check, not the staves of a bar', () => {
+    const cells = new Set([columns[0][1].cells[0], columns[0][1].cells[2], columns[1][0].cells[1]]);
+    expect([...flaggedBars(columns, cells)]).toEqual(['0:1', '1:0']);
   });
 
   it('lets a multi-bar rest stand for its bars', () => {

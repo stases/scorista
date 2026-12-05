@@ -14,6 +14,8 @@
   --symbols: #D9730D;
   --positions: #B4235A;
   --flag: #E5251B;
+  /* Bars to check: a soft highlighter amber, on the scan and the engraving. Red is for faults. */
+  --check: rgba(245, 176, 40, 0.24);
   /* Match status, drawn on the paper in both modes. Lightness rises from wrong class (L* 29) through missed (45),
      wrong position (55) and correct (64) to extra (75), so the five stay apart without hue; missed is also dashed. */
   --st-wrong-class: #5B2A92;
@@ -43,8 +45,9 @@ html, body, #root { margin: 0; height: 100%; }
 }
 .sv button { font: inherit; color: inherit; }
 .sv button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.sv ::-webkit-scrollbar { width: 10px; height: 10px; }
-.sv ::-webkit-scrollbar-thumb { background: var(--line); border-radius: 5px; }
+.sv ::-webkit-scrollbar { width: 8px; height: 8px; background: transparent; }
+.sv ::-webkit-scrollbar-track { background: transparent; }
+.sv ::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--muted) 35%, transparent); border-radius: 4px; border: 2px solid transparent; background-clip: padding-box; }
 .sv ::-webkit-scrollbar-corner { background: transparent; }
 
 /* Toolbar */
@@ -385,7 +388,7 @@ html, body, #root { margin: 0; height: 100%; }
   align-items: center;
   gap: 16px;
   min-height: 44px;
-  padding: 0 10px 0 16px;
+  padding: 0 16px;
   border-top: 1px solid var(--line);
   cursor: pointer;
 }
@@ -404,19 +407,22 @@ html, body, #root { margin: 0; height: 100%; }
   background: var(--bg);
   font-size: 13.5px;
 }
-.doc-meta { flex: none; display: flex; gap: 14px; color: var(--muted); font-variant-numeric: tabular-nums; font-size: 12.5px; }
-.doc-actions { flex: none; display: flex; gap: 2px; visibility: hidden; color: var(--muted); }
+.doc-meta { flex: none; display: flex; align-items: center; gap: 14px; color: var(--muted); font-variant-numeric: tabular-nums; font-size: 12.5px; }
+/* The date, right-aligned; on hover rename and delete take its place. */
+.doc-slot { position: relative; min-width: 58px; display: flex; justify-content: flex-end; }
+.doc-actions { position: absolute; right: -6px; top: 50%; transform: translateY(-50%); display: flex; gap: 2px; visibility: hidden; color: var(--muted); }
 .doc-row:hover .doc-actions, .doc-row:focus-within .doc-actions { visibility: visible; }
+.doc-row:hover .doc-date, .doc-row:focus-within .doc-date { visibility: hidden; }
 .doc-actions .tb:hover { color: var(--ink); }
 
 /* Sheets */
 
 .keys .sheet.about { width: 320px; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 26px 24px 22px; }
 .about .about-name { font-size: 17px; font-weight: 600; margin-top: 10px; }
-.about-models { display: flex; flex-direction: column; gap: 12px; margin-top: 18px; width: 100%; font-size: 12px; text-align: center; }
-.about-model { display: flex; flex-direction: column; gap: 2px; }
-.about-model .model-name { font-family: var(--mono); font-size: 11.5px; overflow-wrap: anywhere; }
-.about-model .model-version { font-size: 11.5px; }
+.about-models { display: grid; grid-template-columns: auto auto; gap: 6px 12px; margin-top: 18px; font-size: 12px; align-items: baseline; }
+.about-models span:nth-child(odd) { text-align: right; }
+.about-models .model-name { font-family: var(--mono); font-size: 11.5px; }
+.keys .sheet:focus { outline: none; }
 .keys .sheet.confirm, .keys .sheet.export { width: 340px; padding: 18px 20px 16px; display: flex; flex-direction: column; gap: 14px; }
 .sheet .buttons { display: flex; justify-content: flex-end; gap: 8px; }
 .sheet .buttons .tb.text { height: 28px; padding: 0 14px; }
@@ -445,13 +451,16 @@ html, body, #root { margin: 0; height: 100%; }
 .banner {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 12px;
   min-height: 34px;
-  padding: 0 16px;
-  background: color-mix(in srgb, var(--flag) 9%, var(--bg));
-  border-bottom: 1px solid color-mix(in srgb, var(--flag) 25%, var(--line));
+  padding: 0 16px 0 13px;
+  background: var(--hover);
+  border-bottom: 1px solid var(--line);
+  border-left: 3px solid #E0A526;
   color: var(--ink);
 }
+.banner .link { border: 0; padding: 0; background: none; color: var(--muted); cursor: pointer; font-size: 12.5px; }
+.banner .link:hover { color: var(--ink); text-decoration: underline; }
 .banner .spacer { flex: 1 1 auto; }
 
 /* A document */
@@ -481,10 +490,6 @@ html, body, #root { margin: 0; height: 100%; }
 .thumb[aria-pressed='true'] .paper { box-shadow: 0 0 0 2px var(--accent); }
 .thumb .number { font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .thumb[aria-pressed='true'] .number { color: var(--ink); }
-.thumb .number { display: flex; gap: 8px; align-items: center; }
-.thumb .flags { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); }
-/* The tint of a flagged bar on the scan, as a small swatch: a count to look at, not an alarm. */
-.thumb .flags .tint { width: 8px; height: 8px; border-radius: 2px; background: color-mix(in srgb, var(--flag) 22%, var(--paper)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--flag) 30%, transparent); }
 .thumb.waiting { cursor: default; }
 .thumb.waiting .paper { background: var(--hover); box-shadow: none; animation: waiting 1.6s ease-in-out infinite; }
 @keyframes waiting { 50% { opacity: 0.55; } }
@@ -499,13 +504,17 @@ html, body, #root { margin: 0; height: 100%; }
 .pane { flex: 1 1 0; min-width: 0; height: 100%; overflow: auto; background: var(--desk); }
 .pane + .pane { border-left: 1px solid var(--line); }
 .pane-inner { padding: 24px; display: flex; justify-content: center; min-width: min-content; min-height: calc(100% - 48px); }
-.page.scan { position: relative; }
+.page.scan { position: relative; background: var(--paper); }
 .page.scan img { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
+/* The scan on the paper of the engraved page: its white takes the paper's tone, its ink stays black. */
+.page.scan img, .thumb .paper img { mix-blend-mode: multiply; }
 .page.scan canvas.overlay { position: absolute; left: 0; top: 0; pointer-events: none; }
 .page.score { height: auto; align-self: flex-start; color: #15171A; }
 .page.score svg { position: static; display: block; width: 100%; height: auto; color: #15171A; overflow: visible; }
 .page.score g.measure.hover { color: var(--accent); fill: var(--accent); }
+.page.score rect.check { fill: var(--check); stroke: none; }
 .pane-note { align-self: center; text-align: center; color: var(--ink); display: flex; flex-direction: column; gap: 6px; max-width: 420px; }
 .pane-note.muted { color: var(--muted); }
 .pane-note .detail { font-size: 12px; overflow-wrap: anywhere; }
-.file-errors { display: flex; flex-direction: column; gap: 18px; }
+.file-errors { display: flex; flex-direction: column; align-items: center; gap: 18px; }
+.file-errors .another { height: 30px; padding: 0 16px; }

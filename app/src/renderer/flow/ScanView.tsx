@@ -1,8 +1,8 @@
-// A scanned page at the width of its pane, with a canvas over it: the bars the checks flag, lightly tinted, the bar
-// under the pointer, and in the Boxes view everything the models found (the editor's drawing, without selection).
+// A scanned page at the width of its pane, with a canvas over it: the bars to check, lightly tinted, the bar under the
+// pointer, and in the Boxes view everything the models found (the editor's drawing, without selection). In dark mode
+// the scan is multiplied by the paper colour (styles.css), like the engraved page.
 
 import { useLayoutEffect, useRef, type PointerEvent } from 'react';
-import { cellBox } from '../../shared/geometry';
 import type { Box, Layout, Symbols } from '../../shared/stage';
 import { draw, LINES_FROM, palette } from '../edit/draw';
 import { cellUnder, pageIndex } from '../edit/hit';
@@ -16,10 +16,13 @@ interface Props {
   layout: Layout;
   /** The marks, for the Boxes view; null shows the scan alone. */
   symbols: Symbols | null;
-  flaggedCells: Set<string>;
+  /** The bars to check, as boxes. */
+  checks: Box[];
   /** The bar under the pointer, on either side. */
   hover: Box | null;
   onHover(cell: string | null): void;
+  /** What the pointer's place means, as a tooltip. */
+  title?: string;
   dark: boolean;
 }
 
@@ -43,19 +46,14 @@ export function ScanView(p: Props) {
     ctx.clearRect(0, 0, p.display, shownHeight);
     const colours = palette(c);
     const rect = (b: Box) => ctx.rect(Math.round(b[0] * k) + 0.5, Math.round(b[1] * k) + 0.5, Math.round((b[2] - b[0]) * k), Math.round((b[3] - b[1]) * k));
+    ctx.beginPath();
+    for (const b of p.checks) rect(b);
+    ctx.fillStyle = getComputedStyle(c).getPropertyValue('--check').trim();
+    ctx.fill();
     if (p.symbols) {
       draw(ctx, { k, ox: 0, oy: 0, width: p.display, height: shownHeight }, {
-        p: index, layers: ALL, flaggedCells: p.flaggedCells, flaggedMarks: new Set(), focus: null, selection: [], band: null, linesFrom: LINES_FROM,
+        p: index, layers: ALL, flaggedCells: new Set(), flaggedMarks: new Set(), focus: null, selection: [], band: null, linesFrom: LINES_FROM,
       }, colours);
-    } else {
-      ctx.beginPath();
-      for (const id of p.flaggedCells) {
-        if (index.layout.cell.has(id)) rect(cellBand(index, id));
-      }
-      ctx.globalAlpha = 0.1;
-      ctx.fillStyle = colours.flag;
-      ctx.fill();
-      ctx.globalAlpha = 1;
     }
     if (p.hover) {
       ctx.beginPath();
@@ -68,7 +66,7 @@ export function ScanView(p: Props) {
       ctx.lineWidth = 1.5;
       ctx.stroke();
     }
-  }, [index, p.display, shownHeight, k, p.symbols, p.flaggedCells, p.hover, p.dark]);
+  }, [index, p.display, shownHeight, k, p.symbols, p.checks, p.hover, p.dark]);
 
   const move = (e: PointerEvent<HTMLDivElement>) => {
     const r = e.currentTarget.getBoundingClientRect();
@@ -76,7 +74,8 @@ export function ScanView(p: Props) {
   };
 
   return (
-    <div className="page scan" style={{ width: p.display, height: shownHeight }} onPointerMove={move} onPointerLeave={() => p.onHover(null)}>
+    <div className="page scan" style={{ width: p.display, height: shownHeight }} title={p.title} onPointerMove={move}
+      onPointerLeave={() => p.onHover(null)}>
       {p.image && <img src={p.image} alt="" draggable={false} width={p.width} height={p.height} />}
       <canvas ref={canvas} className="overlay" style={{ width: p.display, height: shownHeight }} aria-hidden="true" />
     </div>
@@ -93,12 +92,4 @@ function useStable<T>(value: T, parts: unknown[]): T {
   const ref = useRef<{ value: T; parts: unknown[] } | null>(null);
   if (!ref.current || ref.current.parts.some((x, i) => x !== parts[i])) ref.current = { value, parts };
   return ref.current.value;
-}
-
-/** A cell from its staff's top line to its bottom line, and a little above and below. */
-function cellBand(index: ReturnType<typeof pageIndex>, id: string): Box {
-  const c = index.layout.cell.get(id)!;
-  const [x0, y0, x1, y1] = cellBox(index.layout, c);
-  const pad = index.layout.staff.get(c.staff)!.staff_space * 0.75;
-  return [x0, y0 - pad, x1, y1 + pad];
 }

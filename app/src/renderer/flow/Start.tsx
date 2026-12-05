@@ -80,27 +80,29 @@ export function Start(p: Props) {
                     <span className="doc-meta">
                       {reading ?? (
                         <>
-                          {errors > 0 && <span className="flagged">{errors === 1 ? 'One file not read' : `${errors} files not read`}</span>}
+                          {errors > 0 && <span>{errors === 1 ? 'One file not read' : `${errors} files not read`}</span>}
                           <span>{pagesLabel(d.pages)}</span>
-                          <span>{shortDate(d.created)}</span>
                         </>
                       )}
-                    </span>
-                    <span className="doc-actions">
-                      <button className="tb" aria-label="Rename" title="Rename" onClick={(e) => {
-                        e.stopPropagation();
-                        setRenaming(d.id);
-                      }}>
-                        <svg {...icon} width="14" height="14" viewBox="0 0 14 14" strokeWidth="1.4"><path d="M9.5 2.5l2 2-7 7H2.5v-2z" /></svg>
-                      </button>
-                      <button className="tb" aria-label="Delete" title="Delete" onClick={(e) => {
-                        e.stopPropagation();
-                        setDeleting(d);
-                      }}>
-                        <svg {...icon} width="14" height="14" viewBox="0 0 14 14" strokeWidth="1.4">
-                          <path d="M2.5 3.5h9M5.5 3.5V2.2h3v1.3M3.7 3.5l.6 8.3h5.4l.6-8.3" />
-                        </svg>
-                      </button>
+                      <span className="doc-slot">
+                        {!reading && <span className="doc-date">{shortDate(d.created)}</span>}
+                        <span className="doc-actions">
+                          <button className="tb" aria-label="Rename" title="Rename" onClick={(e) => {
+                            e.stopPropagation();
+                            setRenaming(d.id);
+                          }}>
+                            <svg {...icon} width="14" height="14" viewBox="0 0 14 14" strokeWidth="1.4"><path d="M9.5 2.5l2 2-7 7H2.5v-2z" /></svg>
+                          </button>
+                          <button className="tb" aria-label="Delete" title="Delete" onClick={(e) => {
+                            e.stopPropagation();
+                            setDeleting(d);
+                          }}>
+                            <svg {...icon} width="14" height="14" viewBox="0 0 14 14" strokeWidth="1.4">
+                              <path d="M2.5 3.5h9M5.5 3.5V2.2h3v1.3M3.7 3.5l.6 8.3h5.4l.6-8.3" />
+                            </svg>
+                          </button>
+                        </span>
+                      </span>
                     </span>
                   </div>
                 );

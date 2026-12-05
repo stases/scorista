@@ -95,7 +95,7 @@ export class Engine extends EventEmitter {
     const ready = new Promise<void>((resolve, reject) => {
       if (!existsSync(command) && path.isAbsolute(command)) {
         this.write(`missing: ${command}\n`);
-        reject(new Error('The engine is missing from the app.'));
+        reject(new Error('Reading could not start.'));
         return;
       }
       const child = spawn(command, args, { cwd, env: env ?? process.env, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
@@ -104,7 +104,8 @@ export class Engine extends EventEmitter {
       let said = false;
       const timer = setTimeout(() => {
         if (said) return;
-        reject(new Error(`The engine did not start within ${START_MS / 1000} s`));
+        this.write(`no port line within ${START_MS / 1000} s\n`);
+        reject(new Error('Reading could not start.'));
         this.kill(child, 'SIGKILL');
       }, START_MS);
       child.stdout!.on('data', (chunk: Buffer) => {
@@ -129,7 +130,7 @@ export class Engine extends EventEmitter {
       child.on('error', (error) => {
         clearTimeout(timer);
         this.write(`could not start: ${error.message}\n`);
-        reject(new Error('The engine could not start.'));
+        reject(new Error('Reading could not start.'));
       });
       child.on('exit', (code, signal) => {
         clearTimeout(timer);
@@ -137,7 +138,7 @@ export class Engine extends EventEmitter {
         if (this.child !== child) return;
         this.child = null;
         this.base = null;
-        if (!said) reject(new Error('The engine could not start.'));
+        if (!said) reject(new Error('Reading could not start.'));
         else if (!this.stopping) this.died(signal ?? `code ${code}`);
       });
     });
@@ -155,7 +156,7 @@ export class Engine extends EventEmitter {
     if (this.deaths > 1) {
       this.ready = Promise.reject(new Error('The engine stopped'));
       this.ready.catch(() => {});
-      this.setState({ state: 'failed', message: 'The engine stopped.' });
+      this.setState({ state: 'failed', message: 'Reading stopped. Pages already read are kept.' });
       return;
     }
     void this.start().catch(() => {});

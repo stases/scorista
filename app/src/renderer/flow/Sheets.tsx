@@ -1,11 +1,18 @@
 // Small sheets over the window (About, a confirmation, Export) and the line that says the engine has stopped.
 
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { FlowApi } from '../../shared/api';
 import { EXPORTS, type AboutInfo, type EngineState, type ExportFormat } from '../../shared/flow';
 import { Mark } from './Mark';
 
 export function Sheet({ label, onClose, children, className = '' }: { label: string; onClose(): void; children: ReactNode; className?: string }) {
+  const panel = useRef<HTMLDivElement>(null);
+  // Keyboard focus moves into the sheet (to its first button that asks for it, else the sheet) and back when it closes.
+  useEffect(() => {
+    const before = document.activeElement as HTMLElement | null;
+    if (!panel.current?.contains(document.activeElement)) panel.current?.focus();
+    return () => before?.focus?.();
+  }, []);
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -18,7 +25,7 @@ export function Sheet({ label, onClose, children, className = '' }: { label: str
   }, [onClose]);
   return (
     <div className="keys" role="dialog" aria-label={label} onMouseDown={onClose}>
-      <div className={`sheet ${className}`} onMouseDown={(e) => e.stopPropagation()}>{children}</div>
+      <div ref={panel} tabIndex={-1} className={`sheet ${className}`} onMouseDown={(e) => e.stopPropagation()}>{children}</div>
     </div>
   );
 }
@@ -34,13 +41,10 @@ export function About({ flow, onClose }: { flow: FlowApi; onClose(): void }) {
       <div className="about-name">Scorista</div>
       <div className="muted">{info ? `Version ${info.version}` : ''}</div>
       <div className="about-models">
-        {(['layout', 'reader'] as const).map((k) => (
-          <div key={k} className="about-model">
-            <span className="muted">{k === 'layout' ? 'Layout model' : 'Symbol reader'}</span>
-            <span className="model-name">{info ? info.models?.[k].name ?? 'Not found' : ''}</span>
-            {info?.models && <span className="muted model-version">{info.models[k].version}</span>}
-          </div>
-        ))}
+        <span className="muted">Layout model</span>
+        <span className="model-name">{info ? info.models?.layout.name ?? 'Not found' : ''}</span>
+        <span className="muted">Symbol reader</span>
+        <span className="model-name">{info ? info.models?.reader.name ?? 'Not found' : ''}</span>
       </div>
     </Sheet>
   );
@@ -98,7 +102,7 @@ export function EngineBanner({ engine, flow }: { engine: EngineState; flow: Flow
     <div className="banner" role="alert">
       <span>{engine.message}</span>
       <span className="spacer" />
-      <button className="tb text small" onClick={() => void flow.showLog()}>Show log</button>
+      <button className="link" onClick={() => void flow.showLog()}>Show log</button>
       <button className="tb text small" onClick={() => void flow.restartEngine()}>Restart</button>
     </div>
   );

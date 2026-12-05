@@ -103,7 +103,7 @@ describe('the simple flow in a browser', () => {
     await page.waitForSelector('.page.score svg');
 
     await page.getByRole('button', { name: 'Export…' }).first().click();
-    await page.getByRole('radio', { name: /^MusicXML \./ }).click();
+    await page.getByRole('radio', { name: /^MusicXML, uncompressed/ }).click();
     await page.locator('.sheet .buttons').getByRole('button', { name: 'Export…' }).click();
     await page.waitForSelector('.sheet.export', { state: 'detached' });
     const doc = readdirSync(path.join(host.data, 'documents'))[0].replace('.json', '');

@@ -124,7 +124,7 @@ describe.skipIf(!process.env.DISPLAY)('the app in Electron', () => {
     await win.waitForSelector('.page.score svg');
 
     const out = mkdtempSync(path.join(tmpdir(), 'scorista-export-'));
-    for (const [label, file] of [['MusicXML', 'Trio.musicxml'], ['Compressed MusicXML', 'Trio.mxl'], ['MIDI', 'Trio.mid'], ['PDF', 'Trio.pdf']]) {
+    for (const [label, file] of [['MusicXML, uncompressed', 'Trio.musicxml'], ['MusicXML', 'Trio.mxl'], ['MIDI', 'Trio.mid'], ['PDF', 'Trio.pdf']]) {
       await app!.evaluate(({ dialog }, f) => {
         dialog.showSaveDialog = (async () => ({ canceled: false, filePath: f })) as typeof dialog.showSaveDialog;
       }, path.join(out, file));
@@ -202,7 +202,7 @@ describe.skipIf(!process.env.DISPLAY)('the app in Electron', () => {
     expect(await win.locator('.banner').count()).toBe(0);
     process.kill(engines()[0], 'SIGKILL');
     await win.waitForSelector('.banner');
-    expect(await win.locator('.banner').textContent()).toContain('The engine stopped.');
+    expect(await win.locator('.banner').textContent()).toContain('Reading stopped. Pages already read are kept.');
     expect(engines()).toEqual([]);
     await win.getByRole('button', { name: 'Restart' }).click();
     await win.waitForSelector('.banner', { state: 'detached' });
@@ -217,7 +217,7 @@ describe.skipIf(!process.env.DISPLAY)('the app in Electron', () => {
     await until(async () => (await reading()) === 0, 60000);
     expect(await thumbs()).toBe(2);
     expect(await win.locator('.file-error').textContent()).toContain('Scan 2.png');
-    expect(await win.locator('.file-error').textContent()).toContain('The engine stopped while reading it.');
+    expect(await win.locator('.file-error').textContent()).toContain('Reading stopped before this file was done.');
     expect(await win.locator('.banner').count()).toBe(0);
   }, 90000);
 
@@ -227,12 +227,15 @@ describe.skipIf(!process.env.DISPLAY)('the app in Electron', () => {
       mkdirSync(dir, { recursive: true });
       writeFileSync(path.join(dir, 'projects'), '');
     });
-    await win.waitForSelector('.banner');
-    expect(await win.locator('.banner').textContent()).toContain('The engine could not start.');
-    expect(await win.getByRole('button', { name: 'Show log' }).count()).toBe(1);
+    // Nothing is said until reading is asked for; then the file's screen and the notice say it.
+    await new Promise((r) => setTimeout(r, 2000));
+    expect(await win.locator('.banner').count()).toBe(0);
     await dock([path.join(files, 'Scan 1.png')]);
     await win.waitForSelector('.file-errors');
-    expect(await win.locator('.file-errors').textContent()).toContain('The engine could not start.');
+    expect(await win.locator('.file-errors').textContent()).toContain('Reading could not start.');
+    expect(await win.locator('.banner').textContent()).toContain('Reading could not start.');
+    expect(await win.getByRole('button', { name: 'Show log' }).count()).toBe(1);
+    expect(await win.getByRole('button', { name: 'Open another…' }).count()).toBe(1);
     await new Promise((r) => setTimeout(r, 3000));
     expect(alive(app!.process().pid!)).toBe(true);
     expect(await win.locator('.banner').count()).toBe(1);

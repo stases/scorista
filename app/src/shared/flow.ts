@@ -62,8 +62,8 @@ export interface ModelInfo {
 export type ExportFormat = 'mxl' | 'musicxml' | 'midi' | 'pdf';
 
 export const EXPORTS: { format: ExportFormat; label: string; extension: string }[] = [
-  { format: 'mxl', label: 'Compressed MusicXML', extension: 'mxl' },
-  { format: 'musicxml', label: 'MusicXML', extension: 'musicxml' },
+  { format: 'mxl', label: 'MusicXML', extension: 'mxl' },
+  { format: 'musicxml', label: 'MusicXML, uncompressed', extension: 'musicxml' },
   { format: 'midi', label: 'MIDI', extension: 'mid' },
   { format: 'pdf', label: 'PDF', extension: 'pdf' },
 ];
@@ -147,6 +147,21 @@ export function shortDate(iso: string, now = new Date()): string {
   return d.toLocaleDateString('en-GB', options);
 }
 
+/**
+ * Why a file was not read, in plain words, from the engine's message (src/scorista/pipeline/source.py, read.py) or the
+ * app's own. An unknown message gives a general sentence; the engine's words stay in its log.
+ */
+export function plainError(message: string): string {
+  if (/not a readable PDF|not a PDF|unsupported|cannot identify image|not an image|Content-Type/i.test(message)) return 'This file is not a PDF or an image.';
+  if (/no staff lines found|no staves/i.test(message)) return 'No music was found in it.';
+  if (/password|encrypted/i.test(message)) return 'The PDF is locked with a password.';
+  if (/too large|at most \d+ pages|million pixels/i.test(message)) return 'The file is too large to read.';
+  if (/could not start|is missing from the app/i.test(message)) return 'Reading could not start.';
+  if (/stopped while reading/i.test(message)) return 'Reading stopped before this file was done.';
+  if (/cannot be opened/i.test(message)) return 'The file cannot be opened.';
+  return 'Something in this file could not be read.';
+}
+
 export const pagesLabel = (n: number) => `${n} ${n === 1 ? 'page' : 'pages'}`;
 
 // ---- bars of the scan and bars of the engraving ----
@@ -186,6 +201,15 @@ export function scanColumns(layout: Layout): Column[][] {
     }
     out.push(columns);
   }
+  return out;
+}
+
+/** The bars to check: the columns (bars across the system) with at least one flagged cell, as "system:column". */
+export function flaggedBars(columns: Column[][], flaggedCells: Set<string>): Set<string> {
+  const out = new Set<string>();
+  columns.forEach((system, s) => system.forEach((c, j) => {
+    if (c.cells.some((id) => flaggedCells.has(id))) out.add(`${s}:${j}`);
+  }));
   return out;
 }
 

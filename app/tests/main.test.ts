@@ -139,7 +139,7 @@ describe('the engine process', () => {
     expect((await e.request({ method: 'GET', path: '/project' })).status).toBe(200);
     writeFileSync(die, '');
     await until(() => e.state.state === 'failed');
-    expect(e.state).toEqual({ state: 'failed', message: 'The engine stopped.' });
+    expect(e.state).toEqual({ state: 'failed', message: 'Reading stopped. Pages already read are kept.' });
     await expect(e.request({ method: 'GET', path: '/project' })).rejects.toThrow();
     expect(states).toEqual(['starting', 'ready', 'starting', 'ready', 'failed']);
     // Started again on request, with a fresh count.
@@ -163,7 +163,7 @@ describe('the engine process', () => {
   it('says plainly when the engine is missing', async () => {
     const dir = temp();
     engine = new Engine(() => ({ command: path.join(dir, 'bin', 'scorista-engine'), args: [] }), path.join(dir, 'engine.log'));
-    await expect(engine.start()).rejects.toThrow('The engine is missing from the app.');
+    await expect(engine.start()).rejects.toThrow('Reading could not start.');
     expect(engine.state.state).toBe('failed');
   });
 

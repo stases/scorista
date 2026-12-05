@@ -40,16 +40,38 @@ interface Props {
   /** Page of the engraving (from 1). */
   page: number;
   columns: Column[][];
+  /** Width and height of the scan beside it, in CSS pixels, and its scale (CSS pixels per page pixel). */
   display: number;
+  height: number;
+  k: number;
+  /** Bars to check, as "system:column". */
+  checks: Set<string>;
   /** The scan's bar under the pointer, as [system, column]. */
   hover: [number, number] | null;
   onHover(column: [number, number] | null): void;
 }
 
-export function Score({ tk, page, columns, display, hover, onHover }: Props) {
+/** Top of the first staff line and bottom of the last of an engraved system, in screen pixels. */
+function staffExtent(system: Element): [number, number] | null {
+  const lines = [...system.querySelectorAll('g.staff')].map((st) => [...st.querySelectorAll(':scope > path')]).filter((l) => l.length);
+  if (!lines.length) return null;
+  return [lines[0][0].getBoundingClientRect().top, lines[lines.length - 1][lines[lines.length - 1].length - 1].getBoundingClientRect().bottom];
+}
+
+const SVG = 'http://www.w3.org/2000/svg';
+
+/**
+ * One engraved page beside its scan. Each system is moved to the height of the same system on the scan, and the page
+ * is made narrower where an engraved system would be taller than the scan's, so that the two sides read across; the
+ * page is as tall as the scan, so the two panes scroll together. Bars to check get the scan's tint.
+ */
+export function Score({ tk, page, columns, display, height, k, checks, hover, onHover }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const svg = useMemo(() => tk.renderToSVG(page), [tk, page]);
   const [measures, setMeasures] = useState<number[]>([]);
+  const [width, setWidth] = useState(display);
+
+  useLayoutEffect(() => setWidth(display), [display, svg]);
 
   useLayoutEffect(() => {
     const systems = [...box.current!.querySelectorAll('g.system')];
@@ -57,6 +79,45 @@ export function Score({ tk, page, columns, display, hover, onHover }: Props) {
   }, [svg]);
 
   const match = useMemo(() => matchBars(columns, measures), [columns, measures]);
+
+  // Systems at the scan's heights, the page narrower where needed.
+  useLayoutEffect(() => {
+    const root = box.current!;
+    const systems = [...root.querySelectorAll('g.system')];
+    systems.forEach((s) => s.removeAttribute('transform'));
+    if (!systems.length || systems.length !== columns.length) return;
+    const scan = columns.map((sys) => [Math.min(...sys.map((c) => c.box[1])) * k, Math.max(...sys.map((c) => c.box[3])) * k]);
+    const extents = systems.map(staffExtent);
+    if (extents.some((e) => e === null)) return;
+    const ratio = Math.min(1, ...extents.map((e, i) => (scan[i][1] - scan[i][0]) / (e![1] - e![0])));
+    const target = Math.min(display, Math.floor(width * ratio));
+    if (Math.abs(target - width) > 1 && target < width) {
+      setWidth(target);
+      return;
+    }
+    const top = root.getBoundingClientRect().top;
+    systems.forEach((s, i) => {
+      const scale = (s as SVGGraphicsElement).getScreenCTM()?.d ?? 1;
+      s.setAttribute('transform', `translate(0 ${(scan[i][0] - (extents[i]![0] - top)) / scale})`);
+    });
+  }, [svg, columns, k, width, display]);
+
+  // The bars to check, tinted behind their notes.
+  useLayoutEffect(() => {
+    const all = [...box.current!.querySelectorAll('g.measure')];
+    box.current!.querySelectorAll('rect.check').forEach((r) => r.remove());
+    for (const key of checks) {
+      for (const i of match.toMeasures.get(key) ?? []) {
+        const m = all[i] as SVGGraphicsElement | undefined;
+        if (!m) continue;
+        const b = m.getBBox();
+        const rect = document.createElementNS(SVG, 'rect');
+        rect.setAttribute('class', 'check');
+        for (const [a, v] of [['x', b.x], ['y', b.y], ['width', b.width], ['height', b.height]] as const) rect.setAttribute(a, String(v));
+        m.insertBefore(rect, m.firstChild);
+      }
+    }
+  }, [checks, match, svg]);
 
   useEffect(() => {
     const all = [...box.current!.querySelectorAll('g.measure')];
@@ -74,7 +135,9 @@ export function Score({ tk, page, columns, display, hover, onHover }: Props) {
 
   // Verovio's own drawing of the engine's MusicXML; no other text reaches it.
   return (
-    <div ref={box} className="page score" style={{ width: display }} onPointerMove={over} onPointerLeave={() => onHover(null)}
-      dangerouslySetInnerHTML={{ __html: svg }} />
+    <div className="page score" style={{ width: display, minHeight: height }}>
+      <div ref={box} style={{ width, margin: '0 auto' }} onPointerMove={over} onPointerLeave={() => onHover(null)}
+        dangerouslySetInnerHTML={{ __html: svg }} />
+    </div>
   );
 }
