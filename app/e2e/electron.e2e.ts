@@ -4,7 +4,7 @@
 // (on the cluster: Xvfb, ~/.cache/hadji-dev/withx); skipped without a display.
 
 import { execFileSync, spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -59,8 +59,9 @@ d.save(sys.argv[2])`, PAGE, path.join(files, 'Trio.pdf')]);
   writeFileSync(path.join(files, 'notes.pdf'), 'these are not notes');
 });
 
-async function launch(env: Record<string, string> = {}) {
+async function launch(env: Record<string, string> = {}, prepare?: (data: string) => void) {
   config = mkdtempSync(path.join(tmpdir(), 'scorista-app-'));
+  prepare?.(data());
   app = await electron.launch({ args: [APP, '--no-sandbox'], cwd: APP, env: { ...process.env, XDG_CONFIG_HOME: config, ...env } as Record<string, string> });
   stderr = '';
   app.process().stderr?.on('data', (chunk: Buffer) => {
@@ -68,7 +69,7 @@ async function launch(env: Record<string, string> = {}) {
   });
   win = await app.firstWindow();
   await win.waitForSelector('.drop');
-  await until(() => engines().length === 1);
+  if (!prepare) await until(() => engines().length === 1);
 }
 
 afterEach(async () => {
@@ -219,6 +220,23 @@ describe.skipIf(!process.env.DISPLAY)('the app in Electron', () => {
     expect(await win.locator('.file-error').textContent()).toContain('The engine stopped while reading it.');
     expect(await win.locator('.banner').count()).toBe(0);
   }, 90000);
+
+  it('stays open and says so when the engine cannot start', async () => {
+    // The projects folder is a file: the engine cannot make its log there and stops at once.
+    await launch({}, (dir) => {
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(path.join(dir, 'projects'), '');
+    });
+    await win.waitForSelector('.banner');
+    expect(await win.locator('.banner').textContent()).toContain('The engine could not start.');
+    expect(await win.getByRole('button', { name: 'Show log' }).count()).toBe(1);
+    await dock([path.join(files, 'Scan 1.png')]);
+    await win.waitForSelector('.file-errors');
+    expect(await win.locator('.file-errors').textContent()).toContain('The engine could not start.');
+    await new Promise((r) => setTimeout(r, 3000));
+    expect(alive(app!.process().pid!)).toBe(true);
+    expect(await win.locator('.banner').count()).toBe(1);
+  }, 60000);
 
   it('leaves no engine behind: on quit, after a crash of the window, and when the app is killed', async () => {
     await launch();

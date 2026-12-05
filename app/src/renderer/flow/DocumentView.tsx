@@ -288,8 +288,7 @@ export function DocumentView(p: Props) {
           </div>
         ) : (
           <div className="empty">
-            {loadError ? <div className="message flagged">{loadError}</div>
-              : reading ? <div className="message">Reading</div>
+            {reading ? <div className="message">Reading</div>
               : errors.length ? (
                 <div className="file-errors">
                   {errors.map((e, i) => (
@@ -297,6 +296,7 @@ export function DocumentView(p: Props) {
                   ))}
                 </div>
               )
+              : loadError ? <div className="message flagged">{loadError}</div>
               : <div className="message">No pages</div>}
           </div>
         )}
@@ -345,9 +345,15 @@ function Thumb(p: { index: number; selected: boolean; image: string | null; rati
     <button ref={ref} className="thumb" aria-pressed={p.selected} aria-label={`Page ${p.index + 1}`} onClick={p.onClick}>
       <div className="paper" style={{ aspectRatio: `1 / ${p.ratio}` }}>
         {p.image && <img src={p.image} alt="" draggable={false} />}
-        {p.flagged > 0 && <span className="badge" title={`${p.flagged} flagged ${p.flagged === 1 ? 'bar' : 'bars'}`}>{p.flagged}</span>}
       </div>
-      <span className="number">{p.empty ? `${p.index + 1} · No staves` : p.index + 1}</span>
+      <span className="number">
+        <span>{p.empty ? `${p.index + 1} · No staves` : p.index + 1}</span>
+        {p.flagged > 0 && (
+          <span className="flags" title={`${p.flagged} flagged ${p.flagged === 1 ? 'bar' : 'bars'}`}>
+            <span className="tint" aria-hidden="true" />{p.flagged}
+          </span>
+        )}
+      </span>
     </button>
   );
 }
