@@ -77,22 +77,29 @@ class ScanDamage:
         )
         return Recipe(size, staff_space, steps)
 
-    def draw_on_page(self, size, staff_space, boxes, rng, max_staff_space=None) -> Recipe:
-        """A recipe that keeps every box whole on the page (no label is cut by the page edge,
-        so no visible ink goes unlabelled): up to DRAWS draws, else the scale step of the
-        last draw alone. `Recipe.steps` tells which (one step: clean)."""
+    def draw_on_page(
+        self, size, staff_space, boxes, rng, max_staff_space=None
+    ) -> tuple[Recipe, bool]:
+        """(recipe, fallback): a recipe that keeps every box whole on the page (no label is cut
+        by the page edge, so no visible ink goes unlabelled), up to DRAWS draws; else the last
+        draw without its geometric steps other than the scale, its pixel steps kept (fallback
+        True)."""
         for _ in range(DRAWS):
             recipe = self.draw(size, staff_space, rng, max_staff_space)
             if on_page(recipe.geometry, boxes):
-                return recipe
-        return Recipe(size, staff_space, tuple(s for s in recipe.steps if isinstance(s, Scale)))
+                return recipe, False
+        steps = tuple(s for s in recipe.steps if isinstance(s, Scale) or not isinstance(s, Spatial))
+        return Recipe(size, staff_space, steps), True
 
     def sample(self, raw, image, cls, xywhn, staff_space: float, rng):
         """The loader's view of a stored page (`raw`, H x W uint8; `image`, its path, is not
-        needed here): `damage_page` of the page, with the version "clean" (scale only) or the
-        preset."""
-        out, boxes, keep, recipe = damage_page(self, raw, xyxy(xywhn, raw.shape), staff_space, rng)
-        return out, boxes, keep, recipe, "clean" if len(recipe.steps) == 1 else self.preset
+        needed here): `damage_page` of the page; the record names the version, "clean" for a
+        draw of the scale alone (`p_clean`), else the preset."""
+        out, boxes, keep, recipe, fallback = damage_page(
+            self, raw, xyxy(xywhn, raw.shape), staff_space, rng
+        )
+        version = "clean" if len(recipe.steps) == 1 and not fallback else self.preset
+        return out, boxes, keep, recipe, {"version": version, "fallback": fallback}
 
     def describe(self) -> dict:
         return {**asdict(self), "staff_space": list(self.staff_space), "version": self.version()}
@@ -124,13 +131,15 @@ def xyxy(xywhn, shape) -> np.ndarray:
 
 
 def damage_page(damage: ScanDamage, pixels, boxes, staff_space: float, rng):
-    """(damaged page, boxes moved with it, boxes kept, recipe) for a stored page: a recipe of
-    `damage` that cuts no box and does not enlarge the page (`draw_on_page`)."""
+    """(damaged page, boxes moved with it, boxes kept, recipe, fallback) for a stored page: a
+    recipe of `damage` that cuts no box and does not enlarge the page (`draw_on_page`)."""
     h, w = pixels.shape
-    recipe = damage.draw_on_page((w, h), staff_space, boxes, rng, staff_space / ASPECT_MAX)
+    recipe, fallback = damage.draw_on_page(
+        (w, h), staff_space, boxes, rng, staff_space / ASPECT_MAX
+    )
     image = apply(np.asarray(pixels), recipe, rng)
     mapped, keep = map_boxes(recipe.geometry, boxes)
-    return image, mapped, keep, recipe
+    return image, mapped, keep, recipe, fallback
 
 
 def code_hash() -> str:

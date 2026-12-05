@@ -47,7 +47,7 @@ REAL_PAGES = 6
 LEGATO_SPACE = 7.14  # px per staff space of the 1024 px LEGATO pages (docs/scan-look.md)
 
 
-def labels(data: Path, folder: str, name: str, shape) -> tuple[np.ndarray, np.ndarray]:
+def labels(data: Path, folder: str, name: str) -> tuple[np.ndarray, np.ndarray]:
     rows = (data / "labels" / folder / f"{name}.txt").read_text().split()
     arr = np.array(rows, float).reshape(-1, 5)
     return arr[:, :1], arr[:, 1:]
@@ -56,8 +56,8 @@ def labels(data: Path, folder: str, name: str, shape) -> tuple[np.ndarray, np.nd
 def loader_view(data, meta, name, version, rng, mix=versions.MIX_DAMAGE):
     image = data / "images/train" / f"{name}.png"
     raw = np.load(data / "raw/train" / f"{name}.npy")
-    cls, xywhn = labels(data, "train", name, raw.shape)
-    out, boxes, keep, recipe, v = mix.sample(
+    cls, xywhn = labels(data, "train", name)
+    out, boxes, keep, recipe, _ = mix.sample(
         raw, image, cls, xywhn, meta["staff_space"][name], rng, version
     )
     boxes = [(int(c), tuple(b)) for c, b, k in zip(cls.ravel(), boxes, keep, strict=True) if k]

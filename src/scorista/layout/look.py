@@ -177,7 +177,7 @@ def augmented_cmd(data: Path, out: Path, n: int, workers: int, count: int, clean
         tag = f"{k:02d}_{name}_s{record['staff_space']:.1f}_{record['version']}"
         draw(Image.fromarray(np.ascontiguousarray(img)), boxes_of(item)).save(out / f"{tag}.png")
     before, after = collections.Counter(), collections.Counter()
-    drawn, dropped = collections.Counter(), collections.Counter()
+    drawn, dropped, fallbacks = collections.Counter(), collections.Counter(), collections.Counter()
     ratios, t0 = [], time.perf_counter()
     picks = rng.choice(len(ds), count, replace=False)
     for i in picks:
@@ -187,8 +187,9 @@ def augmented_cmd(data: Path, out: Path, n: int, workers: int, count: int, clean
         boxes = boxes_of(item)
         after.update(CLASSES[c] for c, _ in boxes)
         drawn[item["damage"]["version"]] += 1
+        fallbacks[item["damage"]["version"]] += item["damage"]["geometry_fallback"]
         dropped[item["damage"]["version"]] += item["damage"]["boxes_dropped"]
-        if item["damage"]["clean"]:  # scale only
+        if item["damage"]["scale_only"]:
             h = [b[3] - b[1] for c, b in boxes if CLASSES[c] == "staff"]
             if h:
                 ratios.append(float(np.median(h)) / 4 / item["damage"]["staff_space"])
@@ -201,6 +202,7 @@ def augmented_cmd(data: Path, out: Path, n: int, workers: int, count: int, clean
         "staff_space_ratio_min_max": [min(ratios), max(ratios)] if ratios else None,
         "ms_per_page_one_process": per_page,
         "versions_drawn": dict(drawn),
+        "geometry_fallbacks_per_version": dict(fallbacks),
         "boxes_dropped_per_version": dict(dropped),
     }
     loader = torch.utils.data.DataLoader(

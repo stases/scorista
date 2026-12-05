@@ -521,7 +521,7 @@ def strip_classes():
         from scorista import scanaug
 
         rng = np.random.default_rng(seed)
-        gray, boxes, keep, recipe, version = damage.sample(
+        gray, boxes, keep, recipe, record = damage.sample(
             raw, image, label["cls"], label["bboxes"], staff_space, rng
         )
         H, W = gray.shape
@@ -535,8 +535,10 @@ def strip_classes():
         label["damage"] = {
             "seed": list(seed),
             "staff_space": scale.target_staff_space,
-            "clean": len(recipe.steps) == 1,
-            "version": version,
+            "clean": record["version"] == "clean",
+            "scale_only": len(recipe.steps) == 1,
+            "geometry_fallback": record["fallback"],
+            "version": record["version"],
             "boxes_dropped": int((~keep).sum()),
         }
         return label
@@ -1182,6 +1184,7 @@ def damage_scalars(records: list[dict]) -> dict:
         "train/damage_staff_space_p50": float(np.percentile(space, 50)),
         "train/damage_staff_space_p95": float(np.percentile(space, 95)),
         "train/damage_clean_share": float(np.mean([r["clean"] for r in records])),
+        "train/damage_fallback_share": float(np.mean([r["geometry_fallback"] for r in records])),
         **{
             f"train/damage_share_{v}": float(np.mean([r["version"] == v for r in records]))
             for v in sorted({r["version"] for r in records})
