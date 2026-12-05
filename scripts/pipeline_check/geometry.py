@@ -127,7 +127,6 @@ def measure(args) -> None:
         use_assembly(args.assembly_src)
     from scorista.assemble.measure import _note_scores, compare_cell, summarise
     from scorista.assemble.page import read_page
-
     from scorista.checks import flags
 
     cache = json.loads(args.cache.read_text())

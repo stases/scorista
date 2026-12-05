@@ -21,7 +21,7 @@ cd "$SLURM_SUBMIT_DIR"
 device=${1:-cuda}
 threads=${2:-}
 LAYOUT_WEIGHTS=${LAYOUT_WEIGHTS:-$SCORISTA_DATA/weights/layout-v1/layout-pages-v1-inked-yolo26s-best.pt}
-READER_WEIGHTS=${READER_WEIGHTS:-$SCORISTA_DATA/weights/reader-v2/service/reader-v2-a-last-20261205.pt}
+READER_WEIGHTS=${READER_WEIGHTS:-$SCORISTA_DATA/weights/reader-v2/service/reader-v2-a-last-integration.pt}
 echo "host $(hostname), job $SLURM_JOB_ID, commit $(git rev-parse --short HEAD), device $device"
 [[ $device == cpu ]] || nvidia-smi --query-gpu=name,memory.total --format=csv
 

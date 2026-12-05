@@ -19,7 +19,7 @@ cd "$SLURM_SUBMIT_DIR"
 project=${1:?project folder}
 port=${2:-8765}
 LAYOUT_WEIGHTS=${LAYOUT_WEIGHTS:-$SCORISTA_DATA/weights/layout-v1/layout-pages-v1-inked-yolo26s-best.pt}
-READER_WEIGHTS=${READER_WEIGHTS:-$SCORISTA_DATA/weights/reader-v2/service/reader-v2-a-last-20261205.pt}
+READER_WEIGHTS=${READER_WEIGHTS:-$SCORISTA_DATA/weights/reader-v2/service/reader-v2-a-last-integration.pt}
 echo "node $(hostname) port $port job $SLURM_JOB_ID commit $(git rev-parse --short HEAD)"
 echo "tunnel from the Mac: ssh -N -L $port:127.0.0.1:$port -J <login> $(hostname)"
 
