@@ -10,8 +10,9 @@ Modes, each measuring one part of the path from marks to MusicXML (docs/eval.md)
   and symbols of every page through `stitch.build_score` and `export.musicxml`, against the
   source MusicXML (the score task);
 - `marks-to-events`: truth layout and symbols of every page through `assemble.assemble_page`,
-  against the truth events of the page with the positions and printed accidentals of their
-  marks (`compare.with_marks`; the assembly task);
+  against the truth events of the page with the positions, printed accidentals and drawn
+  articulations of their marks (`compare.with_marks`), notes matched on staff position (the
+  assembly task);
 - `marks-to-musicxml`: truth layout and symbols through assembly, score and export, against
   the source MusicXML (both);
 - `predicted-to-musicxml`: as `marks-to-musicxml` with predicted symbols (`--predictions`).
@@ -154,10 +155,18 @@ def run_variant(job) -> dict:
             damage["cells"] += len(layout["cells"])
             damage["damaged cells"] += len(damaged)
         truth = formats.load(page / "events.json")
+        if args.mode == "marks-to-events":
+            marked, undrawn = with_marks(
+                truth, formats.load(page / "symbols.json"), formats.load(page / "truth.json")
+            )
+            row["articulations without a glyph"] = row.get("articulations without a glyph", 0)
+            row["articulations without a glyph"] += undrawn
         if args.stand_in:
             got = truth
-            if args.stand_in == "corrupt" and args.mode == "marks-to-events":
-                got = _corrupt_events(truth, f"{args.seed}/{sid}/{page.name}", injected)
+            if args.mode == "marks-to-events":
+                got = marked
+                if args.stand_in == "corrupt":
+                    got = _corrupt_events(marked, f"{args.seed}/{sid}/{page.name}", injected)
         else:
             try:
                 got = fns["assemble"](layout, symbols)
@@ -178,10 +187,7 @@ def run_variant(job) -> dict:
                         damage[f"only {next(iter(ks))} flagged"] += c in flagged
         events_out.append((page, layout, got, symbols))
         if args.mode == "marks-to-events":
-            marked = with_marks(
-                truth, formats.load(page / "symbols.json"), formats.load(page / "truth.json")
-            )
-            rep = compare_events(marked, got)
+            rep = compare_events(marked, got, by_position=True)
             _add_events(row, rep)
             for m in rep["mismatches"]:
                 part, bar = cell_info.get((page.name, m["cell"]), (None, {}))
@@ -347,6 +353,7 @@ def summarise(results: list, args) -> dict:
     if args.mode == "marks-to-events":
         totals["cells"] = {"expected": total["cells"], "exact": total["cells_exact"]}
         totals["cells"]["exact_share"] = total["cells_exact"] / max(1, total["cells"])
+        totals["articulations_without_glyph"] = total["articulations without a glyph"]
     else:
         totals["bars"] = {
             "expected": total["bars"],
@@ -434,6 +441,11 @@ def markdown(rep: dict) -> str:
         f"| note precision, recall, F1 | {t['notes']['precision']:.4f}, "
         f"{t['notes']['recall']:.4f}, {t['notes']['f1']:.4f} |",
     ]
+    if "articulations_without_glyph" in t:
+        lines.append(
+            "| articulations of the truth without a glyph on the page (not expected) | "
+            f"{t['articulations_without_glyph']} |"
+        )
     if "cells" in t:
         lines.append(
             f"| cells exact | {t['cells']['exact']} of {t['cells']['expected']} "

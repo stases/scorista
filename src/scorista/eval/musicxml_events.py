@@ -138,6 +138,8 @@ def _note(el, events, last, pos, exact, divisions, bar_len, b_index, shifts):
     typ = _text(el, "type")
     if rest is not None and (rest.get("measure") == "yes" or typ is None):
         dur = bar_len
+    elif typ not in TYPES:  # no type (allowed by MusicXML) or an unknown one: what is heard
+        dur = Fraction(int(_text(el, "duration", 0)), 4 * divisions)
     else:
         dur = TYPES[typ] * (2 - Fraction(1, 2 ** len(el.findall("dot"))))
         tm = el.find("time-modification")

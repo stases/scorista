@@ -4,10 +4,13 @@ Both files are read by the same reader (`parse`) into one plain form, then align
 matched. The reader normalises what two correct writers may write differently:
 
 - times: onsets and durations are exact fractions of a whole note, whatever `divisions`
-  says; a note's duration is its notated value (type, dots, tuplet ratio), its `duration`
-  element only places it in time (it is used when there is no type, as for whole-bar rests);
+  says; a note's duration is its notated value (type, dots, tuplet ratio), and its
+  `duration` element (what is heard) places it in time and is compared on its own only
+  where it differs from the notated value by more than rounding (a tick, and a sixteenth of
+  the value) as `sounding duration`; without a type, as for whole-bar rests, the `duration`
+  element is the value;
 - voices: compared up to a consistent renaming within each part and bar;
-- ties: a tie start written as `tie`, `tied` or both is one tie start; tie stops are not read;
+- ties: a tie start or stop written as `tie`, `tied` or both is one tie start or stop;
 - hidden notes and rests (`print-object="no"`) are dropped, and so are the rests of a voice
   that holds no note in the bar, however the silence is written (hidden or visible rests,
   `forward`, a whole-bar rest);
@@ -158,6 +161,12 @@ def _attributes(el, where, problems):
         yield "clef", int(clef.get("number", "1")), value
 
 
+def _tie(el, kind: str) -> bool:
+    return any(t.get("type") == kind for t in el.iterfind("tie")) or any(
+        t.get("type") == kind for t in el.iterfind("notations/tied")
+    )
+
+
 def _note(el, events, last, pos, exact, divisions, where, problems):
     voice = _text(el, "voice", "1")
     staff = int(_text(el, "staff", "1"))
@@ -175,8 +184,8 @@ def _note(el, events, last, pos, exact, divisions, where, problems):
                 "step": _text(el, "pitch/step"),
                 "alter": round(float(_text(el, "pitch/alter", "0"))),
                 "octave": int(_text(el, "pitch/octave")),
-                "tie": any(t.get("type") == "start" for t in el.iterfind("tie"))
-                or any(t.get("type") == "start" for t in el.iterfind("notations/tied")),
+                "tie": _tie(el, "start"),
+                "tie_stop": _tie(el, "stop"),
                 "accidental": _text(el, "accidental"),
             }
     if el.find("chord") is not None and last is not None:
@@ -205,9 +214,14 @@ def _note(el, events, last, pos, exact, divisions, where, problems):
     # that, such as a lost sixteenth, is real and the divisions win
     if onset is None or abs(onset - here) * 4 * divisions > slack:
         onset, slack = here, 0
+    written = int(_text(el, "duration", 0))
     if not grace:
-        written = int(_text(el, "duration", 0))
         exact[voice] = (onset + dur, slack + abs(written - dur * 4 * divisions))
+    # what is heard: the duration element, where it differs from the notated value by more
+    # than a writer rounds (a tick, and a sixteenth of the value: rounded tuplets)
+    sound = None
+    if not grace and abs(written - dur * 4 * divisions) >= max(1, dur * divisions / 4):
+        sound = Fraction(written, 4 * divisions)
     e = event(
         "rest" if rest is not None else "note",
         onset,
@@ -217,6 +231,7 @@ def _note(el, events, last, pos, exact, divisions, where, problems):
         staff=staff,
         grace=grace,
         articulations=arts,
+        sound=sound,
     )
     e["hidden"] = hidden
     events.append(e)
@@ -416,11 +431,11 @@ def _empty():
 
 IGNORED = [
     "divisions: times are exact fractions of a whole note",
-    "the duration element of a note that has a type (the notated value is compared)",
+    "the duration element of a note that has a type, within rounding of its notated value",
     "voice numbers, up to a consistent renaming within each part and bar",
     "hidden notes and rests (print-object no)",
     "rests of a voice that holds no note in the bar, however the silence is written",
-    "tie written as tie, tied or both; tie stops",
+    "tie written as tie, tied or both",
     "clef, key and time restated without a change; a change at a bar's end counts at the next",
     "layout and appearance: breaks, positions, stem directions, beams, notehead shapes, sizes,"
     " colours, fonts",

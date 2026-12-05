@@ -166,6 +166,44 @@ def lost_tie(root, rng, avoid=frozenset()):
     return root, {"tie": 1}, _where(p, b)
 
 
+def lost_tie_stop(root, rng, avoid=frozenset()):
+    """The tie stop of one tied-to note removed, its start left: `tie`."""
+    root = copy.deepcopy(root)
+    places = [
+        (p, b, n)
+        for p, b, m in _measures(root)
+        for n in m.iterfind("note")
+        if n.find("tie[@type='stop']") is not None and n.get("print-object") != "no"
+    ]
+    p, b, n = _pick(rng, places, avoid)
+    for el in n.findall("tie[@type='stop']") + n.findall("notations/tied[@type='stop']"):
+        el.getparent().remove(el)
+    return root, {"tie": 1}, _where(p, b)
+
+
+def doubled_final_duration(root, rng, avoid=frozenset()):
+    """The duration element (what is heard) of the last note of a bar doubled, its notated
+    value kept: `sounding duration`."""
+    root = copy.deepcopy(root)
+    places = []
+    for p, b, m in _measures(root):
+        timed = [el for el in m if el.tag in ("note", "backup", "forward")]
+        last = timed[-1] if timed else None
+        if (
+            last is not None
+            and last.tag == "note"
+            and last.find("chord") is None
+            and last.find("grace") is None
+            and last.findtext("type") is not None
+            and last.get("print-object") != "no"
+            and (last.find("rest") is None or last.find("rest").get("measure") != "yes")
+        ):
+            places.append((p, b, last))
+    p, b, n = _pick(rng, places, avoid)
+    n.find("duration").text = str(2 * int(n.findtext("duration")))
+    return root, {"sounding duration": 1}, _where(p, b)
+
+
 def swapped_voice(root, rng, avoid=frozenset()):
     """One note moved into another voice of its bar that has a visible note (so that no rest
     of a silent voice comes into play), where its own voice keeps at least two more notes and
@@ -262,6 +300,8 @@ ERRORS = {
     "missing note": missing_note,
     "extra note": extra_note,
     "tie": lost_tie,
+    "tie stop": lost_tie_stop,
+    "sounding duration": doubled_final_duration,
     "voice": swapped_voice,
     "key": wrong_key,
     "missing bar": missing_bar,
@@ -396,13 +436,16 @@ def _event_places(events, rng, want, avoid):
 
 
 def event_wrong_pitch(events, rng, avoid=frozenset()):
-    """One single-note event moved to the next letter up: `pitch`."""
+    """One single-note event moved to the next letter up (and its staff position, where it has
+    one, one step up): `pitch`."""
     events = copy.deepcopy(events)
     c, k = _event_places(events, rng, lambda e, cell, v: len(e["notes"]) == 1, avoid)
     n = events["cells"][c]["events"][k]["notes"][0]
     i = STEPS.index(n["step"])
     n["step"] = STEPS[(i + 1) % 7]
     n["octave"] += i == 6
+    if n.get("position") is not None:  # one line or space up
+        n["position"] += 1
     return events, {"pitch": 1}, {"cell": events["cells"][c]["cell"]}
 
 

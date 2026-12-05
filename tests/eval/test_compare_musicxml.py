@@ -85,7 +85,7 @@ def test_each_injected_error_is_reported_as_its_kind(kind, seed):
     changed, want, where = inject.ERRORS[kind](root(), random.Random(seed))
     rep = compare_musicxml(CASES, changed)
     assert rep["differences"] == want, rep["mismatches"]
-    assert want == {kind: 1}
+    assert want == {"tie" if kind == "tie stop" else kind: 1}
     if where["part"] is not None:
         assert {(m["part"], m["bar"]) for m in rep["mismatches"]} == {(where["part"], where["bar"])}
 
@@ -239,3 +239,43 @@ def test_rounded_tuplets_keep_their_exact_onsets_at_any_divisions():
     for factor in (3, 7):
         scaled = inject.scale_divisions(etree.fromstring(text.encode()), factor=factor)
         assert compare_musicxml(text, scaled)["differences"] == {}
+
+
+def test_a_doubled_final_note_is_caught_written_or_heard():
+    last = lambda r: list(r.iter("part"))[0].findall("measure")[3].findall("note")[-1]  # noqa: E731
+    heard = root()
+    last(heard).find("duration").text = "24"  # a half note that lasts a whole
+    rep = compare_musicxml(CASES, heard)
+    assert rep["differences"] == {"sounding duration": 1}
+    assert rep["notes"]["f1"] == 1.0 and rep["bars"]["exact"] == 7
+    both = root()
+    last(both).find("duration").text = "24"
+    last(both).find("type").text = "whole"
+    assert compare_musicxml(CASES, both)["differences"] == {"duration": 1}
+
+
+def test_deleted_tie_stops_are_caught():
+    r = root()
+    for el in list(r.iter("tie", "tied")):
+        if el.get("type") == "stop":
+            el.getparent().remove(el)
+    rep = compare_musicxml(CASES, r)
+    assert rep["differences"] == {"tie": 2}
+    assert all("tie stop" in m["expected"] for m in rep["mismatches"])
+
+
+def test_a_note_without_type_is_read_from_its_duration():
+    r = root()
+    note = list(r.iter("part"))[1].findall("measure")[0].find("note")  # the whole-note G2
+    note.remove(note.find("type"))
+    rep = compare_musicxml(CASES, r)
+    assert rep["differences"] == {} and rep["problems"]["got"] == []
+
+
+def test_the_older_reader_reads_a_note_without_type():
+    from scorista.eval.musicxml_events import source_events
+
+    r = root()
+    note = list(r.iter("part"))[1].findall("measure")[0].find("note")
+    note.remove(note.find("type"))
+    assert source_events(r)[(1, 0)][0]["duration"] == 1

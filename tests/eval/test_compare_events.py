@@ -99,9 +99,10 @@ def test_fields_it_does_not_know_are_named(events):
 def marked(events):
     """The fixture's events with positions and printed accidentals, and a copy as an
     assembler would write it: positions, no pitches."""
-    expected = with_marks(
+    expected, dropped = with_marks(
         events, formats.load(PAGE / "symbols.json"), formats.load(PAGE / "truth.json")
     )
+    assert dropped == 0  # the fixture's one staccato is drawn
     read = copy.deepcopy(expected)
     for c in read["cells"]:
         for e in c["events"]:
@@ -147,3 +148,24 @@ def test_notes_without_a_position(marked):
     notes = [n for c in read["cells"] for e in c["events"] for n in e["notes"]]
     notes[5]["position"] = None  # a mark the assembler could not place
     assert compare_events(expected, read)["differences"] == {"pitch": 1}
+
+
+def test_articulations_without_a_glyph_are_not_expected(events):
+    changed = copy.deepcopy(events)
+    e = changed["cells"][0]["events"][0]
+    e["articulations"] = ["other-articulation", "accent"]  # neither drawn on the page
+    expected, dropped = with_marks(
+        changed, formats.load(PAGE / "symbols.json"), formats.load(PAGE / "truth.json")
+    )
+    assert dropped == 2 and expected["cells"][0]["events"][0]["articulations"] == []
+    staccato = next(e for c in expected["cells"] for e in c["events"] if e["articulations"])
+    assert staccato["articulations"] == ["staccato"]  # drawn, so kept
+
+
+def test_position_matching_can_be_asked_for(marked):
+    expected, _ = marked
+    rep = compare_events(expected, copy.deepcopy(expected), by_position=True)
+    assert rep["matched_on"] == "position" and rep["differences"] == {}
+    pitched = copy.deepcopy(expected)
+    next(n for c in pitched["cells"] for e in c["events"] for n in e["notes"])["step"] = "A"
+    assert compare_events(expected, pitched, by_position=True)["differences"] == {}

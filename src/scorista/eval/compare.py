@@ -63,7 +63,9 @@ IGNORED_EVENTS = (
 )
 
 
-def event(kind, onset, duration, voice, notes, *, staff=1, grace=False, articulations=()):
+def event(
+    kind, onset, duration, voice, notes, *, staff=1, grace=False, articulations=(), sound=None
+):
     """The plain form of an event; `notes` holds dicts with `step`, `alter`, `octave`, `tie`
     and `accidental` (the printed accidental, or None when not compared)."""
     return {
@@ -75,6 +77,7 @@ def event(kind, onset, duration, voice, notes, *, staff=1, grace=False, articula
         "grace": bool(grace),
         "notes": list(notes),
         "articulations": tuple(sorted(articulations)),
+        "sound": sound,  # the heard duration where it differs from the notated one, else None
     }
 
 
@@ -169,6 +172,9 @@ def compare_unit(expected: list, got: list, by_position: bool = False) -> UnitRe
             r.add("spelling", e["staff"], a, b)
         if n["tie"] != m["tie"]:
             r.add("tie", e["staff"], f"{a} tie {n['tie']}", f"{b} tie {m['tie']}")
+        stops = n.get("tie_stop"), m.get("tie_stop")
+        if None not in stops and stops[0] != stops[1]:
+            r.add("tie", e["staff"], f"{a} tie stop {stops[0]}", f"{b} tie stop {stops[1]}")
         if n["accidental"] != m["accidental"] and UNKNOWN not in (n["accidental"], m["accidental"]):
             r.add(
                 "accidental display", e["staff"], f"{a} {n['accidental']}", f"{b} {m['accidental']}"
@@ -320,6 +326,13 @@ def _events(expected, got, r, pairs):
         e, f = expected[i], got[j]
         if vmap.get((e["staff"], e["voice"])) != (f["staff"], f["voice"]):
             r.add("voice", e["staff"], show_event(e), show_event(f))
+        if e["sound"] != f["sound"]:
+            r.add(
+                "sounding duration",
+                e["staff"],
+                f"{show_event(e)} heard {e['sound'] or e['duration']}",
+                f"{show_event(f)} heard {f['sound'] or f['duration']}",
+            )
         if e["articulations"] != f["articulations"]:
             r.add(
                 "articulation",
@@ -377,37 +390,69 @@ def events_of_cell(cell: dict, unknown: set) -> list:
 
 
 def with_marks(events: dict, symbols: dict, truth: dict) -> dict:
-    """Ground-truth events with what their marks show, from truth.json: per note the staff
+    """Ground-truth events as their marks show them, from truth.json: per note the staff
     position of its notehead (`position_from_pitch`) and the printed accidental linked to it
-    (`accidental`: a MusicXML name, or None). The expected side of `compare_events` when the
-    found events state positions and printed accidentals (events read from marks, before the
-    clef and key give them a pitch). A note without a notehead mark gets position None."""
+    (`accidental`: a MusicXML name, or None); per event only the articulations whose glyphs
+    are on the page (`DRAWN`; the renderer draws none for some, such as
+    `other-articulation`). The expected side of `compare_events` for events read from marks.
+    A note without a notehead mark gets position None. Returns (events, the number of
+    articulations dropped)."""
     marks = {m["id"]: m for m in symbols["marks"]}
-    position, accidental = {}, {}
+    position, accidental, linked = {}, {}, defaultdict(set)
     for mid, row in truth["marks"].items():
-        cls = marks[mid]["cls"]
-        if cls.startswith("notehead."):
-            for target in row["events"]:
+        cls = marks[mid]["cls"].removesuffix(".small")
+        for target in row["events"]:
+            linked[target].add(cls)
+            if cls.startswith("notehead."):
                 position[target] = row["position_from_pitch"]
-        elif cls.startswith("accidental."):
-            name = cls.removesuffix(".small")
-            for target in row["events"]:
-                accidental[target] = ACCIDENTALS.get(name, name)
-    out = copy.deepcopy(events)
+            elif cls.startswith("accidental."):
+                accidental[target] = ACCIDENTALS.get(cls, cls)
+    in_cell = defaultdict(set)  # breath marks and caesuras are linked to no event
+    for m in symbols["marks"]:
+        in_cell[m["cell"]].add(m["cls"].removesuffix(".small"))
+    out, dropped = copy.deepcopy(events), 0
     for cell in out["cells"]:
         for e in cell["events"]:
+            seen = linked[e["id"]] | in_cell[cell["cell"]] & UNLINKED
+            kept = [a for a in e["articulations"] if _drawn(a, seen)]
+            dropped += len(e["articulations"]) - len(kept)
+            e["articulations"] = kept
             for n in e["notes"]:
                 n["position"] = position.get(n["id"])
                 n["accidental"] = accidental.get(n["id"])
-    return out
+    return out, dropped
 
 
-def compare_events(expected: dict, got: dict) -> dict:
+# MusicXML articulation name -> the mark classes that draw it, every group needed, any class
+# of a group enough (vocabulary glyph-1)
+DRAWN = {
+    "staccato": [("artic.staccato",)],
+    "accent": [("artic.accent",)],
+    "tenuto": [("artic.tenuto",)],
+    "detached-legato": [("artic.staccato",), ("artic.tenuto",)],
+    "staccatissimo": [("artic.wedge.above", "artic.wedge.below")],
+    "strong-accent": [("artic.marcato.above",)],
+    "soft-accent": [("artic.softaccent",)],
+    "harmonic": [("artic.harmonic",)],
+    "open-string": [("artic.open",)],
+    "down-bow": [("artic.bow.down",)],
+    "up-bow": [("artic.bow.up",)],
+    "breath-mark": [("breath.comma",)],
+    "caesura": [("caesura",)],
+}
+UNLINKED = {"breath.comma", "caesura"}
+
+
+def _drawn(name: str, seen: set) -> bool:
+    return name in DRAWN and all(seen & set(group) for group in DRAWN[name])
+
+
+def compare_events(expected: dict, got: dict, by_position: bool | None = None) -> dict:
     """Compare two events.json contents of the same page, cell by cell (cells by id).
 
-    When every found note has a pitch, notes are matched on sound as in `compare_musicxml`.
-    When some found note has none (step null: events read from marks before the clef and key
-    are applied), all notes are matched on staff position, and the expected events must
+    Notes are matched on staff position when `by_position` is true, or when it is None and some
+    found note has no pitch (step null: events read from marks before the clef and key are
+    applied); else on sound as in `compare_musicxml`. On position the expected events must
     carry positions (`with_marks`); `pitch` then means another line or space, `octave` a
     position off by a multiple of seven. Printed accidentals are compared where both sides
     state them.
@@ -421,7 +466,8 @@ def compare_events(expected: dict, got: dict) -> dict:
     unknown: set = set()
     exp = {c["cell"]: events_of_cell(c, unknown) for c in expected["cells"]}
     gt = {c["cell"]: events_of_cell(c, unknown) for c in got["cells"]}
-    by_position = any(n["step"] is None for es in gt.values() for e in es for n in e["notes"])
+    if by_position is None:
+        by_position = any(n["step"] is None for es in gt.values() for e in es for n in e["notes"])
     problems = []
     if by_position:
         unplaced = sum(n["position"] is None for es in exp.values() for e in es for n in e["notes"])
