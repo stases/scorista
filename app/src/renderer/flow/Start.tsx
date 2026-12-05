@@ -2,7 +2,7 @@
 
 import { useState, type ReactNode } from 'react';
 import type { FlowApi } from '../../shared/api';
-import { duration, pagesLabel, shortDate, type DocumentInfo, type Reading } from '../../shared/flow';
+import { active, duration, pagesLabel, shortDate, type DocumentInfo, type Reading } from '../../shared/flow';
 import { icon, ThemeButton } from '../Toolbar';
 import { Confirm } from './Sheets';
 
@@ -16,12 +16,15 @@ interface Props {
   onOpen(): void;
   onShow(id: string): void;
   refused: string[];
+  /** What went wrong with the documents themselves. */
+  problem: string | null;
   banner: ReactNode;
 }
 
 /** A document's line under its name: pages and date, or how far its reading is. */
 export function readingLabel(r: Reading | undefined): string | null {
-  if (!r || (r.state !== 'reading' && r.state !== 'stopping')) return null;
+  if (!r || !active(r)) return null;
+  if (r.state === 'waiting') return 'Waiting';
   if (r.state === 'stopping') return 'Stopping';
   const left = r.secondsLeft !== null && r.secondsLeft > 0 ? ` · ${duration(r.secondsLeft)} left` : '';
   return `Reading page ${Math.min(r.done + 1, Math.max(r.total, 1))} of ${r.total}${left}`;
@@ -47,6 +50,7 @@ export function Start(p: Props) {
             <div>Drop PDF or images</div>
             <button className="tb text primary" onClick={p.onOpen}>Open…</button>
           </div>
+          {p.problem && <div className="refused">{p.problem}</div>}
           {p.refused.length > 0 && (
             <div className="flagged refused">Not a PDF or image: {p.refused.join(', ')}</div>
           )}

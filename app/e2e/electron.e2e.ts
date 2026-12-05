@@ -221,6 +221,20 @@ describe.skipIf(!process.env.DISPLAY)('the app in Electron', () => {
     expect(await win.locator('.banner').count()).toBe(0);
   }, 90000);
 
+  it('keeps the engine\'s token out of the window', async () => {
+    await launch();
+    const environ = readFileSync(`/proc/${engines()[0]}/environ`, 'utf8').split('\0');
+    const token = environ.find((v) => v.startsWith('SCORISTA_TOKEN='))!.slice('SCORISTA_TOKEN='.length);
+    expect(token).toMatch(/^[0-9a-f]{48}$/);
+    // Not on the engine's command line, not in anything the window holds or is given.
+    expect(readFileSync(`/proc/${engines()[0]}/cmdline`, 'utf8')).not.toContain(token);
+    const seen = await win.evaluate(async () => JSON.stringify({
+      api: Object.keys(window.scorista), flow: Object.keys(window.scorista.flow ?? {}), state: await window.scorista.flow!.state(),
+      about: await window.scorista.flow!.about(), page: document.documentElement.outerHTML, storage: { ...localStorage },
+    }));
+    expect(seen).not.toContain(token);
+  }, 60000);
+
   it('stays open and says so when the engine cannot start', async () => {
     // The projects folder is a file: the engine cannot make its log there and stops at once.
     await launch({}, (dir) => {

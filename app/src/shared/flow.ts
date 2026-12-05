@@ -18,6 +18,9 @@ export interface DocumentInfo {
   sources: string[];
 }
 
+/** Whether a reading has not ended yet. */
+export const active = (r: Reading | null | undefined) => !!r && (r.state === 'waiting' || r.state === 'reading' || r.state === 'stopping');
+
 /** A file of a document that could not be read, in the engine's words. */
 export interface FileError {
   file: string;
@@ -27,7 +30,8 @@ export interface FileError {
 /** A reading in progress, or how the last one ended. */
 export interface Reading {
   document: string;
-  state: 'reading' | 'stopping' | 'done' | 'stopped' | 'failed';
+  /** Waiting for another document's reading, being read, being stopped, or how it ended. */
+  state: 'waiting' | 'reading' | 'stopping' | 'done' | 'stopped' | 'failed';
   /** File being read, and its place in the files of this reading. */
   file: string;
   fileIndex: number;
@@ -154,7 +158,7 @@ export function shortDate(iso: string, now = new Date()): string {
 export function plainError(message: string): string {
   if (/not a readable PDF|not a PDF|unsupported|cannot identify image|not an image|Content-Type/i.test(message)) return 'This file is not a PDF or an image.';
   if (/no staff lines found|no staves/i.test(message)) return 'No music was found in it.';
-  if (/password|encrypted/i.test(message)) return 'The PDF is locked with a password.';
+  if (/password|encrypted/i.test(message)) return 'This PDF needs a password.';
   if (/too large|at most \d+ pages|million pixels/i.test(message)) return 'The file is too large to read.';
   if (/could not start|is missing from the app/i.test(message)) return 'Reading could not start.';
   if (/stopped while reading/i.test(message)) return 'Reading stopped before this file was done.';

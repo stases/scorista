@@ -66,6 +66,9 @@ export class Engine extends EventEmitter {
   private deaths = 0;
   private stopping = false;
   private log: WriteStream | null = null;
+  private logBroken = false;
+  /** Restarts and stops one after another. */
+  private op: Promise<void> = Promise.resolve();
   state: EngineState = { state: 'starting' };
 
   constructor(private readonly launch: Launch, readonly logFile: string, private readonly fetchImpl: typeof fetch = fetch) {
@@ -77,16 +80,27 @@ export class Engine extends EventEmitter {
     this.emit('state', state);
   }
 
+  /** Appends to the process log; a log that cannot be written is given up, never a reason to stop. */
   private write(text: string) {
-    if (!this.log) {
-      mkdirSync(path.dirname(this.logFile), { recursive: true });
-      this.log = createWriteStream(this.logFile, { flags: 'a' });
+    if (this.logBroken) return;
+    try {
+      if (!this.log) {
+        mkdirSync(path.dirname(this.logFile), { recursive: true });
+        this.log = createWriteStream(this.logFile, { flags: 'a' });
+        this.log.on('error', () => {
+          this.logBroken = true;
+        });
+      }
+      this.log.write(text);
+    } catch {
+      this.logBroken = true;
     }
-    this.log.write(text);
   }
 
   /** Starts the engine (again); resolves when it has said its port. */
   start(): Promise<void> {
+    // Never two engines: one still running is killed first.
+    if (this.child && this.child.exitCode === null && this.child.signalCode === null) this.kill(this.child, 'SIGKILL');
     this.stopping = false;
     this.setState({ state: 'starting' });
     this.token = randomBytes(24).toString('hex');
@@ -102,20 +116,23 @@ export class Engine extends EventEmitter {
       this.child = child;
       let buffer = '';
       let said = false;
+      let late = false;
       const timer = setTimeout(() => {
         if (said) return;
+        late = true;
         this.write(`no port line within ${START_MS / 1000} s\n`);
         reject(new Error('Reading could not start.'));
         this.kill(child, 'SIGKILL');
       }, START_MS);
       child.stdout!.on('data', (chunk: Buffer) => {
         this.write(chunk.toString());
-        if (said) return;
-        buffer += chunk.toString();
+        if (said || late) return;
+        // Only the first lines matter; a flood of output is not kept.
+        buffer = (buffer + chunk.toString()).slice(-65536);
         for (const line of buffer.split('\n').slice(0, -1)) {
           try {
             const port = JSON.parse(line).port;
-            if (Number.isInteger(port) && port > 0) {
+            if (Number.isInteger(port) && port >= 1 && port <= 65535) {
               said = true;
               clearTimeout(timer);
               this.base = `http://127.0.0.1:${port}`;
@@ -163,10 +180,14 @@ export class Engine extends EventEmitter {
   }
 
   /** Starts it again at the person's request, with a fresh count of deaths. */
-  async restart(): Promise<void> {
-    await this.stop();
-    this.deaths = 0;
-    return this.start();
+  restart(): Promise<void> {
+    const next = this.op.catch(() => {}).then(async () => {
+      await this.stop();
+      this.deaths = 0;
+      await this.start();
+    });
+    this.op = next;
+    return next;
   }
 
   /** One request to the engine, with the token; waits while it starts. */

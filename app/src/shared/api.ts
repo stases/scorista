@@ -45,7 +45,11 @@ export interface FlowApi {
   onRefused(listener: (files: string[]) => void): () => void;
 }
 
+export type Mode = 'flow' | 'view' | 'edit';
+
 export interface ScoristaApi {
+  /** Tells the host what the window shows, so that the menu holds its commands; absent in the browser entry. */
+  setMode?: (mode: Mode) => void;
   /** `darwin`, `linux`, `win32`, or `web` for the browser entry. */
   platform: string;
   /**
@@ -82,6 +86,7 @@ export const CHANNELS = {
   request: 'service:request',
   service: 'service:address',
   save: 'file:save',
+  mode: 'app:mode',
   flowState: 'flow:state',
   flowOpen: 'flow:open',
   flowDrop: 'flow:drop',

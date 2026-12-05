@@ -4,7 +4,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import type { Command, FlowApi, ScoristaApi } from '../../shared/api';
-import type { DocumentInfo, EngineState, Reading } from '../../shared/flow';
+import { active, type DocumentInfo, type EngineState, type Reading } from '../../shared/flow';
 import { DocumentView } from './DocumentView';
 import { About, EngineBanner } from './Sheets';
 import { Start } from './Start';
@@ -17,6 +17,7 @@ export function Flow({ api, flow, dark, onTheme }: { api: ScoristaApi; flow: Flo
   const [about, setAbout] = useState(false);
   const [refused, setRefused] = useState<string[]>([]);
   const [dropping, setDropping] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
 
   useEffect(() => {
     let current = true;
@@ -26,6 +27,10 @@ export function Flow({ api, flow, dark, onTheme }: { api: ScoristaApi; flow: Flo
       setReadings((old) => new Map([...s.readings.map((r) => [r.document, r] as const), ...old]));
       setEngine(s.engine);
       if (s.show) setOpen(s.show);
+    }, () => {
+      if (!current) return;
+      setDocuments([]);
+      setProblem('The documents cannot be read.');
     });
     const off = [
       flow.onDocuments(setDocuments),
@@ -93,11 +98,11 @@ export function Flow({ api, flow, dark, onTheme }: { api: ScoristaApi; flow: Flo
     <div className={theme}>
       {doc ? (
         <DocumentView key={doc.id} api={api} flow={flow} doc={doc} reading={readings.get(doc.id) ?? null} engine={engine}
-          othersReading={[...readings.values()].some((r) => r.document !== doc.id && (r.state === 'reading' || r.state === 'stopping'))}
+          othersReading={[...readings.values()].some((r) => r.document !== doc.id && active(r))}
           inset={inset} dark={dark} onTheme={onTheme} onBack={() => setOpen(null)} banner={<EngineBanner engine={engine} flow={flow} />} />
       ) : (
         <Start flow={flow} documents={documents} readings={readings} inset={inset} dark={dark} onTheme={onTheme} onOpen={openFiles}
-          onShow={setOpen} refused={refused}
+          onShow={setOpen} refused={refused} problem={problem}
           banner={[...readings.values()].some((r) => r.state !== 'done' && r.state !== 'stopped') && <EngineBanner engine={engine} flow={flow} />} />
       )}
       {about && <About flow={flow} onClose={() => setAbout(false)} />}

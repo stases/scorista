@@ -42,9 +42,9 @@ export function About({ flow, onClose }: { flow: FlowApi; onClose(): void }) {
       <div className="muted">{info ? `Version ${info.version}` : ''}</div>
       <div className="about-models">
         <span className="muted">Layout model</span>
-        <span className="model-name">{info ? info.models?.layout.name ?? 'Not found' : ''}</span>
+        <span className="model-name">{info ? info.models?.layout.name ?? 'Missing' : ''}</span>
         <span className="muted">Symbol reader</span>
-        <span className="model-name">{info ? info.models?.reader.name ?? 'Not found' : ''}</span>
+        <span className="model-name">{info ? info.models?.reader.name ?? 'Missing' : ''}</span>
       </div>
     </Sheet>
   );

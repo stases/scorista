@@ -182,3 +182,27 @@ describe('the engine process', () => {
     expect(standin.args[0]).toBe('/repo/app/standin/engine.py');
   });
 });
+
+describe('the engine process, at its edges', () => {
+  it('starts one engine when asked to restart twice at once, and leaves none after stop', async () => {
+    const dir = temp();
+    const file = path.join(dir, 'engine.cjs');
+    writeFileSync(file, `const s = require('node:http').createServer((q, r) => r.end()); s.listen(0, '127.0.0.1', () => console.log(JSON.stringify({ port: s.address().port })));`);
+    const pids: number[] = [];
+    const e = new Engine(() => ({ command: process.execPath, args: [file] }), path.join(dir, 'engine.log'));
+    e.on('state', (s) => s.state === 'ready' && e.pid && pids.push(e.pid));
+    await e.start();
+    await Promise.all([e.restart(), e.restart()]);
+    await e.stop();
+    await until(() => pids.every((p) => !alive(p)));
+  }, 20000);
+
+  it('refuses a port line out of range and gives up when no port comes', async () => {
+    const dir = temp();
+    const file = path.join(dir, 'engine.cjs');
+    writeFileSync(file, `console.log(JSON.stringify({ port: 65536 })); process.exit(0);`);
+    const e = new Engine(() => ({ command: process.execPath, args: [file] }), path.join(dir, 'engine.log'));
+    await expect(e.start()).rejects.toThrow('Reading could not start.');
+    expect(e.state.state).toBe('failed');
+  });
+});

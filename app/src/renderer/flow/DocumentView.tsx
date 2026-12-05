@@ -4,7 +4,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Command, FlowApi, ScoristaApi } from '../../shared/api';
-import { duration, engravedPages, flaggedBars, plainError, scanColumns, type Column, type DocumentInfo, type EngineState, type ExportFormat, type Reading } from '../../shared/flow';
+import { active, duration, engravedPages, flaggedBars, plainError, scanColumns, type Column, type DocumentInfo, type EngineState, type ExportFormat, type Reading } from '../../shared/flow';
 import type { ServiceResponse } from '../../shared/service';
 import type { Box, Flag, Layout, Project, Symbols } from '../../shared/stage';
 import { icon, PageStepper, ThemeButton } from '../Toolbar';
@@ -61,7 +61,7 @@ export function DocumentView(p: Props) {
   const [xml, setXml] = useState<{ text: string | null; error: string | null }>({ text: null, error: null });
   const [hover, setHover] = useState<[number, number] | null>(null);
   const [exporting, setExporting] = useState<{ busy: boolean; error: string | null } | null>(null);
-  const reading = p.reading && (p.reading.state === 'reading' || p.reading.state === 'stopping') ? p.reading : null;
+  const reading = active(p.reading) ? p.reading : null;
 
   const get = useCallback(async (route: string) => {
     const r = await flow.get(doc.id, route);
@@ -125,6 +125,8 @@ export function DocumentView(p: Props) {
   const data = pageId ? pages.get(pageId) : undefined;
 
   const urls = useRef<string[]>([]);
+  /** A page's image once it has come (a failed one is not asked for again). */
+  const imageOf = (id: string) => (images.get(id)?.startsWith('blob:') ? images.get(id)! : null);
   const loadImage = useCallback((id: string) => {
     if (images.has(id)) return;
     setImages((old) => new Map(old).set(id, ''));
@@ -132,11 +134,7 @@ export function DocumentView(p: Props) {
       const url = URL.createObjectURL(new Blob([r.body], { type: r.type || 'image/png' }));
       urls.current.push(url);
       setImages((old) => new Map(old).set(id, url));
-    }, () => setImages((old) => {
-      const next = new Map(old);
-      next.delete(id);
-      return next;
-    }));
+    }, () => setImages((old) => new Map(old).set(id, 'failed')));
   }, [get, images]);
   useEffect(() => () => urls.current.forEach((url) => URL.revokeObjectURL(url)), []);
   useEffect(() => {
@@ -182,7 +180,7 @@ export function DocumentView(p: Props) {
     try {
       let payload: string | string[] | undefined;
       if (format === 'midi' || format === 'pdf') {
-        if (!engraving || 'error' in engraving) throw new Error('The notes are not engraved.');
+        if (!engraving || 'error' in engraving) throw new Error('The notes could not be prepared.');
         payload = format === 'midi' ? engraving.tk.renderToMIDI()
           : Array.from({ length: engraving.pages }, (_, i) => engraving.tk.renderToSVG(i + 1));
       }
@@ -244,13 +242,13 @@ export function DocumentView(p: Props) {
   else if (noStaves) reader = <Note>No staves found on this page</Note>;
   else if (view === 'boxes') {
     reader = (
-      <ScanView image={images.get(summary.id) || null} width={summary.width} height={summary.height} display={display} layout={data.layout}
+      <ScanView image={imageOf(summary.id)} width={summary.width} height={summary.height} display={display} layout={data.layout}
         symbols={symbols?.page === summary.id ? symbols.symbols : null} checks={checkBoxes} hover={hoverPad} dark={p.dark}
         title={hoverChecked ? 'Check this bar' : undefined} onHover={onScanHover} />
     );
   } else if (xml.error) reader = <Note>The notes cannot be shown</Note>;
   else if (engraving && 'error' in engraving) reader = <Note>The notes cannot be shown</Note>;
-  else if (!engraving || !ready) reader = <Note muted>Engraving</Note>;
+  else if (!engraving || !ready) reader = <Note muted>Preparing notes</Note>;
   else if (engravedPage === null) reader = <Note>The engraved pages do not line up with the scan</Note>;
   else {
     reader = (
@@ -303,7 +301,7 @@ export function DocumentView(p: Props) {
           {summaries.map((s, i) => {
             const d = pages.get(s.id);
             return (
-              <Thumb key={s.id} index={i} selected={i === selected} image={images.get(s.id) || null} onVisible={() => loadImage(s.id)}
+              <Thumb key={s.id} index={i} selected={i === selected} image={imageOf(s.id)} onVisible={() => loadImage(s.id)}
                 ratio={s.height / s.width} checks={reading ? 0 : d?.checks.size ?? 0} empty={!!d && d.layout.systems.length === 0}
                 onClick={() => goTo(i)} />
             );
@@ -322,7 +320,7 @@ export function DocumentView(p: Props) {
           <div className="panes">
             <Pane sync={panes.sync} side={0}>
               {data && (
-                <ScanView image={images.get(summary.id) || null} width={summary.width} height={summary.height} display={display} layout={data.layout}
+                <ScanView image={imageOf(summary.id)} width={summary.width} height={summary.height} display={display} layout={data.layout}
                   symbols={null} checks={checkBoxes} hover={hoverPad} dark={p.dark} title={hoverChecked ? 'Check this bar' : undefined}
                   onHover={onScanHover} />
               )}
@@ -331,8 +329,9 @@ export function DocumentView(p: Props) {
           </div>
         ) : (
           <div className="empty">
-            {reading ? <div className="message">Reading</div>
+            {reading ? <div className="message">{reading.state === 'waiting' ? 'Waiting for the reading before it' : 'Reading the first page'}</div>
               : loadError ? <div className="message">{loadError}</div>
+              : p.reading?.state === 'stopped' ? <div className="message">Stopped before the first page was read</div>
               : <div className="message">No pages</div>}
           </div>
         )}
@@ -360,7 +359,7 @@ function Progress({ reading, onStop }: { reading: Reading; onStop(): void }) {
   return (
     <div className="progress" role="status">
       <div className="progress-text">
-        <span>{reading.state === 'stopping' ? 'Stopping' : `Page ${page} of ${reading.total}`}</span>
+        <span>{reading.state === 'stopping' ? 'Stopping' : reading.state === 'waiting' ? 'Waiting' : `Page ${page} of ${reading.total}`}</span>
         {reading.secondsLeft !== null && reading.secondsLeft > 0 && <span className="muted">{duration(reading.secondsLeft)} left</span>}
       </div>
       <div className="bar"><div style={{ width: `${Math.round(share * 100)}%` }} /></div>
