@@ -2,7 +2,8 @@
 
     python -m scorista.generator.batch select --seed S --train K --validation K > LIST
     python -m scorista.generator.batch render LIST --set NAME --base-seed N --samples K \\
-        [--damage PRESET ...] [--real-validation] [--workers W] [--task I --tasks N]
+        [--damage PRESET ...] [--px-per-space P] [--real-validation] [--workers W] \\
+        [--task I --tasks N]
     python -m scorista.generator.batch manifest --set NAME
 
 LIST has one score per line: its id and its split, tab-separated (as in splits/quartets.tsv).
@@ -11,9 +12,12 @@ ids) and one folder per variant, `<score id>/s<seed>` for each layout sample and
 `<score id>/s<seed>-<preset>` for each damage preset, all pages. Task I of N takes every N-th
 score and renders W scores at a time. A variant whose folder exists is complete (folders are
 renamed into place only when valid) and is skipped. A failed variant is recorded with its error
-and the others go on. Each score's record (`<score id>/record.json`: per variant its settings,
-counts or error) is rewritten after every variant, and `manifest` (also run at the end of every
-task) joins all records into `<set>/manifest.jsonl`.
+and the others go on. `--px-per-space` rasterises every page at that many pixels per staff
+space (`pagesettings.draw`; by default pages are 2480 px wide); it is recorded in each page's
+settings and in set.json, and a set holds one resolution. Each score's record
+(`<score id>/record.json`: per variant its settings, counts or error) is rewritten after every
+variant, and `manifest` (also run at the end of every task) joins all records into
+`<set>/manifest.jsonl`.
 
 The split guard: a score whose split is `real_test_sealed` or `excluded` is never rendered,
 whatever the list says; a `real_validation` score only with `--real-validation`, and only into
@@ -84,10 +88,11 @@ def set_folder(name: str, root: Path | None = None) -> Path:
     return folder
 
 
-def guard(rows: list, set_dir: Path, real_validation: bool, table: dict) -> None:
+def guard(rows: list, set_dir: Path, real_validation: bool, table: dict, px_per_space=None) -> None:
     """Refuse the whole list if any score may not be rendered into this set. The set's splits
-    are recorded in set.json under a lock; a set that holds scores but no set.json is refused,
-    since what it holds cannot be told."""
+    and resolution (`px_per_space`, None for 2480 px wide pages) are recorded in set.json under
+    a lock; a set that holds scores but no set.json, or another resolution, is refused, since
+    what it holds cannot be told or would be mixed."""
     splits = set()
     for sid, split in rows:
         if sid not in table or table[sid][0] != split:
@@ -101,7 +106,13 @@ def guard(rows: list, set_dir: Path, real_validation: bool, table: dict) -> None
         fcntl.flock(lock, fcntl.LOCK_EX)
         record = set_dir / "set.json"
         if record.exists():
-            splits |= set(json.loads(record.read_text())["splits"])
+            known = json.loads(record.read_text())
+            splits |= set(known["splits"])
+            if known.get("px_per_space") != px_per_space:
+                raise PermissionError(
+                    f"set {set_dir.name} is rendered at px_per_space "
+                    f"{known.get('px_per_space')}, not {px_per_space}"
+                )
         elif any(p.is_dir() and not p.name.startswith(".") for p in set_dir.iterdir()):
             raise PermissionError(f"set {set_dir.name} holds scores but no set.json")
         if "real_validation" in splits and splits != {"real_validation"}:
@@ -110,7 +121,10 @@ def guard(rows: list, set_dir: Path, real_validation: bool, table: dict) -> None
                 f"{sorted(splits)}"
             )
         tmp = record.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"splits": sorted(splits)}) + "\n")
+        out = {"splits": sorted(splits)}
+        if px_per_space is not None:
+            out["px_per_space"] = px_per_space
+        tmp.write_text(json.dumps(out) + "\n")
         tmp.replace(record)
 
 
@@ -128,6 +142,12 @@ def corpus_file(sid: str, table: dict, folder: Path) -> Path:
 
 
 FILES = ("page.png", "page.json", "layout.json", "symbols.json", "text.json", "truth.json")
+
+
+def page_settings(seed: int, px_per_space=None) -> dict:
+    """The page settings of layout seed `seed`, at `px_per_space` when it is given."""
+    settings = pagesettings.sample(seed)
+    return settings if px_per_space is None else {**settings, "px_per_space": px_per_space}
 
 
 def complete(folder: Path, rec: dict | None) -> bool:
@@ -155,7 +175,9 @@ def variants(score_id: str, base: int, samples: int, damage: list) -> list:
     return out
 
 
-def render_score(sid, split, set_dir, base, samples, damage, real_validation, table) -> dict:
+def render_score(
+    sid, split, set_dir, base, samples, damage, real_validation, table, px_per_space=None
+) -> dict:
     """Render the variants of one score that are not complete, under the score's lock; a
     variant folder without a complete record is rebuilt, and abandoned temporary folders are
     removed."""
@@ -163,10 +185,14 @@ def render_score(sid, split, set_dir, base, samples, damage, real_validation, ta
     folder.mkdir(parents=True, exist_ok=True)
     with open(folder / ".lock", "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        return _render_score(sid, split, folder, base, samples, damage, real_validation, table)
+        return _render_score(
+            sid, split, folder, base, samples, damage, real_validation, table, px_per_space
+        )
 
 
-def _render_score(sid, split, folder, base, samples, damage, real_validation, table) -> dict:
+def _render_score(
+    sid, split, folder, base, samples, damage, real_validation, table, px_per_space=None
+) -> dict:
     for tmp in folder.glob(".*.tmp-*"):
         shutil.rmtree(tmp, ignore_errors=True)
     path = folder / "record.json"
@@ -183,7 +209,7 @@ def _render_score(sid, split, folder, base, samples, damage, real_validation, ta
             record["variants"][name] = write.write_score(
                 src,
                 folder / name,
-                pagesettings.sample(seed),
+                page_settings(seed, px_per_space),
                 split,
                 score_id=sid,
                 variant=name,
@@ -233,6 +259,9 @@ def main(argv=None) -> int:
     r.add_argument("--base-seed", type=int, required=True)
     r.add_argument("--samples", type=int, default=1)
     r.add_argument("--damage", nargs="*", default=[])
+    r.add_argument(
+        "--px-per-space", type=float, help="pixels per staff space (default: 2480 px wide)"
+    )
     r.add_argument("--real-validation", action="store_true")
     r.add_argument("--workers", type=int, default=1, help="scores rendered at the same time")
     r.add_argument("--task", type=int, default=0)
@@ -252,7 +281,7 @@ def main(argv=None) -> int:
         return 0
     table = split_table()
     rows = read_list(args.list)
-    guard(rows, set_dir, args.real_validation, table)
+    guard(rows, set_dir, args.real_validation, table, args.px_per_space)
     jobs = [
         (
             sid,
@@ -263,6 +292,7 @@ def main(argv=None) -> int:
             args.damage,
             args.real_validation,
             table,
+            args.px_per_space,
         )
         for sid, split in rows[args.task :: args.tasks]
     ]
