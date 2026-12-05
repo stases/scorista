@@ -9,9 +9,9 @@ has not landed, or no models in fake mode).
 
 Who may call: the editor app's main process, which sends no `Origin` header, and the origins
 given with `--allow-origin` (the editor's development page in a browser; `http://127.0.0.1:*`
-allows that origin on any port). Before a request is
-dispatched the `Host` header must name this listener (127.0.0.1 or localhost and its port:
-no DNS rebinding), an `Origin` header must be one of the allowed origins exactly, and a
+allows that origin on any port). Before a request is dispatched the `Host` header must name
+this computer (127.0.0.1 or localhost, with any port, since a tunnel may forward another
+one: no DNS rebinding), an `Origin` header must be one of the allowed origins, and a
 browser's `Sec-Fetch-Site` other than same-origin or none needs an allowed `Origin`. So a web
 page open in a browser on the same machine can neither change nor read the project.
 """
@@ -99,8 +99,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def _admitted(self) -> str | None:
         """Why the request is refused before dispatch, or None."""
-        hosts = {f"127.0.0.1:{self.port}", f"localhost:{self.port}"}
-        if self.headers.get("Host") not in hosts:
+        # any port: an SSH tunnel may forward another local port to this one
+        host, _, port = (self.headers.get("Host") or "").rpartition(":")
+        if host not in ("127.0.0.1", "localhost") or not port.isdigit():
             return f"Host {self.headers.get('Host')!r} is not this service"
         origin = self.headers.get("Origin")
         if origin is not None and not self._allowed(origin):

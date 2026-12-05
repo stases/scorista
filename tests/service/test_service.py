@@ -424,6 +424,7 @@ def test_requests_from_web_pages_are_refused(served, kit):
     assert c.json("POST", "/pages/0001/accept", {}, headers=evil)[0] == 403
     assert c.json("POST", "/pages/0001/accept", {}, headers={"Origin": "null"})[0] == 403
     assert c.json("GET", "/project", headers={"Host": "attacker.example:80"})[0] == 403
+    assert c.json("GET", "/project", headers={"Host": "127.0.0.1:18766"})[0] == 200  # a tunnel
     assert c.json("GET", "/musicxml", headers={"Sec-Fetch-Site": "cross-site"})[0] == 403
     assert kit.tree(root, skip=()) == before
     status, headers, _ = c.call("GET", "/project", headers={"Origin": "http://localhost:5173"})

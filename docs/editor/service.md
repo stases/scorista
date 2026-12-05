@@ -8,7 +8,7 @@ The service listens on `http://127.0.0.1:<port>` (8765 by default) and nowhere e
 
 The editor app's main process makes the requests; it sends no `Origin` header and needs nothing else. A web page in a browser sends an `Origin`; the service answers it only when that origin was given at start with `--allow-origin` (exactly as the browser sends it, or `http://127.0.0.1:*` for any port of that host, as the editor's development page on a random port needs). Before any request is dispatched:
 
-- the `Host` header must be `127.0.0.1:<port>` or `localhost:<port>` (no DNS rebinding);
+- the `Host` header must be `127.0.0.1:<port>` or `localhost:<port>`, any port, since a tunnel may forward another local port (no DNS rebinding);
 - an `Origin` header must be an allowed origin (`null` is not);
 - a browser's `Sec-Fetch-Site` other than `same-origin` or `none` needs an allowed `Origin`.
 
