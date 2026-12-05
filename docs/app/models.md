@@ -79,7 +79,7 @@ The documented 0.863 and 4,458 bars are reproduced (one bar fewer). With the sam
 
 For comparison on the same 40-page set: torch on 8 CPU cores 6.3 s per page, torch on one RTX 6000 Ada 2.2 s. Reader windows per call, on 4 cores: 1 window 7.4 s and 2.0 GB peak with the memory arena (1.3 GB without, 7.6 s), 2 windows 8.1 s and 2.2 GB, 4 windows 7.9 s and 2.5 GB; 16 windows on 8 cores 5.2 s and 4.6 GB. Loading both models takes 0.15 GB.
 
-How an Apple CPU compares is not measured. A Mac with 7 to 8 GB has room for 1.3 GB a page; the batch stays at one window. From 1 to 8 cores a page gets 2.6 times faster (13.0 to 4.9 s); more than 8 cores were not measured, and the threads are capped at 8.
+Over a longer run, the 70 real pages read one after the other in one process with the app's settings (8 cores) peaked at 1.31 GB, with symbols.json identical on all 70 pages to the earlier run with 16 windows a call. How an Apple CPU compares is not measured. A Mac with 7 to 8 GB has room for 1.3 GB a page; the batch stays at one window. From 1 to 8 cores a page gets 2.6 times faster (13.0 to 4.9 s); more than 8 cores were not measured, and the threads are capped at 8.
 
 ## Smaller files (not built into the app)
 
