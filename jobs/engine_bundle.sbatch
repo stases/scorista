@@ -45,3 +45,8 @@ awk -F': ' '{print $2}' "$out/macho.txt" | sort | uniq -c
 uv sync --locked --group engine -q
 "$UV_PROJECT_ENVIRONMENT/bin/python" packaging/engine/check.py "$out/linux-x86_64" "$out/check" \
   --strace ${models:+--models "$models"}
+# timing without strace (it stops the engine at every system call)
+if [[ -n $models ]]; then
+  "$UV_PROJECT_ENVIRONMENT/bin/python" packaging/engine/check.py "$out/linux-x86_64" \
+    "$out/check-timing" --models "$models" | grep '"page"\|startup_s\|peak_mb\|CHECK'
+fi

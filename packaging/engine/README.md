@@ -38,24 +38,50 @@ Nothing is written inside the bundle when it runs: projects and the log are unde
 
 ## Signing on macOS (for the release task)
 
-Every Mach-O file inside an app must carry a signature; the app is signed ad hoc (no developer certificate). The macOS bundle built on 2026-12-05 holds 70 Mach-O files: 1 executable (`python/bin/python3.12`), 29 Python extension modules (`.so`, Mach-O "bundle") and 40 dynamic libraries (`.dylib`, mostly under `cv2/.dylibs/`, `PIL/.dylibs/`, `pymupdf/`). `jobs/engine_bundle.sbatch` writes the current list (`macho.txt`); none is universal (the one that was, protobuf's, is removed), all are arm64. The rule:
+Every Mach-O file inside an app must carry a signature; the app is signed ad hoc (no developer certificate). The macOS bundle built on 2026-12-05 holds 70 Mach-O files, all arm64, none universal (protobuf's, the one universal file, is removed with protobuf):
 
-- Find them by content, not by name: every regular file that `file` reports as Mach-O (some have no `.so` or `.dylib` suffix, and the list changes with package versions).
-- Sign each one, deepest paths first, then the app: `codesign --force --sign - --timestamp=none <file>`. Do not use `--options runtime` (hardened runtime) with an ad-hoc signature: library validation would refuse to load the libraries, and the hardened runtime is only needed for notarisation, which needs a certificate.
+| What | How many | Where |
+|---|---|---|
+| The interpreter (executable) | 1 | `python/bin/python3.12` |
+| Python extension modules (Mach-O "bundle", `.so`) | 30 | `python/lib/python3.12/lib-dynload/` (2), `site-packages/numpy/` (18), `PIL/` (8), `cv2/cv2.abi3.so` |
+| Dynamic libraries | 39 | `site-packages/cv2/.dylibs/` (16), `PIL/.dylibs/` (18), `pymupdf/` (4: `libmupdf.dylib`, `_mupdf.so`, `_extra.so`, `libmupdfcpp.so`), `onnxruntime/capi/onnxruntime_pybind11_state.so` |
+
+`jobs/engine_bundle.sbatch` writes the full list of a build to `$SCORISTA_DATA/engine/<commit>/macho.txt`. The rule for the release task:
+
+- Find them by content, not by name: every regular file that `file` reports as Mach-O (several dynamic libraries end in `.so`, and the list changes with package versions).
+- Sign each one, deepest paths first, then the app: `codesign --force --sign - --timestamp=none <file>`. No `--options runtime` (hardened runtime) with an ad-hoc signature: library validation would refuse to load the libraries, and the hardened runtime is only needed for notarisation, which needs a certificate.
 - Then sign the app (`codesign --force --sign - Scorista.app`) and verify with `codesign --verify --deep --strict --verbose=2 Scorista.app`, also after the engine has run.
-- Nothing may be added or changed inside the app after signing: no `__pycache__`, no logs (the launcher's `-B` and the project root take care of this), and clear extended attributes first (`xattr -cr`).
+- Nothing may be added or changed inside the app after signing: no `__pycache__` and no logs (the launcher's `-B`, unchecked-hash bytecode and the project root take care of this); clear extended attributes first (`xattr -cr`).
 - The bundle holds no symbolic links (the build fails otherwise), so nothing points outside the app.
 
 ## Sizes
 
-Measured on 2026-12-05 (apparent size; tar.gz with default compression):
+Built on 2026-12-05 from the engine branch merged with the models branch: apparent size (what a Mac stores), and the folder as tar.gz (default compression, near what a compressed `.dmg` adds):
 
 | | macOS arm64 | Linux x86-64 |
 |---|---|---|
-| On disk | see the last check | see the last check |
+| Folder | 234 MB, 2,223 files | 392 MB, 2,224 files |
+| tar.gz | 88 MB | 147 MB |
 
-The largest parts are the native libraries of onnxruntime, OpenCV and PyMuPDF; the report of the engine task has the measured table.
+Largest parts (MB, apparent):
+
+| Part | macOS | Linux |
+|---|---|---|
+| OpenCV (`cv2`, with its bundled libraries: FFmpeg, OpenSSL, X11, OpenBLAS on Linux) | 66 | 172 |
+| PyMuPDF (`pymupdf`, libmupdf) | 58 | 64 |
+| ONNX Runtime | 43 | 36 |
+| numpy (with its libraries) | 17 | 48 |
+| The standard library | 19 | 21 |
+| The interpreter | 18 | 30 |
+| Pillow (with its libraries) | 13 | 22 |
+| scorista with the fixture page | 2 | 2 |
+
+The engine uses OpenCV for one call (`cv2.remap`, cutting the strip of a bent staff); OpenCV with its video libraries is the largest part on both platforms. Replacing that call by numpy would save about 66 MB on macOS; not done here, since `scorista.infer` and the reader's strip code are another task's.
+
+## Network and files
+
+ONNX Runtime 1.32 sends usage events to Microsoft (`mobile.events.data.microsoft.com`, seen under strace on Linux: a DNS query and an HTTPS connection while reading pages) and keeps a device id and an event store in `~/.cache/Microsoft/DeveloperTools/.onnxruntime/`, unless `ORT_DISABLE_TELEMETRY=1` is set before it starts; `disable_telemetry_events()` alone did not stop the connection. The engine sets the variable before it loads the models (`scorista.service.__main__.load_models`). With it, the check saw no network call but the bind to 127.0.0.1 and no file under HOME. Whether the macOS build sends the same events was not seen; the variable is the same.
 
 ## Proved where
 
-On Linux (cluster, `check.py`): the bundle moved to a path with a space, read-only, started with an empty PATH and PYTHONPATH, in fake mode and with the ONNX models on three pages; under strace its only network call is the bind to 127.0.0.1. On macOS nothing has been run here (no Mac on the cluster): that the interpreter and the wheels load, the signature rule, CoreML and the speed are for the release task's macOS job.
+On Linux (cluster, `check.py` through `jobs/engine_bundle.sbatch`): the bundle copied to a path with a space, read-only, started with an empty PATH and PYTHONPATH and only HOME set, in fake mode and with the ONNX models on three pages (a rendered validation page, a real validation page through `realguard`, a PDF); the stage files are the same as those of the same code and models run in-process; under strace its only network call is the bind to 127.0.0.1; nothing is written under HOME or into the bundle. On macOS nothing has been run here (no Mac on the cluster): that the interpreter and the wheels load on macOS 15, the signature rule, CoreML, memory and speed are for the release task's macOS job.

@@ -20,6 +20,7 @@ scorista-engine --project-root <folder> --models <models folder> --port 0 --toke
 - SIGTERM, SIGINT and the end of the parent stop it cleanly: no new requests, a running job is cancelled (reading pages stops between pages and publishes nothing; a re-read runs to its end; up to 10 seconds are given), and the process ends holding the project lock, so no change of the project folder is cut in half. Each change is a journalled transaction in any case: after a SIGKILL the next start applies or discards it (docs/formats.md, section 18).
 - Log: `<root>/logs/engine.log`, rotated at 1 MB, three older files kept. It holds the start (versions, port, model names), every request as method, path without its query, status and time, every job's end, failures with their trace, and the stop. No file name, title, folder of a project or page content is written to it.
 - Nothing is written into the engine's own folder: logs and projects are under the root, bytecode is compiled at build time and Python runs with `-B`.
+- No network: the engine binds 127.0.0.1 only and binds without a reverse name lookup; it sets `ORT_DISABLE_TELEMETRY=1` before ONNX Runtime loads, which otherwise sends usage events to Microsoft and writes under `~/.cache` (packaging/engine/README.md, "Network and files").
 
 ## Who may call
 
