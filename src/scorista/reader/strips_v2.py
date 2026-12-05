@@ -59,6 +59,7 @@ from scorista.damage.pixels import (
     Threshold,
 )
 from scorista.formats import geometry as geo
+from scorista.layout import versions
 from scorista.reader.deepscores_strips import CLAMP, MAX_WIDTH, OVERLAP
 from scorista.reader.predict import INPUT_HEIGHT, INPUT_WIDTH, pad_window
 
@@ -70,6 +71,7 @@ PARAMS = CutParams(kinds=("strip",), max_width=MAX_WIDTH, overlap=OVERLAP)
 MIX = {"clean": 0.20, "engraved_inked_full": 0.50, "engraved_inked_low": 0.20, "scan_low": 0.10}
 INK_KEPT_MIN = 0.3  # a target keeping less of its dark pixels than this becomes an ignore region
 NEAR_MARGIN = 2  # staff spaces around a cut within which marks are moved exactly
+REDRAWS = 3  # draws after the first for a strip of the inked presets with too heavy lines
 GROUP = 8  # samples of one page in a run of an epoch (epoch_order): one page decode each
 NO_LAYOUT = {"systems": [], "cells": [], "text_blocks": []}
 EDGE_TOLERANCE = 0.5  # px; a mark reaching further beyond the damaged page is cut by its edge
@@ -434,9 +436,32 @@ def make_strip(
     page: Page, ref: StripRef, preset: str, rng, classes: dict[str, int] | None = None
 ) -> Strip:
     """One sample (see the module docstring); `rng` draws the recipe and the pixel noise.
-    `classes` maps training class names to ids (default: CLASSES)."""
-    classes = classes if classes is not None else {n: i for i, n in enumerate(CLASSES)}
+    `classes` maps training class names to ids (default: CLASSES).
+
+    The inked presets are drawn again when the strip's staff lines come out thicker than the
+    thickest real page's (`versions.MAX_LINE`, 0.33 staff spaces; measured with
+    `versions.line_thickness` on the strip against the same geometry without the pixel steps):
+    attempt k (1 to REDRAWS) draws from (b, k), b the next number of `rng` after the first draw;
+    the lightest draw is kept. `record` holds `line` and `redraws`."""
     rng = np.random.default_rng(rng)
+    strip = _draw(page, ref, preset, rng, classes)
+    if preset not in versions.PRINTED or not strip.record["line"] > versions.MAX_LINE:
+        return strip
+    base = int(rng.integers(2**63))
+    best, k = strip, 0
+    for k in range(1, REDRAWS + 1):  # noqa: B007 (k is the number of redraws made)
+        strip = _draw(page, ref, preset, np.random.default_rng([base, k]), classes)
+        if strip.record["line"] < best.record["line"]:
+            best = strip
+        if not strip.record["line"] > versions.MAX_LINE:
+            break
+    best.record["redraws"] = k
+    return best
+
+
+def _draw(page: Page, ref: StripRef, preset: str, rng, classes) -> Strip:
+    """One draw of `make_strip`."""
+    classes = classes if classes is not None else {n: i for i, n in enumerate(CLASSES)}
     size = page.gray.shape[::-1]
     recipe = None
     if preset != "clean":
@@ -471,6 +496,11 @@ def make_strip(
     if recipe is not None:
         geometry = scanaug.geometry_only(recipe)
         reference = _cut(np.asarray(apply_fast(page.gray, geometry, 0, region)), region[:2], cut)
+    line = float("nan")
+    if preset in versions.PRINTED:
+        top = PARAMS.vertical_margin * PARAMS.staff_space  # the top staff line's row
+        box = (0, top, cut["width"], top + 4 * PARAMS.staff_space)
+        line = versions.line_thickness(image, reference, [box], space=PARAMS.staff_space)
 
     # Marks only: layout objects (barlines, brackets, text) are no reader class: background.
     labels = annotations(symbols["marks"], cut, PARAMS.min_visible)
@@ -518,6 +548,8 @@ def make_strip(
         "clean": recipe is None,
         "width": cut["width"],
         "to_page": cut["to_page"],
+        "line": line,  # staff-line thickness in staff spaces (inked presets), else NaN
+        "redraws": 0,
     }
     to_cut = geo.invert(cut["to_page"])
     staff_lines = moved["systems"][0]["staves"][0]["lines"]

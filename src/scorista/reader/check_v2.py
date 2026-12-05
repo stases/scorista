@@ -140,7 +140,7 @@ def sheets(set_folder: Path, out: Path, n: int, n_ignored: int, scan: int, worke
     per_preset = n // len(sv.MIX)
     shown, ignored, dense = defaultdict(list), [], []
     stats = defaultdict(Counter)
-    offsets, wrong = defaultdict(list), Counter()
+    offsets, wrong, lines = defaultdict(list), Counter(), defaultdict(list)
     yielded = 0
     for slot, ref, preset, s in training_strips(set_folder, scan, workers):
         yielded += 1
@@ -149,6 +149,8 @@ def sheets(set_folder: Path, out: Path, n: int, n_ignored: int, scan: int, worke
         )
         stats[preset]["strips"] += 1
         stats[preset].update(s.counts)
+        stats[preset]["redrawn"] += s.record["redraws"] > 0
+        lines[preset].append(s.record["line"])
         for name, (x0, y0, x1, y1) in s.targets:
             ink = (s.image[int(y0) : int(np.ceil(y1)), int(x0) : int(np.ceil(x1))] < 128).any()
             stats[preset]["targets_without_dark_pixels"] += not ink
@@ -179,6 +181,11 @@ def sheets(set_folder: Path, out: Path, n: int, n_ignored: int, scan: int, worke
         o = np.abs(np.array(offsets[preset]))
         report["per_preset"][preset] = {
             **c,
+            "staff_line_spaces": {
+                "median": float(np.nanmedian(lines[preset])) if c["strips"] else None,
+                "p90": float(np.nanpercentile(lines[preset], 90)) if c["strips"] else None,
+                "above_max": int(np.sum(np.array(lines[preset]) > sv.versions.MAX_LINE)),
+            },
             "notehead_offset_from_mapped_lines_px": {
                 "n": int(len(o)),
                 "median": float(np.median(o)) if len(o) else None,

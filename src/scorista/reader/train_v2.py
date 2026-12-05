@@ -285,13 +285,22 @@ class ReaderV2Task(shared.Task):
 
     def batch_scalars(self, records: list[dict]) -> dict:
         """Section `train`: presets drawn, scan staff space, targets and ignore regions per
-        reason, summed over the strips since the last log."""
+        reason, summed over the strips since the last log; for the inked presets the share of
+        strips drawn again for heavy staff lines, the share still above the bound, and the
+        staff-line thickness (median, thickest tenth)."""
         out = {
             f"train/strips_{p}": sum(r["preset"] == p for r in records) / len(records)
             for p in self.mix
         }
         for key in sv.COUNTS:
             out[f"train/{key}"] = sum(r["counts"][key] for r in records)
+        inked = [r for r in records if r["preset"] in sv.versions.PRINTED]
+        if inked:
+            lines = np.array([r["line"] for r in inked], float)
+            out["train/inked_redraw_share"] = float(np.mean([r["redraws"] > 0 for r in inked]))
+            out["train/inked_heavy_share"] = float(np.mean(lines > sv.versions.MAX_LINE))
+            out["train/inked_line_p50"] = float(np.nanmedian(lines))
+            out["train/inked_line_p90"] = float(np.nanpercentile(lines, 90))
         space = np.array([r["staff_space"] for r in records])
         out["train/scan_staff_space_p05"] = float(np.percentile(space, 5))
         out["train/scan_staff_space_p95"] = float(np.percentile(space, 95))

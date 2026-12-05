@@ -335,3 +335,21 @@ def test_line_position():
     assert line_position(lines, 0, 200) == pytest.approx(0)
     assert line_position(lines, 100, 210) == pytest.approx(0)  # the bent line at its own x
     assert line_position(lines, 100, 200) == pytest.approx(1)
+
+
+def test_heavy_prints_are_drawn_again(page, monkeypatch):
+    """An inked strip whose staff lines exceed the bound is drawn again (from (b, k)), at most
+    REDRAWS times, keeping the lightest draw; the result depends only on the seed."""
+    ref = sv.StripRef(str(PAGE), "st2", 0)
+    first = sv.make_strip(page, ref, "engraved_inked_full", [4, 1])
+    assert 0.05 < first.record["line"] < 1
+    monkeypatch.setattr(sv.versions, "MAX_LINE", 0.0)  # every draw is too heavy
+    s = sv.make_strip(page, ref, "engraved_inked_full", [4, 1])
+    assert s.record["redraws"] == sv.REDRAWS
+    assert s.record["line"] <= first.record["line"]
+    assert same(s, sv.make_strip(page, ref, "engraved_inked_full", [4, 1]))
+    for preset in ("clean", "scan_low"):  # not printed: never measured, never drawn again
+        other = sv.make_strip(page, ref, preset, [4, 1])
+        assert other.record["redraws"] == 0 and math.isnan(other.record["line"])
+    monkeypatch.setattr(sv.versions, "MAX_LINE", 9.0)  # nothing too heavy: the first draw
+    assert same(sv.make_strip(page, ref, "engraved_inked_full", [4, 1]), first)
