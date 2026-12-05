@@ -20,6 +20,7 @@ more, which this module derives:
 - open sides (`open_sides`): a curve that starts left of every notehead of its staff comes
   from the system before ("left"); one that ends more than a staff space right of every
   notehead goes on to the next system ("right").
+- notehead boxes narrowed to the columns their ink fills (`head_columns`);
 - staff from the strip, cell from the anchor (docs/formats.md, Ownership), a fresh random id,
   `by` "model" and the score.
 """
@@ -269,10 +270,13 @@ def marks_from_detections(
     out = []
     for d in dets:
         cls, position = decode(d["cls"])
+        box = d["box"]
+        if family(cls) == "notehead" and ink is not None:
+            box = head_columns(ink, box)
         out.append(
             make_mark(
                 cls,
-                d["box"],
+                box,
                 idx.staves[staff_ids[d["staff"]]],
                 idx,
                 position=position,
@@ -283,6 +287,21 @@ def marks_from_detections(
         )
     open_sides(out, idx)
     return out
+
+
+def head_columns(ink: np.ndarray, box) -> list[float]:
+    """A notehead's box narrowed to the columns its ink fills (at least 30% of the box's
+    height): on scans the reader's boxes are wider than the head (it learnt boxes grown by
+    the ink of scan damage), and a stem at the head's edge must touch the box's edge."""
+    r0, r1 = _rows(box, ink.shape[0])
+    c0, c1 = max(0, int(box[0])), min(ink.shape[1], int(np.ceil(box[2])))
+    if r1 <= r0 or c1 <= c0:
+        return list(box)
+    cols = np.flatnonzero(ink[r0:r1, c0:c1].mean(0) >= 0.3)
+    if len(cols) < 2:
+        return list(box)
+    x0, x1 = max(box[0], c0 + cols[0]), min(box[2], c0 + cols[-1] + 1)
+    return [float(x0), box[1], float(x1), box[3]]
 
 
 def open_sides(marks: list[dict], idx: geo.LayoutIndex) -> None:
