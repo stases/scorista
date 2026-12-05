@@ -1,0 +1,45 @@
+assessments enabled
+/Users/runner/work/scorista/scorista/build/mac/Scorista.app: rejected
+exit 3
+packaging/smoke/mac.sh: line 53: 56464 Terminated: 15          ( sleep "$seconds"; kill -9 "$pid" ) > /dev/null 2>&1
+Checksumming Protective Master Boot Record (MBR : 0)…
+Protective Master Boot Record (MBR :: verified   CRC32 $BC01A7A5
+Checksumming GPT Header (Primary GPT Header : 1)…
+ GPT Header (Primary GPT Header : 1): verified   CRC32 $5DA6B0CB
+Checksumming GPT Partition Data (Primary GPT Table : 2)…
+GPT Partition Data (Primary GPT Tabl: verified   CRC32 $52B41D1A
+Checksumming  (Apple_Free : 3)…
+                    (Apple_Free : 3): verified   CRC32 $00000000
+Checksumming disk image (Apple_HFS : 4)…
+          disk image (Apple_HFS : 4): verified   CRC32 $145360F4
+Checksumming  (Apple_Free : 5)…
+                    (Apple_Free : 5): verified   CRC32 $00000000
+Checksumming GPT Partition Data (Backup GPT Table : 6)…
+GPT Partition Data (Backup GPT Table: verified   CRC32 $52B41D1A
+Checksumming GPT Header (Backup GPT Header : 7)…
+  GPT Header (Backup GPT Header : 7): verified   CRC32 $D143E665
+verified   CRC32 $95D48CB6
+/dev/disk7          	GUID_partition_scheme          	
+/dev/disk7s1        	Apple_HFS                      	/Users/runner/work/scorista/scorista/build/mac/Quarantine/mnt
+quarantine on the app inside the mounted dmg: xattr: /Users/runner/work/scorista/scorista/build/mac/Quarantine/mnt/Scorista.app: No such xattr: com.apple.quarantine
+packaging/smoke/mac.sh: line 53: 56484 Terminated: 15          ( sleep "$seconds"; kill -9 "$pid" ) > /dev/null 2>&1
+"disk7" ejected.
+packaging/smoke/mac.sh: line 53: 56743 Terminated: 15          ( sleep "$seconds"; kill -9 "$pid" ) > /dev/null 2>&1
+the copied app carries the quarantine attribute (inherited from the dmg)
+com.apple.quarantine: 0083;6b14442b;Safari;B9EDD53C-E54A-4C78-B8AE-344FCAE1EDBA
+/Users/runner/work/scorista/scorista/build/mac/Quarantine/Applications/Scorista.app: rejected
+exit 3
+packaging/smoke/mac.sh: line 53: 56752 Terminated: 15          ( sleep "$seconds"; kill -9 "$pid" ) > /dev/null 2>&1
+screenshot /Users/runner/work/scorista/scorista/build/results/gatekeeper/open-quarantined.png
+app processes after open with quarantine: none
+packaging/smoke/mac.sh: line 53: 58028 Terminated: 15          ( sleep "$seconds"; kill -9 "$pid" ) > /dev/null 2>&1
+packaging/smoke/mac.sh: line 34: 56761 Killed: 9               "$@"
+open exit 137
+app processes after open with quarantine: none
+343 /System/Library/CoreServices/CoreServicesUIAgent.app/Contents/MacOS/CoreServicesUIAgent
+56766 /private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/AppTranslocation/300DF8B6-CECD-4F3B-B8D2-6C5F5F3BF906/d/Scorista.app/Contents/MacOS/Scorista
+packaging/smoke/mac.sh: line 53: 58061 Terminated: 15          ( sleep "$seconds"; kill -9 "$pid" ) > /dev/null 2>&1
+screenshot /Users/runner/work/scorista/scorista/build/results/gatekeeper/open-cleared.png
+app processes after open without quarantine: none
+packaging/smoke/mac.sh: line 53: 58442 Terminated: 15          ( sleep "$seconds"; kill -9 "$pid" ) > /dev/null 2>&1
+FAIL the app did not start after the quarantine attribute was removed

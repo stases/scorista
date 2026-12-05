@@ -1,0 +1,36 @@
+Traceback (most recent call last):
+  File "/Users/runner/work/scorista/scorista/packaging/smoke/smoke.py", line 304, in <module>
+    sys.exit(main())
+             ~~~~^^
+  File "/Users/runner/work/scorista/scorista/packaging/smoke/smoke.py", line 255, in main
+    result[name] = read_input(args.engine, args.models, name, run, "cpu")
+                   ~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/runner/work/scorista/scorista/packaging/smoke/smoke.py", line 140, in read_input
+    port = engine.port(300)
+  File "/Users/runner/work/scorista/scorista/packaging/smoke/smoke.py", line 85, in port
+    raise RuntimeError(f"engine exited with {self.proc.returncode} before it was ready")
+RuntimeError: engine exited with 1 before it was ready
+FAIL smoke.py
+CHECK signature of the copy still verifies after the engine ran
+--prepared:/Users/runner/work/scorista/scorista/build/mac/Smoke Test/Scorista.app/Contents/Frameworks/Squirrel.framework/Versions/Current/.
+--prepared:/Users/runner/work/scorista/scorista/build/mac/Smoke Test/Scorista.app/Contents/Frameworks/ReactiveObjC.framework/Versions/Current/.
+--validated:/Users/runner/work/scorista/scorista/build/mac/Smoke Test/Scorista.app/Contents/Frameworks/Squirrel.framework/Versions/Current/.
+--validated:/Users/runner/work/scorista/scorista/build/mac/Smoke Test/Scorista.app/Contents/Frameworks/ReactiveObjC.framework/Versions/Current/.
+--prepared:/Users/runner/work/scorista/scorista/build/mac/Smoke Test/Scorista.app/Contents/Frameworks/Scorista Helper.app
+--validated:/Users/runner/work/scorista/scorista/build/mac/Smoke Test/Scorista.app/Contents/Frameworks/Scorista Helper.app
+--prepared:/Users/runner/work/scorista/scorista/build/mac/Smoke Test/Scorista.app/Contents/Frameworks/Scorista Helper (Renderer).app
+--prepared:/Users/runner/work/scorista/scorista/build/mac/Smoke Test/Scorista.app/Contents/Frameworks/Scorista Helper (Plugin).app
+--validated:/Users/runner/work/scorista/scorista/build/mac/Smoke Test/Scorista.app/Contents/Frameworks/Scorista Helper (Renderer).app
+--validated:/Users/runner/work/scorista/scorista/build/mac/Smoke Test/Scorista.app/Contents/Frameworks/Scorista Helper (Plugin).app
+--prepared:/Users/runner/work/scorista/scorista/build/mac/Smoke Test/Scorista.app/Contents/Frameworks/Mantle.framework/Versions/Current/.
+--validated:/Users/runner/work/scorista/scorista/build/mac/Smoke Test/Scorista.app/Contents/Frameworks/Mantle.framework/Versions/Current/.
+--prepared:/Users/runner/work/scorista/scorista/build/mac/Smoke Test/Scorista.app/Contents/Frameworks/Scorista Helper (GPU).app
+--validated:/Users/runner/work/scorista/scorista/build/mac/Smoke Test/Scorista.app/Contents/Frameworks/Scorista Helper (GPU).app
+--prepared:/Users/runner/work/scorista/scorista/build/mac/Smoke Test/Scorista.app/Contents/Frameworks/Electron Framework.framework/Versions/Current/.
+--prepared:/Users/runner/work/scorista/scorista/build/mac/Smoke Test/Scorista.app/Contents/Frameworks/Electron Framework.framework/Versions/Current/Helpers/app_shim_loader
+--validated:/Users/runner/work/scorista/scorista/build/mac/Smoke Test/Scorista.app/Contents/Frameworks/Electron Framework.framework/Versions/Current/Helpers/app_shim_loader
+--prepared:/Users/runner/work/scorista/scorista/build/mac/Smoke Test/Scorista.app/Contents/Frameworks/Electron Framework.framework/Versions/Current/Helpers/chrome_crashpad_handler
+--validated:/Users/runner/work/scorista/scorista/build/mac/Smoke Test/Scorista.app/Contents/Frameworks/Electron Framework.framework/Versions/Current/Helpers/chrome_crashpad_handler
+--validated:/Users/runner/work/scorista/scorista/build/mac/Smoke Test/Scorista.app/Contents/Frameworks/Electron Framework.framework/Versions/Current/.
+/Users/runner/work/scorista/scorista/build/mac/Smoke Test/Scorista.app: valid on disk
+/Users/runner/work/scorista/scorista/build/mac/Smoke Test/Scorista.app: satisfies its Designated Requirement

@@ -1,0 +1,3 @@
+_LSOpenURLsWithCompletionHandler() failed with error -10673.
+open exit 1
+app processes after open without quarantine: none

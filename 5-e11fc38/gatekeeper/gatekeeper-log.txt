@@ -1,0 +1,22 @@
+2026-12-05 17:04:53.530 Df syspolicyd[181:2a486] [com.apple.securityd:SecError] Error checking with notarization daemon: 3
+2026-12-05 17:04:53.556 Df syspolicyd[181:2a488] [com.apple.securityd:SecError] Error checking with notarization daemon: 3
+2026-12-05 17:04:53.579 Df syspolicyd[181:2a486] [com.apple.securityd:SecError] Error checking with notarization daemon: 3
+2026-12-05 17:04:53.680 Df syspolicyd[181:2a0d1] [com.apple.securityd:SecError] Error checking with notarization daemon: 3
+2026-12-05 17:04:53.749 Df CoreServicesUIAgent[343:5c96] [com.apple.xpc:connection] [0x903099200] activating connection: mach=false listener=false peer=true name=com.apple.coreservices.quarantine-resolver.peer[56761].0x903099200
+2026-12-05 17:04:53.871 Df CoreServicesUIAgent[343:5c96] [com.apple.xpc:connection] [0x902ce1540] activating connection: mach=true listener=false peer=false name=com.apple.security.translocation
+2026-12-05 17:04:53.992 Df CoreServicesUIAgent[343:5c96] [com.apple.xpc:connection] [0x902ce1900] activating connection: mach=true listener=false peer=false name=com.apple.coreservices.quarantine-resolver
+2026-12-05 17:04:53.993 Df CoreServicesUIAgent[343:2a4b7] [com.apple.xpc:connection] [0x903099b00] activating connection: mach=false listener=false peer=true name=com.apple.coreservices.quarantine-resolver.peer[343].0x903099b00
+2026-12-05 17:04:53.994 Df CoreServicesUIAgent[343:2a4b7] [com.apple.launchservices:uiagent] GKQuarantineResolver initWithProperties: <private>
+2026-12-05 17:04:54.084 Df syspolicyd[181:2a0cc] [com.apple.securityd:SecError] Error checking with notarization daemon: 3
+2026-12-05 17:04:54.371 Df syspolicyd[181:2a0cc] [com.apple.securityd:SecError] Error checking with notarization daemon: 3
+2026-12-05 17:04:54.393 Df syspolicyd[181:2a487] [com.apple.securityd:SecError] Error checking with notarization daemon: 3
+2026-12-05 17:04:54.415 Df syspolicyd[181:2a0cc] [com.apple.securityd:SecError] Error checking with notarization daemon: 3
+2026-12-05 17:04:54.439 Df syspolicyd[181:2a0cc] [com.apple.securityd:SecError] Error checking with notarization daemon: 3
+2026-12-05 17:04:54.460 Df syspolicyd[181:2a487] [com.apple.securityd:SecError] Error checking with notarization daemon: 3
+2026-12-05 17:04:54.484 Df syspolicyd[181:2a0cc] [com.apple.securityd:SecError] Error checking with notarization daemon: 3
+2026-12-05 17:04:54.508 Df syspolicyd[181:2a487] [com.apple.securityd:SecError] Error checking with notarization daemon: 3
+2026-12-05 17:04:55.490 Df syspolicyd[181:2a488] [com.apple.securityd:SecError] Error checking with notarization daemon: 3
+2026-12-05 17:04:55.523 Df syspolicyd[181:2a487] [com.apple.securityd:SecError] Error checking with notarization daemon: 3
+2026-12-05 17:04:55.549 Df syspolicyd[181:2a488] [com.apple.securityd:SecError] Error checking with notarization daemon: 3
+2026-12-05 17:04:55.657 Df syspolicyd[181:2a0cc] [com.apple.securityd:SecError] Error checking with notarization daemon: 3
+2026-12-05 17:05:01.112 Df syspolicyd[181:2a486] [com.apple.syspolicy.exec:default] Fast Gatekeeper overrides are: inactive

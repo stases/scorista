@@ -1,0 +1,29 @@
+Traceback (most recent call last):
+  File "<frozen runpy>", line 198, in _run_module_as_main
+  File "<frozen runpy>", line 88, in _run_code
+  File "/Users/runner/work/scorista/scorista/build/mac/Smoke Test/Scorista.app/Contents/Resources/engine/scorista/src/scorista/service/__main__.py", line 215, in <module>
+    sys.exit(main())
+             ^^^^^^
+  File "/Users/runner/work/scorista/scorista/build/mac/Smoke Test/Scorista.app/Contents/Resources/engine/scorista/src/scorista/service/__main__.py", line 185, in main
+    models = load_models(models_folder)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/runner/work/scorista/scorista/build/mac/Smoke Test/Scorista.app/Contents/Resources/engine/scorista/src/scorista/service/__main__.py", line 61, in load_models
+    return load(folder)
+           ^^^^^^^^^^^^
+  File "/Users/runner/work/scorista/scorista/build/mac/Smoke Test/Scorista.app/Contents/Resources/engine/scorista/src/scorista/infer/__init__.py", line 170, in load
+    sess = session(folder / manifest[kind]["file"], threads, provider)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/runner/work/scorista/scorista/build/mac/Smoke Test/Scorista.app/Contents/Resources/engine/scorista/src/scorista/infer/__init__.py", line 131, in session
+    opts.intra_op_num_threads = threads or min(cores(), MAX_THREADS)
+                                               ^^^^^^^
+  File "/Users/runner/work/scorista/scorista/build/mac/Smoke Test/Scorista.app/Contents/Resources/engine/scorista/src/scorista/infer/__init__.py", line 145, in cores
+    out = subprocess.run(["sysctl", "-n", "hw.physicalcpu"], capture_output=True, text=True)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/runner/work/scorista/scorista/build/mac/Smoke Test/Scorista.app/Contents/Resources/engine/python/lib/python3.12/subprocess.py", line 548, in run
+    with Popen(*popenargs, **kwargs) as process:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/runner/work/scorista/scorista/build/mac/Smoke Test/Scorista.app/Contents/Resources/engine/python/lib/python3.12/subprocess.py", line 1026, in __init__
+    self._execute_child(args, executable, preexec_fn, close_fds,
+  File "/Users/runner/work/scorista/scorista/build/mac/Smoke Test/Scorista.app/Contents/Resources/engine/python/lib/python3.12/subprocess.py", line 1955, in _execute_child
+    raise child_exception_type(errno_num, err_msg, err_filename)
+FileNotFoundError: [Errno 2] No such file or directory: 'sysctl'
