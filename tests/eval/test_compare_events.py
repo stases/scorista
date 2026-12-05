@@ -140,3 +140,10 @@ def test_positions_needed_on_the_expected_side(events, marked):
     _, read = marked
     with pytest.raises(ValueError, match="with_marks"):
         compare_events(events, read)
+
+
+def test_notes_without_a_position(marked):
+    expected, read = marked
+    notes = [n for c in read["cells"] for e in c["events"] for n in e["notes"]]
+    notes[5]["position"] = None  # a mark the assembler could not place
+    assert compare_events(expected, read)["differences"] == {"pitch": 1}

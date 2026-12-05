@@ -171,7 +171,8 @@ def compare_unit(expected: list, got: list, by_position: bool = False) -> UnitRe
 
     def pitch_error(e, n, f, m):
         if by_position:
-            kind = "octave" if (n["position"] - m["position"]) % 7 == 0 else "pitch"
+            a, b = n["position"], m["position"]
+            kind = "octave" if None not in (a, b) and (a - b) % 7 == 0 else "pitch"
         elif (n["step"], n["alter"]) == (m["step"], m["alter"]):
             kind = "octave"
         elif (n["step"], n["octave"]) == (m["step"], m["octave"]):
@@ -193,7 +194,7 @@ def compare_unit(expected: list, got: list, by_position: bool = False) -> UnitRe
     match(k_found, same_spelling_first, found)
     match(
         lambda s, it: (ev(s, it)["onset"], ev(s, it)["duration"], ev(s, it)["grace"]),
-        lambda x, y: (abs(pitch(x[1]) - pitch(y[1])), other_voice(x, y)),
+        lambda x, y: (_distance(pitch(x[1]), pitch(y[1])), other_voice(x, y)),
         pitch_error,
     )
     match(
@@ -221,6 +222,11 @@ def compare_unit(expected: list, got: list, by_position: bool = False) -> UnitRe
     _match_rests(expected, got, r, pairs)
     _events(expected, got, r, pairs)
     return r
+
+
+def _distance(a, b) -> int:
+    """How far apart two pitches (or positions) are; an unknown one is far from all."""
+    return abs(a - b) if a is not None and b is not None else 1000
 
 
 def _event_keys(events, pitch):
