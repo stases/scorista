@@ -100,24 +100,9 @@ jobs:
         if: ${{ steps.engine.outcome == 'success' && steps.app.outcome == 'success' && (startsWith(github.ref, 'refs/tags/app-v') || (github.event_name == 'workflow_dispatch' && inputs.release != '')) }}
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           TAG: ${{ inputs.release || github.ref_name }}
-        run: |
-          cd build/mac
-          {
-            cat "$GITHUB_WORKSPACE/packaging/release-notes.md"
-            echo
-            echo "Built from commit $GITHUB_SHA, models of $(jq -r .built models/manifest.json):"
-            jq -r '"- layout model \(.layout.name), \(.layout.version)", "- symbol reader \(.reader.name), \(.reader.version)"' models/manifest.json
-            echo
-            echo "SHA-256:"
-            echo '```'
-            shasum -a 256 ./*.dmg ./*.zip | sed 's| \./| |'
-            echo '```'
-          } > notes.txt
-          gh release view "$TAG" > /dev/null 2>&1 || gh release create "$TAG" --target "$GITHUB_SHA" --title "Scorista $TAG" --notes-file notes.txt
-          gh release edit "$TAG" --notes-file notes.txt
-          gh release upload "$TAG" ./*.dmg ./*.zip --clobber
-          echo "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$TAG" > "$RESULTS/release.txt"
+        run: packaging/ci/step.sh release packaging/ci/release.sh
 
       - id: results
         if: always()
