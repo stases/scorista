@@ -1,0 +1,930 @@
+{
+ "vocabulary": "glyph-1",
+ "counted_on": "marks on the render_train pages of the rendered set m1-quartets-v1 (4,515 pages of 133 scores), counted per page, not per strip",
+ "classes": [
+  {
+   "name": "accidental.doubleflat",
+   "train_instances": 395
+  },
+  {
+   "name": "accidental.doubleflat.small",
+   "train_instances": 2
+  },
+  {
+   "name": "accidental.doublesharp",
+   "train_instances": 1072
+  },
+  {
+   "name": "accidental.doublesharp.small",
+   "train_instances": 24
+  },
+  {
+   "name": "accidental.flat",
+   "train_instances": 121205
+  },
+  {
+   "name": "accidental.flat.small",
+   "train_instances": 260
+  },
+  {
+   "name": "accidental.natural",
+   "train_instances": 71370
+  },
+  {
+   "name": "accidental.natural.small",
+   "train_instances": 652
+  },
+  {
+   "name": "accidental.sharp",
+   "train_instances": 125061
+  },
+  {
+   "name": "accidental.sharp.small",
+   "train_instances": 755
+  },
+  {
+   "name": "artic.accent",
+   "train_instances": 25038
+  },
+  {
+   "name": "artic.accent.small",
+   "train_instances": 5
+  },
+  {
+   "name": "artic.bow.down",
+   "train_instances": 1091
+  },
+  {
+   "name": "artic.bow.down.small",
+   "train_instances": 2
+  },
+  {
+   "name": "artic.bow.up",
+   "train_instances": 487
+  },
+  {
+   "name": "artic.bow.up.small",
+   "train_instances": 1
+  },
+  {
+   "name": "artic.harmonic",
+   "train_instances": 301
+  },
+  {
+   "name": "artic.marcato.above",
+   "train_instances": 1298
+  },
+  {
+   "name": "artic.open",
+   "train_instances": 26
+  },
+  {
+   "name": "artic.softaccent",
+   "train_instances": 194
+  },
+  {
+   "name": "artic.staccato",
+   "train_instances": 189873
+  },
+  {
+   "name": "artic.staccato.small",
+   "train_instances": 34
+  },
+  {
+   "name": "artic.tenuto",
+   "train_instances": 7721
+  },
+  {
+   "name": "artic.tenuto.small",
+   "train_instances": 1
+  },
+  {
+   "name": "artic.wedge.above",
+   "train_instances": 805
+  },
+  {
+   "name": "artic.wedge.below",
+   "train_instances": 476
+  },
+  {
+   "name": "barline.dotted",
+   "train_instances": 80
+  },
+  {
+   "name": "barline.single",
+   "train_instances": 2
+  },
+  {
+   "name": "beam",
+   "train_instances": 452346
+  },
+  {
+   "name": "beam.tremolo",
+   "train_instances": 3197
+  },
+  {
+   "name": "bracket.left",
+   "train_instances": 3
+  },
+  {
+   "name": "bracket.left.small",
+   "train_instances": 1
+  },
+  {
+   "name": "bracket.line",
+   "train_instances": 9
+  },
+  {
+   "name": "bracket.right",
+   "train_instances": 3
+  },
+  {
+   "name": "bracket.right.small",
+   "train_instances": 1
+  },
+  {
+   "name": "breath.comma",
+   "train_instances": 195
+  },
+  {
+   "name": "caesura",
+   "train_instances": 11
+  },
+  {
+   "name": "clef.c",
+   "train_instances": 16086
+  },
+  {
+   "name": "clef.c.change",
+   "train_instances": 399
+  },
+  {
+   "name": "clef.f",
+   "train_instances": 15586
+  },
+  {
+   "name": "clef.f.change",
+   "train_instances": 305
+  },
+  {
+   "name": "clef.g",
+   "train_instances": 31929
+  },
+  {
+   "name": "clef.g.change",
+   "train_instances": 168
+  },
+  {
+   "name": "curve",
+   "train_instances": 232445
+  },
+  {
+   "name": "dot",
+   "train_instances": 76827
+  },
+  {
+   "name": "ending.bracket",
+   "train_instances": 331
+  },
+  {
+   "name": "extender.dashes",
+   "train_instances": 5479
+  },
+  {
+   "name": "fermata.above",
+   "train_instances": 2364
+  },
+  {
+   "name": "fermata.below",
+   "train_instances": 21
+  },
+  {
+   "name": "flag.16th.down",
+   "train_instances": 2709
+  },
+  {
+   "name": "flag.16th.down.small",
+   "train_instances": 2
+  },
+  {
+   "name": "flag.16th.up",
+   "train_instances": 2092
+  },
+  {
+   "name": "flag.16th.up.small",
+   "train_instances": 1573
+  },
+  {
+   "name": "flag.32nd.down",
+   "train_instances": 403
+  },
+  {
+   "name": "flag.32nd.down.small",
+   "train_instances": 4
+  },
+  {
+   "name": "flag.32nd.up",
+   "train_instances": 234
+  },
+  {
+   "name": "flag.32nd.up.small",
+   "train_instances": 76
+  },
+  {
+   "name": "flag.8th.down",
+   "train_instances": 40705
+  },
+  {
+   "name": "flag.8th.down.small",
+   "train_instances": 7
+  },
+  {
+   "name": "flag.8th.up",
+   "train_instances": 35902
+  },
+  {
+   "name": "flag.8th.up.small",
+   "train_instances": 3126
+  },
+  {
+   "name": "gliss.line",
+   "train_instances": 9
+  },
+  {
+   "name": "hairpin.cresc",
+   "train_instances": 17936
+  },
+  {
+   "name": "hairpin.dim",
+   "train_instances": 17068
+  },
+  {
+   "name": "ledger",
+   "train_instances": 365631
+  },
+  {
+   "name": "octave.8",
+   "train_instances": 72
+  },
+  {
+   "name": "octave.line",
+   "train_instances": 72
+  },
+  {
+   "name": "octave.paren.left",
+   "train_instances": 12
+  },
+  {
+   "name": "octave.paren.right",
+   "train_instances": 12
+  },
+  {
+   "name": "ornament.mordent.short",
+   "train_instances": 166
+  },
+  {
+   "name": "ornament.tremblement",
+   "train_instances": 16
+  },
+  {
+   "name": "ornament.trill",
+   "train_instances": 3554
+  },
+  {
+   "name": "ornament.turn",
+   "train_instances": 126
+  },
+  {
+   "name": "ornament.turn.inverted",
+   "train_instances": 30
+  },
+  {
+   "name": "paren.left",
+   "train_instances": 247
+  },
+  {
+   "name": "paren.left.small",
+   "train_instances": 15
+  },
+  {
+   "name": "paren.right",
+   "train_instances": 247
+  },
+  {
+   "name": "paren.right.small",
+   "train_instances": 15
+  },
+  {
+   "name": "repeat.coda",
+   "train_instances": 11
+  },
+  {
+   "name": "repeat.segno",
+   "train_instances": 17
+  },
+  {
+   "name": "rest.16th",
+   "train_instances": 12459
+  },
+  {
+   "name": "rest.16th.small",
+   "train_instances": 5
+  },
+  {
+   "name": "rest.32nd",
+   "train_instances": 653
+  },
+  {
+   "name": "rest.8th",
+   "train_instances": 75129
+  },
+  {
+   "name": "rest.8th.small",
+   "train_instances": 1
+  },
+  {
+   "name": "rest.doublewhole",
+   "train_instances": 8
+  },
+  {
+   "name": "rest.half",
+   "train_instances": 9865
+  },
+  {
+   "name": "rest.quarter",
+   "train_instances": 66668
+  },
+  {
+   "name": "rest.quarter.small",
+   "train_instances": 2
+  },
+  {
+   "name": "rest.whole",
+   "train_instances": 20960
+  },
+  {
+   "name": "slash",
+   "train_instances": 2912
+  },
+  {
+   "name": "stem",
+   "train_instances": 1157836
+  },
+  {
+   "name": "timesig.1",
+   "train_instances": 140
+  },
+  {
+   "name": "timesig.2",
+   "train_instances": 1039
+  },
+  {
+   "name": "timesig.3",
+   "train_instances": 1687
+  },
+  {
+   "name": "timesig.4",
+   "train_instances": 2573
+  },
+  {
+   "name": "timesig.5",
+   "train_instances": 60
+  },
+  {
+   "name": "timesig.6",
+   "train_instances": 562
+  },
+  {
+   "name": "timesig.8",
+   "train_instances": 897
+  },
+  {
+   "name": "timesig.9",
+   "train_instances": 60
+  },
+  {
+   "name": "timesig.common",
+   "train_instances": 748
+  },
+  {
+   "name": "timesig.cut",
+   "train_instances": 337
+  },
+  {
+   "name": "tremolo.1",
+   "train_instances": 11040
+  },
+  {
+   "name": "tremolo.2",
+   "train_instances": 4738
+  },
+  {
+   "name": "tremolo.3",
+   "train_instances": 892
+  },
+  {
+   "name": "tremolo.4",
+   "train_instances": 50
+  },
+  {
+   "name": "tuplet.0",
+   "train_instances": 3
+  },
+  {
+   "name": "tuplet.1",
+   "train_instances": 13
+  },
+  {
+   "name": "tuplet.2",
+   "train_instances": 391
+  },
+  {
+   "name": "tuplet.3",
+   "train_instances": 20456
+  },
+  {
+   "name": "tuplet.3.small",
+   "train_instances": 5
+  },
+  {
+   "name": "tuplet.4",
+   "train_instances": 37
+  },
+  {
+   "name": "tuplet.5",
+   "train_instances": 46
+  },
+  {
+   "name": "tuplet.6",
+   "train_instances": 830
+  },
+  {
+   "name": "tuplet.7",
+   "train_instances": 23
+  },
+  {
+   "name": "tuplet.8",
+   "train_instances": 2
+  },
+  {
+   "name": "tuplet.9",
+   "train_instances": 1
+  },
+  {
+   "name": "tuplet.bracket",
+   "train_instances": 3141
+  },
+  {
+   "name": "wiggle.arpeggio",
+   "train_instances": 556
+  },
+  {
+   "name": "wiggle.trill",
+   "train_instances": 479
+  },
+  {
+   "name": "notehead.black_p-12",
+   "train_instances": 15
+  },
+  {
+   "name": "notehead.black_p-11",
+   "train_instances": 18
+  },
+  {
+   "name": "notehead.black_p-10",
+   "train_instances": 77
+  },
+  {
+   "name": "notehead.black_p-09",
+   "train_instances": 6838
+  },
+  {
+   "name": "notehead.black_p-08",
+   "train_instances": 15539
+  },
+  {
+   "name": "notehead.black_p-07",
+   "train_instances": 27537
+  },
+  {
+   "name": "notehead.black_p-06",
+   "train_instances": 36709
+  },
+  {
+   "name": "notehead.black_p-05",
+   "train_instances": 53727
+  },
+  {
+   "name": "notehead.black_p-04",
+   "train_instances": 69133
+  },
+  {
+   "name": "notehead.black_p-03",
+   "train_instances": 81853
+  },
+  {
+   "name": "notehead.black_p-02",
+   "train_instances": 89427
+  },
+  {
+   "name": "notehead.black_p-01",
+   "train_instances": 96620
+  },
+  {
+   "name": "notehead.black_p+00",
+   "train_instances": 99015
+  },
+  {
+   "name": "notehead.black_p+01",
+   "train_instances": 98273
+  },
+  {
+   "name": "notehead.black_p+02",
+   "train_instances": 91876
+  },
+  {
+   "name": "notehead.black_p+03",
+   "train_instances": 83302
+  },
+  {
+   "name": "notehead.black_p+04",
+   "train_instances": 71053
+  },
+  {
+   "name": "notehead.black_p+05",
+   "train_instances": 59049
+  },
+  {
+   "name": "notehead.black_p+06",
+   "train_instances": 46137
+  },
+  {
+   "name": "notehead.black_p+07",
+   "train_instances": 35036
+  },
+  {
+   "name": "notehead.black_p+08",
+   "train_instances": 23455
+  },
+  {
+   "name": "notehead.black_p+09",
+   "train_instances": 15351
+  },
+  {
+   "name": "notehead.black_p+10",
+   "train_instances": 9331
+  },
+  {
+   "name": "notehead.black_p+11",
+   "train_instances": 5024
+  },
+  {
+   "name": "notehead.black_p+12",
+   "train_instances": 2581
+  },
+  {
+   "name": "notehead.black_below",
+   "train_instances": 59
+  },
+  {
+   "name": "notehead.black_above",
+   "train_instances": 1712
+  },
+  {
+   "name": "notehead.half_p-12",
+   "train_instances": 4
+  },
+  {
+   "name": "notehead.half_p-11",
+   "train_instances": 1
+  },
+  {
+   "name": "notehead.half_p-10",
+   "train_instances": 9
+  },
+  {
+   "name": "notehead.half_p-09",
+   "train_instances": 866
+  },
+  {
+   "name": "notehead.half_p-08",
+   "train_instances": 1883
+  },
+  {
+   "name": "notehead.half_p-07",
+   "train_instances": 3014
+  },
+  {
+   "name": "notehead.half_p-06",
+   "train_instances": 4001
+  },
+  {
+   "name": "notehead.half_p-05",
+   "train_instances": 5253
+  },
+  {
+   "name": "notehead.half_p-04",
+   "train_instances": 6257
+  },
+  {
+   "name": "notehead.half_p-03",
+   "train_instances": 7148
+  },
+  {
+   "name": "notehead.half_p-02",
+   "train_instances": 7295
+  },
+  {
+   "name": "notehead.half_p-01",
+   "train_instances": 7248
+  },
+  {
+   "name": "notehead.half_p+00",
+   "train_instances": 6969
+  },
+  {
+   "name": "notehead.half_p+01",
+   "train_instances": 6578
+  },
+  {
+   "name": "notehead.half_p+02",
+   "train_instances": 5962
+  },
+  {
+   "name": "notehead.half_p+03",
+   "train_instances": 4921
+  },
+  {
+   "name": "notehead.half_p+04",
+   "train_instances": 4251
+  },
+  {
+   "name": "notehead.half_p+05",
+   "train_instances": 3612
+  },
+  {
+   "name": "notehead.half_p+06",
+   "train_instances": 2761
+  },
+  {
+   "name": "notehead.half_p+07",
+   "train_instances": 2183
+  },
+  {
+   "name": "notehead.half_p+08",
+   "train_instances": 1546
+  },
+  {
+   "name": "notehead.half_p+09",
+   "train_instances": 1154
+  },
+  {
+   "name": "notehead.half_p+10",
+   "train_instances": 787
+  },
+  {
+   "name": "notehead.half_p+11",
+   "train_instances": 450
+  },
+  {
+   "name": "notehead.half_p+12",
+   "train_instances": 249
+  },
+  {
+   "name": "notehead.half_below",
+   "train_instances": 2
+  },
+  {
+   "name": "notehead.half_above",
+   "train_instances": 207
+  },
+  {
+   "name": "notehead.whole_p-11",
+   "train_instances": 13
+  },
+  {
+   "name": "notehead.whole_p-10",
+   "train_instances": 2
+  },
+  {
+   "name": "notehead.whole_p-09",
+   "train_instances": 146
+  },
+  {
+   "name": "notehead.whole_p-08",
+   "train_instances": 471
+  },
+  {
+   "name": "notehead.whole_p-07",
+   "train_instances": 588
+  },
+  {
+   "name": "notehead.whole_p-06",
+   "train_instances": 747
+  },
+  {
+   "name": "notehead.whole_p-05",
+   "train_instances": 995
+  },
+  {
+   "name": "notehead.whole_p-04",
+   "train_instances": 1054
+  },
+  {
+   "name": "notehead.whole_p-03",
+   "train_instances": 1299
+  },
+  {
+   "name": "notehead.whole_p-02",
+   "train_instances": 1206
+  },
+  {
+   "name": "notehead.whole_p-01",
+   "train_instances": 1022
+  },
+  {
+   "name": "notehead.whole_p+00",
+   "train_instances": 922
+  },
+  {
+   "name": "notehead.whole_p+01",
+   "train_instances": 858
+  },
+  {
+   "name": "notehead.whole_p+02",
+   "train_instances": 792
+  },
+  {
+   "name": "notehead.whole_p+03",
+   "train_instances": 669
+  },
+  {
+   "name": "notehead.whole_p+04",
+   "train_instances": 498
+  },
+  {
+   "name": "notehead.whole_p+05",
+   "train_instances": 442
+  },
+  {
+   "name": "notehead.whole_p+06",
+   "train_instances": 380
+  },
+  {
+   "name": "notehead.whole_p+07",
+   "train_instances": 299
+  },
+  {
+   "name": "notehead.whole_p+08",
+   "train_instances": 213
+  },
+  {
+   "name": "notehead.whole_p+09",
+   "train_instances": 139
+  },
+  {
+   "name": "notehead.whole_p+10",
+   "train_instances": 119
+  },
+  {
+   "name": "notehead.whole_p+11",
+   "train_instances": 55
+  },
+  {
+   "name": "notehead.whole_p+12",
+   "train_instances": 49
+  },
+  {
+   "name": "notehead.whole_above",
+   "train_instances": 37
+  },
+  {
+   "name": "notehead.black.small_p-09",
+   "train_instances": 42
+  },
+  {
+   "name": "notehead.black.small_p-08",
+   "train_instances": 61
+  },
+  {
+   "name": "notehead.black.small_p-07",
+   "train_instances": 128
+  },
+  {
+   "name": "notehead.black.small_p-06",
+   "train_instances": 196
+  },
+  {
+   "name": "notehead.black.small_p-05",
+   "train_instances": 316
+  },
+  {
+   "name": "notehead.black.small_p-04",
+   "train_instances": 398
+  },
+  {
+   "name": "notehead.black.small_p-03",
+   "train_instances": 481
+  },
+  {
+   "name": "notehead.black.small_p-02",
+   "train_instances": 601
+  },
+  {
+   "name": "notehead.black.small_p-01",
+   "train_instances": 629
+  },
+  {
+   "name": "notehead.black.small_p+00",
+   "train_instances": 677
+  },
+  {
+   "name": "notehead.black.small_p+01",
+   "train_instances": 712
+  },
+  {
+   "name": "notehead.black.small_p+02",
+   "train_instances": 850
+  },
+  {
+   "name": "notehead.black.small_p+03",
+   "train_instances": 901
+  },
+  {
+   "name": "notehead.black.small_p+04",
+   "train_instances": 821
+  },
+  {
+   "name": "notehead.black.small_p+05",
+   "train_instances": 604
+  },
+  {
+   "name": "notehead.black.small_p+06",
+   "train_instances": 557
+  },
+  {
+   "name": "notehead.black.small_p+07",
+   "train_instances": 459
+  },
+  {
+   "name": "notehead.black.small_p+08",
+   "train_instances": 306
+  },
+  {
+   "name": "notehead.black.small_p+09",
+   "train_instances": 200
+  },
+  {
+   "name": "notehead.black.small_p+10",
+   "train_instances": 108
+  },
+  {
+   "name": "notehead.black.small_p+11",
+   "train_instances": 67
+  },
+  {
+   "name": "notehead.black.small_p+12",
+   "train_instances": 12
+  },
+  {
+   "name": "notehead.black.small_above",
+   "train_instances": 8
+  },
+  {
+   "name": "notehead.diamond.half_p-10",
+   "train_instances": 3
+  },
+  {
+   "name": "notehead.diamond.half_p-04",
+   "train_instances": 2
+  },
+  {
+   "name": "notehead.diamond.half_p-02",
+   "train_instances": 8
+  },
+  {
+   "name": "notehead.diamond.half_p+00",
+   "train_instances": 4
+  },
+  {
+   "name": "notehead.diamond.half_p+01",
+   "train_instances": 2
+  },
+  {
+   "name": "notehead.diamond.half_p+03",
+   "train_instances": 36
+  },
+  {
+   "name": "notehead.diamond.half_p+08",
+   "train_instances": 12
+  },
+  {
+   "name": "notehead.half.small_p-08",
+   "train_instances": 2
+  },
+  {
+   "name": "notehead.half.small_p-06",
+   "train_instances": 1
+  }
+ ]
+}

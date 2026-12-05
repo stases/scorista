@@ -135,6 +135,35 @@ class Task:
     received_count = 16  # images per dump (the first 4 also go to W&B)
     notehead_positions = True  # a meta.json in the label set describes notehead positions
 
+    def describe_data(self, label_dir: Path) -> tuple[dict, dict[int, str], dict, int, dict | None]:
+        """(data.yaml contents, class names, dataset identity, training images, notehead
+        metadata or None) of the label-set folder `label_dir`."""
+        import yaml
+
+        spec = yaml.safe_load((label_dir / "data.yaml").read_text())
+        names = read_names(spec)
+        identity = dataset_identity(label_dir, names)
+        if self.damage is not None:  # a resume after a change of the damage code or ranges refuses
+            identity["damage_version_sha256"] = sha256_text(json.dumps(self.damage.version()))
+        meta = None
+        if self.notehead_positions and (label_dir / "meta.json").exists():
+            from scorista.reader.train_positions import load_meta
+
+            meta = load_meta(label_dir / "meta.json")
+            if {i: m.name for i, m in meta.items()} != names:
+                raise SystemExit("meta.json and data.yaml list different classes")
+        n_train = sum(1 for _ in (label_dir / spec["train"]).iterdir())
+        return spec, names, identity, n_train, meta
+
+    def trainer_class(self):
+        """The Ultralytics trainer class (StripTrainer, or a subclass of it)."""
+        return strip_classes()[2]
+
+    def batch_scalars(self, records: list[dict]) -> dict:
+        """Section `train`: scalars from the per-image records of the batches since the last
+        log (batch key `damage`)."""
+        return damage_scalars(records)
+
     def setup(self, label_dir: Path, spec: dict) -> None:
         """Called once before training, after the run folder is checked."""
 
@@ -142,7 +171,7 @@ class Task:
         return class_groups(names)
 
     def samples(self, label_dir: Path, spec: dict) -> dict:
-        """{split: [image path, or (caption, RGB uint8 array) without references]}."""
+        """{split: [image path, or (caption, RGB uint8 array[, references as (class, xyxy)])]}."""
         return {
             split: [str(p) for p in choose_samples(label_dir / spec[split])]
             for split in ("val", "train")
@@ -957,7 +986,7 @@ class WandbLogger:
             if criterion is not None and hasattr(criterion, "o2m"):
                 data["train/o2m_loss_weight"] = criterion.o2m
             if self.damage_window:
-                data |= damage_scalars(list(self.damage_window))
+                data |= self.task.batch_scalars(list(self.damage_window))
                 self.damage_window.clear()
             if dev.type == "cuda":
                 data["train/gpu_mem_reserved_gb"] = torch.cuda.memory_reserved(dev) / 2**30
@@ -1146,11 +1175,11 @@ class WandbLogger:
             for k, (path, im) in enumerate(zip(paths, images, strict=True)):
                 h, w = im.shape[:2]
                 boxes = {}
-                if path is not None:
-                    gt = [
-                        box_entry(b, c, self.names[c])
-                        for c, b in read_labels(label_path(Path(path)), w, h)
-                    ]
+                refs = read_labels(label_path(Path(path)), w, h) if path is not None else None
+                if path is None and len(entries[k]) == 3:
+                    refs = entries[k][2]
+                if refs is not None:
+                    gt = [box_entry(b, c, self.names[c]) for c, b in refs]
                     boxes["ground_truth"] = {"box_data": gt, "class_labels": class_labels}
                 if dets is not None:
                     pred = [
@@ -1368,13 +1397,7 @@ def main(argv=None, task: Task = READER) -> int:
             "nothing to resume."
         )
         return 0
-    import yaml
-
-    spec = yaml.safe_load((label_dir / "data.yaml").read_text())
-    names = read_names(spec)
-    identity = dataset_identity(label_dir, names)
-    if task.damage is not None:  # a resume after a change of the damage code or ranges refuses
-        identity["damage_version_sha256"] = sha256_text(json.dumps(task.damage.version()))
+    spec, names, identity, n_train, meta = task.describe_data(label_dir)
     if state.get("dataset") not in (None, identity):  # checked again in plan_start
         raise SystemExit(f"the run was trained on another dataset ({state['dataset']})")
     commit = git_commit()
@@ -1400,7 +1423,7 @@ def main(argv=None, task: Task = READER) -> int:
             "datasets_dir": str(label_dir.parent),
         }
     )
-    _, _, StripTrainer, _ = strip_classes()
+    StripTrainer = task.trainer_class()
 
     last = run_dir / "weights" / "last.pt"
     ckpt = read_checkpoint(last) if last.exists() else None
@@ -1422,6 +1445,8 @@ def main(argv=None, task: Task = READER) -> int:
     state["last_logged_step"] = start["step"]
 
     # Dataset file with an absolute path, kept in the run folder.
+    import yaml
+
     spec["path"] = str(label_dir)
     data_yaml = run_dir / "data.yaml"
     tmp = run_dir / f".data.yaml.tmp-{os.getpid()}"
@@ -1429,15 +1454,6 @@ def main(argv=None, task: Task = READER) -> int:
     publish_file(tmp, data_yaml)
 
     groups = task.groups(names)  # fails before training if a class has no group
-    meta = None
-    if task.notehead_positions and (label_dir / "meta.json").exists():
-        from scorista.reader.train_positions import load_meta
-
-        meta = load_meta(label_dir / "meta.json")
-        if {i: m.name for i, m in meta.items()} != names:
-            raise SystemExit("meta.json and data.yaml list different classes")
-
-    n_train = sum(1 for _ in (label_dir / spec["train"]).iterdir())
     batch = ckpt["batch"] if resume else args.batch
     steps_per_epoch = math.ceil(n_train / batch)
     epochs = args.epochs

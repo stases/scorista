@@ -70,12 +70,11 @@ def _move_bar(bar, idx, move):
     bar.update(width=float(np.mean(widths)), ink=[[b[1], b[3]] for b in boxes], stroke_boxes=boxes)
 
 
-def _move_mark(mark, move):
+def _mark_points(mark):
+    """The page points a mark's move needs, in the order `_place_mark` reads them back."""
     geom = mark["geometry"]
     if geom is None:
-        mark["box"] = bounds(move(_box_outline(mark["box"])))
-        return
-
+        return [_box_outline(mark["box"])]
     if geom["kind"] == "segments":
         segments = np.asarray(geom["segments"])
         offset = np.asarray(geom["offset"])
@@ -83,28 +82,46 @@ def _move_mark(mark, move):
             _sample_path(geo.stroke_outline(p, q, offset), 1, closed=True) for p, q in segments
         ]
         centre = segments.mean(axis=(0, 1))
-        lo, hi = move(np.array([centre - offset, centre + offset]))
+        return [np.vstack(outlines), np.array([centre - offset, centre + offset]), segments]
+    # The v1 curve envelope is its cubic centreline expanded by half its width.
+    points = np.asarray(geom["points"])
+    length = np.linalg.norm(np.diff(points, axis=0), axis=1).sum()
+    t = np.linspace(0, 1, max(1, ceil(length)) + 1)[:, None]
+    u = 1 - t
+    curve = (
+        u**3 * points[0] + 3 * u**2 * t * points[1] + 3 * u * t**2 * points[2] + t**3 * points[3]
+    )
+    half = geom["width"] / 2
+    envelope = np.vstack([curve + (dx, dy) for dx in (-half, half) for dy in (-half, half)])
+    mid = np.array(geo.bezier_point(points, 0.5))
+    return [envelope, np.array([mid - (0, half), mid + (0, half)]), points]
+
+
+def _place_mark(mark, moved):
+    """Set a mark's box and geometry from its moved `_mark_points`."""
+    geom = mark["geometry"]
+    mark["box"] = bounds(moved[0])
+    if geom is None:
+        return
+    lo, hi = moved[1]
+    if geom["kind"] == "segments":
         geom["offset"] = ((hi - lo) / 2).tolist()
-        geom["segments"] = move(segments.reshape(-1, 2)).reshape(segments.shape).tolist()
-        mark["box"] = bounds(move(np.vstack(outlines)))
+        geom["segments"] = moved[2].reshape(np.shape(geom["segments"])).tolist()
     else:
-        # The v1 curve envelope is its cubic centreline expanded by half its width.
-        points = np.asarray(geom["points"])
-        length = np.linalg.norm(np.diff(points, axis=0), axis=1).sum()
-        t = np.linspace(0, 1, max(1, ceil(length)) + 1)[:, None]
-        u = 1 - t
-        curve = (
-            u**3 * points[0]
-            + 3 * u**2 * t * points[1]
-            + 3 * u * t**2 * points[2]
-            + t**3 * points[3]
-        )
-        half = geom["width"] / 2
-        envelope = np.vstack([curve + (dx, dy) for dx in (-half, half) for dy in (-half, half)])
-        mark["box"] = bounds(move(envelope))
-        mid = np.array(geo.bezier_point(points, 0.5))
-        lo, hi = move(np.array([mid - (0, half), mid + (0, half)]))
-        geom.update(points=move(points).tolist(), width=float(np.linalg.norm(hi - lo)))
+        geom.update(points=moved[2].tolist(), width=float(np.linalg.norm(hi - lo)))
+
+
+def _move_marks(marks, move):
+    """Move all marks with one call of `move` (it maps points independently)."""
+    parts = [[np.asarray(a, dtype=float).reshape(-1, 2) for a in _mark_points(m)] for m in marks]
+    flat = [a for p in parts for a in p]
+    if not flat:
+        return
+    moved = np.split(np.asarray(move(np.vstack(flat))), np.cumsum([len(a) for a in flat])[:-1])
+    k = 0
+    for mark, p in zip(marks, parts, strict=True):
+        _place_mark(mark, moved[k : k + len(p)])
+        k += len(p)
 
 
 def map_stage_data(layout, symbols, map_points):
@@ -126,6 +143,5 @@ def map_stage_data(layout, symbols, map_points):
             group["box"] = bounds(map_points(_box_outline(group["box"])))
     for block in layout["text_blocks"]:
         block["box"] = bounds(map_points(_box_outline(block["box"])))
-    for mark in symbols["marks"]:
-        _move_mark(mark, map_points)
+    _move_marks(symbols["marks"], map_points)
     return layout, symbols
