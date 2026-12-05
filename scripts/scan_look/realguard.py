@@ -5,7 +5,8 @@ checked before every open.
 (`legato_quartets/works.tsv`, `pages.jsonl`) and returns one entry per (work, page) of
 Haydn Op. 76 No. 2 (IMSLP28078) and Dvořák Op. 51 (IMSLP407265). It opens no image. Any row
 of another work, any image path outside that work's validation folder, and any LEGATO page
-whose work in `works.tsv` is not the same allowed work stops it with `SealedAccess`.
+whose work in `works.tsv` is not the same allowed work stops it with `SealedAccess`. The page's
+MusicXML (`xml`) is the one its LEGATO index entry names, also inside `legato_quartets/pages`.
 
 `read_real(path, pages, reader)` resolves the path (following links) and opens it only if it
 is one of the manifest's files. `check_render(path, root)` admits only PNGs inside the
@@ -35,6 +36,7 @@ class RealPage:
     full: Path  # the full-resolution page (resolved)
     low: Path  # its LEGATO page, 1024 px wide (resolved)
     scale: float  # full-page px per LEGATO px
+    xml: Path | None = None  # its LEGATO MusicXML (resolved), when the index names one
 
 
 def manifest(data: Path) -> dict[tuple[str, int], RealPage]:
@@ -51,7 +53,7 @@ def manifest(data: Path) -> dict[tuple[str, int], RealPage]:
         for line in f:
             entry = json.loads(line)
             if entry["filename"] in wanted:
-                legato[entry["filename"]] = entry["image_imslp"]
+                legato[entry["filename"]] = (entry["image_imslp"], entry.get("musicxml"))
     out = {}
     for r in rows:
         imslp, work = r["imslp_file"], r["work"]
@@ -64,15 +66,19 @@ def manifest(data: Path) -> dict[tuple[str, int], RealPage]:
         name = r["legato_file"]
         if works.get(name) != imslp or name not in legato:
             raise SealedAccess(f"LEGATO page {name} is not a page of {imslp}")
-        low = (data / "legato_quartets" / legato[name]).resolve()
-        if not low.is_relative_to((data / "legato_quartets/pages").resolve()):
-            raise SealedAccess(f"LEGATO image {legato[name]} lies outside legato_quartets/pages")
-        out[(work, page)] = RealPage(work, page, full, low, float(r.get("scale_x") or 0))
+        image, musicxml = legato[name]
+        low = (data / "legato_quartets" / image).resolve()
+        xml = (data / "legato_quartets" / musicxml).resolve() if musicxml else None
+        for f in (low, xml):
+            if f is not None and not f.is_relative_to((data / "legato_quartets/pages").resolve()):
+                raise SealedAccess(f"LEGATO file {f} lies outside legato_quartets/pages")
+        out[(work, page)] = RealPage(work, page, full, low, float(r.get("scale_x") or 0), xml)
     return out
 
 
 def allowed_files(pages: dict[tuple[str, int], RealPage]) -> set[Path]:
-    return {p.full for p in pages.values()} | {p.low for p in pages.values()}
+    files = {p.full for p in pages.values()} | {p.low for p in pages.values()}
+    return files | {p.xml for p in pages.values() if p.xml is not None}
 
 
 def read_real(path, pages, reader):
