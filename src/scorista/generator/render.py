@@ -11,6 +11,12 @@ setting draws a `Times, serif` string, resvg's default or the serif family
 mapped to Nimbus Roman (URW base35, metric-compatible with Times), and every
 resvg call uses it.  If neither draws, it raises instead of rendering pages
 without text.
+
+A page may set its text in a period face instead (`TEXT_FACES`, chosen by
+`scorista.engraving`).  resvg falls back to another face, without a word, when a
+family is missing or in a format it cannot read (Utopia is installed on the
+nodes as Type 1 and draws as Times), so `text_face` checks once per process that
+each style of the face draws, and differently from the fallback, and raises if not.
 """
 
 from __future__ import annotations
@@ -35,18 +41,32 @@ VRV_OPTIONS = {
     "breaks": "auto",
 }
 SERIF_SETTINGS = ({}, {"serif_family": "Nimbus Roman"})  # tried in this order
-_PROBE = (
-    '<svg xmlns="http://www.w3.org/2000/svg" width="120px" height="60px">'
-    '<text x="5" y="45" font-family="Times, serif" font-size="40px">Ag</text></svg>'
+# Period text faces of URW base35 that resvg draws (OpenType files of all four styles).
+TEXT_FACES = ("C059", "P052", "URW Bookman")
+_STYLES = (
+    "",
+    'font-style="italic"',
+    'font-weight="bold"',
+    'font-style="italic" font-weight="bold"',
 )
+_NO_FACE = "scorista-no-such-face"  # a family that exists nowhere: resvg's fallback
+
+
+def _probe(family: str, style: str = "", **settings) -> np.ndarray:
+    """Alpha of "Ag cresc." drawn by resvg in `family` and `style`."""
+    svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="260px" height="60px">'
+        f'<text x="5" y="45" font-family="{family}" font-size="40px" {style}>Ag cresc.</text></svg>'
+    )
+    png = resvg_py.svg_to_bytes(svg_string=svg, **settings)
+    return np.asarray(Image.open(io.BytesIO(bytes(png))).convert("RGBA"))[:, :, 3]
 
 
 @functools.cache
 def resvg_fonts() -> dict:
     """The first of `SERIF_SETTINGS` with which resvg draws Verovio's text."""
     for settings in SERIF_SETTINGS:
-        png = resvg_py.svg_to_bytes(svg_string=_PROBE, **settings)
-        if (np.asarray(Image.open(io.BytesIO(bytes(png))).convert("RGBA"))[:, :, 3] >= 128).any():
+        if (_probe("Times, serif", **settings) >= 128).any():
             return settings
     raise RuntimeError(
         "resvg draws no text for Verovio's font-family 'Times, serif'; tried "
@@ -54,6 +74,30 @@ def resvg_fonts() -> dict:
         + ". Install Times, Liberation Serif (package liberation-serif-fonts or "
         "fonts-liberation) or Nimbus Roman (package urw-base35-fonts or fonts-urw-base35)."
     )
+
+
+@functools.cache
+def text_face(face: str) -> str:
+    """`face` as an SVG font family, after checking that resvg draws each style of it (roman,
+    italic, bold, bold italic), each unlike the others (a missing style resolves to another
+    file of the face and would draw like it) and unlike the fallback for a missing family."""
+    drawn = []
+    for style in _STYLES:
+        image = _probe(face, style, **resvg_fonts())
+        fallbacks = [_probe(f, style, **resvg_fonts()) for f in (_NO_FACE, "serif")]
+        same = [
+            s or "roman" for s, d in zip(_STYLES, drawn, strict=False) if np.array_equal(d, image)
+        ]
+        if not (image >= 128).any() or any(np.array_equal(image, f) for f in fallbacks) or same:
+            raise RuntimeError(
+                f"resvg does not draw the text face {face!r} ({style or 'roman'})"
+                + (f": it draws like {same[0]}" if same else "")
+                + ": the style is missing or in a format resvg cannot read (it reads TrueType "
+                "and OpenType). Install it (C059, P052, URW Bookman: package urw-base35-fonts) "
+                "or draw no text face."
+            )
+        drawn.append(image)
+    return face
 
 
 def make_toolkit(font: str, options: dict | None = None) -> verovio.toolkit:

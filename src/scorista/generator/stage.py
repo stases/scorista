@@ -253,6 +253,8 @@ class PageBuilder:
         self.exceptions = Counter()  # named exceptions written on this page
         if page.undrawn:
             self.exceptions["music-font character in a text, not drawn"] += page.undrawn
+        if page.unplaced:
+            self.exceptions["drawn at Verovio's unset position, off the page"] += page.unplaced
         self.by_id, self.staff_n, self.sym = ctx.by_id, ctx.staff_n, ctx.sym
         self.part_of = {n: pid for pid, _, n in ctx.score.parts}
 
@@ -414,7 +416,7 @@ class PageBuilder:
         within each staff's band, class `barline.<kind>`."""
         rows = sorted(self.rows[lab.system].values(), key=lambda st: st["lines"][0][0][1])
         space = rows[0]["staff_space"]
-        kind = layout_mod.barline_kind(lab, space)
+        kind = self.left_barlines[lab.id].kind  # settled by the layout, with the encoding
         tops = [st["lines"][0][0][1] for st in rows]
         bottoms = [st["lines"][4][0][1] for st in rows]
         for k, st in enumerate(rows):
@@ -644,7 +646,9 @@ class PageBuilder:
             self._add(lab, cls, staff, "hairpin", g, extra=_base(lab.id))
         if lines:
             if lab.cls == "barline":  # a barline inside a bar (MEI barLine in a layer)
-                cls = f"barline.{layout_mod.barline_kind(lab, space).replace('_', '')}"
+                form = self.by_id[_base(lab.id)].get("form") or "single"
+                kinds = {layout_mod.MEI_FORMS[form]} if form in layout_mod.MEI_FORMS else set()
+                cls = f"barline.{layout_mod.barline_kind(lab, space, kinds).replace('_', '')}"
             elif lab.cls in vocabulary.LINES:
                 cls = vocabulary.LINES[lab.cls]
             else:

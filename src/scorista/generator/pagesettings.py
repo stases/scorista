@@ -87,8 +87,9 @@ def sample(seed: int) -> dict:
     group, "staff": per staff except in braced groups); `hide_empty_staves` (acts on
     scores of `HIDE_MIN_STAVES` staves or more); `breaks`
     (Verovio's system and page breaks: always "auto" here, "encoded" in tests); `engraving`
-    (stroke weights from `scorista.engraving.sample`, drawn through `vrv_options` and
-    `engraving.apply_svg`; None, as in `DEFAULT`, draws Verovio's defaults).
+    (stroke weights, ledger-line extension, hairpin opening and text face from
+    `scorista.engraving.sample`, drawn through `vrv_options` and `draw`; None, as in
+    `DEFAULT`, draws Verovio's defaults).
     """
     rng = random.Random(seed)
     u = rng.uniform
@@ -237,6 +238,15 @@ def overflow(svg: str, settings: dict) -> float:
     return over
 
 
+def draw(tk: verovio.toolkit, page_no: int, settings: dict) -> tuple[str, float]:
+    """SVG of page `page_no` and its zoom (`render.render_page`), with the settings'
+    engraving applied to the SVG (`engraving.apply_svg`)."""
+    svg, zoom = render.render_page(tk, page_no)
+    if settings.get("engraving"):
+        svg = engraving_weights.apply_svg(svg, settings["engraving"])
+    return svg, zoom
+
+
 class Rendered(NamedTuple):
     tk: verovio.toolkit
     page_no: int
@@ -261,9 +271,7 @@ def render_page(path: str | Path, settings: dict, page_no: int) -> Rendered:
     for attempt in range(MAX_REFITS + 1):
         tk = load(path, settings)
         page_no = min(page_no, tk.getPageCount())
-        svg, zoom = render.render_page(tk, page_no)
-        if settings.get("engraving"):
-            svg = engraving_weights.apply_svg(svg, settings["engraving"])
+        svg, zoom = draw(tk, page_no, settings)
         over = overflow(svg, settings)
         if over <= 1 or unit(settings) <= UNIT_RANGE[0] or attempt == MAX_REFITS:
             break
@@ -288,7 +296,7 @@ def render_score(path: str | Path, settings: dict) -> RenderedScore:
     overflows, so that all pages come from one layout."""
     for attempt in range(MAX_REFITS + 1):
         tk = load(path, settings)
-        pages = [render.render_page(tk, p) for p in range(1, tk.getPageCount() + 1)]
+        pages = [draw(tk, p, settings) for p in range(1, tk.getPageCount() + 1)]
         over = max(overflow(svg, settings) for svg, _ in pages)
         if over <= 1 or unit(settings) <= UNIT_RANGE[0] or attempt == MAX_REFITS:
             break
