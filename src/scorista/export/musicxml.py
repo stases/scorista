@@ -31,7 +31,7 @@ TYPES = [
     ("64th", Fraction(1, 64)),
     ("128th", Fraction(1, 128)),
 ]
-TUPLETS = (3, 5, 6, 7, 9, 10, 11, 12, 13, 15)
+TUPLETS = [n for n in range(3, 33) if n & (n - 1)]  # actual notes; normal: the power of 2 below
 ARTICULATIONS = (
     "accent", "strong-accent", "staccato", "tenuto", "detached-legato", "staccatissimo",
     "spiccato", "scoop", "plop", "doit", "falloff", "breath-mark", "caesura", "stress",

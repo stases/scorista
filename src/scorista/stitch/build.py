@@ -440,8 +440,9 @@ class _Builder:
     # ---- state changes and hidden staves ------------------------------------------------------
     def _fill_and_change(self) -> None:
         n_bars = len(self.numbers)
-        if not self.bar_time:
-            raise StitchError("no time signature in the document")
+        if not self.bar_time:  # pages from the middle of a score
+            self.flag("time", "no time signature on these pages; 4/4 assumed")
+            self.bar_time[0] = {"beats": 4, "beat_type": 4}
         time, times = None, {}
         for b in range(n_bars):
             time = self.bar_time.get(b, time)
@@ -616,7 +617,8 @@ class _Builder:
     def _near(self, page: Page, sm, c: dict, side: str) -> list:
         """Notes at the left or right end of a curve, nearest first: the end lies beside or
         over the extent of the note's event (noteheads and stem: a slur may end at the tip of
-        the stem), and the nearest notehead of a chord in height comes first."""
+        the stem); events as near as each other within half a staff space are ordered by the
+        height of the notehead (in a chord, or against another voice's note in the column)."""
         p = c["geometry"]["points"][0 if side == "left" else 3]
         s = sm.space
         out = []
@@ -626,7 +628,7 @@ class _Builder:
             dy = max(y0 - p[1], p[1] - y1, 0)
             if dx < 1.5 * s and dy < 4 * s:
                 head_dy = abs((nt.head["box"][1] + nt.head["box"][3]) / 2 - p[1])
-                out.append((dx + dy, head_dy, nt))
+                out.append((int((dx + dy) / (s / 2)), head_dy, nt))
         out.sort(key=lambda t: t[:2])
         return [t[2] for t in out]
 

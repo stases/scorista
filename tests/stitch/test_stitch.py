@@ -298,3 +298,16 @@ def test_predicted_layout_without_text():
     assert [b["break"] for b in score["bars"]] == [None, None, None, "system", None, None]
     assert [x["kind"] for x in score["flags"]] == ["bar numbers"]
     assert all(m["directions"] == [] for m in score["measures"])
+
+
+def test_page_from_the_middle_of_a_score():
+    """Without a time signature on the pages (a bundle that starts mid-piece) the clefs and
+    keys printed at each system start still give the pitches; the time is assumed and
+    flagged."""
+    f = files()
+    for m in [m for m in f["symbols"]["marks"] if m["cls"].startswith("timesig")]:
+        f["symbols"]["marks"].remove(m)
+        del f["truth"]["marks"][m["id"]]
+    score = build(f)
+    assert [x["kind"] for x in score["flags"]] == ["time"]
+    assert notes(score, "P1", 0)[0][1:4] == ("D", 0, 5)
