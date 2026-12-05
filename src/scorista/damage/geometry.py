@@ -227,8 +227,9 @@ class Geometry:
         for n, o in ((sx, offset[0]), (sy, offset[1])):
             dense = cv2.resize(n.astype(np.float32), size, interpolation=cv2.INTER_LINEAR)
             dense = dense[rows, cols]
-            if o:  # after interpolation, so every region sees the same values
-                dense = cv2.subtract(dense, float(o))
+            if o:  # after interpolation, so every region sees the same values (numpy: OpenCV
+                # would read a 1 x 1 map as a scalar)
+                dense = dense - np.float32(o)
             maps.append(dense)
         return maps
 

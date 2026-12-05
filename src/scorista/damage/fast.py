@@ -8,8 +8,9 @@ inverse map at every output pixel and interpolates in floating point, the fast p
 it on an 8 or 16 px grid, interpolates the grid bilinearly and samples with `cv2.remap` (1/32 px
 weights). tests/damage/test_fast.py states and checks the tolerance.
 
-Supported steps: GaussianBlur, FieldNoise, Threshold, Spread, Blots and Exposure before the
-geometry; the geometric block; Threshold and Exposure after it (the engraved presets).
+Supported steps: GaussianBlur, FieldNoise, Threshold, Spread, Blots, RegionalInk, JointFill,
+EdgeBumps and Exposure before the geometry; the geometric block; Threshold and Exposure after it
+(the engraved and inked presets).
 """
 
 from __future__ import annotations
