@@ -8,8 +8,9 @@ page tests/data/fixtures/trio as the models' output (its true layout and marks, 
 no bar numbers, as the layout model gives none); an image of another size than the fixture's
 gets a page without staves (the engine keeps it as a page without music), and an image 1234
 pixels wide makes the stand-in model fail (the engine keeps it as a page not read). Everything
-after the models runs for real: assembly, checks, the score and its MusicXML. SCORISTA_STANDIN_DELAY (seconds per page, default 0.5) slows reading
-down so that progress and stopping can be seen.
+after the models runs for real: assembly, checks, the score and its MusicXML.
+SCORISTA_STANDIN_DELAY (seconds per page, default 0.5) slows reading down so that progress and
+stopping can be seen.
 """
 
 from __future__ import annotations
