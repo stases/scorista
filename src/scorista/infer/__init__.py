@@ -44,9 +44,7 @@ PROVIDER_VARIABLE = "SCORISTA_PROVIDER"  # cpu (default) or coreml
 # whole-page peak 1.3 GB at 1 without the memory arena, 4.6 GB at 16 with it, the torch path's
 # batch; 4 cores, 7.6 s and 8.0 s a page); the results do not depend on it.
 BATCH = 1
-MAX_THREADS = (
-    8  # ONNX Runtime threads per call at most (more cores gain little, docs/app/models.md)
-)
+MAX_THREADS = 8  # ONNX Runtime threads per call at most
 
 
 class ModelsError(ValueError):
