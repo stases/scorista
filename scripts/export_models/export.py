@@ -368,6 +368,20 @@ def export(layout_pt: Path, reader_pt: Path, out: Path, chosen: dict | None = No
     return out
 
 
+def identity(remote: str) -> dict:
+    """Author and committer of a models commit: no person's name and no host name, the
+    repository owner's GitHub no-reply address (from the remote's URL)."""
+    match = re.search(r"github\.com[:/]([^/]+)/", remote)
+    if not match:
+        raise ValueError(f"no GitHub owner in the remote {remote!r}")
+    email = f"{match.group(1)}@users.noreply.github.com"
+    return {
+        f"GIT_{role}_{key}": value
+        for role in ("AUTHOR", "COMMITTER")
+        for key, value in (("NAME", "scorista models"), ("EMAIL", email))
+    }
+
+
 def publish(folder: Path) -> None:
     """Commit the models folder's three files to the orphan branch `models` (the copy the app's
     build fetches) from a worktree of its own, so that no source branch gets binary files, and
@@ -400,15 +414,11 @@ def publish(folder: Path) -> None:
             f"Models: {manifest['layout']['name']} and {manifest['reader']['name']} "
             f"(ONNX, manifest format {manifest['format']})"
         )
-        # the identity of the source commits, not one made up from the compute node's name
-        name, email = subprocess.run(
-            [*git, "log", "-1", "--format=%an%n%ae"], capture_output=True, text=True, check=True
-        ).stdout.splitlines()
-        who = {
-            f"GIT_{role}_{key}": value
-            for role in ("AUTHOR", "COMMITTER")
-            for key, value in (("NAME", name), ("EMAIL", email))
-        }
+        who = identity(
+            subprocess.run(
+                [*git, "remote", "get-url", "origin"], capture_output=True, text=True, check=True
+            ).stdout.strip()
+        )
         subprocess.run([*g, "commit", "-q", "-m", message], check=True, env={**os.environ, **who})
         subprocess.run([*g, "push", "origin", "models"], check=True)
         print(subprocess.run([*g, "log", "--oneline", "-1"], capture_output=True, text=True).stdout)

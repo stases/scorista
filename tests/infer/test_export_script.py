@@ -103,3 +103,12 @@ def test_export_reads_each_checkpoint_once(tmp_path, monkeypatch):
         assert manifest[kind]["source"]["checkpoint_sha256"] == copied
     assert len(seen) == 4 and not set(seen) & set(originals.values())
     assert sorted(p.name for p in out.iterdir()) == ["layout.onnx", "manifest.json", "reader.onnx"]
+
+
+def test_models_commits_carry_no_host_or_person():
+    who = export.identity("git@github.com:owner/repo.git")
+    assert who["GIT_AUTHOR_EMAIL"] == who["GIT_COMMITTER_EMAIL"] == "owner@users.noreply.github.com"
+    assert who["GIT_AUTHOR_NAME"] == "scorista models"
+    assert export.identity("https://github.com/owner/repo")["GIT_AUTHOR_EMAIL"].startswith("owner@")
+    with pytest.raises(ValueError):
+        export.identity("ssh://host.example/repo")
