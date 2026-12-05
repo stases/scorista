@@ -56,6 +56,7 @@ NETWORK = {
 }
 SOCKET_FIRST = {"bind", "connect", "sendto", "sendmsg"}
 sockets: list = []
+seen: dict = {}  # what the engine set up before loading the models
 
 
 def audit(event: str, args) -> None:
@@ -66,7 +67,7 @@ def audit(event: str, args) -> None:
 def record(path: str) -> None:
     names = sorted({m.split(".")[0] for m in sys.modules})
     with open(path, "w") as f:
-        json.dump({"modules": names, "sockets": sockets}, f, default=repr)
+        json.dump({"modules": names, "sockets": sockets, "seen": seen}, f, default=repr)
 
 
 if os.environ.get("SCORISTA_TEST_BLOCK"):
@@ -78,7 +79,18 @@ from standin import GatedModels  # noqa: E402
 
 import scorista.service.__main__ as engine  # noqa: E402
 
-engine.load_models = lambda folder: GatedModels(
-    seconds=float(os.environ.get("SCORISTA_TEST_SECONDS", "0"))
-)
+load_models = engine.load_models
+
+
+def standin(folder):
+    """The engine's own loader up to the import of scorista.infer, then the stand-in."""
+    try:
+        load_models(folder)
+    except Exception:  # no scorista.infer yet, or no models folder: either is fine here
+        pass
+    seen["ORT_DISABLE_TELEMETRY"] = os.environ.get("ORT_DISABLE_TELEMETRY")
+    return GatedModels(seconds=float(os.environ.get("SCORISTA_TEST_SECONDS", "0")))
+
+
+engine.load_models = standin
 sys.exit(engine.main())

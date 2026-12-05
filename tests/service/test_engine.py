@@ -358,3 +358,4 @@ def test_engine_runs_without_heavy_packages_and_opens_no_connection(tmp_path, mo
     assert modules <= {"numpy", "PIL", "pymupdf", "cv2", "scorista", "standin"}, modules
     assert [s[0] for s in found["sockets"]] == ["socket.bind"], found["sockets"]
     assert found["sockets"][0][1][0] == "127.0.0.1"
+    assert found["seen"]["ORT_DISABLE_TELEMETRY"] == "1"  # set before ONNX Runtime loads
