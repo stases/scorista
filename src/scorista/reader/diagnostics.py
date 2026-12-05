@@ -3,8 +3,8 @@
 Every class of both label sets (`classes`, `positions`) belongs to exactly one group of
 `GROUPS`; every class of the second reader (glyph-1, `strips_v2`) to one of `GROUPS_V2`.
 Group precision, recall and F1 pool the true positives, false positives and false negatives of
-the group's classes (`class_counts`), so a frequent class weighs more than a rare one. Notehead position accuracy is also split into three staff-position bands
-(`position_bands`).
+the group's classes (`class_counts`), so a frequent class weighs more than a rare one. Notehead
+position accuracy is also split into three staff-position bands (`position_bands`).
 """
 
 from __future__ import annotations
