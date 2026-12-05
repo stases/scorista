@@ -4,13 +4,14 @@
 // While a drag lasts the canvas shows the edit as it would be; the edit is made once, when the pointer is released.
 
 import { useCallback, useEffect, useLayoutEffect, useRef, type PointerEvent } from 'react';
-import { indexLayout, nearestStaff } from '../../shared/geometry';
+import { indexLayout, nearestStaff, staffBox } from '../../shared/geometry';
 import type { Box, TextRole } from '../../shared/stage';
 import { reveal, useDesk } from '../useDesk';
 import { draw, LINES_FROM, palette, type Palette } from './draw';
 import { boxOf, cellArea, cellOfRef, cellUnder, dragHandle, hitTest, inRect, pageIndex, type EditLayers, type Handle } from './hit';
 import {
   addBarline, addMark, addStaff, addText, moveRefs, resizeMark, resizeStaff, resizeText, tiltStaff, type Doc, type Ref,
+  type RefKind,
 } from './ops';
 
 export type Tool = 'select' | 'staff' | 'barline' | 'text' | 'symbol';
@@ -34,6 +35,9 @@ interface Props {
   newRole: TextRole;
   /** An edit made with the pointer; `select` is what to select after it. */
   onEdit(next: Doc, select: Ref[]): void;
+  /** Staves moved without being read again: each gets a Read again button. */
+  stale: string[];
+  onReread(staff: string): void;
   /** Changes when the focused cell must be scrolled into view. */
   revealKey: object;
   dark: boolean;
@@ -191,6 +195,14 @@ export function EditCanvas(props: Props) {
     paint();
   };
 
+  /** A cancelled pointer (the system took it) leaves everything as it was. */
+  function cancel() {
+    drag.current = null;
+    preview.current = null;
+    band.current = null;
+    paint();
+  }
+
   function resized(base: Doc, d: Extract<Drag, { kind: 'handle' }>, dx: number, dy: number): Doc {
     if (d.handle === 'tilt') return tiltStaff(base, d.ref.id, dy);
     const box = dragHandle(d.box, d.handle, dx, dy);
@@ -214,16 +226,9 @@ export function EditCanvas(props: Props) {
       return;
     }
     if (small) return;
-    if (q.tool === 'symbol') {
-      const r = addMark(q.doc, q.newClass, box);
-      q.onEdit(r.doc, [{ kind: 'mark', id: r.id }]);
-    } else if (q.tool === 'text') {
-      const r = addText(q.doc, q.newRole, box);
-      q.onEdit(r.doc, [{ kind: 'text', id: r.id }]);
-    } else if (q.tool === 'staff') {
-      const r = addStaff(q.doc, box);
-      q.onEdit(r.doc, [{ kind: 'staff', id: r.id }]);
-    }
+    const kind: RefKind = q.tool === 'symbol' ? 'mark' : q.tool === 'text' ? 'text' : 'staff';
+    const r = q.tool === 'symbol' ? addMark(q.doc, q.newClass, box) : q.tool === 'text' ? addText(q.doc, q.newRole, box) : addStaff(q.doc, box);
+    if (r.id) q.onEdit(r.doc, [{ kind, id: r.id }]);
   }
 
   function hover(x: number, y: number) {
@@ -247,8 +252,19 @@ export function EditCanvas(props: Props) {
       }}>
         <div className="desk-inner">
           <div className="page editing" ref={sheet} style={{ width }} onPointerDown={down} onPointerMove={move} onPointerUp={up}
-            onPointerCancel={up}>
+            onPointerCancel={cancel}>
             {props.image && <img src={props.image} alt="Page" draggable={false} width={pageWidth} height={pageHeight} />}
+            {props.stale.map((id) => {
+              const st = pageIndex(props.doc).layout.staff.get(id);
+              if (!st) return null;
+              const [x0, y0] = staffBox(st);
+              return (
+                <button key={id} className="reread" style={{ left: `${(100 * x0) / pageWidth}%`, top: `${(100 * (y0 - st.staff_space)) / pageHeight}%` }}
+                  onPointerDown={(e) => e.stopPropagation()} onClick={() => props.onReread(id)}>
+                  Read again
+                </button>
+              );
+            })}
           </div>
         </div>
       </div>

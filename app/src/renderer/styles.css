@@ -205,6 +205,23 @@ html, body, #root { margin: 0; height: 100%; }
 .tb.text.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 88%, #000000); }
 .tb.text.primary:disabled { opacity: 1; background: var(--hover); color: var(--muted); }
 
+.reread {
+  position: absolute;
+  transform: translateY(-100%);
+  height: 22px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 11px;
+  background: var(--accent);
+  color: #FFFFFF !important;
+  font-size: 12px !important;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18);
+}
+.tb.text.small { height: 20px; padding: 0 7px; margin-left: 8px; font-size: 11.5px; }
+.status .job, .status .flagged { display: inline-flex; align-items: center; }
+
 .tool-class { width: 168px; flex: none; }
 .tool-role { flex: none; height: 26px; border: 0; border-radius: 6px; background: var(--hover); padding: 0 6px; }
 
@@ -279,7 +296,8 @@ html, body, #root { margin: 0; height: 100%; }
 .panel .section { border-top: 1px solid var(--line); padding: 10px 16px 12px; display: flex; flex-direction: column; gap: 8px; }
 .panel .section.flags { padding: 6px 0 10px; gap: 0; border-top: 0; border-bottom: 1px solid var(--line); }
 .panel .section.flags .row { justify-content: flex-start; gap: 8px; height: auto; min-height: 26px; color: var(--flag); }
-.panel .section .actions { display: flex; }
+.panel .section .actions { display: flex; align-items: center; gap: 10px; }
+.panel .section.flags .actions { padding: 6px 16px 0; }
 .flag-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--flag); flex: none; }
 .panel .title-row, .keys .title-row { display: flex; justify-content: space-between; align-items: baseline; }
 .panel .label, .keys .label { font-weight: 600; }

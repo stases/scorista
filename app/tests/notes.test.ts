@@ -31,7 +31,7 @@ describe('MusicXML of a bar', () => {
       ev({ id: 'c', voice: 2, duration: '3/4', notes: [note('E', 4)] }),
     ];
     expect(divisionsFor(events)).toBe(3);
-    const xml = measureXml('7', { clef: { sign: 'G', line: 2, octave: 0 } }, events, 3, true);
+    const xml = measureXml('7', { clef: { sign: 'G', line: 2, octave: 0 } }, events, 3);
     expect(xml).toContain('<measure number="7">');
     expect(xml).toContain('<backup><duration>7</duration></backup>');
     expect(xml).toContain('<time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification>');

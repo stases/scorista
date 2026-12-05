@@ -1,4 +1,4 @@
-// The edit model: edits on the fixture page, undo and redo, snapping to the staff, hit testing, and, when a Python 3.10
+// The edit model: edits on the fixture page, snapping to the staff, hit testing, and, when a Python 3.10
 // or later is at hand, the stage-file validator of the repository run on what the edits produce.
 
 import { spawnSync } from 'node:child_process';
@@ -7,12 +7,12 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { cellXRange, indexLayout, measuredPosition, rawPosition, staffSpace } from '../src/shared/geometry';
+import { anchor, cellAt, cellXRange, indexLayout, measuredPosition, rawPosition, staffBox, staffSpace } from '../src/shared/geometry';
 import type { Mark } from '../src/shared/stage';
 import { boxOf, dragHandle, handles, hitTest, inRect, neighbourCell, pageIndex, type EditLayers } from '../src/renderer/edit/hit';
 import {
-  addBarline, addMark, addStaff, addText, deleteRefs, marksEdited, moveBarline, moveMarks, moveRefs, moveStaff, resizeMark,
-  resizeStaff, setBarlineKind, setClass, snapNotehead, stepPosition, tiltStaff, type Doc,
+  addBarline, addMark, addStaff, addText, deleteRefs, marksEdited, moveBarline, moveMarks, moveRefs, moveStaff, outgoing,
+  resizeMark, resizeStaff, setBarlineKind, setClass, setStaff, snapNotehead, stepPosition, tiltStaff, type Doc,
 } from '../src/renderer/edit/ops';
 import { loadFixture } from '../standin/standin';
 
@@ -23,7 +23,7 @@ const ALL: EditLayers = { staves: true, bars: true, barlines: true, text: true, 
 let doc: Doc;
 beforeAll(() => {
   const fx = loadFixture(FIXTURE);
-  doc = { layout: fx.layout, symbols: fx.symbols };
+  doc = { layout: fx.layout, symbols: fx.symbols, size: [fx.width, fx.height] };
 });
 
 const mark = (d: Doc, id: string) => d.symbols.marks.find((m) => m.id === id)!;
@@ -226,6 +226,104 @@ describe('text', () => {
   });
 });
 
+/** The fixture with a repeat sign that opens bar 2... of the first system after an introductory stretch: the
+ * repeat_start barline at x 500 is the left border of the first cells and the right border of none. */
+function withOpeningRepeat(d: Doc): Doc {
+  const rep: Doc = structuredClone(d);
+  const sy = rep.layout.systems[0];
+  const b = structuredClone(sy.barlines[1]);
+  b.id = 'opening';
+  b.kind = 'repeat_start';
+  b.crossings.forEach((c) => (c.x = 500));
+  sy.barlines.splice(1, 0, b);
+  rep.layout.cells.forEach((c) => {
+    if (c.left === 'b1') c.left = 'opening';
+  });
+  const index = indexLayout(rep.layout);
+  rep.symbols.marks.forEach((m) => {
+    if (m.staff) m.cell = cellAt(index, m.staff, anchor(m)[0]);
+  });
+  return rep;
+}
+
+describe('what the review found', () => {
+  it('keeps a repeat sign that opens a bar after the clef when an unrelated barline changes', () => {
+    const rep = withOpeningRepeat(doc);
+    const next = setBarlineKind(rep, 'b7', 'double');
+    expect(next.layout.cells.map((c) => [c.id, c.left, c.right])).toEqual(rep.layout.cells.map((c) => [c.id, c.left, c.right]));
+    const added = addBarline(rep, 'sy1', 900);
+    expect(added.doc.layout.cells.filter((c) => c.staff === 'st1').map((c) => c.left)).toEqual(['opening', added.id, 'b2', 'b3']);
+  });
+
+  it('keeps marks and text on the page', () => {
+    const head = heads(doc, 'c1')[0];
+    // As far as the page's edge, and no farther.
+    expect(mark(moveMarks(doc, [head.id], -5000, 0), head.id).box[0]).toBe(0);
+    const t = doc.layout.text_blocks[0];
+    const text = moveRefs(doc, [{ kind: 'text', id: t.id }], 0, -5000).layout.text_blocks.find((b) => b.id === t.id)!;
+    expect(text.box[1]).toBeGreaterThanOrEqual(0);
+    const dot = doc.symbols.marks.find((m) => m.cls === 'dot')!;
+    expect(mark(resizeMark(doc, dot.id, [-50, -50, 10, 10]), dot.id).box).toEqual([0, 0, 10, 10]);
+    expect(mark(resizeMark(doc, head.id, [-50, -50, 10, 10]), head.id)).toEqual(head);
+  });
+
+  it('keeps a staff between its neighbours and at least four pixels high', () => {
+    const next = indexLayout(moveStaff(doc, 'st1', 0, 300).layout);
+    expect(staffBox(next.staff.get('st1')!)[3]).toBeLessThan(staffBox(next.staff.get('st2')!)[1]);
+    expect(resizeStaff(doc, 'st1', [325.94, 260, 2421.07, 260])).toBe(doc);
+    const tilted = indexLayout(tiltStaff(doc, 'st1', 500).layout).staff.get('st1')!;
+    expect(tilted.lines[4].at(-1)![1]).toBeLessThan(staffBox(indexLayout(doc.layout).staff.get('st2')!)[1]);
+  });
+
+  it('drops the open sides of a curve made a glyph', () => {
+    const open = doc.symbols.marks.find((m) => m.open.length)!;
+    expect(mark(setClass(doc, [open.id], 'dot'), open.id)).toMatchObject({ open: [], geometry: null, position: null });
+  });
+
+  it('moves an accidental one step down when it is dragged one step down', () => {
+    const acc = doc.symbols.marks.find((m) => m.cls === 'accidental.natural')!;
+    const ss = staffOf(doc, acc).staff_space;
+    expect(mark(moveMarks(doc, [acc.id], 0, ss / 2), acc.id).position).toBe(acc.position! - 1);
+    expect(mark(stepPosition(doc, acc.id, -1), acc.id).position).toBe(acc.position! - 1);
+  });
+
+  it('leaves a mark far from every staff unassigned, and lets the person take a mark off its staff', () => {
+    const head = heads(doc, 'c1')[0];
+    expect(mark(moveMarks(doc, [head.id], -480, 3000), head.id)).toMatchObject({ staff: null, cell: null, position: null });
+    expect(mark(setStaff(doc, [head.id], null), head.id)).toMatchObject({ staff: null, cell: null, position: null, by: 'person' });
+    expect(mark(setStaff(doc, [head.id], 'st2'), head.id)).toMatchObject({ staff: 'st2', cell: 'c4' });
+  });
+
+  it('gives every new object of one edit its own id, even when the random numbers repeat', () => {
+    const real = Math.random;
+    let n = 0;
+    const seq = [0.1, 0.1, 0.2, 0.3, 0.4];
+    Math.random = () => seq[n++] ?? real();
+    try {
+      const r = addBarline(doc, 'sy1', 900);
+      const ids = [...r.doc.layout.cells.map((c) => c.id), ...r.doc.layout.systems.flatMap((sy) => sy.barlines.map((b) => b.id))];
+      expect(new Set(ids).size).toBe(ids.length);
+    } finally {
+      Math.random = real;
+    }
+  });
+
+  it('sends a new mark without an id and a moved, resized or new stroke without geometry', () => {
+    const stem = doc.symbols.marks.find((m) => m.cls === 'stem')!;
+    const curve = doc.symbols.marks.find((m) => m.cls === 'curve')!;
+    let next = moveMarks(doc, [stem.id], 4, 0);
+    next = resizeMark(next, curve.id, [curve.box[0], curve.box[1], curve.box[2] + 10, curve.box[3]]);
+    const r = addMark(next, 'beam', [600, 330, 650, 340]);
+    const out = outgoing(r.doc.symbols, doc.symbols);
+    const of = (id: string | null) => out.marks.find((m) => m.id === id);
+    expect(of(stem.id)!.geometry).toBeNull();
+    expect(of(curve.id)!.geometry).toBeNull();
+    expect(out.marks.filter((m) => m.id === null)).toMatchObject([{ cls: 'beam', geometry: null }]);
+    const untouched = doc.symbols.marks.find((m) => m.cls === 'beam')!;
+    expect(of(untouched.id)!.geometry).toEqual(untouched.geometry);
+  });
+});
+
 describe('hit testing', () => {
   it('finds a notehead before the stem and the bar it lies on', () => {
     const p = pageIndex(doc);
@@ -319,6 +417,12 @@ describe.runIf(usable)('the repository’s validator accepts what the edits writ
     ['a deleted staff', (d: Doc) => deleteRefs(d, [{ kind: 'staff', id: 'st2' }])],
     ['an added dynamic', (d: Doc) => addText(d, 'dynamic', [1300, 310, 1330, 340]).doc],
     ['marks and text moved together', (d: Doc) => moveRefs(d, [{ kind: 'mark', id: head().id }, { kind: 'text', id: d.layout.text_blocks[1].id }], 5, 0)],
+    ['a drag off the page', (d: Doc) => moveMarks(d, [head().id], -5000, 0)],
+    ['a staff dragged through its neighbour', (d: Doc) => moveStaff(d, 'st1', 0, 300)],
+    ['a curve with open sides made a glyph', (d: Doc) => setClass(d, [d.symbols.marks.find((m) => m.open.length)!.id], 'dot')],
+    ['a note dragged into the margin', (d: Doc) => moveMarks(d, [head().id], -480, 3000)],
+    ['an opening repeat with a barline kind changed elsewhere', (d: Doc) => setBarlineKind(withOpeningRepeat(d), 'b7', 'double')],
+    ['an opening repeat with a barline added', (d: Doc) => addBarline(withOpeningRepeat(d), 'sy1', 900).doc],
   ])('%s', (_name, edit) => {
     expect(validate(edit(doc))).toBe('');
   });

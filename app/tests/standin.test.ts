@@ -7,7 +7,7 @@ import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { Service } from '../src/shared/service';
+import { Service, webTransport } from '../src/shared/service';
 import type { Job } from '../src/shared/stage';
 import { addMark, moveStaff, resizeMark, stepPosition, type Doc } from '../src/renderer/edit/ops';
 import { createStandin } from '../standin/standin';
@@ -19,22 +19,26 @@ let service: Service;
 beforeEach(async () => {
   server = createStandin({ fixture: path.join(ROOT, 'tests', 'data', 'fixtures', 'trio'), readDelay: 10 });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  service = new Service(`http://127.0.0.1:${(server.address() as AddressInfo).port}`);
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  service = new Service(base, webTransport(base));
 });
 
 afterEach(() => new Promise((resolve) => server.close(resolve)));
 
 const doc = async (): Promise<Doc> => {
   const f = await service.page('0001');
-  return { layout: f.layout, symbols: f.symbols };
+  return { layout: f.layout, symbols: f.symbols, size: [2480, 3507] };
 };
 const wrongHead = async () => (await service.page('0001')).flags!.find((f) => f.kind === 'low_score')!.marks[0];
 
 describe('stand-in service', () => {
   it('serves the project and the page', async () => {
     const p = await service.project();
-    expect(p).toMatchObject({ title: 'Trio fixture', edits: 0, job: null });
-    expect(p.pages).toEqual([{ id: '0001', page: 'fixture_trio/0001', width: 2480, height: 3507, state: 'read', stale: [], flags: 2 }]);
+    expect(p).toMatchObject({ title: 'Trio fixture', edits: 0, undo: null, redo: null, job: null });
+    expect(p.classes).toContain('notehead.black');
+    expect(p.pages).toEqual([{
+      id: '0001', page: 'fixture_trio/0001', width: 2480, height: 3507, state: 'read', stale: [], stale_staves: [], right: [], flags: 2,
+    }]);
     const f = await service.page('0001');
     expect(f.events!.cells).toHaveLength(18);
     expect(f.flags!.map((x) => x.kind)).toEqual(['low_score', 'bar_duration']);
@@ -64,14 +68,35 @@ describe('stand-in service', () => {
     expect((await doc()).symbols.marks.find((m) => m.id === curve.id)!.geometry?.kind).toBe('curve');
   });
 
-  it('undoes the last edit of the log, one after another, and says when there is none', async () => {
+  it('undoes and redoes the edit it is asked for, and refuses another', async () => {
     await service.putSymbols('0001', stepPosition(await doc(), await wrongHead(), -1).symbols);
     await service.accept('0001');
-    expect(await service.undo()).toMatchObject({ undone: 'e2', page: '0001', call: 'POST /pages/0001/accept' });
+    await expect(service.undo('e1')).rejects.toThrow('the next edit to undo is e2, not e1');
+    expect(await service.undo('e2')).toMatchObject({ undone: 'e2', page: '0001', call: 'POST /pages/0001/accept' });
     expect((await service.project()).pages[0].state).toBe('edited');
-    await service.undo();
+    await service.undo('e1');
     expect((await service.page('0001')).flags).toHaveLength(2);
-    await expect(service.undo()).rejects.toThrow('nothing to undo');
+    expect(await service.project()).toMatchObject({ undo: null, redo: 'e1' });
+    await service.redo('e1');
+    expect((await service.page('0001')).flags).toHaveLength(1);
+    await expect(service.redo('e2')).resolves.toMatchObject({ redone: 'e2' });
+    await expect(service.redo('e3')).rejects.toThrow('nothing to redo');
+  });
+
+  it('marks a cell as right, and takes that back; the flags stay for the editor to hide', async () => {
+    await service.right('0001', 'c11', true);
+    expect((await service.project()).pages[0].right).toEqual(['c11']);
+    expect((await service.page('0001')).flags).toHaveLength(2);
+    await service.right('0001', 'c11', false);
+    expect((await service.project()).pages[0].right).toEqual([]);
+  });
+
+  it('puts off reading a moved staff when asked, and lists it until it is read', async () => {
+    const r = await service.putLayout('0001', moveStaff(await doc(), 'st1', 0, 3).layout, false);
+    expect(r).toMatchObject({ reread: [], stale_staves: ['st1'] });
+    expect((await service.project()).pages[0].stale_staves).toEqual(['st1']);
+    await service.reread('0001', ['st1']);
+    expect((await service.project()).pages[0].stale_staves).toEqual([]);
   });
 
   it('reads a staff again as a job when its lines moved, keeping the marks a person added', async () => {
@@ -80,7 +105,7 @@ describe('stand-in service', () => {
     const person = r0.changes.find((c) => c.op === 'add')!.id;
     const seen: Job[] = [];
     const before = await doc();
-    const r = await service.putLayout('0001', moveStaff(before, 'st1', 0, 3).layout, (job) => seen.push(job));
+    const r = await service.putLayout('0001', moveStaff(before, 'st1', 0, 3).layout, true, { progress: (job) => seen.push(job) });
     expect(r.reread).toEqual(['st1']);
     expect(seen.map((j) => j.state)).toContain('running');
     const after = await doc();

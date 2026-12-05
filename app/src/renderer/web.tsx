@@ -34,7 +34,9 @@ const api: ScoristaApi = {
   onBundle: () => () => {},
   onCommand: (listener) => {
     const down = (e: KeyboardEvent) => {
-      const command = (e.metaKey || e.ctrlKey) && !e.shiftKey && KEYS[e.key];
+      // A field keeps its own keys (text undo in the class field).
+      if ((e.target as HTMLElement).closest?.('input, select, textarea')) return;
+      const command = (e.metaKey || e.ctrlKey) && (e.shiftKey ? (e.key.toLowerCase() === 'z' ? 'redo' : undefined) : KEYS[e.key]);
       if (!command) return;
       e.preventDefault();
       listener(command);

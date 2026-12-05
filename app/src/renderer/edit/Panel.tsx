@@ -3,28 +3,38 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { byVoice, eventText } from '../../shared/notes';
-import { BARLINE_KINDS, TEXT_ROLES, type BarlineKind, type Event, type Flag, type TextRole } from '../../shared/stage';
+import { BARLINE_KINDS, TEXT_ROLES, type BarlineKind, type EventCell, type Flag, type TextRole } from '../../shared/stage';
 import { formatPosition } from '../model';
-import { barXml, clefOf, Engraving } from './Engraving';
+import { barView, barXml } from './bar';
+import { Engraving } from './Engraving';
+import { flagLabel } from './flags';
 import type { PageIndex } from './hit';
 import { hasPosition, type Ref } from './ops';
 
 interface Props {
   p: PageIndex;
   focus: string | null;
-  /** Events by cell; null where assembly has not run on the page. */
-  events: Map<string, Event[]> | null;
+  /** The assembled cells; null where assembly has not run on the page. */
+  cells: Map<string, EventCell> | null;
   /** The page's events are out of date (assembly's code is missing). */
   outOfDate: boolean;
   flags: Flag[];
+  /** The bar in focus is marked as right. */
+  right: boolean;
   selection: Ref[];
   classes: string[];
   partName(part: string | null, staff: string): string;
+  /** Staves moved without being read again, and whether a moved staff is read again at once. */
+  stale: string[];
+  autoReread: boolean;
+  onAutoReread(on: boolean): void;
   onClass(ids: string[], cls: string): void;
+  onStaff(ids: string[], staff: string | null): void;
   onStep(id: string, steps: number): void;
   onKind(id: string, kind: BarlineKind): void;
   onRole(id: string, role: TextRole): void;
   onReread(staff: string): void;
+  onRight(): void;
   onFlag(flag: Flag): void;
 }
 
@@ -43,21 +53,26 @@ export function ClassPicker({ value, classes, onPick }: { value: string; classes
   const [query, setQuery] = useState<string | null>(null);
   const list = useMemo(() => {
     if (query === null) return [];
-    const words = query.toLowerCase().split(/[\s.]+/).filter(Boolean);
-    return classes.filter((c) => words.every((w) => c.includes(w))).slice(0, 8);
+    const q = query.trim().toLowerCase();
+    const words = q.split(/[\s.]+/).filter(Boolean);
+    // The name typed in full first, then names that start with it, then the others that hold every word.
+    const rank = (c: string) => (c === q ? 0 : c.startsWith(q) ? 1 : 2);
+    return classes.filter((c) => words.every((w) => c.includes(w))).sort((a, b) => rank(a) - rank(b) || a.localeCompare(b)).slice(0, 8);
   }, [query, classes]);
   const pick = (cls: string) => {
     setQuery(null);
     onPick(cls);
   };
+  // The list stays while the keyboard is in the field or on one of its choices.
   return (
-    <div className="picker">
+    <div className="picker" onBlur={(e) => {
+      if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setQuery(null);
+    }}>
       <input value={query ?? value} spellCheck={false} aria-label="Class"
         onFocus={(e) => {
-          setQuery('');
+          if (query === null) setQuery('');
           e.target.select();
         }}
-        onBlur={() => setTimeout(() => setQuery(null), 120)}
         onChange={(e) => setQuery(e.target.value)}
         onKeyDown={(e) => {
           e.stopPropagation();
@@ -70,7 +85,10 @@ export function ClassPicker({ value, classes, onPick }: { value: string; classes
         }} />
       {list.length > 0 && (
         <div className="choices">
-          {list.map((c) => <button key={c} className="row" onMouseDown={(e) => e.preventDefault()} onClick={() => pick(c)}>{c}</button>)}
+          {list.map((c) => (
+            <button key={c} className="row" onMouseDown={(e) => e.preventDefault()} onClick={() => pick(c)}
+              onKeyDown={(e) => e.stopPropagation()}>{c}</button>
+          ))}
         </div>
       )}
     </div>
@@ -103,6 +121,15 @@ function Selected(props: Props) {
           <span className="muted">{m.by === 'person' ? 'edited' : m.score !== null ? `score ${m.score.toFixed(2)}` : m.by}</span>
         </div>
         <div className="field"><span>Class</span><ClassPicker value={m.cls} classes={props.classes} onPick={(c) => props.onClass([m.id], c)} /></div>
+        <div className="field">
+          <span>Staff</span>
+          <select value={m.staff ?? ''} onChange={(e) => props.onStaff([m.id], e.target.value || null)} onKeyDown={(e) => e.stopPropagation()}>
+            <option value="">none</option>
+            {p.doc.layout.systems.flatMap((sy, k) => sy.staves.map((st) => (
+              <option key={st.id} value={st.id}>{`${props.partName(st.part, st.id)} · ${k + 1}`}</option>
+            )))}
+          </select>
+        </div>
         {hasPosition(m.cls) && m.staff !== null && (
           <div className="field">
             <span>Position</span>
@@ -154,7 +181,14 @@ function Selected(props: Props) {
         <span className="label">Staff</span>
         <span className="muted">{props.partName(st.part, st.id)}</span>
       </div>
-      <div className="actions"><button className="tb text" onClick={() => props.onReread(st.id)}>Read again</button></div>
+      <div className="field">
+        <span className={props.stale.includes(st.id) ? 'flagged' : undefined}>{props.stale.includes(st.id) ? 'Moved' : 'Read'}</span>
+        <button className="tb text" onClick={() => props.onReread(st.id)}>Read again</button>
+      </div>
+      <label className="check">
+        <input type="checkbox" checked={props.autoReread} onChange={(e) => props.onAutoReread(e.target.checked)} />
+        <span>Read again automatically</span>
+      </label>
     </div>
   );
 }
@@ -162,9 +196,10 @@ function Selected(props: Props) {
 export function Panel(props: Props) {
   const { p, focus } = props;
   const cell = focus ? p.layout.cell.get(focus) : undefined;
-  const events = (focus && props.events?.get(focus)) || [];
   const flags = props.flags.filter((f) => f.cell === focus);
-  const xml = useMemo(() => (cell && events.length ? barXml(clefOf(p, cell.id), events) : null), [p, cell, events]);
+  const bar = useMemo(() => (cell && props.cells ? barView(p, props.cells, cell.id) : null), [p, cell, props.cells]);
+  const events = bar?.events ?? [];
+  const xml = useMemo(() => (bar && events.length ? barXml(bar) : null), [bar, events]);
   const list = useRef<HTMLDivElement>(null);
   useEffect(() => {
     list.current?.scrollTo(0, 0);
@@ -185,19 +220,23 @@ export function Panel(props: Props) {
           <Engraving xml={xml} />
         </div>
       )}
-      {flags.length > 0 && (
+      {(flags.length > 0 || props.right) && (
         <div className="section flags">
           {flags.map((f, i) => (
-            <button key={i} className="row flagged" onClick={() => props.onFlag(f)}>
+            <button key={i} className="row flagged" title={f.text} onClick={() => props.onFlag(f)}>
               <span className="flag-dot" aria-hidden="true" />
-              <span>{f.text}</span>
+              <span>{flagLabel(f)}</span>
             </button>
           ))}
+          <div className="actions">
+            <button className="tb text" onClick={props.onRight}>{props.right ? 'Unmark' : 'Mark right'}</button>
+            {props.right && <span className="muted">Marked right</span>}
+          </div>
         </div>
       )}
       {cell && (
         <div className="list notes" ref={list}>
-          {events.length === 0 && <div className="row muted">{props.events ? 'No notes' : 'Not assembled'}</div>}
+          {events.length === 0 && <div className="row muted">{props.cells ? 'No notes' : 'Not assembled'}</div>}
           {voices.map(([voice, list]) => (
             <div key={voice}>
               {voices.length > 1 && <div className="voice">Voice {voice}</div>}

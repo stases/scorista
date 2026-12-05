@@ -172,14 +172,18 @@ export function cellBox(index: LayoutIndex, cell: Cell): Box {
   return [x0, Math.min(...ys), x1, Math.max(...ys)];
 }
 
+/** Distance from a point to the band between a staff's top and bottom lines (0 inside it). */
+export function staffDistance(st: Pick<Staff, 'lines'>, x: number, y: number): number {
+  const [x0, x1] = staffXRange(st);
+  return Math.max(lineY(st.lines[0], x) - y, y - lineY(st.lines[4], x), 0) + Math.max(x0 - x, x - x1, 0);
+}
+
 /** The staff nearest to a point, by distance from the point to the band between the staff's top and bottom lines. */
 export function nearestStaff(index: LayoutIndex, x: number, y: number): Staff | null {
   let best: Staff | null = null;
   let distance = Infinity;
   for (const st of index.staff.values()) {
-    const [x0, x1] = staffXRange(st);
-    const top = lineY(st.lines[0], x), bottom = lineY(st.lines[4], x);
-    const d = Math.max(top - y, y - bottom, 0) + Math.max(x0 - x, x - x1, 0);
+    const d = staffDistance(st, x, y);
     if (d < distance) [best, distance] = [st, d];
   }
   return best;

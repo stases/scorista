@@ -22,6 +22,7 @@ const api: ScoristaApi = {
   onBundle: (listener) => subscribe<LoadResult>(CHANNELS.opened, listener),
   onCommand: (listener) => subscribe<Command>(CHANNELS.command, listener),
   // The window has no network access of its own; the main process makes the service's requests.
+  useService: (address) => ipcRenderer.invoke(CHANNELS.service, address),
   request: (request) => ipcRenderer.invoke(CHANNELS.request, request),
   saveFile: (name, text) => ipcRenderer.invoke(CHANNELS.save, name, text),
 };

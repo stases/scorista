@@ -28,6 +28,8 @@ export function App({ api }: { api: ScoristaApi }) {
   const [edit, setEdit] = useState(() => query.has('service') || localStorage.getItem(MODE_KEY) === 'edit');
   const [service, setService] = useState(() => query.get('service') ?? localStorage.getItem(SERVICE_KEY) ?? DEFAULT_SERVICE);
   const [dark, setDark] = useState(() => localStorage.getItem(THEME_KEY) === 'dark');
+  // Every request to connect counts, also one to the same address.
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     localStorage.setItem(THEME_KEY, dark ? 'dark' : 'light');
@@ -41,9 +43,10 @@ export function App({ api }: { api: ScoristaApi }) {
   const theme = { dark, onTheme: () => setDark((d) => !d) };
   if (edit) {
     return (
-      <EditApp api={api} {...theme} onView={() => setEdit(false)} service={service} onService={(address) => {
+      <EditApp api={api} {...theme} onView={() => setEdit(false)} service={service} attempt={attempt} onService={(address) => {
         localStorage.setItem(SERVICE_KEY, address);
         setService(address);
+        setAttempt((n) => n + 1);
       }} />
     );
   }

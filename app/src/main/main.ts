@@ -2,7 +2,8 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, type IpcMainEvent,
 import { readdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { CHANNELS, type Command } from '../shared/api';
-import type { ServiceRequest, ServiceResponse } from '../shared/service';
+import { DEFAULT_SERVICE, type ServiceRequest } from '../shared/service';
+import { dialogName, loopbackBase, serviceFetch } from './service-proxy';
 import type { LoadResult } from '../shared/bundle';
 import { loadFolder } from './folder';
 
@@ -181,6 +182,7 @@ function setMenu() {
       label: 'Edit',
       submenu: [
         { label: 'Undo', accelerator: 'CmdOrCtrl+Z', click: command('undo') },
+        { label: 'Redo', accelerator: 'Shift+CmdOrCtrl+Z', click: command('redo') },
         { type: 'separator' },
         { role: 'cut' },
         { role: 'copy' },
@@ -191,6 +193,7 @@ function setMenu() {
         { label: 'Delete', click: command('delete') },
         { label: 'Next Flag', click: command('next-flag') },
         { label: 'Previous Flag', click: command('previous-flag') },
+        { label: 'Mark Bar Right', click: command('mark-right') },
         { type: 'separator' },
         { label: 'Accept Page', accelerator: 'CmdOrCtrl+Enter', click: command('accept-page') },
       ],
@@ -213,13 +216,8 @@ function setMenu() {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
-/** A request of the editor to its service: plain HTTP to the address the person set, nothing else. */
-async function serviceRequest(r: ServiceRequest): Promise<ServiceResponse> {
-  const url = new URL(r.url);
-  if (!['http:', 'https:'].includes(url.protocol) || !['GET', 'PUT', 'POST'].includes(r.method)) throw new Error('Not a service request');
-  const response = await fetch(url, { method: r.method, body: r.body, headers: r.type ? { 'content-type': r.type } : undefined });
-  return { status: response.status, type: response.headers.get('content-type') ?? '', body: await response.arrayBuffer() };
-}
+/** The service the editor may reach: an address on this computer, set by the window and checked here. */
+let serviceBase = DEFAULT_SERVICE;
 
 function trusted(event: IpcMainEvent | IpcMainInvokeEvent): boolean {
   return !!win && event.sender === win.webContents && event.senderFrame === win.webContents.mainFrame
@@ -265,13 +263,17 @@ app.whenReady().then(async () => {
   ipcMain.on(CHANNELS.drop, (event, folder: unknown) => {
     if (trusted(event) && typeof folder === 'string' && folder !== '') void open(folder);
   });
+  ipcMain.handle(CHANNELS.service, (event, address: unknown) => {
+    if (!trusted(event) || typeof address !== 'string') throw new Error('Untrusted sender');
+    serviceBase = loopbackBase(address);
+  });
   ipcMain.handle(CHANNELS.request, (event, request: ServiceRequest) => {
     if (!trusted(event)) throw new Error('Untrusted sender');
-    return serviceRequest(request);
+    return serviceFetch(serviceBase, request);
   });
   ipcMain.handle(CHANNELS.save, async (event, name: unknown, text: unknown) => {
     if (!trusted(event) || typeof name !== 'string' || typeof text !== 'string') throw new Error('Untrusted sender');
-    const options = { defaultPath: name, filters: [{ name: 'MusicXML', extensions: ['musicxml', 'xml'] }] };
+    const options = { defaultPath: dialogName(name), filters: [{ name: 'MusicXML', extensions: ['musicxml', 'xml'] }] };
     const choice = await (win ? dialog.showSaveDialog(win, options) : dialog.showSaveDialog(options));
     if (choice.canceled || !choice.filePath) return false;
     await writeFile(choice.filePath, text, 'utf8');

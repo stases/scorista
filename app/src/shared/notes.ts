@@ -69,12 +69,24 @@ export function durationName(text: string): string {
 
 const ACCIDENTALS: Record<number, string> = { [-2]: '𝄫', [-1]: '♭', 0: '', 1: '♯', 2: '𝄪' };
 
-/** A written pitch: "F♯5", "B♭3". */
-export const pitchName = (n: Note) => `${n.step}${ACCIDENTALS[n.alter] ?? `${n.alter > 0 ? '+' : ''}${n.alter}`}${n.octave}`;
+/** A written pitch: "F♯5", "B♭3"; "?" for a note whose pitch is not known. */
+export const pitchName = (n: Note) => (n.step === null || n.alter === null || n.octave === null
+  ? '?'
+  : `${n.step}${ACCIDENTALS[n.alter] ?? `${n.alter > 0 ? '+' : ''}${n.alter}`}${n.octave}`);
+
+const TYPE_NAMES: Record<string, string> = { eighth: 'eighth', '16th': '16th', '32nd': '32nd', '64th': '64th', '128th': '128th' };
+
+/** An event's value in words: from its notated type, dots and tuplet where the assembler gives them. */
+function valueName(e: Event): string {
+  if (!e.type) return durationName(e.duration);
+  const dots = e.dots === 1 ? 'dotted' : e.dots === 2 ? 'double-dotted' : '';
+  const tuplet = e.tuplet ? (e.tuplet.actual === 3 && e.tuplet.normal === 2 ? 'triplet' : `${e.tuplet.actual}:${e.tuplet.normal}`) : '';
+  return [dots, tuplet, TYPE_NAMES[e.type] ?? e.type].filter(Boolean).join(' ');
+}
 
 /** One event in words: "D5 quarter", "G4 D5 B5 half, tied", "quarter rest", with grace and articulations. */
 export function eventText(e: Event): string {
-  const value = durationName(e.duration);
+  const value = e.kind === 'rest' && e.type === null ? 'whole-bar' : valueName(e);
   const head = e.kind === 'rest' ? `${value} rest` : `${e.notes.map(pitchName).join(' ')} ${value}`;
   const extra = [
     e.notes.some((n) => n.tie) && 'tied',
@@ -109,7 +121,7 @@ export interface MeasureAttributes {
   time?: { beats: number; beatType: number };
 }
 
-const ALTER_NAMES: Record<number, string> = { [-2]: 'flat-flat', [-1]: 'flat', 0: 'natural', 1: 'sharp', 2: 'double-sharp' };
+export const ALTER_NAMES: Record<number, string> = { [-2]: 'flat-flat', [-1]: 'flat', 0: 'natural', 1: 'sharp', 2: 'double-sharp' };
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
@@ -122,7 +134,10 @@ export function divisionsFor(events: Event[]): number {
 
 const ticks = (f: Fraction, divisions: number) => (f.n * 4 * divisions) / f.d;
 
-function noteXml(e: Event, n: Note | null, chord: boolean, divisions: number, accidentals: boolean): string {
+/** A note's printed accidental: the assembler's, or the one a bar of its key needs. */
+const ACCIDENTAL_NAMES = new Set(['sharp', 'flat', 'natural', 'double-sharp', 'flat-flat']);
+
+function noteXml(e: Event, n: Note | null, chord: boolean, divisions: number, tieStop: boolean): string {
   const duration = parseFraction(e.duration);
   const w = written(duration);
   const parts: string[] = [];
@@ -130,15 +145,19 @@ function noteXml(e: Event, n: Note | null, chord: boolean, divisions: number, ac
   if (chord) parts.push('<chord/>');
   if (n === null) parts.push('<rest/>');
   else {
-    parts.push(`<pitch><step>${n.step}</step>${n.alter ? `<alter>${n.alter}</alter>` : ''}<octave>${n.octave}</octave></pitch>`);
+    parts.push(n.step === null
+      ? '<unpitched><display-step>B</display-step><display-octave>4</display-octave></unpitched>'
+      : `<pitch><step>${n.step}</step>${n.alter ? `<alter>${n.alter}</alter>` : ''}<octave>${n.octave}</octave></pitch>`);
   }
   if (!e.grace) parts.push(`<duration>${ticks(duration, divisions)}</duration>`);
+  if (tieStop) parts.push('<tie type="stop"/>');
   if (n?.tie) parts.push('<tie type="start"/>');
   parts.push(`<voice>${e.voice}</voice>`);
   if (w) parts.push(`<type>${w.type}</type>`, ...Array.from({ length: w.dots }, () => '<dot/>'));
-  if (n && accidentals && n.alter !== 0) parts.push(`<accidental>${ALTER_NAMES[n.alter]}</accidental>`);
+  if (n?.accidental && ACCIDENTAL_NAMES.has(n.accidental)) parts.push(`<accidental>${n.accidental}</accidental>`);
   if (w?.triplet) parts.push('<time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification>');
   const notations = [
+    tieStop ? '<tied type="stop"/>' : '',
     n?.tie ? '<tied type="start"/>' : '',
     e.articulations.length && !chord ? `<articulations>${e.articulations.map((a) => `<${esc(a)}/>`).join('')}</articulations>` : '',
   ].join('');
@@ -146,24 +165,32 @@ function noteXml(e: Event, n: Note | null, chord: boolean, divisions: number, ac
   return `<note${e.visible ? '' : ' print-object="no"'}>${parts.join('')}</note>`;
 }
 
+const clefXml = (c: Clef) => `<clef><sign>${c.sign}</sign><line>${c.line}</line>`
+  + `${c.octave ? `<clef-octave-change>${c.octave}</clef-octave-change>` : ''}</clef>`;
+
+/** What a measure carries besides its attributes at the start: clef changes inside it, and notes that end a tie. */
+export interface MeasureExtras {
+  clefChanges?: { onset: string; clef: Clef }[];
+  tieStops?: Set<string>;
+}
+
 /**
  * One measure: its attributes, then each voice in turn, with forwards over gaps and a backup to the bar's start
- * between voices. `accidentals` prints an accidental on every altered note (a bar engraved without its key).
+ * between voices; a clef change goes before the first event of the first voice at or after its onset.
  */
 export function measureXml(number: string, attributes: MeasureAttributes, events: Event[], divisions: number,
-  accidentals = false): string {
+  extras: MeasureExtras = {}): string {
   const parts: string[] = [];
   const a = attributes;
   parts.push('<attributes>', `<divisions>${divisions}</divisions>`);
   if (a.key !== undefined) parts.push(`<key><fifths>${a.key}</fifths></key>`);
   if (a.time) parts.push(`<time><beats>${a.time.beats}</beats><beat-type>${a.time.beatType}</beat-type></time>`);
-  if (a.clef) {
-    parts.push(`<clef><sign>${a.clef.sign}</sign><line>${a.clef.line}</line>`
-      + `${a.clef.octave ? `<clef-octave-change>${a.clef.octave}</clef-octave-change>` : ''}</clef>`);
-  }
+  if (a.clef) parts.push(clefXml(a.clef));
   parts.push('</attributes>');
+  const changes = [...(extras.clefChanges ?? [])];
   // Where the writing position stands in the bar; every voice after the first backs up from there to the start.
   let at = fraction(0);
+  let first = true;
   for (const [, voice] of byVoice(events)) {
     if (at.n > 0) parts.push(`<backup><duration>${ticks(at, divisions)}</duration></backup>`);
     at = fraction(0);
@@ -171,10 +198,15 @@ export function measureXml(number: string, attributes: MeasureAttributes, events
       const onset = parseFraction(e.onset);
       const gap = add(onset, fraction(-at.n, at.d));
       if (gap.n > 0 && !e.grace) parts.push(`<forward><duration>${ticks(gap, divisions)}</duration><voice>${e.voice}</voice></forward>`);
-      if (e.kind === 'rest') parts.push(noteXml(e, null, false, divisions, accidentals));
-      else e.notes.forEach((n, i) => parts.push(noteXml(e, n, i > 0, divisions, accidentals)));
+      while (first && changes.length && onset.n * parseFraction(changes[0].onset).d >= parseFraction(changes[0].onset).n * onset.d) {
+        parts.push(`<attributes>${clefXml(changes.shift()!.clef)}</attributes>`);
+      }
+      const stop = (n: Note) => extras.tieStops?.has(n.id) ?? false;
+      if (e.kind === 'rest') parts.push(noteXml(e, null, false, divisions, false));
+      else e.notes.forEach((n, i) => parts.push(noteXml(e, n, i > 0, divisions, stop(n))));
       if (!e.grace) at = add(onset, parseFraction(e.duration));
     }
+    first = false;
   }
   return `<measure number="${esc(number)}">${parts.join('')}</measure>`;
 }

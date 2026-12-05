@@ -4,10 +4,11 @@
 import { useRef, useState } from 'react';
 import type { Flag, Job, PageSummary } from '../../shared/stage';
 import { icon } from '../Toolbar';
+import { flagLabel } from './flags';
 
 interface Props {
   pages: PageSummary[];
-  page: string;
+  page: string | null;
   onPage(id: string): void;
   /** Pages are being added: the job reading them, once the service has started it. */
   busy: boolean;
@@ -20,6 +21,8 @@ interface Props {
   onFlag(flag: Flag): void;
   onStep(step: 1 | -1): void;
   accepted: boolean;
+  /** A page is shown that can be accepted. */
+  canAccept: boolean;
   onAccept(): void;
   onExport(): void;
   service: string;
@@ -76,12 +79,12 @@ export function Sidebar(p: Props) {
         {(p.flags ?? []).map((f, i) => (
           <button key={i} className="row flag" aria-pressed={!!p.current && f.cell === p.current.cell && f.text === p.current.text} onClick={() => p.onFlag(f)}>
             <span className="where">{p.where(f)}</span>
-            <span className="what">{f.text}</span>
+            <span className="what" title={f.text}>{flagLabel(f)}</span>
           </button>
         ))}
       </div>
       <div className="actions">
-        <button className="tb text primary" disabled={p.accepted} onClick={p.onAccept}>{p.accepted ? 'Accepted' : 'Accept page'}</button>
+        <button className="tb text primary" disabled={p.accepted || !p.canAccept} onClick={p.onAccept}>{p.accepted ? 'Accepted' : 'Accept page'}</button>
         <button className="tb text" onClick={p.onExport}>Export…</button>
       </div>
       <div className="service">

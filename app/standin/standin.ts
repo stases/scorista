@@ -34,6 +34,14 @@ export interface StandinOptions {
   readDelay?: number;
   /** Pads the page with copies of its marks, shifted a little, up to this many marks: the page for the speed test. */
   marks?: number;
+  /** Pages at the start (1; 0 for a new project). */
+  pages?: number;
+  /** For tests: what to do with a request that changes something, by its call ("PUT /pages/0001/symbols"): answer
+   * with this status, drop the connection, or (null) carry it out. */
+  fault?: (call: string) => number | 'drop' | null;
+  /** For tests: an image other than the fixture's for a page, and a delay before a page's image is sent. */
+  images?: Record<string, string>;
+  imageDelay?: (page: string) => number;
 }
 
 interface Snapshot {
@@ -43,6 +51,8 @@ interface Snapshot {
   state: PageState;
   /** Model marks the person deleted, which a re-read does not bring back. */
   deleted: string[];
+  stale_staves: string[];
+  right: string[];
 }
 
 interface PageRecord extends Snapshot {
@@ -72,7 +82,7 @@ export interface Fixture {
 
 const read = (file: string) => JSON.parse(readFileSync(file, 'utf8'));
 const STEPS = 'CDEFGAB';
-const diatonic = (n: Pick<Note, 'step' | 'octave'>) => n.octave * 7 + STEPS.indexOf(n.step);
+const diatonic = (n: Pick<Note, 'step' | 'octave'>) => n.octave! * 7 + STEPS.indexOf(n.step!);
 const fromDiatonic = (d: number): Pick<Note, 'step' | 'octave'> =>
   ({ step: STEPS[((d % 7) + 7) % 7] as Note['step'], octave: Math.floor(d / 7) });
 /** The alteration a key signature gives a step. */
@@ -185,7 +195,7 @@ function assemble(fx: Fixture, layout: Layout, symbols: Symbols): Events {
     const ref = reference.get(staff);
     if (!ref) return null;
     const pitch = fromDiatonic(diatonic(ref.note) + position - ref.position);
-    return { id: '', ...pitch, alter: keyAlter(pitch.step, fx.fifths), tie: false };
+    return { id: '', ...pitch, alter: keyAlter(pitch.step!, fx.fifths), tie: false };
   };
 
   for (const c of fx.events.cells) {
@@ -199,8 +209,8 @@ function assemble(fx: Fixture, layout: Layout, symbols: Symbols): Events {
         const shift = (m!.position ?? 0) - (fx.truePosition.get(m!.id) ?? m!.position ?? 0);
         if (shift === 0) return n;
         const pitch = fromDiatonic(diatonic(n) + shift);
-        return { ...n, ...pitch, alter: keyAlter(pitch.step, fx.fifths) };
-      }).sort((a, b) => diatonic(a) - diatonic(b) || a.alter - b.alter);
+        return { ...n, ...pitch, alter: keyAlter(pitch.step!, fx.fifths) };
+      }).sort((a, b) => diatonic(a) - diatonic(b) || a.alter! - b.alter!);
       const wasDotted = e.notes.some((n) => fx.dotted.has(n.id)) || fx.dotted.has(e.id);
       const base = wasDotted ? mul(parseFraction(e.duration), fraction(2, 3)) : parseFraction(e.duration);
       const duration = drawn.some(dotNear) ? mul(base, fraction(3, 2)) : base;
@@ -263,6 +273,7 @@ function assemble(fx: Fixture, layout: Layout, symbols: Symbols): Events {
 // ---- stand-in checks
 
 /** Flags as scorista.checks.flags gives them: {cell, kind, marks, text}. */
+/** The flags of a page; as in the service, a cell marked right keeps its flags, which the editor then hides. */
 function flags(fx: Fixture, page: Snapshot): Flag[] {
   const out: Flag[] = [];
   const events = new Map(page.events.cells.map((c) => [c.cell, c.events]));
@@ -434,14 +445,19 @@ function changes(before: Snapshot, after: Snapshot): EditResult['changes'] {
 
 class Failure extends Error {
   status: number;
-  constructor(status: number, message: string) {
+  job: Job | null;
+  constructor(status: number, message: string, job: Job | null = null) {
     super(message);
     this.status = status;
+    this.job = job;
   }
 }
 
 export function createStandin(options: StandinOptions): Server {
   const fx = loadFixture(options.fixture);
+  const root = path.join(options.fixture, '..', '..', '..', '..');
+  const classes = [...new Set((read(path.join(root, 'src', 'scorista', 'reader', 'classes_v2.json')).classes as { name: string }[])
+    .map((c) => c.name.replace(/_(p[+-]\d+|above|below)$/, '')))].sort();
   const original = fx.symbols.marks;
   for (let i = 0; fx.symbols.marks.length < (options.marks ?? 0); i++) {
     const m = original[i % original.length];
@@ -450,25 +466,30 @@ export function createStandin(options: StandinOptions): Server {
   }
   fx.symbols.marks = sortMarks(fx.symbols.marks);
   const pages: PageRecord[] = [];
-  const log: { id: string; page: string; call: string; files: string[]; before: Snapshot }[] = [];
+  type Entry = { id: string; page: string; call: string; files: string[]; before: Snapshot; after?: Snapshot };
+  const log: Entry[] = [];
+  let undone: Entry[] = [];
   const jobs = new Map<string, Job>();
   let edits = 0;
   let running: Job | null = null;
 
-  const snapshot = (p: PageRecord): Snapshot =>
-    ({ layout: p.layout, symbols: p.symbols, events: p.events, state: p.state, deleted: p.deleted });
+  const snapshot = (p: PageRecord): Snapshot => ({
+    layout: p.layout, symbols: p.symbols, events: p.events, state: p.state, deleted: p.deleted, stale_staves: p.stale_staves, right: p.right,
+  });
   const newPage = (): PageRecord => {
     const id = String(pages.length + 1).padStart(4, '0');
     const page: PageRecord = {
       id, layout: fx.layout, symbols: fx.symbols, text: fx.text, events: assemble(fx, fx.layout, fx.symbols), state: 'read', deleted: [],
+      stale_staves: [], right: [],
     };
     pages.push(page);
     return page;
   };
-  newPage();
+  for (let i = 0; i < (options.pages ?? 1); i++) newPage();
 
   const summary = (p: PageRecord): PageSummary => ({
-    id: p.id, page: p.layout.page, width: fx.width, height: fx.height, state: p.state, stale: [], flags: flags(fx, p).length || null,
+    id: p.id, page: p.layout.page, width: fx.width, height: fx.height, state: p.state, stale: [], stale_staves: p.stale_staves,
+    right: p.right, flags: flags(fx, p).length || null,
   });
 
   /** Records the page as it was, applies a change, assembles again; the answer of an edit. */
@@ -477,15 +498,16 @@ export function createStandin(options: StandinOptions): Server {
     Object.assign(p, next, { state: next.state ?? 'edited' });
     if (next.layout || next.symbols) p.events = assemble(fx, p.layout, p.symbols);
     const files = [next.layout && 'layout.json', next.symbols && 'symbols.json', (next.layout || next.symbols || next.events) && 'events.json',
-      (next.layout || next.symbols) && 'flags.json'].filter((f): f is string => !!f);
+      (next.layout || next.symbols || next.right) && 'flags.json'].filter((f): f is string => !!f);
     const id = `e${++edits}`;
     log.push({ id, page: p.id, call, files, before });
+    undone = [];
     return { edit: id, files, changes: changes(before, snapshot(p)), assembled: true, note: null, ...extra };
   };
 
   /** A model run: answered at once with the job; it finishes after the read delay. */
   const submit = (what: string, page: string[], work: () => unknown): Job => {
-    if (running) throw new Failure(409, `a model job is running (${running.id})`);
+    if (running) throw new Failure(409, `a model job is running (${running.id})`, running);
     const job: Job = {
       id: `j${jobs.size + 1}`, what, pages: page, state: 'running', progress: { stage: 'reading staves', done: 0, total: 1 },
       result: null, error: null,
@@ -509,16 +531,24 @@ export function createStandin(options: StandinOptions): Server {
   const pageOf = (id: string | undefined) => {
     const p = pages.find((x) => x.id === id);
     if (!p) throw new Failure(404, `no page ${id}`);
-    if (running?.pages.includes(p.id)) throw new Failure(409, `page ${p.id} is being read (job ${running.id}); try again when it has finished`);
+    if (running?.pages.includes(p.id)) throw new Failure(409, `page ${p.id} is being read (job ${running.id}); try again when it has finished`, running);
     return p;
   };
 
   return createServer(async (req, res) => {
     try {
+      const call = `${req.method} ${new URL(req.url ?? '/', 'http://standin').pathname}`;
+      const fault = req.method !== 'GET' && req.method !== 'OPTIONS' ? options.fault?.(call) ?? null : null;
+      if (fault === 'drop') {
+        await bodyOf(req);
+        req.socket.destroy();
+        return;
+      }
+      if (fault !== null) throw new Failure(fault, `refused for the test: ${call}`);
       await route(req, res);
     } catch (error) {
       const status = error instanceof Failure ? error.status : 500;
-      send(res, status, { error: error instanceof Error ? error.message : String(error), problems: [] });
+      send(res, status, { error: error instanceof Error ? error.message : String(error), problems: [], ...(error instanceof Failure && error.job ? { job: error.job } : {}) });
     }
   });
 
@@ -528,7 +558,10 @@ export function createStandin(options: StandinOptions): Server {
     const json = async () => JSON.parse((await bodyOf(req)).toString('utf8') || '{}');
     if (req.method === 'OPTIONS') return send(res, 204, null);
     if (req.method === 'GET' && url.pathname === '/project') {
-      const project: Project = { title: 'Trio fixture', fake: true, edits: log.length, job: running, pages: pages.map(summary) };
+      const project: Project = {
+        title: 'Trio fixture', fake: true, edits: log.length, undo: log.at(-1)?.id ?? null, redo: undone.at(-1)?.id ?? null,
+        job: running, classes, pages: pages.map(summary),
+      };
       return send(res, 200, project);
     }
     if (req.method === 'GET' && parts[0] === 'jobs' && parts.length === 2) {
@@ -540,20 +573,31 @@ export function createStandin(options: StandinOptions): Server {
       return send(res, 200, musicxml(fx, pages), 'application/vnd.recordare.musicxml+xml; charset=utf-8');
     }
     if (req.method === 'GET' && url.pathname === '/history') {
-      return send(res, 200, { format: 'scorista-edits', version: 1, edits: log.map(({ before: _b, ...e }) => e) });
+      return send(res, 200, { format: 'scorista-edits', version: 1, edits: log.map(({ before: _b, after: _a, ...e }) => e) });
     }
-    if (req.method === 'POST' && url.pathname === '/undo') {
-      const last = log[log.length - 1];
-      if (!last) throw new Failure(409, 'nothing to undo');
-      pageOf(last.page);
-      log.pop();
-      Object.assign(pages.find((p) => p.id === last.page)!, last.before);
-      return send(res, 200, { undone: last.id, page: last.page, call: last.call, files: last.files });
+    if (req.method === 'POST' && (url.pathname === '/undo' || url.pathname === '/redo')) {
+      const redoing = url.pathname === '/redo';
+      const entry = (redoing ? undone : log).at(-1);
+      const asked = (await json()).edit;
+      if (!entry) throw new Failure(409, `nothing to ${redoing ? 'redo' : 'undo'}`);
+      if (asked !== undefined && asked !== entry.id) throw new Failure(409, `the next edit to ${redoing ? 'redo' : 'undo'} is ${entry.id}, not ${asked}`);
+      const page = pageOf(entry.page);
+      if (redoing) {
+        undone.pop();
+        Object.assign(page, entry.after);
+        log.push(entry);
+      } else {
+        log.pop();
+        entry.after = snapshot(page);
+        Object.assign(page, entry.before);
+        undone.push(entry);
+      }
+      return send(res, 200, { [redoing ? 'redone' : 'undone']: entry.id, page: entry.page, call: entry.call, files: entry.files });
     }
     if (req.method === 'POST' && url.pathname === '/pages') {
       if ((await bodyOf(req)).length === 0) throw new Failure(400, 'send the image or PDF as the request body');
       const id = String(pages.length + 1).padStart(4, '0');
-      const job = submit(`read 1 page(s) from ${url.searchParams.get('name') ?? 'upload'}`, [id], () => ({ pages: [newPage().id] }));
+      const job = submit(`read 1 page(s) from ${url.searchParams.get('name') ?? 'upload'}`, [id], () => ({ pages: [newPage().id], assembled: true, note: null }));
       return send(res, 202, { job, pages: [id] });
     }
     if (parts[0] !== 'pages' || parts.length !== 3) throw new Failure(404, `no route ${req.method} ${url.pathname}`);
@@ -561,7 +605,10 @@ export function createStandin(options: StandinOptions): Server {
     if (req.method === 'GET') {
       const page = pages.find((p) => p.id === parts[1]);
       if (!page) throw new Failure(404, `no page ${parts[1]}`);
-      if (what === 'image') return send(res, 200, readFileSync(fx.image), 'image/png');
+      if (what === 'image') {
+        await new Promise((r) => setTimeout(r, options.imageDelay?.(page.id) ?? 0));
+        return send(res, 200, readFileSync(options.images?.[page.id] ?? fx.image), 'image/png');
+      }
       if (what === 'layout') return send(res, 200, page.layout);
       if (what === 'symbols') return send(res, 200, page.symbols);
       if (what === 'events') return send(res, 200, page.events);
@@ -576,9 +623,17 @@ export function createStandin(options: StandinOptions): Server {
       const before = new Map(page.layout.systems.flatMap((sy) => sy.staves.map((st) => [st.id, JSON.stringify(st.lines)] as const)));
       const moved = layout.systems.flatMap((sy) => sy.staves).filter((st) => before.get(st.id) !== JSON.stringify(st.lines)).map((st) => st.id);
       const symbols = rederive(layout, page.symbols);
-      if (moved.length === 0) return send(res, 200, commit(page, call, { layout, symbols }, { reread: [] }));
-      const job = submit(`read ${moved.length} staves again`, [page.id], () =>
-        commit(page, call, { layout, symbols: reread(fx, { ...snapshot(page), layout, symbols }, moved) }, { reread: moved }));
+      const kept = new Set(layout.cells.map((c) => c.id));
+      const right = page.right.filter((c) => kept.has(c));
+      const all = new Set(layout.systems.flatMap((sy) => sy.staves.map((st) => st.id)));
+      if (moved.length === 0 || url.searchParams.get('reread') === 'false') {
+        const stale = [...new Set([...page.stale_staves, ...moved])].filter((id) => all.has(id));
+        return send(res, 200, commit(page, call, { layout, symbols, right, stale_staves: stale }, { reread: [], stale_staves: stale }));
+      }
+      const job = submit(`read ${moved.length} staves again`, [page.id], () => commit(page, call, {
+        layout, right, symbols: reread(fx, { ...snapshot(page), layout, symbols }, moved),
+        stale_staves: page.stale_staves.filter((id) => all.has(id) && !moved.includes(id)),
+      }, { reread: moved, stale_staves: [] }));
       return send(res, 202, { job });
     }
     if (req.method === 'PUT' && what === 'symbols') {
@@ -598,10 +653,18 @@ export function createStandin(options: StandinOptions): Server {
       const start = body.replace_person_marks
         ? { ...snapshot(page), symbols: { ...page.symbols, marks: page.symbols.marks.filter((m) => !(m.by === 'person' && staves.includes(m.staff ?? ''))) } }
         : snapshot(page);
-      const job = submit(`read ${staves.length} staves again`, [page.id], () => commit(page, call, { symbols: reread(fx, start, staves) }, { reread: staves }));
+      const job = submit(`read ${staves.length} staves again`, [page.id], () => commit(page, call, {
+        symbols: reread(fx, start, staves), stale_staves: page.stale_staves.filter((id) => !staves.includes(id)),
+      }, { reread: staves }));
       return send(res, 202, { job });
     }
     if (req.method === 'POST' && what === 'accept') return send(res, 200, { ...commit(page, call, { state: 'accepted' }), state: 'accepted' });
+    if (req.method === 'POST' && what === 'right') {
+      const { cell, right = true } = await json();
+      if (!page.layout.cells.some((c) => c.id === cell)) throw new Failure(400, `no cell ${cell} on page ${page.id}`);
+      const list = right ? [...new Set([...page.right, cell])] : page.right.filter((c) => c !== cell);
+      return send(res, 200, commit(page, call, { right: list, state: page.state }));
+    }
     throw new Failure(404, `no route ${call}`);
   }
 }

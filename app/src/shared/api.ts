@@ -5,7 +5,7 @@ import type { Transport } from './service';
 
 /** Menu commands. The editor's carry their shortcut in the menu, but the window reads the keys itself. */
 export const EDIT_COMMANDS = [
-  'edit-mode', 'undo', 'delete', 'next-flag', 'previous-flag', 'accept-page', 'export', 'keys',
+  'edit-mode', 'undo', 'redo', 'delete', 'next-flag', 'previous-flag', 'mark-right', 'accept-page', 'export', 'keys',
 ] as const;
 export type Command = 'zoom-in' | 'zoom-out' | 'zoom-actual' | (typeof EDIT_COMMANDS)[number];
 
@@ -25,7 +25,11 @@ export interface ScoristaApi {
   onBundle(listener: (result: LoadResult) => void): () => void;
   /** Menu commands. Returns the function that unsubscribes. */
   onCommand(listener: (command: Command) => void): () => void;
-  /** Requests to the editor's service; absent where the window may use fetch itself. */
+  /**
+   * The editor's service in the Electron app: `useService` sets its address, which the main process accepts only on
+   * this computer; `request` sends a route to it. Absent in the browser entry, which uses fetch.
+   */
+  useService?: (address: string) => Promise<void>;
   request?: Transport;
   /** Asks where to save a file and writes it there; false when the person cancels. */
   saveFile(name: string, text: string): Promise<boolean>;
@@ -38,5 +42,6 @@ export const CHANNELS = {
   opened: 'bundle:opened',
   command: 'command',
   request: 'service:request',
+  service: 'service:address',
   save: 'file:save',
 } as const;

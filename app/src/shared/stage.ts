@@ -131,12 +131,19 @@ export interface Symbols extends Header {
   marks: Mark[];
 }
 
+export type Step = 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'G';
+
+/** A note of an event. The assembler leaves the pitch null and gives the staff position, the printed accidental
+ * and the notehead (the fields marked M2 in docs/formats.md, section 10); ground truth has the pitch. */
 export interface Note {
   id: string;
-  step: 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'G';
-  alter: number;
-  octave: number;
+  step: Step | null;
+  alter: number | null;
+  octave: number | null;
   tie: boolean;
+  position?: number | null;
+  accidental?: string | null;
+  head?: string | null;
 }
 
 export interface Event {
@@ -149,10 +156,28 @@ export interface Event {
   visible: boolean;
   notes: Note[];
   articulations: string[];
+  /** The notated value (MusicXML name), its dots and tuplet, as the assembler read them. */
+  type?: string | null;
+  dots?: number;
+  tuplet?: { actual: number; normal: number } | null;
+  marks?: string[];
+}
+
+/** A clef, key or time signature printed in a cell (assembler, M2). */
+export type Sign =
+  | { kind: 'clef'; onset: string; value: { sign: 'G' | 'F' | 'C' | 'percussion'; line: number; octave: number }; marks: string[] }
+  | { kind: 'key'; onset: string; value: { fifths: number }; marks: string[] }
+  | { kind: 'time'; onset: string; value: { beats: number; beat_type: number }; marks: string[] };
+
+export interface EventCell {
+  cell: string;
+  length?: string | null;
+  events: Event[];
+  signs?: Sign[];
 }
 
 export interface Events extends Header {
-  cells: { cell: string; events: Event[] }[];
+  cells: EventCell[];
 }
 
 /** One doubtful thing the checks found (scorista.checks.flags): its cell (null outside every cell), its kind, the
@@ -180,6 +205,10 @@ export interface PageSummary {
   state: PageState;
   /** Stages that are out of date because their code is missing: "events", "flags". */
   stale: string[];
+  /** Staves whose lines changed without being read again. */
+  stale_staves: string[];
+  /** Cells the person marked as right. */
+  right: string[];
   /** Number of flags; null without flags.json. */
   flags: number | null;
 }
@@ -200,7 +229,12 @@ export interface Project {
   fake: boolean;
   /** Number of entries in the edit log. */
   edits: number;
+  /** The edits the next undo and redo would apply; null when there is none. */
+  undo: string | null;
+  redo: string | null;
   job: Job | null;
+  /** The mark classes the reader can give. */
+  classes: string[];
   pages: PageSummary[];
 }
 
@@ -210,6 +244,7 @@ export interface EditResult {
   files: string[];
   changes: { file: string; id: string; op: 'add' | 'change' | 'delete' }[];
   reread?: string[];
+  stale_staves?: string[];
   assembled?: boolean;
   note?: string | null;
 }
