@@ -32,9 +32,10 @@ FORMAT = 1
 MANIFEST = "manifest.json"
 PROVIDERS = {"cpu": "CPUExecutionProvider", "coreml": "CoreMLExecutionProvider"}
 PROVIDER_VARIABLE = "SCORISTA_PROVIDER"  # cpu (default) or coreml
-# Reader windows per call. ONNX Runtime's CPU memory grows with the batch (measured peak of the
-# reader alone: 0.86 GB at 4, 3.1 GB at 16, the torch path's batch); results do not depend on it.
-BATCH = 4
+# Reader windows per call. Memory grows with the batch and speed does not (docs/app/models.md:
+# whole-page peak 1.3 GB at 1 without the memory arena, 4.6 GB at 16 with it, the torch path's
+# batch; 4 cores, 7.6 s and 8.0 s a page); the results do not depend on it.
+BATCH = 1
 
 
 class ModelsError(ValueError):
@@ -115,6 +116,7 @@ def session(path: Path, threads: int | None, provider: str):
     if wanted not in ort.get_available_providers():
         raise ModelsError(f"{wanted} is not available in this onnxruntime")
     opts = ort.SessionOptions()
+    opts.enable_cpu_mem_arena = False  # memory back after each call (a third less peak, 3% slower)
     if not threads and hasattr(os, "sched_getaffinity"):  # Linux: the cores this process may use
         threads = len(os.sched_getaffinity(0))
     if threads:
