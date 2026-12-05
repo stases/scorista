@@ -1,0 +1,12 @@
+failed at build
+checkout: success
+node: success
+uv: success
+electron-cache: success
+python-cache: success
+build: failure
+engine: skipped
+app: skipped
+gatekeeper: skipped
+artifact: skipped
+release: skipped
