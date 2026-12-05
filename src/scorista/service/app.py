@@ -9,16 +9,22 @@ changes nothing.
 Every job is started while the project lock is held, after the files it starts from are read:
 from then until it has written its result, edits of its pages answer 409 (Busy), so a job
 never writes over an edit it did not see.
+
+The service serves one project at a time; another one is opened or made in its place
+(`open_project`, `new_project`) while no job runs. All projects it opens share one lock.
+Started with only a root folder it serves none until one is opened or made: calls that need
+one answer 409.
 """
 
 from __future__ import annotations
 
-import contextlib
+import datetime
 import io
 import json
 import random
-import shutil
+import re
 import threading
+import time
 from pathlib import Path
 
 import numpy as np
@@ -33,7 +39,7 @@ from scorista.pipeline.read import read_page
 from scorista.pipeline.source import Upload
 from scorista.pipeline.staves import ink_mask
 
-from .jobs import Busy, Jobs
+from .jobs import Busy, Jobs, NotRunning
 from .project import Project, ProjectError, check_page, flag_count, new_page_entry, structure
 
 STAGES = {
@@ -54,14 +60,34 @@ CLASSES = sorted(
 
 
 class Service:
-    def __init__(self, project: Project, models, fake: bool = False, seed: int = 0):
-        self.project = project
+    def __init__(
+        self,
+        project: Project | None,
+        models,
+        fake: bool = False,
+        seed: int = 0,
+        root: Path | None = None,
+    ):
+        """`root`: the folder whose projects `projects()` lists (default: the one that holds
+        `project`); give at least one of the two."""
+        self._project = project
+        self.lock = project.lock if project is not None else threading.RLock()
+        self.root = Path(root or project.root.parent).resolve()
         self.models = models
         self.fake = fake
         self.jobs = Jobs()
         self.rng = random.Random(seed)
         self._images: dict[str, tuple] = {}
         self._image_lock = threading.Lock()
+
+    @property
+    def project(self) -> Project:
+        if self._project is None:
+            raise ProjectError(
+                "no project is open: open one (POST /project/open) or make one (POST /projects)",
+                status=409,
+            )
+        return self._project
 
     # ---------------------------------------------------------------- reading
     def summary(self) -> dict:
@@ -89,6 +115,7 @@ class Service:
                 )
         return {
             "title": info["title"],
+            "folder": str(self.project.root),
             "fake": self.fake,
             "pages": pages,
             "job": self.jobs.running(),
@@ -188,14 +215,24 @@ class Service:
             ids = self.project.next_ids(len(upload))
             title = self.project.info()["title"]
             staging = f"upload-{ids[0]}"
+            project = self.project
 
             def work(progress):
                 entries, notes = [], set()
+                n, start = len(ids), time.monotonic()
                 try:
                     for k, (pid, image) in enumerate(zip(ids, upload.pages(), strict=True)):
+                        progress.check()  # a cancelled job stops between pages
+                        pages = {
+                            "pages_done": k,
+                            "pages_total": n,
+                            "seconds_per_page": round((time.monotonic() - start) / k, 2)
+                            if k
+                            else None,
+                        }
 
-                        def step(stage, done, total, k=k):
-                            progress(f"page {k + 1} of {len(ids)}: {stage}", done, total)
+                        def step(stage, done, total, k=k, pages=pages):
+                            progress(f"page {k + 1} of {n}: {stage}", done, total, **pages)
 
                         files = read_page(image, self.models, f"{title}/{pid}", int(pid), step)
                         try:
@@ -210,13 +247,16 @@ class Service:
                             stale = ["events", "flags"]
                         buf = io.BytesIO()
                         image.save(buf, "PNG")
-                        self.project.stage_page(staging, pid, files, buf.getvalue())
+                        project.stage_page(staging, pid, files, buf.getvalue())
                         entries.append(new_page_entry(pid, stale))
-                    self.project.add_pages(staging, entries)
+                    progress.check()
+                    seconds = round((time.monotonic() - start) / n, 2)
+                    progress(
+                        "publishing", n, n, pages_done=n, pages_total=n, seconds_per_page=seconds
+                    )
+                    project.add_pages(staging, entries)
                 except BaseException:
-                    shutil.rmtree(self.project.staging(staging), ignore_errors=True)
-                    with contextlib.suppress(OSError):
-                        self.project.path(".staging").rmdir()
+                    project.discard(staging)
                     raise
                 return {"pages": ids, "assembled": not notes, "note": "; ".join(sorted(notes))}
 
@@ -470,6 +510,103 @@ class Service:
 
     def history(self) -> dict:
         return self.project.edits()
+
+    def delete_page(self, pid: str) -> dict:
+        """Remove a page and its edits; refused while a job runs."""
+        with self.lock:
+            running = self.jobs.running()
+            if running is not None:
+                raise Busy(running)
+            self.project.delete_page(pid)
+            with self._image_lock:
+                self._images.pop(pid, None)
+            return {"deleted": pid, "pages": [p["id"] for p in self.project.pages()]}
+
+    def set_order(self, ids) -> dict:
+        if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids):
+            raise ProjectError('the body is {"pages": [page ids in reading order]}')
+        with self.lock:
+            self.project.set_order(ids)
+            return {"pages": [p["id"] for p in self.project.pages()]}
+
+    def cancel(self, jid: str) -> dict:
+        try:
+            return self.jobs.cancel(jid)
+        except KeyError as e:
+            raise ProjectError(f"no job {jid}", status=404) from e
+        except NotRunning as e:
+            raise ProjectError(str(e), status=409) from e
+
+    # ---------------------------------------------------------------- projects
+    def projects(self) -> dict:
+        """The projects in the root folder (sub-folders with a project.json), the one changed
+        last first."""
+        found = []
+        for d in sorted(self.root.iterdir()) if self.root.is_dir() else []:
+            files = [d / "project.json", d / "edits.json"]
+            if not d.is_dir() or not files[0].is_file():
+                continue
+            changed = max(f.stat().st_mtime for f in files if f.exists())
+            entry = {
+                "folder": str(d),
+                "name": d.name,
+                "modified": datetime.datetime.fromtimestamp(changed, datetime.UTC).isoformat(
+                    timespec="seconds"
+                ),
+            }
+            try:
+                info = formats.load(files[0])
+                entry.update(title=info["title"], pages=len(info["pages"]), error=None)
+            except (ValueError, KeyError, TypeError) as e:
+                entry.update(title=None, pages=None, error=f"project.json cannot be read: {e}")
+            found.append(entry)
+        found.sort(key=lambda e: e["modified"], reverse=True)
+        current = None if self._project is None else str(self._project.root)
+        return {"root": str(self.root), "current": current, "projects": found}
+
+    def _folder(self, folder) -> Path:
+        if not isinstance(folder, str) or not folder.strip():
+            raise ProjectError('the body is {"folder": a path, or a name in the root folder}')
+        return (self.root / Path(folder).expanduser()).resolve()
+
+    def _switch(self, project: Project) -> dict:
+        self._project = project
+        with self._image_lock:
+            self._images = {}
+        return self.summary()
+
+    def new_project(self, folder, title=None) -> dict:
+        """Make an empty project in `folder` (a path, or a name in the root folder; it must
+        not exist or be empty) and serve it."""
+        if title is not None and not (isinstance(title, str) and title.strip()):
+            raise ProjectError("title is a non-empty string")
+        path = self._folder(folder)
+        with self.lock:
+            running = self.jobs.running()
+            if running is not None:
+                raise Busy(running)
+            if path.exists() and (not path.is_dir() or any(path.iterdir())):
+                raise ProjectError(f"{path} exists and is not an empty folder", status=409)
+            project = Project(path, title, lock=self.lock)
+            project.ensure()
+            return self._switch(project)
+
+    def open_project(self, folder) -> dict:
+        """Serve the project in `folder` (a path, or a name in the root folder)."""
+        path = self._folder(folder)
+        with self.lock:
+            running = self.jobs.running()
+            if running is not None:
+                raise Busy(running)
+            if not (path / "project.json").is_file():
+                raise ProjectError(f"no project in {path}", status=404)
+            return self._switch(Project(path, lock=self.lock))
+
+    def musicxml_name(self) -> str:
+        """A file name for the document's MusicXML: its title, without characters a file
+        system refuses."""
+        name = re.sub(r'[\x00-\x1f/\\:*?"<>|]+', "_", self.project.info()["title"]).strip(" ._")
+        return (name[:120] or "score") + ".musicxml"
 
     def musicxml(self) -> str:
         with self.project.lock:

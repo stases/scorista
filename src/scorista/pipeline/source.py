@@ -1,4 +1,4 @@
-"""Page images from an uploaded file: a PNG, JPEG or TIFF image, or a PDF.
+"""Page images from an uploaded file: a PNG, JPEG or TIFF image, or a PDF (nothing else).
 
 A PDF page whose only visible content is one scanned image is taken at the image's own
 resolution, decoded from its stream without resampling (as `scripts/real_pages/pdfimages.py`
@@ -22,6 +22,7 @@ PDF_DPI = 300  # about 20 px per staff space for common engravings
 MAX_PAGES = 400
 MAX_PAGE_PIXELS = 150_000_000  # a 600 dpi A3 scan is 70 million
 MAX_TOTAL_PIXELS = 4_000_000_000
+FORMATS = ("PNG", "JPEG", "MPO", "TIFF")  # MPO: a JPEG with a second image (phone cameras)
 
 
 class Upload:
@@ -43,6 +44,8 @@ class Upload:
         else:
             try:
                 self.image = Image.open(io.BytesIO(data))
+                if self.image.format not in FORMATS:
+                    raise ValueError(f"a {self.image.format} image; send PDF, PNG, JPEG or TIFF")
                 n = getattr(self.image, "n_frames", 1)
                 if n > MAX_PAGES:
                     raise ValueError(f"{n} pages; at most {MAX_PAGES} per upload")

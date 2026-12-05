@@ -4,6 +4,23 @@ The calls are those of `docs/editor/PLAN.md` ("The service"), with three additio
 
 The service listens on `http://127.0.0.1:<port>` (8765 by default) and nowhere else. Requests and answers are JSON (UTF-8) except the page image (PNG), an uploaded page (the file's bytes) and MusicXML.
 
+## As the engine of the Mac app
+
+The app starts the service as a child process (from the bundle: `bin/scorista-engine`, which runs `python -m scorista.service`; packaging/engine/README.md):
+
+```
+scorista-engine --project-root <folder> --models <models folder> --port 0 --token <t> --parent-pid <pid>
+```
+
+- `--project-root`: the folder that holds all documents, one project folder each. The engine starts with no project open; the app lists, makes and opens projects through the calls below (until one is open, calls about a project answer 409). `--project <folder>` instead serves that one project, as on the cluster; it is made on first use (the folder appears with the first page added). With `--project` alone the root is the folder that holds it.
+- `--models`: the models folder (`manifest.json`, docs/app/STANDALONE.md), read through `scorista.infer`; `SCORISTA_MODELS` when not given. `SCORISTA_PROVIDER` (cpu or coreml) is read by `scorista.infer`; the launcher passes the environment on unchanged.
+- `--port 0`: the system picks a free port. Once the service listens it writes one line to stdout, `{"port": N}`, and nothing else ever: anything else written to stdout, by Python or a library, goes to stderr. Stderr carries one start line and errors that stop the start; the app should read it or discard it, never leave the pipe full.
+- `--token <t>`: every request must carry the token in the header `X-Scorista-Token`, else 401 (compared in constant time), after the Host and Origin checks below (403 first). A CORS preflight (OPTIONS) needs no token; it changes nothing. The token may also be given in the environment variable `SCORISTA_TOKEN`, which other users of the machine cannot see, while they can see a command line.
+- `--parent-pid <pid>`: the engine stops when that process has ended, checked every second; for its own parent it watches its parent pid change, which also happens when the parent is killed with SIGKILL (measured: the engine is gone within 3 seconds). A pipe on stdin was not used because a pipe stays open as long as any other process holds its end.
+- SIGTERM, SIGINT and the end of the parent stop it cleanly: no new requests, a running job is cancelled (reading pages stops between pages and publishes nothing; a re-read runs to its end; up to 10 seconds are given), and the process ends holding the project lock, so no change of the project folder is cut in half. Each change is a journalled transaction in any case: after a SIGKILL the next start applies or discards it (docs/formats.md, section 18).
+- Log: `<root>/logs/engine.log`, rotated at 1 MB, three older files kept. It holds the start (versions, port, model names), every request as method, path without its query, status and time, every job's end, failures with their trace, and the stop. No file name, title, folder of a project or page content is written to it.
+- Nothing is written into the engine's own folder: logs and projects are under the root, bytecode is compiled at build time and Python runs with `-B`.
+
 ## Who may call
 
 The editor app's main process makes the requests; it sends no `Origin` header and needs nothing else. A web page in a browser sends an `Origin`; the service answers it only when that origin was given at start with `--allow-origin` (exactly as the browser sends it, or `http://127.0.0.1:*` for any port of that host, as the editor's development page on a random port needs). Before any request is dispatched:
@@ -22,11 +39,13 @@ Every error is `{"error": message, "problems": [...]}`; `problems` lists what th
 
 | Status | When |
 |---|---|
+| 401 | A request without the engine's token (started with `--token`) |
 | 400 | Malformed input: not JSON, a file that does not match its field table (exact keys in the specified order, docs/formats.md section 2), a field of the wrong type (booleans must be JSON booleans), an edit after which the page would not be valid, an upload too large once decoded |
 | 403 | A request from a web page that is not allowed (above) |
 | 404 | No such page, stage file, job or route; events or flags of a page that assembly has not run on |
-| 409 | A model job is running on that page, or any model job for a new one (the answer holds the running `job`); nothing to undo or redo; an undo or redo whose `edit` is not the next one; events edited on a page without events |
+| 409 | A model job is running on that page, or any model job for a new one, a page deletion or another project (the answer holds the running `job`); nothing to undo or redo; an undo or redo whose `edit` is not the next one; events edited on a page without events; no project open; a new project in a folder that is not empty; cancelling a job that is not running |
 | 411, 413 | Body without a length; body larger than 512 MB |
+| 500 | A fault of the service itself (the message names the exception; the trace is in the log) |
 | 501 | A stage whose code has not landed (`GET /musicxml` before the score task's code exists); reading new pages in fake mode |
 
 ## Jobs
@@ -39,14 +58,18 @@ Calls that run a model answer `202 {"job": job, ...}` at once. Poll `GET /jobs/{
  "started": 1796471770.7, "seconds": null, "result": null, "error": null}
 ```
 
-`result` is what the call would have answered at once; `error` is `{"type", "message", "problems"}`. One job runs at a time. A job is registered while the files it starts from are read, under the project's lock; from then until it has written its result every edit, undo or redo of its pages answers 409 with the job, so a job never writes over an edit it did not see. `GET /project` shows the running job.
+`result` is what the call would have answered at once; `error` is `{"type", "message", "problems"}`. `cancel` is true once the job was asked to stop; its state then becomes `"cancelled"` where the work checks (reading new pages: before each page and before publishing), with `result` and `error` null. One job runs at a time.
+
+While new pages are read, `progress` also has `pages_done` and `pages_total` (pages of the upload) and `seconds_per_page`, the mean time of the pages done so far (null during the first page), from which the app can estimate the time left: `(pages_total - pages_done) * seconds_per_page`. `done` and `total` count the staves of the page being read; `stage` says `page k of n: ...`, and `publishing` at the end.
+
+`POST /jobs/{job id}/cancel`: asks the running job to stop; answers the job (200), 404 for an unknown job, 409 for one that is not running. Cancelling a page read keeps none of its pages (all or none, as when a page fails). A job is registered while the files it starts from are read, under the project's lock; from then until it has written its result every edit, undo or redo of its pages answers 409 with the job, so a job never writes over an edit it did not see. `GET /project` shows the running job.
 
 ## Calls
 
 `GET /project`: the document.
 
 ```json
-{"title": "...", "fake": false, "edits": 4, "undo": "e4", "redo": null, "job": null,
+{"title": "...", "folder": "/.../projects/Quartet", "fake": false, "edits": 4, "undo": "e4", "redo": null, "job": null,
  "classes": ["accidental.doubleflat", "...", "notehead.black", "..."],
  "pages": [{"id": "0001", "page": "title/0001", "width": 4817, "height": 6762,
             "state": "edited", "stale": ["events", "flags"], "stale_staves": ["st3"],
@@ -54,9 +77,27 @@ Calls that run a model answer `202 {"job": job, ...}` at once. Poll `GET /jobs/{
  "score_flags": null}
 ```
 
-`state` is `read`, `edited` or `accepted`. `stale` names the stages that are out of date because their code is missing (assembly, checks); `stale_staves` the staves whose geometry changed without being read again (`?reread=false`); `right` the cells marked as right; `flags` the number of flags and `flags_open` the number of those not on a cell marked as right (what the editor still shows), both null without flags.json. `undo` and `redo` name the edit the next undo or redo would apply, null when there is none. `classes` are the mark classes of symbols.json the reader can give (its class names without the staff position), sorted. `score_flags` lists what the stitcher found doubtful when the document's MusicXML was last made (`GET /musicxml`): `{"kind", "part", "bar", "detail"}` with the part id and the bar's index in the document (score.json, `flags`); it is null when no MusicXML has been made since the last edit, undo or redo.
+`folder` is the project's folder. `pages` are in reading order (`PUT /order`). `state` is `read`, `edited` or `accepted`. `stale` names the stages that are out of date because their code is missing (assembly, checks); `stale_staves` the staves whose geometry changed without being read again (`?reread=false`); `right` the cells marked as right; `flags` the number of flags and `flags_open` the number of those not on a cell marked as right (what the editor still shows), both null without flags.json. `undo` and `redo` name the edit the next undo or redo would apply, null when there is none. `classes` are the mark classes of symbols.json the reader can give (its class names without the staff position), sorted. `score_flags` lists what the stitcher found doubtful when the document's MusicXML was last made (`GET /musicxml`): `{"kind", "part", "bar", "detail"}` with the part id and the bar's index in the document (score.json, `flags`); it is null when no MusicXML has been made since the last edit, undo or redo.
 
-`POST /pages[?name=file.pdf]`: the body is the file itself (PNG, JPEG, TIFF, or PDF; `Content-Type` as for the file). Before anything is decoded the sizes of all pages are read from the file's headers and checked: at most 400 pages, 150 million pixels a page and 4,000 million in all (else 400). A PDF page whose only visible content is one scanned image is read at the image's own resolution; any other page is rasterised at 300 dpi. Answers `202 {"job": ..., "pages": ["0003", "0004"]}`. The job reads the pages one at a time, runs assembly and checks on each, and publishes all pages together when every one has been read; when one fails, none is added. Its result is `{"pages": [...], "assembled": true|false, "note": "..."}` (`note` says which stage was not available).
+`POST /pages[?name=file.pdf]`: the body is the file itself (PNG, JPEG, TIFF, or PDF; `Content-Type` as for the file; any other image format is refused with 400). On a project not yet made, this makes its folder. Before anything is decoded the sizes of all pages are read from the file's headers and checked: at most 400 pages, 150 million pixels a page and 4,000 million in all (else 400). A PDF page whose only visible content is one scanned image is read at the image's own resolution; any other page is rasterised at 300 dpi. Answers `202 {"job": ..., "pages": ["0003", "0004"]}`. The job reads the pages one at a time, runs assembly and checks on each, and publishes all pages together, after the pages there are, when every one has been read; when one fails, or the job is cancelled, none is added. Its result is `{"pages": [...], "assembled": true|false, "note": "..."}` (`note` says which stage was not available).
+
+`DELETE /pages/{id}`: removes the page, and every edit of it from the log (also undone ones) with their history, in one transaction; edits of other pages stay and can still be undone, since an edit touches only its own page. Not an edit: it cannot be undone. Refused (409) while any job runs. Answer `{"deleted": "0002", "pages": [remaining ids in order]}`.
+
+`PUT /order`, body `{"pages": ["0003", "0001", "0002"]}`: the reading order of the pages, every page id once (else 400); the order of `GET /project` and of the MusicXML. Not an edit: it cannot be undone. Answer `{"pages": [...]}`.
+
+`GET /projects`: the projects in the root folder, the one changed last first:
+
+```json
+{"root": "/.../projects", "current": "/.../projects/Quartet",
+ "projects": [{"folder": "/.../projects/Quartet", "name": "Quartet", "title": "Quartet",
+               "pages": 12, "modified": "2026-12-05T17:40:02+00:00", "error": null}]}
+```
+
+A project is a sub-folder with a project.json (`logs/` is none); one whose project.json cannot be read is listed with `error` and null `title` and `pages`. `current` is null while no project is open.
+
+`POST /projects`, body `{"folder": "Quartet", "title": "String quartet"}` (`title` optional, default the folder's name): makes an empty project in `folder` (a name in the root folder, or a path) and serves it from then on; the folder must not exist or be empty (else 409). Answers as `GET /project`.
+
+`POST /project/open`, body `{"folder": "Quartet"}`: serves the project in that folder from then on (404 when it holds none). Answers as `GET /project`. Both are refused (409) while a job runs.
 
 `GET /pages/{id}/image`: page.png. `GET /pages/{id}/layout`, `/symbols`, `/events`, `/text`, `/flags`: the stage files as stored (docs/formats.md); flags.json is `{"page": page id, "flags": [what scorista.checks.flags returns: {"cell", "kind", "marks", "text"}]}`.
 
@@ -90,7 +131,7 @@ Answer, at once (no staff read again) or as the job's result:
 
 `POST /pages/{id}/right`, body `{"cell": "c12", "right": true}` (`right` optional, default true; false takes the mark back): records that the person checked the cell and found it right; listed in `GET /project` under the page's `right`. An edit, so it can be undone; a cell that no longer exists after a layout edit drops out of the list.
 
-`GET /musicxml`: MusicXML of the document from the current state (`application/vnd.recordare.musicxml+xml`); also writes score.json into the project folder, which any later edit, undo or redo removes. 501 while the score task's code is missing or a page's events are out of date.
+`GET /musicxml`: MusicXML of the document from the current state, pages in reading order (`application/vnd.recordare.musicxml+xml`), with `Content-Disposition: attachment; filename="<title>.musicxml"; filename*=UTF-8''<title>.musicxml` as the suggested file name (the title without characters file systems refuse: `/ \ : * ? " < > |` and control characters become `_`); also writes score.json into the project folder, which any later edit, undo or redo removes. 501 while the score task's code is missing or a page's events are out of date.
 
 `GET /history`: edits.json (docs/formats.md, section 18).
 
