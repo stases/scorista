@@ -15,7 +15,7 @@
   --positions: #B4235A;
   --flag: #E5251B;
   /* Bars to check: a soft highlighter amber, on the scan and the engraving. Red is for faults. */
-  --check: rgba(245, 176, 40, 0.24);
+  --check: rgba(245, 176, 40, 0.15);
   /* Match status, drawn on the paper in both modes. Lightness rises from wrong class (L* 29) through missed (45),
      wrong position (55) and correct (64) to extra (75), so the five stay apart without hue; missed is also dashed. */
   --st-wrong-class: #5B2A92;
