@@ -170,3 +170,18 @@ def kit():
         StubDownstream=StubDownstream,
         tree=tree,
     )
+
+
+@pytest.fixture
+def without_downstream(monkeypatch):
+    """Assembly, checks and score as while their code had not landed."""
+    from scorista.pipeline import downstream
+
+    def missing(name):
+        def call(*a, **k):
+            raise downstream.NotAvailable(f"scorista.{name} is not available yet (test)")
+
+        return call
+
+    for name in ("assemble_page", "flags", "build_score", "musicxml"):
+        monkeypatch.setattr(downstream, name, missing(name))

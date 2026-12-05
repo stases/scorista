@@ -43,7 +43,7 @@ def test_new_pages_are_assembled_and_published_together(served, monkeypatch, kit
     assert not (root / ".staging").exists()
 
 
-def test_without_assembly_new_pages_say_so(served, kit):
+def test_without_assembly_new_pages_say_so(served, kit, without_downstream):
     c, _ = served(kit.FixtureModels(), fake=False)
     status, obj = upload(c, two_page_tiff())
     job = c.service.jobs.wait(obj["job"]["id"], timeout=120)

@@ -17,7 +17,7 @@ from scorista.service.fake import FakeModels
 PNG = b"\x89PNG\r\n\x1a\n"
 
 
-def test_every_call(served):
+def test_every_call(served, without_downstream):
     c, _ = served()
     status, proj = c.json("GET", "/project")
     assert status == 200 and proj["fake"] and [p["id"] for p in proj["pages"]] == ["0001"]
@@ -161,7 +161,7 @@ def test_a_retried_undo_names_its_edit(served):
     assert c.json("GET", "/project")[1]["pages"][0]["state"] == "accepted"
 
 
-def test_reread_keeps_marks_the_person_changed_added_moved_or_deleted(served):
+def test_reread_keeps_marks_the_person_changed_added_moved_or_deleted(served, without_downstream):
     c, _ = served()
     _, sym = c.json("GET", "/pages/0001/symbols")
     st1 = [m for m in sym["marks"] if m["staff"] == "st1"]
@@ -277,7 +277,7 @@ def test_text_block_deleted_with_its_transcription(served, kit):
     assert formats.validate_page_set(root / "pages" / "0001") == []
 
 
-def test_unchanged_input_changes_nothing(served, kit):
+def test_unchanged_input_changes_nothing(served, kit, without_downstream):
     c, root = served()
     before = kit.tree(root)
     _, sym = c.json("GET", "/pages/0001/symbols")
