@@ -867,7 +867,7 @@ class _Builder:
                 for ev in evs:
                     e_count += 1
                     ev.e["id"] = f"e{e_count}"
-                    for nt in sorted(ev.notes, key=lambda nt: (nt.d, nt.alter)):
+                    for nt in sorted(ev.notes, key=_pitch_order):
                         n_count += 1
                         nt.id = f"n{n_count}"
         for b in range(n_bars):
@@ -876,7 +876,7 @@ class _Builder:
                 evs = sorted(m["events"], key=lambda ev: (ev.onset, ev.e["voice"], not ev.grace))
                 out = []
                 for ev in evs:
-                    ev.e["notes"] = [_note(nt) for nt in sorted(ev.notes, key=lambda nt: nt.id)]
+                    ev.e["notes"] = [_note(nt) for nt in sorted(ev.notes, key=_pitch_order)]
                     ev.e["beams"] = beams.get(ev.id, [])
                     out.append(ev.e)
                 measures.append(
@@ -935,6 +935,11 @@ class _Builder:
         for (k, _), evs in groups.items():
             out.update(mk.beam_values(evs, self.pages[k].marks))
         return out
+
+
+def _pitch_order(nt: Nt) -> tuple:
+    """Notes of a chord low to high, a lower step first between enharmonic notes."""
+    return nt.d, nt.alter
 
 
 def _place(ev: Ev) -> tuple:

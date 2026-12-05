@@ -51,13 +51,14 @@ def verovio_counts(xml: str) -> tuple[int, Counter]:
 
 def score_counts(score: dict) -> tuple[int, Counter]:
     """The same counts from score.json: bars, and notes per (bar, part number from 1). Verovio
-    reads the bars of a multi-bar rest as one, so they count as one here too."""
+    reads the bars of a multi-bar rest that every part has as one, so they count as one here
+    too."""
     parts = [p["id"] for p in score["parts"]]
     position, skip = {}, 0
     for b in range(len(score["bars"])):
         position[b] = b - skip
         rests = [m.get("multirest") or 1 for m in score["measures"] if m["bar"] == b]
-        skip += max(rests) - 1
+        skip += min(rests) - 1
     notes = Counter()
     for m in score["measures"]:
         key = (position[m["bar"]], parts.index(m["part"]) + 1)

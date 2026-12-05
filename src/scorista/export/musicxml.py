@@ -63,7 +63,7 @@ def notated(duration: Fraction) -> tuple | None:
         normal = 2 ** int(math.log2(ratio)) if ratio else 1
         plain = duration * (ratio or 1) / normal
         for name, value in TYPES:
-            for dots in range(4):
+            for dots in range(2 if ratio else 4):
                 if plain == value * (2 - Fraction(1, 2**dots)):
                     return name, dots, (ratio, normal) if ratio else None
     return None
