@@ -94,7 +94,8 @@ export class Engine extends EventEmitter {
     this.write(`\n--- ${new Date().toISOString()} ${path.basename(command)} ${args.join(' ').replaceAll(this.token, '<token>')}\n`);
     const ready = new Promise<void>((resolve, reject) => {
       if (!existsSync(command) && path.isAbsolute(command)) {
-        reject(new Error(`The engine is missing: ${command}`));
+        this.write(`missing: ${command}\n`);
+        reject(new Error('The engine is missing from the app.'));
         return;
       }
       const child = spawn(command, args, { cwd, env: env ?? process.env, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
@@ -128,7 +129,7 @@ export class Engine extends EventEmitter {
       child.on('error', (error) => {
         clearTimeout(timer);
         this.write(`could not start: ${error.message}\n`);
-        reject(new Error(`The engine could not start: ${error.message}`));
+        reject(new Error('The engine could not start.'));
       });
       child.on('exit', (code, signal) => {
         clearTimeout(timer);
@@ -136,7 +137,7 @@ export class Engine extends EventEmitter {
         if (this.child !== child) return;
         this.child = null;
         this.base = null;
-        if (!said) reject(new Error(`The engine stopped while starting (${signal ?? `code ${code}`})`));
+        if (!said) reject(new Error('The engine could not start.'));
         else if (!this.stopping) this.died(signal ?? `code ${code}`);
       });
     });

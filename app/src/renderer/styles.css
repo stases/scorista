@@ -481,23 +481,10 @@ html, body, #root { margin: 0; height: 100%; }
 .thumb[aria-pressed='true'] .paper { box-shadow: 0 0 0 2px var(--accent); }
 .thumb .number { font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .thumb[aria-pressed='true'] .number { color: var(--ink); }
-.thumb .badge {
-  position: absolute;
-  top: 4px;
-  right: 4px;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
-  box-sizing: border-box;
-  border-radius: 9px;
-  background: var(--flag);
-  color: #FFFFFF;
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 18px;
-  text-align: center;
-  font-variant-numeric: tabular-nums;
-}
+.thumb .number { display: flex; gap: 8px; align-items: center; }
+.thumb .flags { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); }
+/* The tint of a flagged bar on the scan, as a small swatch: a count to look at, not an alarm. */
+.thumb .flags .tint { width: 8px; height: 8px; border-radius: 2px; background: color-mix(in srgb, var(--flag) 22%, var(--paper)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--flag) 30%, transparent); }
 .thumb.waiting { cursor: default; }
 .thumb.waiting .paper { background: var(--hover); box-shadow: none; animation: waiting 1.6s ease-in-out infinite; }
 @keyframes waiting { 50% { opacity: 0.55; } }

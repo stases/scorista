@@ -163,7 +163,7 @@ describe('the engine process', () => {
   it('says plainly when the engine is missing', async () => {
     const dir = temp();
     engine = new Engine(() => ({ command: path.join(dir, 'bin', 'scorista-engine'), args: [] }), path.join(dir, 'engine.log'));
-    await expect(engine.start()).rejects.toThrow(/missing/);
+    await expect(engine.start()).rejects.toThrow('The engine is missing from the app.');
     expect(engine.state.state).toBe('failed');
   });
 
