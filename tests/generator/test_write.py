@@ -69,6 +69,32 @@ def test_layout_fixtures_write_valid_folders(tmp_path, name):
         assert a["positions"]["differ"] == [] and a["curves_nearer_another_staff"] == []
 
 
+@pytest.mark.parametrize("face", render.TEXT_FACES)
+def test_pages_with_the_look_options_keep_their_labels(tmp_path, face):
+    """Short ledger lines, a narrow hairpin and a period text face: every drawn mark has a
+    label, every label has ink, positions agree with pitch, and page.json says how the page
+    was drawn."""
+    settings = pagesettings.sample(1)
+    look = {"ledger_extension": 0.3, "hairpin_opening": 0.5, "text_face": face}
+    settings = {**settings, "engraving": {**settings["engraving"], **look}}
+    for name in ("layout_quartet.mei", "layout_song.musicxml"):
+        (tmp_path / name).mkdir()
+        src = source.prepare(DATA / name, tmp_path / name / "source.mei")
+        out = tmp_path / name / "s1"
+        write.write_score(src, out, settings, None, variant="s1")
+        for folder in (out / "pages").iterdir():
+            a = audit.page_audit(folder)
+            assert a["labels_without_ink"] == [] and a["dark_unlabelled"] == 0, folder
+            assert a["positions"]["differ"] == [] and a["curves_nearer_another_staff"] == []
+        rec = formats.load(out / "pages" / "0001" / "page.json")["render"]
+        assert rec["text_font"] == face
+        assert rec["options"]["page_settings"]["engraving"] == settings["engraving"]
+        options = rec["options"]["verovio"]
+        assert options["hairpinSize"] == 1.0 and options["ledgerLineExtension"] == 0.3
+    texts = formats.load(tmp_path / "layout_quartet.mei" / "s1" / "pages" / "0001" / "text.json")
+    assert {"dolce", "Allegro"} <= {b["string"] for b in texts["blocks"]}
+
+
 def test_relabelled_writer_output_still_reconstructs(trio):
     rec = _module("test_reconstruct")
     page = trio / "pages" / "0001"
