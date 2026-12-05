@@ -4,8 +4,10 @@
 #   packaging/smoke/mac.sh engine RESULTS      the engine of a copy of the app in a folder with a
 #                                              space runs the smoke test (smoke.py); the copy's
 #                                              signature still verifies afterwards
-#   packaging/smoke/mac.sh app RESULTS         the app starts, draws its window (screenshot),
-#                                              quits, and leaves no engine process
+#   packaging/smoke/mac.sh app RESULTS         the app's scripted session reads page.png and
+#                                              exports MusicXML (compared with the Linux
+#                                              reference); then a plain start, a screenshot, quit,
+#                                              and no engine process left
 #   packaging/smoke/mac.sh gatekeeper RESULTS  what Gatekeeper says and does with the app as a
 #                                              user gets it: from the .dmg with the quarantine
 #                                              attribute, then with the attribute removed
@@ -21,13 +23,31 @@ fail=0
 check() { echo "CHECK $*"; }
 bad() { echo "FAIL $*"; fail=1; }
 
+# Runs a command for at most $1 seconds (macOS has no timeout command); status 137 when stopped.
+limit() {
+  local seconds=$1 pid watchdog status
+  shift
+  "$@" &
+  pid=$!
+  (sleep "$seconds"; kill -9 "$pid") > /dev/null 2>&1 &
+  watchdog=$!
+  wait "$pid"
+  status=$?
+  kill "$watchdog" 2> /dev/null
+  return $status
+}
+
 engine_left() { pgrep -fl 'scorista-engine|scorista\.service' || true; }
 
 quit_app() {  # $1: pid of the app's main process; SIGTERM makes Electron quit as from the menu
   kill "$1"
-  for _ in $(seq 30); do kill -0 "$1" 2>/dev/null || return 0; sleep 0.5; done
+  for _ in $(seq 30); do kill -0 "$1" 2> /dev/null || return 0; sleep 0.5; done
   echo "the app did not quit within 15 s of SIGTERM; killing it"
   kill -9 "$1"
+}
+
+screenshot() {  # $1: file; the runner may refuse screen capture, which is recorded, not failed
+  limit 20 screencapture -x "$1" && echo "screenshot $1" || echo "screencapture failed with status $? ($1)"
 }
 
 case $step in
@@ -39,81 +59,96 @@ engine)
     --models "$copy/Contents/Resources/models" --out "$results" --coreml || bad "smoke.py"
   codesign --verify --deep --strict --verbose=2 "$copy" > "$results/codesign-after-run.txt" 2>&1 \
     && check "signature of the copy still verifies after the engine ran" \
-    || bad "signature of the copy broken after the engine ran (the engine wrote into the app)"
+    || bad "signature of the copy broken after the engine ran (something wrote into the app)"
   cat "$results/codesign-after-run.txt"
   ;;
 
 app)
   [[ -d $copy ]] || { echo "run the engine step first"; exit 1; }
+  start=$(date +%s)
+  limit 300 "$copy/Contents/MacOS/Scorista" --smoke-open "$root/packaging/smoke/page.png" \
+    --smoke-export "$results/session.musicxml" --smoke-screenshot "$results/window.png" \
+    > "$results/session.log" 2>&1
+  status=$?
+  echo "scripted session: exit $status after $(($(date +%s) - start)) s"
+  tail -20 "$results/session.log"
+  [[ $status == 0 ]] && check "scripted session exited with 0" || bad "scripted session exited with $status"
+  if cmp -s "$results/session.musicxml" "$root/packaging/smoke/reference/page.png/score.musicxml"; then
+    check "the app's MusicXML equals the Linux reference"
+  else
+    bad "the app's MusicXML differs from the Linux reference (or is missing)"
+    diff "$results/session.musicxml" "$root/packaging/smoke/reference/page.png/score.musicxml" | head -20
+  fi
+  sleep 2
+  left=$(engine_left)
+  [[ -z $left ]] && check "no engine process after the session" || bad "engine left after the session: $left"
+
   "$copy/Contents/MacOS/Scorista" > "$results/app.log" 2>&1 &
   pid=$!
   sleep 20
-  if kill -0 "$pid" 2>/dev/null; then check "the app runs after 20 s"; else bad "the app exited"; fi
-  screencapture -x "$results/window.png" && check "screenshot taken" \
-    || echo "screencapture failed with status $? (not counted as a failure)"
-  ps -axo pid,ppid,rss,command | grep -i scorista | grep -v grep > "$results/processes.txt"
-  cat "$results/processes.txt"
+  kill -0 "$pid" 2> /dev/null && check "a plain start runs after 20 s" || bad "the app exited on a plain start"
+  screenshot "$results/screen.png"
+  ps -axo pid,ppid,rss,command | grep -i scorista | grep -v grep | tee "$results/processes.txt"
   quit_app "$pid"
   sleep 3
   left=$(engine_left)
-  if [[ -z $left ]]; then check "no engine process after quit"; else bad "engine left after quit: $left"; fi
-  tail -50 "$results/app.log"
+  [[ -z $left ]] && check "no engine process after quit" || bad "engine left after quit: $left"
+  tail -30 "$results/app.log"
   ;;
 
 gatekeeper)
   # The runner's Gatekeeper state first: an assessment with Gatekeeper off says nothing.
-  spctl --status 2>&1 | tee "$results/spctl-status.txt"
+  limit 30 spctl --status 2>&1 | tee "$results/spctl-status.txt"
   if ! grep -q enabled "$results/spctl-status.txt"; then
-    sudo spctl --global-enable 2>&1 || sudo spctl --master-enable 2>&1
-    spctl --status 2>&1 | tee -a "$results/spctl-status.txt"
+    limit 30 sudo -n spctl --global-enable 2>&1
+    limit 30 spctl --status 2>&1 | tee -a "$results/spctl-status.txt"
   fi
-  spctl -a -vv "$build/Scorista.app" > "$results/spctl-app.txt" 2>&1
+  limit 60 spctl -a -vv "$build/Scorista.app" > "$results/spctl-app.txt" 2>&1
   echo "exit $?" >> "$results/spctl-app.txt"
   cat "$results/spctl-app.txt"
 
   q="$build/Quarantine"
   rm -rf "$q"
   mkdir -p "$q/Applications" "$q/mnt"
-  dmg=$(ls "$build"/*.dmg)
-  cp "$dmg" "$q/Scorista.dmg"
-  xattr -w com.apple.quarantine "0083;$(printf '%x' "$(date +%s)");Safari;$(uuidgen)" "$q/Scorista.dmg"
-  hdiutil attach -nobrowse -readonly -mountpoint "$q/mnt" "$q/Scorista.dmg"
-  echo "quarantine on the app inside the mounted dmg:"
-  xattr -p com.apple.quarantine "$q/mnt/Scorista.app" 2>&1
+  cp "$(ls "$build"/*.dmg)" "$q/Scorista.dmg"
+  mark="0083;$(printf '%x' "$(date +%s)");Safari;$(uuidgen)"
+  xattr -w com.apple.quarantine "$mark" "$q/Scorista.dmg"
+  limit 120 hdiutil attach -nobrowse -readonly -mountpoint "$q/mnt" "$q/Scorista.dmg"
+  echo "quarantine on the app inside the mounted dmg: $(xattr -p com.apple.quarantine "$q/mnt/Scorista.app" 2>&1)"
   ditto "$q/mnt/Scorista.app" "$q/Applications/Scorista.app"
-  hdiutil detach "$q/mnt"
+  limit 60 hdiutil detach "$q/mnt"
   qapp="$q/Applications/Scorista.app"
   if xattr -p com.apple.quarantine "$qapp" > /dev/null 2>&1; then
     echo "the copied app carries the quarantine attribute (inherited from the dmg)"
   else
     echo "the copied app carries no quarantine attribute; setting it as a browser download would"
-    xattr -w com.apple.quarantine "0083;$(printf '%x' "$(date +%s)");Safari;$(uuidgen)" "$qapp"
+    xattr -w com.apple.quarantine "$mark" "$qapp"
   fi
   xattr -l "$qapp" | tee "$results/xattr-quarantined.txt"
-  spctl -a -vv -t exec "$qapp" > "$results/spctl-quarantined.txt" 2>&1
+  limit 60 spctl -a -vv -t exec "$qapp" > "$results/spctl-quarantined.txt" 2>&1
   echo "exit $?" >> "$results/spctl-quarantined.txt"
   cat "$results/spctl-quarantined.txt"
 
   since=$(date '+%Y-%m-%d %H:%M:%S')
-  open "$qapp" > "$results/open-quarantined.txt" 2>&1
+  limit 30 open "$qapp" > "$results/open-quarantined.txt" 2>&1
   echo "open exit $?" >> "$results/open-quarantined.txt"
   sleep 12
-  screencapture -x "$results/open-quarantined.png" || echo "screencapture failed with status $?"
+  screenshot "$results/open-quarantined.png"
   pids=$(pgrep -f "$qapp/Contents/MacOS/Scorista" || true)
   echo "app processes after open with quarantine: ${pids:-none}" | tee -a "$results/open-quarantined.txt"
   pgrep -fl 'CoreServicesUIAgent|AppTranslocation' >> "$results/open-quarantined.txt" 2>&1
   cat "$results/open-quarantined.txt"
   for p in $pids; do quit_app "$p"; done
-  killall CoreServicesUIAgent 2>/dev/null
-  log show --start "$since" --style compact \
-    --predicate 'process == "syspolicyd" OR process == "CoreServicesUIAgent" OR subsystem == "com.apple.syspolicy.exec"' \
-    2>&1 | tail -80 > "$results/gatekeeper-log.txt"
+  killall CoreServicesUIAgent 2> /dev/null
+  limit 90 log show --start "$since" --style compact \
+    --predicate 'process == "syspolicyd" OR process == "CoreServicesUIAgent"' 2>&1 \
+    | grep -iE 'scorista|gatekeeper|quarantin|notari|assess|translocat' | tail -80 > "$results/gatekeeper-log.txt"
 
   xattr -dr com.apple.quarantine "$qapp"
-  open "$qapp" > "$results/open-cleared.txt" 2>&1
+  limit 30 open "$qapp" > "$results/open-cleared.txt" 2>&1
   echo "open exit $?" >> "$results/open-cleared.txt"
   sleep 12
-  screencapture -x "$results/open-cleared.png" || echo "screencapture failed with status $?"
+  screenshot "$results/open-cleared.png"
   pids=$(pgrep -f "$qapp/Contents/MacOS/Scorista" || true)
   echo "app processes after open without quarantine: ${pids:-none}" | tee -a "$results/open-cleared.txt"
   for p in $pids; do quit_app "$p"; done

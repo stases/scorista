@@ -2,10 +2,12 @@
 # Builds Scorista.app for macOS on Apple silicon from this checkout and installs it in
 # /Applications, or with --dmg writes Scorista-<version>-arm64.dmg and .zip into build/mac.
 #
-# Steps: the models from the repository's `models` branch, the engine bundle, the Electron app,
-# the engine and models copied into the app's Resources, an ad-hoc signature on every binary
-# from the inside out, then the install or the disk image. The GitHub workflow
-# .github/workflows/mac-app.yml runs this same script with --dmg.
+# Steps: the models from the repository's `models` branch (checksums checked against their
+# manifest), the engine bundle (packaging/engine/build.sh), then the app's own build (app/,
+# npm run app or npm run dist), which puts engine and models into Contents/Resources and signs
+# ad hoc from the inside out: every Mach-O file of the engine, then electron-builder signs the
+# frameworks, helpers and the app. Last, every Mach-O file of the app and the app itself are
+# verified. The GitHub workflow .github/workflows/mac-app.yml runs this same script with --dmg.
 #
 # Needs: a Mac with Apple silicon, git, Node.js 22 or later with npm, uv; the network (models
 # branch, npm packages, the engine's Python and wheels). The app runs on macOS 15 or later.
@@ -48,64 +50,31 @@ for (const kind of ["layout", "reader"]) {
 stage "engine: packaging/engine/build.sh"
 "$root/packaging/engine/build.sh" "$out/engine" --platform macos-arm64
 
-stage "app: npm ci, build, electron-builder"
-rm -rf "$root/app/release"
+stage "app: npm ci, then the app's build with the engine and the models"
+export SCORISTA_ENGINE_DIR="$out/engine" SCORISTA_MODELS_DIR="$out/models"
 (
   cd "$root/app"
   npm ci
-  npm run build
-  CSC_IDENTITY_AUTO_DISCOVERY=false npx electron-builder --mac dir --arm64 --publish never -c.mac.identity=null
+  if [[ $mode == dmg ]]; then npm run dist -- --mac; else npm run app; fi
 )
-ditto "$(ls -d "$root"/app/release/mac*/Scorista.app)" "$app"
+built=$(ls -d "$root"/app/release/mac*/Scorista.app)
 
-stage "resources: engine and models into the app"
-ditto "$out/engine" "$app/Contents/Resources/engine"
-ditto "$out/models" "$app/Contents/Resources/models"
-
-stage "sign: ad hoc, from the inside out"
-# Every Mach-O file, deepest path first; then the nested bundles (frameworks, helper apps),
-# deepest first; then the app. Nothing in the app may change after this.
-xattr -cr "$app"
-find "$app/Contents" -type f -print0 \
+stage "check: every Mach-O file carries an ad-hoc signature, and the app verifies"
+find "$built/Contents" -type f -print0 \
   | xargs -0 file -N -F $'\t' \
-  | awk -F '\t' '$2 ~ /Mach-O/ && $1 !~ /\(for architecture / {print $1}' \
-  | awk -F / '{print NF "\t" $0}' | sort -rn -k1,1 | cut -f2- > "$out/macho.txt"
-echo "$(wc -l < "$out/macho.txt" | tr -d ' ') Mach-O files"
+  | awk -F '\t' '$2 ~ /Mach-O/ && $1 !~ /\(for architecture / {print $1}' > "$out/macho.txt"
+unsigned=0
 while IFS= read -r file; do
-  codesign --force --sign - --timestamp=none "$file"
+  codesign -dv "$file" 2>&1 | grep -q '^Signature=adhoc' || { echo "not signed: $file"; unsigned=$((unsigned + 1)); }
 done < "$out/macho.txt"
-find "$app/Contents" -depth -type d \( -name '*.framework' -o -name '*.app' \) -print0 \
-  | while IFS= read -r -d '' bundle; do codesign --force --sign - "$bundle"; done
-codesign --force --sign - "$app"
-codesign --verify --deep --strict --verbose=2 "$app"
-codesign -dv "$app"
+echo "$(wc -l < "$out/macho.txt" | tr -d ' ') Mach-O files, $unsigned not signed"
+[[ $unsigned == 0 ]]
+codesign --verify --deep --strict --verbose=2 "$built"
+codesign -dv "$built"
 
 if [[ $mode == dmg ]]; then
-  stage "dmg and zip"
-  name="Scorista-$(node -p 'require(process.argv[1]).version' "$root/app/package.json")-arm64"
-  staging=$(mktemp -d)
-  ditto "$app" "$staging/Scorista.app"
-  ln -s /Applications "$staging/Applications"
-  # hdiutil sometimes fails with "Resource busy" right after the copy; it works when tried again.
-  for attempt in 1 2 3; do
-    hdiutil create -volname Scorista -srcfolder "$staging" -fs HFS+ -format UDZO -ov "$out/$name.dmg" && break
-    [[ $attempt == 3 ]] && exit 1
-    sleep 5
-  done
-  rm -rf "$staging"
-  ditto -c -k --keepParent "$app" "$out/$name.zip"
-  ls -l "$out/$name.dmg" "$out/$name.zip"
-else
-  stage "install"
-  # The new copy goes next to the installed one and is swapped in by renaming, so an installed
-  # app is only ever replaced by a complete copy.
-  target=/Applications
-  [[ -w $target ]] || target="$HOME/Applications"
-  mkdir -p "$target"
-  ditto "$app" "$target/.Scorista.app.new"
-  if [[ -e $target/Scorista.app ]]; then mv "$target/Scorista.app" "$target/.Scorista.app.old"; fi
-  mv "$target/.Scorista.app.new" "$target/Scorista.app"
-  rm -rf "$target/.Scorista.app.old"
-  echo "Scorista is in $target."
+  ditto "$built" "$app"
+  cp "$root"/app/release/*.dmg "$root"/app/release/*.zip "$out/"
+  ls -l "$out"/*.dmg "$out"/*.zip
 fi
 stage "done"

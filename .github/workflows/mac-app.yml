@@ -36,7 +36,7 @@ defaults:
 jobs:
   mac:
     runs-on: macos-26
-    timeout-minutes: 40
+    timeout-minutes: 45
     env:
       RESULTS: ${{ github.workspace }}/build/results
     steps:
@@ -71,15 +71,19 @@ jobs:
           key: engine-python-${{ hashFiles('packaging/engine/build.sh') }}
 
       - id: build
+        timeout-minutes: 25
         run: packaging/ci/step.sh build packaging/build-mac.sh --dmg
 
       - id: engine
+        timeout-minutes: 12
         run: packaging/ci/step.sh engine packaging/smoke/mac.sh engine "$RESULTS"
 
       - id: app
+        timeout-minutes: 10
         run: packaging/ci/step.sh app packaging/smoke/mac.sh app "$RESULTS"
 
       - id: gatekeeper
+        timeout-minutes: 8
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         continue-on-error: true
         run: packaging/ci/step.sh gatekeeper packaging/smoke/mac.sh gatekeeper "$RESULTS"
