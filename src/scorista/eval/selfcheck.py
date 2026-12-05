@@ -64,10 +64,16 @@ def check_file(path: Path, trials: int, seed: int, second_writer: bool, omr_ned:
             rep = compare_musicxml(root, changed)
             record(f"error: {kind}", rep, want)
             out["checks"][-1]["where"] = where
-    if second_writer:
-        out["second_writer"] = _music21(root)
-    if omr_ned:
-        out["omr_ned"] = _omr_ned(root, seed, path.name)
+    for flag, key, f in (
+        (second_writer, "second_writer", _music21),
+        (omr_ned, "omr_ned", _omr_ned),
+    ):
+        if not flag:
+            continue
+        try:  # music21 refuses some files; that is a fact about music21, recorded
+            out[key] = f(root) if f is _music21 else f(root, seed, path.name)
+        except Exception as e:
+            out[key] = {"error": f"{type(e).__name__}: {e}"}
     return out
 
 
