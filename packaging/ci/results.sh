@@ -8,7 +8,7 @@ set -uo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 build="$root/build/mac"
 mkdir -p "$RESULTS"
-cd "$RESULTS"
+cd "$RESULTS" || exit 1
 
 failed=$(jq -r 'to_entries[] | select(.value.conclusion == "failure") | .key' <<< "$STEPS" | head -1)
 if [[ -n $failed ]]; then
@@ -50,7 +50,7 @@ cat status.txt
 
 dir="$GITHUB_RUN_NUMBER-${GITHUB_SHA:0:7}"
 work=$(mktemp -d)/ci-results
-cd "$root"
+cd "$root" || exit 1
 git config user.name "github-actions[bot]"
 git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 for attempt in 1 2 3 4 5; do
