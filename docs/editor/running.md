@@ -41,7 +41,7 @@ In the app: File > Open Project (Shift-Command-O). The app reaches `http://127.0
 scancel -n scorista_service
 ```
 
-Checked on the cluster on 2026-12-05: the service job on a demo project, the `ssh -L` hop from the login node to the node, and the calls the app makes, through that tunnel (curl). The editor in a browser was checked against the same service and project (two screenshots in `~/scorista-logs/m2-integration/`). Never tried on a Mac: the tunnel from the Mac, the app's Open Project against the real service, Export, and the update steps above on `~/Documents/scorista`.
+Checked on the cluster on 2026-12-05: the service job (on a test project), the `ssh -L` hop from the login node to the node with another local port, and `GET /project` through that tunnel (curl); a request with a foreign `Origin` through it was refused. The editor in a browser was checked against the same service and project (two screenshots in `~/scorista-logs/m2-integration/`). Never tried on a Mac: the tunnel from the Mac, the app's Open Project against the real service, Export, and the update steps above on `~/Documents/scorista`.
 
 ## On the cluster, with the models
 
