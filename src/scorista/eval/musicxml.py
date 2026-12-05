@@ -295,7 +295,8 @@ def compare_musicxml(expected, got) -> dict:
     is ignored.
 
     Returns a report: `notes` and `rests` (expected, got, found, precision, recall, F1),
-    `bars` (part-bars expected and got, exact and exact on notes, with shares of the expected),
+    `bars` (part-bars expected and got, exact and exact on notes, with shares of the expected;
+    and the expected bars with at most one voice, and how many of them are exact),
     `differences` (count per kind), `mismatches` (every difference with part, bar index,
     measure number and staff), `problems` (what either reader could not read) and `ignored`.
     A `got` that cannot be read is scored as empty, with the error in `problems`; an
@@ -308,6 +309,7 @@ def compare_musicxml(expected, got) -> dict:
     totals = UnitResult()
     mismatches: list = []
     exact = exact_notes = 0
+    single = Counter()  # expected bars with one voice: all, and exact
     n_parts = min(len(exp["parts"]), len(found["parts"]))
 
     def add(res, p, i, j, bar=True):
@@ -340,11 +342,18 @@ def compare_musicxml(expected, got) -> dict:
                 res = compare_unit(a["events"], b["events"])
                 _changes(a["changes"], b["changes"], res)
                 add(res, p, i, j)
+                if len({(e["staff"], e["voice"]) for e in a["events"]}) <= 1:
+                    single["bars"] += 1
+                    single["exact"] += res.exact
             continue
         res = UnitResult()  # a whole bar column on one side only: one difference
         side, k = (exp, i) if j is None else (found, j)
         n = sum(len(e["notes"]) for p in range(n_parts) for e in _bar(side, p, k)["events"])
         if j is None:
+            single["bars"] += sum(
+                len({(e["staff"], e["voice"]) for e in _bar(exp, p, i)["events"]}) <= 1
+                for p in range(n_parts)
+            )
             res.notes_expected = n
             res.add("missing bar", 1, f"bar {i} ({n} notes)")
         else:
@@ -372,6 +381,8 @@ def compare_musicxml(expected, got) -> dict:
             "exact_share": exact / bars_exp if bars_exp else 1.0,
             "exact_notes": exact_notes,
             "exact_notes_share": exact_notes / bars_exp if bars_exp else 1.0,
+            "single_voice": single["bars"],
+            "single_voice_exact": single["exact"],
         },
         "differences": dict(Counter(m["kind"] for m in mismatches)),
         "mismatches": mismatches,

@@ -59,14 +59,19 @@ def test_a_file_against_itself_is_perfect():
     rep = compare_musicxml(CASES, CASES)
     assert rep["differences"] == {} and rep["mismatches"] == []
     assert rep["notes"]["f1"] == 1.0 and rep["notes"]["expected"] == 25
-    assert rep["bars"] == {
-        "expected": 8,
-        "got": 8,
-        "exact": 8,
-        "exact_share": 1.0,
-        "exact_notes": 8,
-        "exact_notes_share": 1.0,
-    }
+    assert (
+        rep["bars"]
+        == {
+            "expected": 8,
+            "got": 8,
+            "exact": 8,
+            "exact_share": 1.0,
+            "exact_notes": 8,
+            "exact_notes_share": 1.0,
+            "single_voice": 7,  # all but the violin's first bar (its third has a hidden voice)
+            "single_voice_exact": 7,
+        }
+    )
     assert rep["problems"] == {"expected": [], "got": []}
     assert rep["ignored"]
 

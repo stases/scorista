@@ -128,7 +128,7 @@ musicdiff 6.0 (with music21 10.5.2 and converter21 4.0.2) installs cleanly from 
 
 OMR-NED is musicdiff's edit distance between the two scores' symbols divided by the symbols of both (a lower number is better, 0 is equal). It counts symbols, not notes: one injected wrong pitch cost an edit distance of 6 in both files measured, because the pitch, the accidental and the beam and stem around it are separate symbols. It is a second number for comparison with published OMR results, not the diagnostic one.
 
-Cost, measured on `delta` CPU: 9.4 s for a Mozart movement of 16,483 symbols (3,408 notes) against itself, 17.6 s and 44 s for two others through the self-check (CPU time on a shared node); `compare_musicxml` takes about 1 to 2 s on the same files.
+Cost, measured on `delta` CPU (one core per score): 9.4 s for a Mozart movement of 16,483 symbols (3,408 notes) against itself, 17 to 44 s for others in the self-check; on the first real export of the score task, 4 to 368 s per score and about 25 minutes of CPU for 17 validation scores, against about 2 s per score for `compare_musicxml`. On 1 of 18 validation scores musicdiff itself failed (it printed no result); the report counts such failures. An empty output (a failed stage) is given OMR-NED 1 without running musicdiff.
 
 ## 6. Self-checks
 

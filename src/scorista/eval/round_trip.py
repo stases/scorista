@@ -277,6 +277,8 @@ def _add_musicxml(row, rep):
     row["bars"] = rep["bars"]["expected"]
     row["bars_exact"] = rep["bars"]["exact"]
     row["bars_exact_notes"] = rep["bars"]["exact_notes"]
+    row["bars_single_voice"] = rep["bars"]["single_voice"]
+    row["bars_single_voice_exact"] = rep["bars"]["single_voice_exact"]
     row["problems"] += [f"source: {p}" for p in rep["problems"]["expected"]]
     row["problems"] += [f"export: {p}" for p in rep["problems"]["got"]]
 
@@ -342,7 +344,12 @@ def summarise(results: list, args) -> dict:
             "expected": total["bars"],
             "exact": total["bars_exact"],
             "exact_notes": total["bars_exact_notes"],
+            "single_voice": total["bars_single_voice"],
+            "single_voice_exact": total["bars_single_voice_exact"],
         }
+        totals["bars"]["single_voice_exact_share"] = total["bars_single_voice_exact"] / max(
+            1, total["bars_single_voice"]
+        )
         totals["bars"]["exact_share"] = total["bars_exact"] / max(1, total["bars"])
         totals["bars"]["exact_notes_share"] = total["bars_exact_notes"] / max(1, total["bars"])
         neds = [r["omr_ned"] for r in rows if "omr_ned" in r and "omr_ned" in r["omr_ned"]]
@@ -430,6 +437,10 @@ def markdown(rep: dict) -> str:
         lines.append(f"| bars exact | {b['exact']} of {n} ({b['exact_share']:.2%}) |")
         lines.append(
             f"| bars exact on notes | {b['exact_notes']} of {n} ({b['exact_notes_share']:.2%}) |"
+        )
+        lines.append(
+            f"| bars of one voice exact | {b['single_voice_exact']} of {b['single_voice']} "
+            f"({b['single_voice_exact_share']:.2%}) |"
         )
         if "omr_ned_mean" in t:
             lines.append(
