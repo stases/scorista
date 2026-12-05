@@ -14,6 +14,7 @@ dev = [
     "opencv-python-headless==5.1.0.95",
     {include-group = "fetch"},
     {include-group = "generator"},
+    {include-group = "service"},
 ]
 # scorista.generator, scorista.damage and scorista.viewer.bundle; exact pins, because the labels
 # rely on the SVG structure of this Verovio release.
@@ -35,6 +36,8 @@ fetch = [
     "PyYAML==6.0.3",
     "pypdf>=5,<7",
 ]
+# scorista.pipeline.source: pages of uploaded PDFs (the version scripts/real_pages pins)
+service = ["pymupdf==1.28.2"]
 # Detector training (scorista.reader.train), run only in Slurm jobs on delta; not part of the default install.
 train = [
     "torch==2.15.0",
@@ -44,6 +47,7 @@ train = [
     "numpy==2.5.5",
     "opencv-python-headless==5.1.0.95",
     "PyYAML==6.0.3",
+    {include-group = "service"},
 ]
 
 [tool.uv]

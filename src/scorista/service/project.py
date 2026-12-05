@@ -1,0 +1,476 @@
+"""A project folder: one document, one sub-folder per page in the stage file formats, the log
+of the person's edits and the pages' states (docs/formats.md, section 18).
+
+    <project>/
+      project.json          title; per page its folder, state and what the service keeps
+                            about the person's work on it
+      edits.json            every edit with what it replaced, and the undone edits (for redo)
+      history/<edit id>/    the bytes of the files an edit changed: before/ and after/
+      score.json            the score of the document, written when MusicXML is asked for and
+                            removed by every later edit, undo or redo
+      pages/0001/           page.png, page.json, layout.json, symbols.json, and once assembly
+                            has run events.json and flags.json
+
+Every change of the folder is one transaction: the new bytes of every file it writes (and
+the folders it moves in) are first written to `.journal/` with a manifest, then applied, then
+the journal is removed. A project opened with a journal left behind by a crash applies it
+again before anything else (all files of the transaction, or none when the manifest was not
+complete), so the files never mix two states.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import datetime
+import os
+import re
+import shutil
+import tempfile
+import threading
+from pathlib import Path
+
+from scorista import formats
+from scorista.formats.schema import SCHEMAS, VERSION
+
+PROJECT = "scorista-project"
+EDITS = "scorista-edits"
+STATES = ("read", "edited", "accepted")
+PAGE_FILES = ("page.json", "layout.json", "symbols.json", "text.json", "events.json", "flags.json")
+DIFFED = ("layout.json", "symbols.json", "events.json", "text.json")
+PAGE_ID = re.compile(r"\d{4}")
+EDIT_ID = re.compile(r"e\d+")
+# what project.json keeps per page besides its id and state (docs/formats.md, section 18)
+PAGE_FIELDS = {
+    "stale": list,  # stages out of date: "events", "flags"
+    "stale_staves": list,  # staves moved but not read again
+    "right": list,  # cells the person marked as right
+    "person_cells": list,  # cells whose events the person edited
+    "suppressed": list,  # model marks the person deleted or moved: {staff, cls, box}
+}
+
+
+class ProjectError(ValueError):
+    """A request the project cannot apply; nothing was changed."""
+
+    def __init__(self, message: str, problems: list[str] | None = None, status: int = 400):
+        super().__init__(message)
+        self.problems = problems or []
+        self.status = status
+
+
+def _umask() -> int:
+    mask = os.umask(0)
+    os.umask(mask)
+    return mask
+
+
+FILE_MODE = 0o666 & ~_umask()  # as a plain open() would create it
+
+
+def _fsync_dir(path: Path) -> None:
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def write_atomic(path: Path, data: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+    try:
+        os.fchmod(fd, FILE_MODE)
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+    _fsync_dir(path.parent)
+
+
+def encode(obj) -> bytes:
+    return formats.dumps(obj).encode("utf-8")
+
+
+def structure(obj, fmt: str, name: str) -> list[str]:
+    """Format, version and field table of one file the editor sent."""
+    if not isinstance(obj, dict):
+        return [f"{name}: expected a JSON object"]
+    if obj.get("format") != fmt:
+        return [f"{name}: format {obj.get('format')!r}, expected {fmt!r}"]
+    if obj.get("version") != VERSION or isinstance(obj.get("version"), bool):
+        return [f"{name}: version {obj.get('version')!r} is not {VERSION}"]
+    problems: list[str] = []
+    SCHEMAS[fmt](obj, name, problems)
+    return problems
+
+
+def _flatten(obj, out: dict) -> object:
+    """Every object with an id, its nested objects with ids replaced by their ids."""
+    if isinstance(obj, dict):
+        flat = {k: _flatten(v, out) for k, v in obj.items()}
+        if "id" in obj and isinstance(obj["id"], str):
+            out[obj["id"]] = flat
+            return obj["id"]
+        return flat
+    if isinstance(obj, list):
+        return [_flatten(v, out) for v in obj]
+    return obj
+
+
+def object_changes(
+    name: str, before: dict | None, after: dict | None, detail: bool = True
+) -> list[dict]:
+    """Objects with ids added, changed or deleted between two versions of a file; with
+    `detail` each with the object before and after."""
+    a: dict = {}
+    b: dict = {}
+    if before is not None:
+        _flatten(before, a)
+    if after is not None:
+        _flatten(after, b)
+    out = []
+    for oid in list(a) + [k for k in b if k not in a]:
+        x, y = a.get(oid), b.get(oid)
+        if x == y:
+            continue
+        op = "add" if x is None else "delete" if y is None else "change"
+        change = {"file": name, "id": oid, "op": op}
+        if detail:
+            change.update(before=x, after=y)
+        out.append(change)
+    return out
+
+
+def new_page_entry(pid: str, stale: list[str]) -> dict:
+    return {"id": pid, "state": "read", **{k: [] for k in PAGE_FIELDS}, "stale": stale}
+
+
+class Project:
+    def __init__(self, root: str | Path, title: str | None = None):
+        self.root = Path(root).resolve()
+        self.lock = threading.RLock()
+        self.root.mkdir(parents=True, exist_ok=True)
+        self._recover()
+        if not (self.root / "project.json").exists():
+            info = {
+                "format": PROJECT,
+                "version": VERSION,
+                "title": title or self.root.name,
+                "pages": [],
+            }
+            self._transaction({"project.json": encode(info)})
+        if not (self.root / "edits.json").exists():
+            log = {"format": EDITS, "version": VERSION, "edits": [], "undone": []}
+            self._transaction({"edits.json": encode(log)})
+        problems = check_project(self.info(), self.edits())
+        if problems:
+            raise ProjectError(f"{self.root}: not a project folder", problems)
+        self._clean_history()
+
+    # ---- paths and transactions
+    def path(self, rel: str) -> Path:
+        """The path of a file of the project; refuses one that leaves the folder."""
+        p = (self.root / rel).resolve()
+        if not p.is_relative_to(self.root):
+            raise ProjectError(f"{rel} lies outside the project folder", status=500)
+        return p
+
+    def _transaction(self, writes: dict[str, bytes | None], moves=()) -> None:
+        """Write (None: remove) the files `writes` maps by their path in the project and move
+        the folders `moves` lists, all or none (see the module's docstring)."""
+        journal = self.root / ".journal"
+        if journal.exists():
+            shutil.rmtree(journal)
+        journal.mkdir()
+        manifest = {"writes": [], "moves": [[s, d] for s, d in moves]}
+        for k, (rel, data) in enumerate(writes.items()):
+            self.path(rel)
+            name = None
+            if data is not None:
+                name = f"f{k}"
+                write_atomic(journal / name, data)
+            manifest["writes"].append([rel, name])
+        for s, d in moves:
+            self.path(s), self.path(d)
+        write_atomic(journal / "manifest.json", encode(manifest))
+        _fsync_dir(self.root)
+        self._apply(journal)
+
+    def _apply(self, journal: Path) -> None:
+        manifest = formats.load(journal / "manifest.json")
+        for src, dst in manifest["moves"]:
+            s, d = self.path(src), self.path(dst)
+            if s.exists() and not d.exists():
+                d.parent.mkdir(parents=True, exist_ok=True)
+                os.replace(s, d)
+                _fsync_dir(d.parent)
+        for rel, name in manifest["writes"]:
+            target = self.path(rel)
+            if name is None:
+                target.unlink(missing_ok=True)
+            else:
+                write_atomic(target, (journal / name).read_bytes())
+        shutil.rmtree(journal)
+        _fsync_dir(self.root)
+
+    def _recover(self) -> None:
+        journal = self.root / ".journal"
+        if (journal / "manifest.json").exists():
+            self._apply(journal)
+        elif journal.exists():
+            shutil.rmtree(journal)  # the crash came before the manifest: nothing was applied
+        if (self.root / ".staging").exists():
+            shutil.rmtree(self.root / ".staging")
+
+    def _clean_history(self) -> None:
+        """Remove history folders no edit refers to (a transaction cut short)."""
+        log = self.edits()
+        keep = {e["id"] for e in log["edits"] + log["undone"]}
+        history = self.root / "history"
+        if history.exists():
+            for d in history.iterdir():
+                if d.name not in keep:
+                    shutil.rmtree(d) if d.is_dir() and not d.is_symlink() else d.unlink()
+
+    # ---- reading
+    def info(self) -> dict:
+        return formats.load(self.root / "project.json")
+
+    def edits(self) -> dict:
+        return formats.load(self.root / "edits.json")
+
+    def pages(self) -> list[dict]:
+        return self.info()["pages"]
+
+    def page(self, pid: str) -> dict:
+        for p in self.pages():
+            if p["id"] == pid:
+                return p
+        raise ProjectError(f"no page {pid!r}", status=404)
+
+    def folder(self, pid: str) -> Path:
+        self.page(pid)
+        return self.path(f"pages/{pid}")
+
+    def file(self, pid: str, name: str) -> dict | None:
+        if name not in PAGE_FILES:
+            raise ProjectError(f"no file {name!r}", status=404)
+        path = self.path(f"pages/{pid}/{name}")
+        self.page(pid)
+        return formats.load(path) if path.exists() else None
+
+    def next_ids(self, n: int) -> list[str]:
+        have = [int(p["id"]) for p in self.pages()]
+        start = max(have, default=0) + 1
+        if start + n - 1 > 9999:
+            raise ProjectError("a project holds at most 9999 pages")
+        return [f"{k:04d}" for k in range(start, start + n)]
+
+    # ---- new pages
+    def staging(self, job: str) -> Path:
+        return self.path(f".staging/{job}")
+
+    def stage_page(self, job: str, pid: str, files: dict[str, dict], image: bytes) -> None:
+        """Write a new page into the job's staging folder, validated; `add_pages` publishes."""
+        folder = self.staging(job) / pid
+        check_page(folder, files, image)
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / formats.IMAGE_NAME).write_bytes(image)
+        for name, obj in files.items():
+            (folder / name).write_bytes(encode(obj))
+
+    def add_pages(self, job: str, entries: list[dict]) -> None:
+        """Publish the staged pages of a job together (not an edit: it cannot be undone)."""
+        with self.lock:
+            info = self.info()
+            have = {p["id"] for p in info["pages"]}
+            if any(e["id"] in have for e in entries):
+                raise ProjectError("a staged page exists already", status=409)
+            info["pages"] = sorted(info["pages"] + entries, key=lambda p: p["id"])
+            moves = [(f".staging/{job}/{e['id']}", f"pages/{e['id']}") for e in entries]
+            self._transaction({"project.json": encode(info), "score.json": None}, moves)
+            shutil.rmtree(self.staging(job), ignore_errors=True)
+            with contextlib.suppress(OSError):  # empty when no other job stages pages
+                self.path(".staging").rmdir()
+
+    # ---- edits
+    def commit(
+        self,
+        pid: str,
+        call: str,
+        files: dict[str, object | None],
+        page: dict | None = None,
+        person: tuple[str, ...] = (),
+    ) -> dict | None:
+        """Apply one edit of page `pid`: `files` maps file names of the page folder to their
+        new content (None: remove the file); `page` gives fields of the page's entry in
+        project.json to change. The page's state becomes "edited" when a file changes, unless
+        `page` sets it. The changes of the files in `person` (what the person sent) are logged
+        with their objects, the others by id only. Stage files are validated together with the
+        page's other files first; nothing is written when a problem is found. Returns the
+        edit's entry, or None when nothing changed."""
+        with self.lock:
+            folder = self.folder(pid)
+            old = {n: _read(folder / n) for n in files}
+            new = {n: None if obj is None else encode(obj) for n, obj in files.items()}
+            changed = [n for n in files if old[n] != new[n]]
+            info = self.info()
+            entry_page = next(p for p in info["pages"] if p["id"] == pid)
+            before_page = dict(entry_page)
+            entry_page.update(page or {})
+            if changed and "state" not in (page or {}):
+                entry_page["state"] = "edited"
+            if not changed and entry_page == before_page:
+                return None
+            check_page(
+                folder,
+                {n: files[n] for n in changed if files[n] is not None},
+                removed=[n for n in changed if files[n] is None],
+            )
+            log = self.edits()
+            number = 1 + max((int(e["id"][1:]) for e in log["edits"] + log["undone"]), default=0)
+            eid = f"e{number}"
+            changes = []
+            for n in changed:
+                if n in DIFFED:
+                    a = None if old[n] is None else formats.loads(old[n].decode("utf-8"))
+                    changes += object_changes(n, a, files[n], detail=n in person)
+            entry = {
+                "id": eid,
+                "time": datetime.datetime.now(datetime.UTC).isoformat(timespec="seconds"),
+                "page": pid,
+                "call": call,
+                "files": changed,
+                "state": [before_page["state"], entry_page["state"]],
+                "entry": [before_page, dict(entry_page)],
+                "changes": changes,
+            }
+            writes: dict[str, bytes | None] = {}
+            for n in changed:
+                for side, data in (("before", old[n]), ("after", new[n])):
+                    if data is not None:
+                        writes[f"history/{eid}/{side}/{n}"] = data
+                writes[f"pages/{pid}/{n}"] = new[n]
+            dropped = log["undone"]  # a new edit drops the edits that could have been redone
+            log["undone"] = []
+            log["edits"].append(entry)
+            writes["edits.json"] = encode(log)
+            writes["project.json"] = encode(info)
+            writes["score.json"] = None
+            self._transaction(writes)
+            for e in dropped:
+                shutil.rmtree(self.path(f"history/{e['id']}"), ignore_errors=True)
+            return entry
+
+    def _swap(self, entry: dict, side: str) -> dict[str, bytes | None]:
+        """Writes that put the edited page's files and entry as they were `side` the edit."""
+        writes: dict[str, bytes | None] = {}
+        for n in entry["files"]:
+            snap = self.path(f"history/{entry['id']}/{side}/{n}")
+            writes[f"pages/{entry['page']}/{n}"] = snap.read_bytes() if snap.exists() else None
+        info = self.info()
+        info["pages"] = [
+            entry["entry"][0 if side == "before" else 1] if p["id"] == entry["page"] else p
+            for p in info["pages"]
+        ]
+        writes["project.json"] = encode(info)
+        writes["score.json"] = None
+        return writes
+
+    def undo(self, expected: str | None = None) -> dict:
+        """Undo the last edit (it can be redone); `expected` names it, or 409."""
+        with self.lock:
+            log = self.edits()
+            if not log["edits"]:
+                raise ProjectError("nothing to undo", status=409)
+            entry = log["edits"][-1]
+            if expected is not None and expected != entry["id"]:
+                raise ProjectError(f"the last edit is {entry['id']}, not {expected}", status=409)
+            writes = self._swap(entry, "before")
+            log["edits"].pop()
+            log["undone"].append(entry)
+            writes["edits.json"] = encode(log)
+            self._transaction(writes)
+            return entry
+
+    def redo(self, expected: str | None = None) -> dict:
+        """Apply again the edit undone last; `expected` names it, or 409."""
+        with self.lock:
+            log = self.edits()
+            if not log["undone"]:
+                raise ProjectError("nothing to redo", status=409)
+            entry = log["undone"][-1]
+            if expected is not None and expected != entry["id"]:
+                raise ProjectError(f"the next redo is {entry['id']}, not {expected}", status=409)
+            writes = self._swap(entry, "after")
+            log["undone"].pop()
+            log["edits"].append(entry)
+            writes["edits.json"] = encode(log)
+            self._transaction(writes)
+            return entry
+
+    def write_score(self, score: dict) -> None:
+        with self.lock:
+            self._transaction({"score.json": encode(score)})
+
+
+def _read(path: Path) -> bytes | None:
+    return path.read_bytes() if path.exists() else None
+
+
+def check_project(info, log) -> list[str]:
+    """What is wrong with project.json and edits.json (ids, files, fields)."""
+    p = []
+    if (
+        not isinstance(info, dict)
+        or info.get("format") != PROJECT
+        or info.get("version") != VERSION
+    ):
+        return ["project.json: not a scorista-project file of version 1"]
+    for x in info.get("pages", []):
+        if (
+            not isinstance(x, dict)
+            or not PAGE_ID.fullmatch(str(x.get("id")))
+            or x.get("state") not in STATES
+            or any(not isinstance(x.get(k), t) for k, t in PAGE_FIELDS.items())
+        ):
+            p.append(f"project.json: page entry {x!r} is not valid")
+    if not isinstance(log, dict) or log.get("format") != EDITS or log.get("version") != VERSION:
+        return [*p, "edits.json: not a scorista-edits file of version 1"]
+    for e in log.get("edits", []) + log.get("undone", []):
+        if (
+            not EDIT_ID.fullmatch(str(e.get("id")))
+            or not PAGE_ID.fullmatch(str(e.get("page")))
+            or any(n not in PAGE_FILES for n in e.get("files", []))
+        ):
+            p.append(f"edits.json: edit {e.get('id')!r} is not valid")
+    return p
+
+
+def check_page(
+    folder: Path, files: dict[str, object], image: bytes | None = None, removed: tuple | list = ()
+) -> None:
+    """Validate a page folder as it would be with `files` written (and `removed` gone):
+    each stage file on its own and against the others. Raises ProjectError."""
+    with tempfile.TemporaryDirectory() as d:
+        tmp = Path(d)
+        if folder.exists():
+            for name in (*PAGE_FILES, formats.IMAGE_NAME):
+                f = folder / name
+                if f.exists() and name not in removed and name not in files:
+                    (tmp / name).symlink_to(f)
+        if image is not None:
+            (tmp / formats.IMAGE_NAME).write_bytes(image)
+        for name, obj in files.items():
+            (tmp / name).write_bytes(encode(obj))
+        problems = formats.validate_page_set(tmp)
+        if problems:
+            raise ProjectError("the page would not be valid; nothing was changed", problems)
+
+
+def flag_count(flags) -> int | None:
+    return None if flags is None else len(flags["flags"])

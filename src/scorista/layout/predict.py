@@ -71,13 +71,16 @@ class LayoutModel:
         self.names = {int(k): v for k, v in dict(model.names).items()}
         self.weights = str(weights)
 
-    def detect(self, page: Image.Image, score_min: float = SCORE_MIN) -> tuple[list[dict], float]:
-        """([{cls, box, score}] in page pixels, the staff space measured on the page)."""
+    def detect(
+        self, page: Image.Image, score_min: float = SCORE_MIN, space: float | None = None
+    ) -> tuple[list[dict], float]:
+        """([{cls, box, score}] in page pixels, the staff space used). The staff space is
+        measured on the page unless `space` gives it (a second pass with a better value)."""
         import torch
         from ultralytics.utils.nms import non_max_suppression
 
         gray = page.convert("L")
-        space = estimate_staff_space(np.asarray(gray))
+        space = space or estimate_staff_space(np.asarray(gray))
         k = scale_for(gray.width, gray.height, space)
         size = (max(1, round(gray.width * k)), max(1, round(gray.height * k)))
         small = np.asarray(gray.resize(size, Image.Resampling.LANCZOS))
