@@ -113,6 +113,8 @@ def session(path: Path, threads: int | None, provider: str):
     if wanted not in ort.get_available_providers():
         raise ModelsError(f"{wanted} is not available in this onnxruntime")
     opts = ort.SessionOptions()
+    if not threads and hasattr(os, "sched_getaffinity"):  # Linux: the cores this process may use
+        threads = len(os.sched_getaffinity(0))
     if threads:
         opts.intra_op_num_threads = threads
         opts.inter_op_num_threads = 1
@@ -132,7 +134,7 @@ def class_names(sess) -> list[str]:
 
 def load(folder: str | Path, threads: int | None = None, provider: str | None = None) -> Models:
     """The two models of a models folder. `threads`: ONNX Runtime's threads per model call
-    (default: its own choice, the physical cores); `provider`: "cpu" or "coreml" (macOS; not yet
+    (default: the cores this process may use on Linux, ONNX Runtime's choice elsewhere); `provider`: "cpu" or "coreml" (macOS; not yet
     shown to give the same results, docs/app/models.md), by default from the environment
     variable SCORISTA_PROVIDER, else "cpu"."""
     folder = Path(folder)

@@ -116,7 +116,7 @@ def read(args) -> None:
 
             torch.set_num_threads(args.threads)
         models = Models(args.layout, args.reader, "cuda" if args.backend == "torch-gpu" else "cpu")
-    out_root = args.out / args.backend
+    out_root = args.out / (args.name or args.backend)
     timing = {}
     for name, page_id, number, open_page in pages():
         out = out_root / name
@@ -151,7 +151,8 @@ def compare(args) -> None:
     from scorista.infer.compare import match
 
     result = {}
-    for a, b in PAIRS:
+    pairs = [tuple(p.split(":")) for p in args.pairs] if args.pairs else PAIRS
+    for a, b in pairs:
         if not (args.out / a).is_dir() or not (args.out / b).is_dir():
             continue
         rows = []
@@ -184,7 +185,8 @@ def compare(args) -> None:
             rows.append(row)
         result[f"{a} vs {b}"] = {"summary": summarize(rows), "pages": rows}
         print(f"{a} vs {b}:", json.dumps(result[f"{a} vs {b}"]["summary"], indent=1), flush=True)
-    (args.out / "compare.json").write_text(json.dumps(result, indent=1) + "\n")
+    name = "compare.json" if not args.pairs else "compare-" + "-".join(args.pairs).replace(":", "_") + ".json"
+    (args.out / name).write_text(json.dumps(result, indent=1) + "\n")
 
 
 def strip(layout: dict) -> dict:
@@ -230,9 +232,11 @@ def main(argv=None) -> int:
     r.add_argument("--reader", type=Path)
     r.add_argument("--models", type=Path)
     r.add_argument("--threads", type=int)
+    r.add_argument("--name", help="folder name of the run under OUT (default: the backend)")
     r.add_argument("--out", required=True, type=Path)
     c = sub.add_parser("compare")
     c.add_argument("--out", required=True, type=Path)
+    c.add_argument("--pairs", nargs="*", help="reference:other run names (default: PAIRS)")
     args = ap.parse_args(argv)
     read(args) if args.step == "read" else compare(args)
     return 0
