@@ -1,7 +1,9 @@
 """Lay a score out with Verovio and rasterise its SVG pages with resvg.
 
 Pages are A4 (Verovio `pageWidth` 2100, `pageHeight` 2970, `scale` 100) and are
-rasterised 2480 px wide, which is 300 dpi; a staff space is then about 21 px.
+rasterised 2480 px wide, which is 300 dpi; a staff space is then about 21 px at Verovio's
+default size (10 to 21 px under the sampled sizes). A page setting `px_per_space` fixes
+the pixels per staff space instead (`pagesettings.draw`).
 
 Verovio writes text as `font-family="Times, serif"`.  resvg resolves font names
 itself, without fontconfig aliases; when neither Times nor its generic serif font

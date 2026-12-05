@@ -40,7 +40,7 @@ from .. import engraving as engraving_weights
 from . import render
 
 MEI = "{http://www.music-encoding.org/ns/mei}"
-PAGE_WIDTH = 2100  # Verovio page units; the page is rasterised render.TARGET_WIDTH_PX wide
+PAGE_WIDTH = 2100  # Verovio page units; rasterised render.TARGET_WIDTH_PX wide or by px_per_space
 UNIT_RANGE = (4.5, 12.0)  # Verovio's bounds for `unit`
 FONTS = ("Leipzig", "Bravura", "Leland", "Gootville")
 BARLINES = ("score", "group", "staff")
@@ -89,7 +89,8 @@ def sample(seed: int) -> dict:
     (Verovio's system and page breaks: always "auto" here, "encoded" in tests); `engraving`
     (stroke weights, ledger-line extension, hairpin opening and text face from
     `scorista.engraving.sample`, drawn through `vrv_options` and `draw`; None, as in
-    `DEFAULT`, draws Verovio's defaults).
+    `DEFAULT`, draws Verovio's defaults). An optional `px_per_space` (not drawn here: set by
+    the caller, `batch render --px-per-space`) fixes the raster resolution (`draw`).
     """
     rng = random.Random(seed)
     u = rng.uniform
@@ -240,8 +241,14 @@ def overflow(svg: str, settings: dict) -> float:
 
 def draw(tk: verovio.toolkit, page_no: int, settings: dict) -> tuple[str, float]:
     """SVG of page `page_no` and its zoom (`render.render_page`), with the settings'
-    engraving applied to the SVG (`engraving.apply_svg`)."""
+    engraving applied to the SVG (`engraving.apply_svg`). With `px_per_space` in the settings
+    the zoom puts that many pixels in a staff space (Verovio's staff space is 2 `unit` page
+    units), so the page is about `staff_spaces_across` times that wide; without it the page
+    is `render.TARGET_WIDTH_PX` wide."""
     svg, zoom = render.render_page(tk, page_no)
+    if settings.get("px_per_space"):
+        svg_width = float(svg.split('width="', 1)[1].split("px", 1)[0])  # SVG px of PAGE_WIDTH
+        zoom = settings["px_per_space"] / (2 * unit(settings) * svg_width / PAGE_WIDTH)
     if settings.get("engraving"):
         svg = engraving_weights.apply_svg(svg, settings["engraving"])
     return svg, zoom
