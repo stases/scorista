@@ -10,7 +10,7 @@ Scorista.app
   Resources/engine/                     a private Python with the scorista package and its few dependencies
   Resources/models/                     manifest.json + layout.onnx + reader.onnx (the model versions of this build)
 
- the shell starts the engine as a child process:  engine --project <folder> --port 0 --token <random>
+ the shell starts the engine as a child process:  engine --project-root <folder> --models <folder> --port 0 --token <random> --parent-pid <pid>
  the engine is the existing local service (src/scorista/service) with the existing pipeline;
  it runs the models through ONNX Runtime, so the app carries no PyTorch.
 ```
@@ -30,7 +30,7 @@ Projects live in `~/Library/Application Support/Scorista/projects/<name>/` in th
 
 - `models/manifest.json`: `{"format": 1, "layout": {"file", "name", "version", "sha256", "input", "classes"}, "reader": {...}, "built": date}`. The engine reads models only through it; another model version is another folder with its manifest. `SCORISTA_MODELS` or `--models <folder>` selects it.
 - `scorista.infer`: `load(models_folder) -> Models` with the same call signatures the pipeline uses today for the layout model and the reader (`src/scorista/pipeline/`, `layout/predict.py`, `reader/predict.py`), backed by ONNX Runtime (CPU provider always; CoreML provider on macOS when it gives the same results). Torch remains usable on the cluster through the old path; the pipeline picks by what the models folder holds.
-- Engine command: `python -m scorista.service --project <folder> --models <folder> --port 0 --token <t> --parent-pid <pid>`; it prints one line `{"port": N}` on stdout when ready, requires the token on every request (header `X-Scorista-Token`), and exits when the parent is gone. All calls as in `docs/editor/service.md`.
+- Engine command: `python -m scorista.service --project-root <folder> --models <folder> --port 0 --token <t> --parent-pid <pid>` (`--project-root` holds all documents; `--project` stays for a single project on the cluster); it prints one line `{"port": N}` on stdout when ready, requires the token on every request (header `X-Scorista-Token`), and exits when the parent is gone. All calls as in `docs/editor/service.md`.
 - App to engine: the calls of `docs/editor/service.md`; `POST /pages` with a file, `GET /jobs/{id}`, `GET /pages/{id}/image|layout|symbols|events|flags`, `GET /musicxml`.
 - The engine bundle: `packaging/engine/build.sh <out folder>` produces a folder with `bin/scorista-engine` (a launcher), runnable after being moved; no network at run time.
 
@@ -39,3 +39,7 @@ Projects live in `~/Library/Application Support/Scorista/projects/<name>/` in th
 On a macOS arm64 machine with nothing installed: download the `.dmg`, drag to Applications, open, drop a PDF or images, see pages appear with a preview of the reading, export MusicXML. Proven by the CI smoke test on a macOS runner (the packaged app's engine reads a test page and returns MusicXML with the expected bar and note counts) and by the same test on Linux here.
 
 The app is not signed with an Apple developer certificate (none exists); it is signed ad hoc, and `docs/app/INSTALL.md` says how to open it the first time.
+
+## Scripted session for the smoke test
+
+`Scorista --smoke-open <file> --smoke-export <path.musicxml> [--smoke-screenshot <path.png>]` opens the file into a fresh document, waits for the reading, writes the MusicXML, and quits with exit code 0; on a failure it prints one line on stderr and exits non-zero. The engine is stopped before the app exits.
