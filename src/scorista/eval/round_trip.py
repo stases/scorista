@@ -64,7 +64,7 @@ from lxml import etree
 from scorista import formats
 
 from . import inject
-from .compare import compare_events, prf, with_marks
+from .compare import check_events, compare_events, prf, with_marks
 from .mark_damage import damage_marks, damaged_cells
 from .musicxml import compare_musicxml
 from .musicxml_events import read_mxl
@@ -108,16 +108,26 @@ def stages(mode: str, stand_in: str | None) -> dict:
     return out
 
 
-def score_variants(set_dir: Path, split: str, scores: list | None) -> list:
+def score_variants(set_dir: Path, split: str, scores: list | None) -> tuple[list, list]:
+    """The rendered variants of the split's scores (or of `scores`) in the set, and the
+    scores of the split that the set holds no complete variant of. Raises SystemExit when a
+    requested score has none: its truth is not there to measure against."""
     table = split_of()
-    out = []
-    for folder in sorted(p for p in set_dir.iterdir() if p.is_dir()):
-        if table.get(folder.name) != split or (scores and folder.name not in scores):
-            continue
-        for v in sorted(folder.iterdir()):
-            if v.is_dir() and (v / "score.json").exists():
-                out.append(v)
-    return out
+    wanted = scores or sorted(s for s, sp in table.items() if sp == split)
+    out, absent = [], []
+    for sid in wanted:
+        if table.get(sid) != split:
+            raise SystemExit(f"score {sid} is not in split {split}")
+        folder = set_dir / sid
+        found = sorted(
+            v for v in (folder.iterdir() if folder.is_dir() else []) if (v / "score.json").exists()
+        )
+        if not found:
+            absent.append(sid)
+        out += found
+    if scores and absent:
+        raise SystemExit(f"no rendered variant with score.json for {', '.join(absent)}")
+    return out, absent
 
 
 def run_variant(job) -> dict:
@@ -154,7 +164,10 @@ def run_variant(job) -> dict:
         layout = _layout(page, variant, args, layout)
         if args.damage:
             seed = f"{args.seed}/{sid}/{variant.name}/{page.name}"
-            symbols, log = damage_marks(symbols, layout, **args.damage, seed=seed)
+            size = formats.load(page / "page.json")
+            symbols, log = damage_marks(
+                symbols, layout, **args.damage, seed=seed, size=(size["width"], size["height"])
+            )
             damaged = damaged_cells(log)
             damage["marks"] += len(symbols["marks"]) + sum(e["op"] == "delete" for e in log)
             damage.update(e["op"] for e in log)
@@ -176,6 +189,9 @@ def run_variant(job) -> dict:
         else:
             try:
                 got = fns["assemble"](layout, symbols)
+                bad = check_events(got)
+                if bad:
+                    raise ValueError(f"unreadable events: {'; '.join(bad[:3])}")
             except Exception as e:  # a failed stage is scored as empty output, never skipped
                 _failed(row, f"assembly of page {page.name}", e)
                 got = {**truth, "kind": "prediction", "cells": []}
@@ -230,7 +246,8 @@ def run_variant(job) -> dict:
             pages_of = bar_pages.get(m["bar"], [])
             mismatches.append({"score": sid, "page": pages_of[0] if pages_of else None} | m)
         if args.omr_ned:
-            row["omr_ned"] = _omr_ned(source, got_xml)
+            unreadable = any(p.startswith("cannot read") for p in rep["problems"]["got"])
+            row["omr_ned"] = _omr_ned(source, b"" if unreadable else got_xml)
         n_bars = len(formats.load(variant / "score.json")["bars"])
         n_xml = max((len(p.findall("measure")) for p in read_mxl(source).iter("part")), default=0)
         if n_bars != n_xml:
@@ -316,6 +333,8 @@ def _add_musicxml(row, rep):
     row["bars_exact_notes"] = rep["bars"]["exact_notes"]
     row["bars_single_voice"] = rep["bars"]["single_voice"]
     row["bars_single_voice_exact"] = rep["bars"]["single_voice_exact"]
+    row["bars_same_index_exact"] = rep["bars"]["same_index_exact"]
+    row["bars_moved"] = rep["bars"]["moved"]
     row["problems"] += [f"source: {p}" for p in rep["problems"]["expected"]]
     row["problems"] += [f"export: {p}" for p in rep["problems"]["got"]]
 
@@ -384,6 +403,8 @@ def summarise(results: list, args) -> dict:
             "exact_notes": total["bars_exact_notes"],
             "single_voice": total["bars_single_voice"],
             "single_voice_exact": total["bars_single_voice_exact"],
+            "same_index_exact": total["bars_same_index_exact"],
+            "moved": total["bars_moved"],
         }
         totals["bars"]["single_voice_exact_share"] = total["bars_single_voice_exact"] / max(
             1, total["bars_single_voice"]
@@ -454,6 +475,11 @@ def markdown(rep: dict) -> str:
         f"# Round trip: {rep['mode']} on {rep['set']} ({rep['split']})",
         "",
         f"{rep['scores']} scores, {rep['pages']} pages; commit {rep['commit']}, {rep['date']}."
+        + (
+            f" Not rendered, so not measured: {', '.join(rep['not_rendered'])}."
+            if rep.get("not_rendered")
+            else ""
+        )
         + (f" Stand-in: {rep['stand_in']}." if rep["stand_in"] else "")
         + (f" Damage: {rep['damage_rates']}." if rep["damage_rates"] else ""),
         "",
@@ -484,6 +510,11 @@ def markdown(rep: dict) -> str:
         lines.append(
             f"| bars of one voice exact | {b['single_voice_exact']} of {b['single_voice']} "
             f"({b['single_voice_exact_share']:.2%}) |"
+        )
+        lines.append(
+            f"| bars exact compared at the same index, without alignment | "
+            f"{b['same_index_exact']} of {n} ({b['same_index_exact'] / max(1, n):.2%}); "
+            f"the alignment moved {b['moved']} bar columns |"
         )
         if "omr_ned_mean" in t:
             lines.append(
@@ -584,7 +615,7 @@ def main(argv=None) -> int:
     if args.damage and args.stand_in:
         ap.error("--damage needs a real assembly; the stand-ins do not read marks")
     stages(args.mode, args.stand_in)  # stop early when a stage is missing
-    variants = score_variants(args.set, args.split, args.scores)
+    variants, absent = score_variants(args.set, args.split, args.scores)
     if not variants:
         ap.error(f"no rendered variants of split {args.split} in {args.set}")
     jobs = [(v, args) for v in variants]
@@ -597,6 +628,7 @@ def main(argv=None) -> int:
             )
             results.append(r)
     rep = summarise(results, args)
+    rep["not_rendered"] = absent
     name = (
         args.mode
         + (f"-{args.stand_in}" if args.stand_in else "")

@@ -9,10 +9,11 @@ the same damage.
 
 - delete: the mark is removed.
 - shift: the mark (box and geometry) moves by half a staff space of its staff up, down, left
-  or right, chosen at random; its `position` stays as it was, as when a reader's box is off
+  or right, chosen at random among the moves that keep it on the page when `size` is given
+  (none left: the mark stays); its `position` stays as it was, as when a reader's box is off
   but its class is not, so a notehead moved up or down disagrees with the position measured
   from the staff lines by one step; its `cell` follows the anchor rule (it may move into the
-  next cell). Marks without a staff are not shifted.
+  next cell). A mark without a staff drawn for a shift stays as it is (no other damage).
 - relabel: the class becomes another class of the same family in vocabulary `glyph-1`
   (`scorista.generator.vocabulary`), drawn at random, keeping the `small` variant: a black
   notehead may become a half notehead, an eighth rest a quarter rest. Families with one class
@@ -38,8 +39,11 @@ NAME = "scorista.eval.mark_damage"
 CLASSES = sorted(set(GLYPHS.values()))
 
 
-def damage_marks(symbols: dict, layout: dict, *, delete=0.0, shift=0.0, relabel=0.0, seed=0):
-    """Damage the marks of one page; returns (damaged symbols, log). See the module
+def damage_marks(
+    symbols: dict, layout: dict, *, delete=0.0, shift=0.0, relabel=0.0, seed=0, size=None
+):
+    """Damage the marks of one page; returns (damaged symbols, log). `size` is the page's
+    (width, height): a shift that would leave the page is not drawn. See the module
     docstring."""
     if min(delete, shift, relabel) < 0 or delete + shift + relabel > 1:
         raise ValueError(f"rates must be at least 0 and sum to at most 1: {delete, shift, relabel}")
@@ -53,9 +57,20 @@ def damage_marks(symbols: dict, layout: dict, *, delete=0.0, shift=0.0, relabel=
             log.append({"op": "delete", **entry})
             continue
         m = copy.deepcopy(m)
-        if u < delete + shift and m["staff"] is not None:
+        if u < delete + shift:
+            if m["staff"] is None:  # nothing to measure half a staff space by: left as it is
+                marks.append(m)
+                continue
             step = index.staves[m["staff"]]["staff_space"] / 2
-            dx, dy = rng.choice(((step, 0), (-step, 0), (0, step), (0, -step)))
+            moves = [
+                (dx, dy)
+                for dx, dy in ((step, 0), (-step, 0), (0, step), (0, -step))
+                if size is None or _inside(m["box"], dx, dy, size)
+            ]
+            if not moves:
+                marks.append(m)
+                continue
+            dx, dy = rng.choice(moves)
             _move(m, dx, dy)
             m["cell"] = index.cell_at(m["staff"], anchor(m)[0])
             m["by"], m["score"] = "rule", None
@@ -70,6 +85,11 @@ def damage_marks(symbols: dict, layout: dict, *, delete=0.0, shift=0.0, relabel=
         editors = [*editors, {"kind": "rule", "name": NAME}]
     out = {**symbols, "kind": "prediction", "edited_by": editors, "marks": marks}
     return sort_marks(out), log
+
+
+def _inside(box, dx, dy, size) -> bool:
+    x0, y0, x1, y1 = box
+    return x0 + dx >= 0 and y0 + dy >= 0 and x1 + dx <= size[0] and y1 + dy <= size[1]
 
 
 def damaged_cells(log: list) -> set:

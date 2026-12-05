@@ -397,9 +397,50 @@ def events_of_cell(cell: dict, unknown: set) -> list:
                 e["voice"],
                 notes,
                 grace=e["grace"],
-                articulations=e["articulations"],
+                articulations=_components(e["articulations"]),
             )
         )
+    return out
+
+
+def check_events(obj) -> list:
+    """What makes `obj` unreadable as the events of a page for `compare_events` (shape and
+    types only; a full check is `scorista.formats`). Empty when it can be compared."""
+    if not isinstance(obj, dict) or not isinstance(obj.get("cells"), list):
+        return ["not an events object with a list of cells"]
+    out = []
+    for c in obj["cells"]:
+        if not isinstance(c, dict) or not isinstance(c.get("cell"), str):
+            out.append(f"a cell without an id: {str(c)[:60]}")
+            continue
+        for e in c.get("events") if isinstance(c.get("events"), list) else [None]:
+            out += [f"cell {c['cell']}: {p}" for p in _event_problems(e)]
+    return out
+
+
+def _event_problems(e) -> list:
+    if not isinstance(e, dict):
+        return [f"an event that is not an object: {str(e)[:60]}"]
+    out = []
+    try:
+        if e["kind"] not in ("note", "rest") or Fraction(e["duration"]) <= 0:
+            out.append(f"event {e.get('id')}: kind {e['kind']!r}, duration {e['duration']!r}")
+        Fraction(e["onset"])
+        int(e["voice"])
+        if not all(isinstance(e[k], bool) for k in ("grace", "visible")):
+            out.append(f"event {e.get('id')}: grace or visible not true or false")
+        if not isinstance(e["articulations"], list) or not isinstance(e["notes"], list):
+            out.append(f"event {e.get('id')}: notes or articulations not a list")
+            return out
+        for n in e["notes"]:
+            if n["step"] is not None and n["step"] not in SEMITONES:
+                out.append(f"event {e.get('id')}: step {n['step']!r}")
+            if n["step"] is not None:
+                int(n["octave"]) + Fraction(n["alter"])
+            if not isinstance(n["tie"], bool):
+                out.append(f"event {e.get('id')}: tie not true or false")
+    except (KeyError, TypeError, ValueError, ZeroDivisionError) as err:
+        out.append(f"event {e.get('id')}: {type(err).__name__}: {err}")
     return out
 
 
@@ -428,8 +469,9 @@ def with_marks(events: dict, symbols: dict, truth: dict) -> dict:
     for cell in out["cells"]:
         for e in cell["events"]:
             seen = linked[e["id"]] | in_cell[cell["cell"]] & UNLINKED
-            kept = [a for a in e["articulations"] if _drawn(a, seen)]
-            dropped += len(e["articulations"]) - len(kept)
+            wanted = _components(e["articulations"])
+            kept = [a for a in wanted if a in DRAWN and seen & set(DRAWN[a])]
+            dropped += len(wanted) - len(kept)
             e["articulations"] = kept
             for n in e["notes"]:
                 n["position"] = position.get(n["id"])
@@ -437,28 +479,28 @@ def with_marks(events: dict, symbols: dict, truth: dict) -> dict:
     return out, dropped
 
 
-# MusicXML articulation name -> the mark classes that draw it, every group needed, any class
-# of a group enough (vocabulary glyph-1)
+# MusicXML articulation name -> the mark classes that draw it (vocabulary glyph-1); a name
+# drawn with several glyphs is compared glyph by glyph (COMPONENTS)
 DRAWN = {
-    "staccato": [("artic.staccato",)],
-    "accent": [("artic.accent",)],
-    "tenuto": [("artic.tenuto",)],
-    "detached-legato": [("artic.staccato",), ("artic.tenuto",)],
-    "staccatissimo": [("artic.wedge.above", "artic.wedge.below")],
-    "strong-accent": [("artic.marcato.above",)],
-    "soft-accent": [("artic.softaccent",)],
-    "harmonic": [("artic.harmonic",)],
-    "open-string": [("artic.open",)],
-    "down-bow": [("artic.bow.down",)],
-    "up-bow": [("artic.bow.up",)],
-    "breath-mark": [("breath.comma",)],
-    "caesura": [("caesura",)],
+    "staccato": ("artic.staccato",),
+    "accent": ("artic.accent",),
+    "tenuto": ("artic.tenuto",),
+    "staccatissimo": ("artic.wedge.above", "artic.wedge.below"),
+    "strong-accent": ("artic.marcato.above",),
+    "soft-accent": ("artic.softaccent",),
+    "harmonic": ("artic.harmonic",),
+    "open-string": ("artic.open",),
+    "down-bow": ("artic.bow.down",),
+    "up-bow": ("artic.bow.up",),
+    "breath-mark": ("breath.comma",),
+    "caesura": ("caesura",),
 }
+COMPONENTS = {"detached-legato": ("staccato", "tenuto")}
 UNLINKED = {"breath.comma", "caesura"}
 
 
-def _drawn(name: str, seen: set) -> bool:
-    return name in DRAWN and all(seen & set(group) for group in DRAWN[name])
+def _components(names) -> list:
+    return sorted(c for a in names for c in COMPONENTS.get(a, (a,)))
 
 
 def compare_events(expected: dict, got: dict, by_position: bool | None = None) -> dict:
@@ -482,7 +524,7 @@ def compare_events(expected: dict, got: dict, by_position: bool | None = None) -
     gt = {c["cell"]: events_of_cell(c, unknown) for c in got["cells"]}
     if by_position is None:
         by_position = any(n["step"] is None for es in gt.values() for e in es for n in e["notes"])
-    problems = []
+    problems, unscorable = [], 0
     if by_position:
         unplaced = sum(n["position"] is None for es in exp.values() for e in es for n in e["notes"])
         if unplaced == sum(len(e["notes"]) for es in exp.values() for e in es) and unplaced:
@@ -490,8 +532,13 @@ def compare_events(expected: dict, got: dict, by_position: bool | None = None) -
                 "the found events have no pitches and the expected ones no staff "
                 "positions: give the expected side through with_marks"
             )
-        if unplaced:
-            problems.append(f"{unplaced} expected notes without a staff position (no notehead)")
+        if unplaced:  # no notehead to place them: left out of the comparison, and said
+            unscorable = unplaced
+            problems.append(f"{unplaced} expected notes without a staff position, not scored")
+            for cell, es in exp.items():
+                for e in es:
+                    e["notes"] = [n for n in e["notes"] if n["position"] is not None]
+                exp[cell] = [e for e in es if e["kind"] == "rest" or e["notes"]]
     totals = UnitResult()
     per_cell, mismatches = {}, []
     exact = exact_notes = 0
@@ -533,6 +580,7 @@ def compare_events(expected: dict, got: dict, by_position: bool | None = None) -
         "per_cell": per_cell,
         "mismatches": mismatches,
         "matched_on": "position" if by_position else "pitch",
+        "unscorable": unscorable,
         "problems": problems,
         "fields_not_compared": sorted(unknown),
         "ignored": list(IGNORED_EVENTS),
