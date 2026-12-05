@@ -22,6 +22,7 @@ let files: string;
 let app: ElectronApplication | null = null;
 let win: Page;
 let config: string;
+let stderr = '';
 
 const data = () => path.join(config, 'Scorista');
 const engines = (): number[] => {
@@ -61,6 +62,10 @@ d.save(sys.argv[2])`, PAGE, path.join(files, 'Trio.pdf')]);
 async function launch(env: Record<string, string> = {}) {
   config = mkdtempSync(path.join(tmpdir(), 'scorista-app-'));
   app = await electron.launch({ args: [APP, '--no-sandbox'], cwd: APP, env: { ...process.env, XDG_CONFIG_HOME: config, ...env } as Record<string, string> });
+  stderr = '';
+  app.process().stderr?.on('data', (chunk: Buffer) => {
+    stderr += chunk.toString();
+  });
   win = await app.firstWindow();
   await win.waitForSelector('.drop');
   await until(() => engines().length === 1);
@@ -69,6 +74,8 @@ async function launch(env: Record<string, string> = {}) {
 afterEach(async () => {
   await app?.close().catch(() => {});
   app = null;
+  // No window asked for anything outside the app.
+  expect(stderr).not.toContain('blocked request');
 });
 
 /** Files dropped on the Dock icon (macOS sends them one `open-file` event each). */
