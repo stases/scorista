@@ -58,7 +58,7 @@ class LayoutTask(shared.Task):
     def setup(self, label_dir: Path, spec: dict) -> None:
         meta = json.loads((label_dir / "meta.json").read_text())
         report = json.loads((label_dir / "REPORT.json").read_text())
-        baked = meta["damage"]["version"]
+        baked = meta["damage"].get("version")  # none in sets built before the version mix
         if baked != DAMAGE.version():
             raise SystemExit(
                 f"the validation pages were damaged by another damage version ({baked}) than "

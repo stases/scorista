@@ -11,8 +11,8 @@
 #SBATCH --gres=gpu:0
 #SBATCH -n 1
 #SBATCH -c 64
-#SBATCH --mem=160G
-#SBATCH -t 180
+#SBATCH --mem=96G
+#SBATCH -t 120
 set -euo pipefail
 : "${SCORISTA_DATA:?export SCORISTA_DATA before sbatch}"
 cd "$SLURM_SUBMIT_DIR"
