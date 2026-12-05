@@ -14,13 +14,13 @@ Double-click the dmg and drag Scorista onto the Applications folder in its windo
 
 ## The first open
 
-The app is not signed with an Apple developer certificate, so macOS refuses the first open of a downloaded copy. Right-click and Open no longer gets past this on current macOS. Do this once:
+The app has no Apple developer signature, so macOS refuses the first open of a downloaded copy. Right-click and Open no longer get past this. Do this once:
 
-1. Double-click Scorista in Applications. macOS says it cannot verify the app. Click Done.
-2. Open System Settings, then Privacy & Security, and scroll down to Security. It says that Scorista was blocked. Click Open Anyway and confirm with your password or Touch ID.
+1. Double-click Scorista in Applications. macOS shows "“Scorista” Not Opened: Apple could not verify “Scorista” is free of malware that may harm your Mac or compromise your privacy." Click Done, not Move to Trash.
+2. Open System Settings, then Privacy & Security, and scroll down to Security. It says "“Scorista” was blocked to protect your Mac." Click Open Anyway and confirm with your password or Touch ID.
 3. Click Open Anyway in the dialog that follows.
 
-From then on Scorista opens like any other app. Instead of these steps you can remove the download mark in Terminal and then open the app normally:
+From then on Scorista opens like any other app. Instead of these steps you can remove the download mark in Terminal; the app then opens at once:
 
 ```
 xattr -dr com.apple.quarantine /Applications/Scorista.app
@@ -56,7 +56,7 @@ open ~/Library/Application\ Support/Scorista/projects/logs
 
 ## Known limits
 
-The app reads printed scores; handwriting is not supported. Correcting what it read (the edit mode) is not in this version. The app is built and tested on GitHub's Mac machines, not on every macOS version.
+Reading takes a few seconds a page: on GitHub's slowest Mac (3 cores of an M1) 4 s for a small page and 11 s for a large one, with up to 1.7 GB of memory (docs/app/mac-numbers.md); a newer Mac is faster. The app reads printed scores; handwritten music is not supported. It is tested on GitHub's macOS 26 machines, not on macOS 15 itself.
 
 ## Building it on your Mac
 

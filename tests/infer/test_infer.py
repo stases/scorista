@@ -313,3 +313,17 @@ def test_threads_default_to_the_cores_at_most_eight(monkeypatch):
     monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setattr(infer.os, "sched_getaffinity", lambda pid: set(range(12)), raising=False)
     assert infer.cores() == 12 and min(infer.cores(), infer.MAX_THREADS) == 8
+
+
+@pytest.mark.parametrize("platform", ["darwin", "linux"])
+def test_cores_never_fails_with_a_bare_path(monkeypatch, platform):
+    """The engine of the app runs with a bare PATH (Finder, the smoke test): no lookup by name."""
+    monkeypatch.setenv("PATH", "")
+    monkeypatch.setattr(infer.sys, "platform", platform)
+    assert infer.cores() >= 1
+
+    def missing(*args, **kwargs):
+        raise FileNotFoundError(args[0][0])
+
+    monkeypatch.setattr(infer.subprocess, "run", missing)
+    assert infer.cores() >= 1

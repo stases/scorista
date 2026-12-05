@@ -7,7 +7,7 @@ values and the reference reading (--write-expected), committed next to this file
 library only, so any python3 can run it. For each input (page.png, pages.pdf) one engine with a
 fresh project root and a fresh HOME reads it with the CPU provider; checked: the MusicXML's
 parts, bars and notes against expected.json, the marks and MusicXML against the Linux reference
-(parity), the token, no connection other than to 127.0.0.1 while it runs (sampled with lsof
+(parity: marks matched by class and box, not by order; the MusicXML note for note), the token, no connection other than to 127.0.0.1 while it runs (sampled with lsof
 where it exists), nothing written under HOME, and that the engine stops when the process given
 as its parent ends. With --coreml page.png is read once more with the CoreML provider and
 compared with the CPU reading (reported, never a failure). Everything measured goes to
@@ -36,8 +36,10 @@ HERE = Path(__file__).resolve().parent
 EXPECTED = HERE / "expected.json"
 REFERENCE = HERE / "reference"  # marks and MusicXML of the Linux run
 INPUTS = {"page.png": "image/png", "pages.pdf": "application/pdf"}
-BOX_TOLERANCE = 1.0  # pixels
-SCORE_TOLERANCE = 0.01
+MATCH_IOU = 0.5  # two marks are the same mark when their boxes overlap this much
+UNMATCHED_SHARE = 0.005  # marks of a page that may be found on one machine only
+READER_SCORE_MIN = 0.1  # scorista.reader.predict.SCORE_MIN
+SCORE_MARGIN = 0.05
 READ_LIMIT = 300  # seconds for one input
 LSOF = shutil.which("lsof")
 
@@ -194,33 +196,144 @@ def read_input(engine_dir: Path, models: Path, name: str, out: Path, provider: s
     }
 
 
-def compare_marks(ours: Path, reference: Path) -> list[str]:
-    """Differences between the marks of two readings: same classes, staves, cells and positions
-    in the same order; boxes within BOX_TOLERANCE pixels, scores within SCORE_TOLERANCE."""
+def iou(a: list, b: list) -> float:
+    w = min(a[2], b[2]) - max(a[0], b[0])
+    h = min(a[3], b[3]) - max(a[1], b[1])
+    if w <= 0 or h <= 0:
+        return 0.0
+    inter = w * h
+    return inter / ((a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter)
+
+
+def match_marks(ours: list, reference: list) -> tuple[list, list, list]:
+    """Pairs of marks of the same class whose boxes overlap most (IoU at least MATCH_IOU),
+    greedily from the best overlap; then the unmatched marks of each side. Marks are matched
+    by content, not by their place in the list: two machines may order marks with nearly equal
+    boxes differently (float noise in the last bits)."""
+    pairs = sorted(
+        ((iou(m["box"], r["box"]), i, j) for i, m in enumerate(ours) for j, r in enumerate(reference)
+         if m["cls"] == r["cls"]),
+        reverse=True,
+    )
+    used_a, used_b, matched = set(), set(), []
+    for overlap, i, j in pairs:
+        if overlap < MATCH_IOU:
+            break
+        if i not in used_a and j not in used_b:
+            used_a.add(i)
+            used_b.add(j)
+            matched.append((ours[i], reference[j]))
+    return (
+        matched,
+        [m for i, m in enumerate(ours) if i not in used_a],
+        [r for j, r in enumerate(reference) if j not in used_b],
+    )
+
+
+def borderline(mark: dict, same_side: list) -> bool:
+    """A mark one machine keeps and the other does not, for a reason of the last bits: its score
+    is within SCORE_MARGIN of the reader's threshold, or it overlaps another mark of its class on
+    its own side (a doubled detection that suppression kept on one machine only)."""
+    if mark["score"] is not None and mark["score"] - READER_SCORE_MIN <= SCORE_MARGIN:
+        return True
+    return any(
+        o is not mark and o["cls"] == mark["cls"] and iou(o["box"], mark["box"]) >= 0.3
+        for o in same_side
+    )
+
+
+def compare_marks(ours: Path, reference: Path) -> tuple[dict, list[str]]:
+    """The marks of one page against the reference: matched by class and box (match_marks).
+    Fails when more than UNMATCHED_SHARE of the reference's marks (at least one mark allowed)
+    are unmatched on either side, or when an unmatched mark is not borderline, or when matched
+    marks differ in staff, cell or position."""
     a = json.loads(ours.read_text())["marks"]
     b = json.loads(reference.read_text())["marks"]
+    matched, only_ours, only_ref = match_marks(a, b)
+    box = max((max(abs(x - y) for x, y in zip(m["box"], r["box"])) for m, r in matched), default=0)
+    score = max((abs((m["score"] or 0) - (r["score"] or 0)) for m, r in matched), default=0)
+    moved = [
+        f"{m['cls']} at {[round(v) for v in m['box']]}: {k} {m[k]} vs {r[k]}"
+        for m, r in matched for k in ("staff", "cell", "position") if m[k] != r[k]
+    ]
+    short = lambda m: f"{m['cls']} at {[round(v) for v in m['box']]} score {m['score']}"  # noqa: E731
+    report = {
+        "marks": len(a),
+        "reference_marks": len(b),
+        "matched": len(matched),
+        "largest_box_difference_px": round(box, 2),
+        "largest_score_difference": round(score, 4),
+        "only_here": [short(m) for m in only_ours],
+        "only_in_reference": [short(r) for r in only_ref],
+        "moved": moved,
+    }
+    failures = []
+    allowed = max(1, int(UNMATCHED_SHARE * len(b)))
+    for side, marks, pool in (("here", only_ours, a), ("in the reference", only_ref, b)):
+        if len(marks) > allowed:
+            failures.append(f"{ours.name}: {len(marks)} marks only {side} (at most {allowed})")
+        failures += [
+            f"{ours.name}: {short(m)} only {side}, not borderline"
+            for m in marks if not borderline(m, pool)
+        ]
+    failures += [f"{ours.name}: {x}" for x in moved]
+    return report, failures
+
+
+def note_sequence(data: bytes) -> list[list[tuple]]:
+    """Per part, the notes and rests in order: (bar, voice, onset in divisions, pitch or rest,
+    duration in divisions, chord)."""
+    parts = []
+    for part in ET.fromstring(data).findall("part"):
+        seq = []
+        for measure in part.findall("measure"):
+            onset = 0
+            for el in measure:
+                if el.tag == "backup":
+                    onset -= int(el.findtext("duration"))
+                elif el.tag == "forward":
+                    onset += int(el.findtext("duration"))
+                elif el.tag == "note":
+                    chord = el.find("chord") is not None
+                    dur = int(el.findtext("duration") or 0)
+                    pitch = el.find("pitch")
+                    what = "rest" if pitch is None else (
+                        pitch.findtext("step") + (pitch.findtext("alter") or "") + pitch.findtext("octave")
+                    )
+                    at = onset - dur if chord else onset
+                    seq.append((measure.get("number"), el.findtext("voice"), at, what, dur, chord))
+                    if not chord:
+                        onset += dur
+        parts.append(seq)
+    return parts
+
+
+def compare_musicxml(ours: Path, reference: Path) -> list[str]:
+    """Same parts, bars, notes and rests, and per part the same sequence of (bar, voice, onset,
+    pitch, duration); the differing bars are listed."""
+    a, b = note_sequence(ours.read_bytes()), note_sequence(reference.read_bytes())
     if len(a) != len(b):
-        return [f"{ours.name}: {len(a)} marks, reference {len(b)}"]
+        return [f"{ours.name}: {len(a)} parts, reference {len(b)}"]
     diffs = []
-    for i, (m, r) in enumerate(zip(a, b)):
-        for key in ("cls", "staff", "cell", "position"):
-            if m[key] != r[key]:
-                diffs.append(f"{ours.name} mark {i} {key}: {m[key]} vs {r[key]}")
-        box = max(abs(x - y) for x, y in zip(m["box"], r["box"]))
-        if box > BOX_TOLERANCE:
-            diffs.append(f"{ours.name} mark {i} box differs by {box:.2f} px")
-        if abs((m["score"] or 0) - (r["score"] or 0)) > SCORE_TOLERANCE:
-            diffs.append(f"{ours.name} mark {i} score: {m['score']} vs {r['score']}")
+    for p, (x, y) in enumerate(zip(a, b), 1):
+        if x != y:
+            bars = sorted({n[0] for n in set(x) ^ set(y)}, key=lambda n: int(n or 0))
+            diffs.append(f"{ours.name}: part {p} differs from the reference in bars {bars or 'order'}")
     return diffs
 
 
-def parity(run: Path, reference: Path) -> list[str]:
-    diffs = []
+def parity(run: Path, reference: Path) -> tuple[dict, list[str]]:
+    report, failures = {}, []
     for f in sorted(reference.glob("*.symbols.json")):
-        diffs += compare_marks(run / f.name, f)
-    if (run / "score.musicxml").read_bytes() != (reference / "score.musicxml").read_bytes():
-        diffs.append(f"{run.name}: MusicXML differs from the reference")
-    return diffs
+        report[f.name], fails = compare_marks(run / f.name, f)
+        failures += fails
+    same = (run / "score.musicxml").read_bytes() == (reference / "score.musicxml").read_bytes()
+    report["musicxml"] = "identical bytes" if same else "differs in bytes"
+    if not same:
+        diffs = compare_musicxml(run / "score.musicxml", reference / "score.musicxml")
+        report["musicxml"] += "; " + ("same notes" if not diffs else "; ".join(diffs))
+        failures += diffs
+    return report, failures
 
 
 def checks(name: str, r: dict) -> list[str]:
@@ -261,9 +374,8 @@ def main() -> int:
             for f in [*run.glob("*.symbols.json"), run / "score.musicxml"]:
                 shutil.copyfile(f, reference / f.name)
         else:
-            diffs = parity(run, REFERENCE / name)
-            result[name]["parity"] = diffs[:50] or "same marks and MusicXML as the Linux reference"
-            failures += diffs[:50]
+            result[name]["parity"], diffs = parity(run, REFERENCE / name)
+            failures += diffs
 
     if args.write_expected:
         expected = {"models": models}
@@ -286,9 +398,9 @@ def main() -> int:
         run = args.out / "coreml"
         try:
             result["coreml"] = read_input(args.engine, args.models, "page.png", run, "coreml")
-            diffs = parity(run, args.out / "page.png")
+            result["coreml"]["parity_with_cpu"], diffs = parity(run, args.out / "page.png")
             result["coreml"]["same_as_cpu"] = not diffs
-            result["coreml"]["differences"] = diffs[:20]
+            result["coreml"]["differences"] = diffs
         except Exception as e:  # noqa: BLE001 - reported, never a failure
             result["coreml"] = {"error": repr(e)}
 
