@@ -417,11 +417,11 @@ html, body, #root { margin: 0; height: 100%; }
 
 /* Sheets */
 
-.keys .sheet.about { width: 320px; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 26px 24px 22px; }
+.keys .sheet.about { width: 400px; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 26px 24px 22px; }
 .about .about-name { font-size: 17px; font-weight: 600; margin-top: 10px; }
 .about-models { display: grid; grid-template-columns: auto auto; gap: 6px 12px; margin-top: 18px; font-size: 12px; align-items: baseline; }
 .about-models span:nth-child(odd) { text-align: right; }
-.about-models .model-name { font-family: var(--mono); font-size: 11.5px; }
+.about-models .model-name { font-family: var(--mono); font-size: 11.5px; white-space: nowrap; }
 .keys .sheet:focus { outline: none; }
 .keys .sheet.confirm, .keys .sheet.export { width: 340px; padding: 18px 20px 16px; display: flex; flex-direction: column; gap: 14px; }
 .sheet .buttons { display: flex; justify-content: flex-end; gap: 8px; }
