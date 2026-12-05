@@ -160,3 +160,24 @@ Realism remarks (may tune, most useful first):
 - Label files and class ids. I read colours in pictures. Two box colours are close (instrument name and staff), so finding 7 rests on the thin line width.
 - Whether the realism differences hurt the model on real scans. Only a run with the real validation pages can show that.
 - My two measurements are my own scripts on the overlay pictures. They are exact to about 1 px and were not cross-checked by a second person.
+
+## Recheck of findings 5, 6 and 7
+
+The same 40 pages were rendered again with the settings of the finished training set.
+The comparison used its clean images and label files.
+
+On three quartet pages, 15 barline boxes became six. The overlays show a line across
+“largamente” on page 53 of sq11738245, a repeat start interrupted twice by “scherzando”
+on page 1 of sq26052745, and four pieces at “poco animato e cresc.” on page 11 of
+sq8944152. Each corrected box spans the joined staves. Rows with independent barlines
+keep separate boxes. The generator keeps the gaps in its record of the printed ink.
+
+Seven instrument labels on three song pages became lyric labels. The MEI puts each number
+in a label inside a verse on the sung note. That parent determines the role, even if an
+instrument has the same printed name. The overlays show numbers 2 through 4 on page 3
+of lc6079502 and numbers 1 and 2 in two renderings of page 1 of lc6605890.
+
+The stored labels settle finding 6. Page 4 of sq27571393 and page 5 of sq35524196 each
+already have one barline box around all three strokes and both columns of dots. The
+generator records both as `repeat_both`. Neither page needed a label change. A rendered
+test also checks a two-sided repeat interrupted by a word between joined staves.
