@@ -12,8 +12,9 @@
 #       > "$SCORISTA_LOGS/m1-first.tsv"    # or any list of "<score id>\t<split>" lines
 #   LIST="$SCORISTA_LOGS/m1-first.tsv" SET=m1-first BASE_SEED=2026 SAMPLES=1 \
 #       sbatch --array=0-1 -o "$SCORISTA_LOGS/%x-%A_%a.out" jobs/render_scores.sbatch
-# DAMAGE takes damage presets ("scan_full scan_low"); REAL_VALIDATION=1 allows real_validation
-# scores, into a set of their own. The sealed test and excluded scores are always refused.
+# DAMAGE takes damage presets ("scan_full scan_low"); PX_PER_SPACE=30 rasterises pages at 30 px
+# per staff space (default 2480 px wide; one resolution per set); REAL_VALIDATION=1 allows
+# real_validation scores, into a set of their own. The sealed test and excluded scores are always refused.
 #SBATCH -J render_scores
 #SBATCH -p delta
 #SBATCH -A deltausers
@@ -34,6 +35,7 @@ export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
 flock uv.lock "$HOME/.local/bin/uv" sync --locked --quiet
 EXTRA=()
 [[ -n "${DAMAGE:-}" ]] && EXTRA+=(--damage $DAMAGE)
+[[ -n "${PX_PER_SPACE:-}" ]] && EXTRA+=(--px-per-space "$PX_PER_SPACE")
 [[ "${REAL_VALIDATION:-0}" == 1 ]] && EXTRA+=(--real-validation)
 echo "host $(hostname), commit $(git rev-parse --short HEAD), task ${SLURM_ARRAY_TASK_ID:-0}"
 .venv/bin/python -m scorista.generator.batch render "$LIST" --set "$SET" \
