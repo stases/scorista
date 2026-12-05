@@ -14,6 +14,10 @@ mapped to Nimbus Roman (URW base35, metric-compatible with Times), and every
 resvg call uses it.  If neither draws, it raises instead of rendering pages
 without text.
 
+Verovio names its music font on a tspan and supplies it in a WOFF2 stylesheet.
+For inline music characters, `svg_to_bytes` loads OpenType copies of those fonts
+into resvg for both the page image and the isolated text used to measure labels.
+
 A page may set its text in a period face instead (`TEXT_FACES`, chosen by
 `scorista.engraving`).  resvg falls back to another face, without a word, when a
 family is missing or in a format it cannot read (Utopia is installed on the
@@ -23,14 +27,19 @@ each style of the face draws, and differently from the fallback, and raises if n
 
 from __future__ import annotations
 
+import base64
 import functools
 import io
 import math
+import re
+import tempfile
+from importlib.resources import files
 from pathlib import Path
 
 import numpy as np
 import resvg_py
 import verovio
+from fontTools.ttLib.woff2 import decompress
 from PIL import Image
 
 TARGET_WIDTH_PX = 2480
@@ -45,6 +54,10 @@ VRV_OPTIONS = {
 SERIF_SETTINGS = ({}, {"serif_family": "Nimbus Roman"})  # tried in this order
 # Period text faces of URW base35 that resvg draws (OpenType files of all four styles).
 TEXT_FACES = ("C059", "P052", "URW Bookman")
+# Put Verovio's default fallback first for spans whose chosen font lacks a glyph
+# (e.g. Gootville lacks metNoteQuarterUp), including unmarked characters in prose.
+_MUSIC_FAMILIES = ("Leipzig", "Bravura", "Gootville", "Leland", "Petaluma")
+_MUSIC_CHAR = re.compile("[\ue000-\uf8ff]")
 _STYLES = (
     "",
     'font-style="italic"',
@@ -138,7 +151,28 @@ def pixel_size(width: float, height: float, zoom: float) -> tuple[int, int]:
     )
 
 
+@functools.cache
+def _music_fonts() -> tempfile.TemporaryDirectory:
+    """OpenType copies of Verovio's WOFF2 fonts. resvg opens fonts by file path."""
+    folder = tempfile.TemporaryDirectory(prefix="scorista-music-fonts-")
+    for family in _MUSIC_FAMILIES:
+        css = (files("verovio") / "data" / f"{family}.css").read_text()
+        encoded = css.split("base64,", 1)[1].split(")", 1)[0]
+        decompress(io.BytesIO(base64.b64decode(encoded)), Path(folder.name) / f"{family}.otf")
+    return folder
+
+
+def svg_to_bytes(svg: str, **options) -> bytes:
+    """Rasterise a page or label crop with the same text and music fonts."""
+    if _MUSIC_CHAR.search(svg):
+        folder = _music_fonts()
+        options["font_files"] = [
+            str(Path(folder.name) / f"{family}.otf") for family in _MUSIC_FAMILIES
+        ]
+    return resvg_py.svg_to_bytes(svg_string=svg, **options, **resvg_fonts())
+
+
 def rasterise(svg_text: str, zoom: float) -> Image.Image:
     """Rasterise a cleaned page SVG (`Page.svg()`) on white."""
-    png = resvg_py.svg_to_bytes(svg_string=svg_text, zoom=zoom, background="white", **resvg_fonts())
+    png = svg_to_bytes(svg_text, zoom=zoom, background="white")
     return Image.open(io.BytesIO(bytes(png))).convert("RGB")

@@ -161,6 +161,8 @@ Harm: small. They add noise to the direction class.
 
 `tiny_look/val_quartet_sq8938822_k0_p024`: the tempo marks read "= 72", "= 66", "= 64". The note sign before the "=" is not printed. The box covers only what is printed. Inference: a font problem in the rendering. Real scores print the note, so the model never sees the real form.
 
+On 2026-12-05 the renderer began loading Verovio’s music fonts into resvg for both page images and text boxes. A sample of 30 completed scores from `m1-quartets-v2`, selected from sorted score IDs with random seed 2026, contained 1,430 inline music characters across 438 of 1,129 pages. All 1,430 produced ink inside their text labels at the stored page settings. The check coloured each character and compared its pixels with the clean page. For repeated forte letters drawn together as one glyph, removing one letter at a time confirmed that each added visible ink.
+
 ## One-off problems
 
 - Two instrument names for one staff: `overlays/train_song_lc6486443_k1_p001`, system 1.

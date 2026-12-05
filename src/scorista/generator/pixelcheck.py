@@ -20,11 +20,10 @@ import io
 import math
 
 import numpy as np
-import resvg_py
 from lxml import etree
 from PIL import Image
 
-from .render import resvg_fonts
+from .render import svg_to_bytes
 
 SVG_NS = "{http://www.w3.org/2000/svg}"
 
@@ -50,7 +49,7 @@ def _isolated_alpha(page, label, zoom: float, margin: int):
         for e in label.elems:
             e.set("visibility", "visible")
         svg = etree.tostring(root, encoding="unicode")
-        png = resvg_py.svg_to_bytes(svg_string=svg, **resvg_fonts())
+        png = svg_to_bytes(svg)
     finally:
         for el, attrs in saved.items():
             for k, v in attrs.items():

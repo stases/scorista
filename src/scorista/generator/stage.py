@@ -495,9 +495,7 @@ class PageBuilder:
         for run, box in runs:
             role = ROLES.get(run.role, run.role)
             box = [r2(v) for v in box]
-            string, undrawn = vocabulary.text(run.text)
-            if undrawn:
-                self.exceptions["music-font character in a text, not drawn"] += undrawn
+            string = vocabulary.text(run.text)
             blocks.append((box, role, self._text_owner(run, role, box), string))
         blocks.sort(key=lambda b: geo.text_order_key({"box": b[0]}))
         strings = []
