@@ -5,9 +5,9 @@ the bar's start between them and forwards over gaps; clef, key and time changes,
 hairpins and octave lines are placed at their onset in the first voice (a direction that
 falls inside one of its notes gets an offset, a clef change there is written after the
 voices). Notated type, dots and tuplet ratio are derived from each duration; a duration no
-single note value writes becomes tied notes (successive rests), each with its type. Pitches are sounding pitches, as MusicXML wants:
-a note under an 8va line is written an octave above its written pitch, with the octave-shift
-direction that prints it back.
+single note value writes becomes tied notes (successive rests), each with its type. Pitches
+are sounding pitches, as MusicXML wants: a note under an 8va line is written an octave above
+its written pitch, with the octave-shift direction that prints it back.
 
 score.json written before M2 has no ties' targets, spans, barlines or directions; such a
 score is written with ties resolved to the next note of the same pitch in the same voice.
