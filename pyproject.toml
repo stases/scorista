@@ -38,6 +38,18 @@ fetch = [
 ]
 # scorista.pipeline.source: pages of uploaded PDFs (the version scripts/real_pages pins)
 service = ["pymupdf==1.28.2"]
+# What the Mac app's engine runs on (python -m scorista.service with ONNX models, docs/app/
+# STANDALONE.md): no torch. Installed only into the engine bundle (packaging/engine/), from
+# packaging/engine/requirements.txt, which is exported from this lock. These versions have
+# wheels for macOS 15 or later on arm64 (opencv-python-headless sets the 15) and for
+# manylinux_2_28 on x86-64 (onnxruntime).
+engine = [
+    "numpy==2.5.5",
+    "opencv-python-headless==5.1.0.95",
+    "onnxruntime==1.32.0",
+    "pillow==13.0.0",
+    {include-group = "service"},
+]
 # The second number of scorista.eval (musicdiff's OMR-NED) and music21 as a second MusicXML
 # writer for its self-check; optional, installed only into .venv-eval by the eval jobs.
 musicdiff = ["musicdiff==6.0"]
