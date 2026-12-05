@@ -27,7 +27,9 @@ from fractions import Fraction
 from ..formats import LayoutIndex
 from ..formats.schema import family
 from . import marks as mk
+from .names import is_transposing, name_key
 from .pitch import (
+    CLEF_PITCH,
     MUSICXML_ACCIDENTAL,
     Bar,
     StitchError,
@@ -38,19 +40,6 @@ from .pitch import (
 
 PRODUCER = {"kind": "rule", "name": "scorista.stitch", "version": "1"}
 DIRECTION_ROLES = {"dynamic": "dynamic", "tempo": "tempo", "direction": "words"}
-FAMILY_NAMES = {  # instrument name tokens (lower case, without dots) -> instrument
-    "violin": "violin", "violino": "violin", "vl": "violin", "vln": "violin", "vn": "violin",
-    "viol": "violin", "v": "violin", "viola": "viola", "va": "viola", "vla": "viola",
-    "alto": "viola", "violoncello": "cello", "cello": "cello", "vc": "cello", "vlc": "cello",
-    "contrabass": "bass", "bass": "bass", "cb": "bass", "kb": "bass",
-}  # fmt: skip
-ROMAN = {"i": 1, "ii": 2, "iii": 3, "iv": 4}
-# instruments whose written pitch is not their sound; the score model has no transposition
-TRANSPOSING = re.compile(
-    r"clarinet|clarinetto|klarinette|horn|corno|trumpet|tromba|cornet|sax|piccolo|"
-    r"anglais|english|contrabass|double bass|kontrabass|basso|guitar|celesta|glockenspiel",
-    re.IGNORECASE,
-)
 
 
 @dataclass
@@ -88,6 +77,7 @@ class Nt:
     position: int | None  # staff position of the notehead; None for a pitch the events give
     d: int  # diatonic number of the written pitch
     printed: int | None  # alteration of a printed accidental
+    given_alter: int | None = None  # the alteration of a pitch the events give
     alter: int = 0
     id: str = ""  # the note's id in score.json
     tie_to: Nt | str | None = None  # a note, "unresolved", or None
@@ -105,12 +95,14 @@ class Page:
 
     def __post_init__(self):
         self.idx = LayoutIndex(self.layout)
-        self.staves = mk.by_staff(self.layout, self.symbols or {"marks": []})
+        self.problems: list = []  # what could not be read, for the builder to flag
+        self.staves = mk.by_staff(self.layout, self.symbols or {"marks": []}, self.problems)
         self.marks = {m["id"]: m for m in (self.symbols or {"marks": []})["marks"]}
         cells = self.events["cells"]
         self.cell_events = {c["cell"]: c["events"] for c in cells}
-        self.cell_signs = {c["cell"]: c.get("signs") or [] for c in cells}
+        self.cell_signs = {c["cell"]: c.get("signs") for c in cells}  # None: not given
         self.cell_spans = {c["cell"]: c.get("spans") or [] for c in cells}
+        self.has_spans = any("spans" in c for c in cells)
         self.linked = {
             mid
             for c in cells
@@ -119,7 +111,10 @@ class Page:
         }
         unknown = self.linked - set(self.marks)
         if self.symbols is not None and unknown:
-            raise StitchError(f"page {self.k + 1}: events point at unknown marks {sorted(unknown)}")
+            self.problems.append(
+                f"events point at marks symbols.json does not have: {sorted(unknown)[:5]}; left out"
+            )
+            self.linked -= unknown
         blocks = self.text["blocks"] if self.text is not None else []
         roles = {b["block"]: (b["string"], b["role"]) for b in blocks}
         self.blocks = [(t, *roles[t["id"]]) for t in self.layout["text_blocks"] if t["id"] in roles]
@@ -146,6 +141,9 @@ class _Builder:
         self.numbers: dict = {}  # bar index -> number
         self.measures: dict = {}  # (part, bar) -> {"signs", "events", "multirest"}
         self.bar_time: dict = {}  # bar index -> time value printed in it
+        self.time_onset: dict = {}  # bar index -> onset of that time signature in the bar
+        self.part_time: dict = {}  # (part, bar) -> (onset, time value) printed on its staff
+        self._unanchored = False  # bars counted without a printed bar number
         self.events: list = []  # Ev, in reading order
         self.cell_evs: dict = {}  # (page k, cell id) -> [Ev]
         self.spans: list = []
@@ -155,6 +153,8 @@ class _Builder:
         self.staff_heads: dict = {}  # (page k, staff id) -> [Nt with a notehead]
         self.given: dict = {}  # page k -> notes whose pitch the events give
         self.notes: dict = {}  # (page k, note id in events.json) -> Nt
+        self.disagree: dict = {}  # page k -> notes whose given pitch the staff position contradicts
+        self.carried: dict = {}  # (part, bar) -> signs printed at the end of the bar before
 
     def flag(self, kind: str, detail: str, part: str | None = None, bar: int | None = None):
         self.flags.append({"kind": kind, "part": part, "bar": bar, "detail": detail})
@@ -163,6 +163,7 @@ class _Builder:
         self._number_bars()
         for page, system in self.systems:
             self._read_system(page, system)
+        self._number_unanchored()
         self._fill_and_change()
         if self.pages and self.pages[0].symbols is None:
             self._event_spans()
@@ -179,13 +180,28 @@ class _Builder:
         self._directions()
         self._barlines()
         for p in self.parts:
-            if p["name"] and TRANSPOSING.search(p["name"]):
+            if p["name"] and is_transposing(p["name"]):
                 self.flag(
                     "transposition",
                     f"{p['name']!r} may be a transposing instrument; "
                     "its pitches are written pitches",
                     p["id"],
                 )
+        for page in self.pages:
+            seen = list(page.problems)
+            for sid, sm in page.staves.items():
+                seen += [(m, self.staff_part.get((page.k, sid))) for m in sm.problems]
+            for item in dict.fromkeys(x if isinstance(x, tuple) else (x, None) for x in seen):
+                self.flag("unread mark", f"page {page.k + 1}: {item[0]}", item[1])
+        for k, found in self.disagree.items():
+            part, bar, note = found[0]
+            self.flag(
+                "pitch",
+                f"page {k + 1}: {len(found)} notes whose pitch the events give do not sit where "
+                f"the clef in force puts it (first: note {note}); the events' pitch is kept",
+                part,
+                bar,
+            )
         for k, n in self.given.items():
             self.flag(
                 "pitch from events",
@@ -242,17 +258,85 @@ class _Builder:
                     f"page {p.k + 1} system {system['id']}: staves end at bars {sorted(ends)}",
                     bar=nxt,
                 )
+            top = system["staves"][0]["id"]
             for t, string, role in p.blocks:
                 if role == "bar_number" and t["owner"] == system["id"] and string.isdigit():
-                    anchors.setdefault(nxt, int(string))
+                    cid = self._column(p, top, (t["box"][0] + t["box"][2]) / 2)
+                    anchors.setdefault(self.cell_bar[(p.k, cid)][0], int(string))
             nxt = max(ends, default=nxt)
-        if not anchors:
-            self.flag("bar numbers", "no printed bar number; bars counted from 1")
-            anchors = {0: 1}
-        first = min(anchors)
-        for i in range(nxt):
-            at = max((a for a in anchors if a <= i), default=first)
-            self.numbers[i] = str(anchors[at] + i - at)
+        self._unanchored = not anchors
+        for i, number in self._numbering(anchors, nxt).items():
+            self.numbers[i] = number
+
+    def _column(self, page: Page, staff: str, x: float) -> str:
+        """The cell of a staff a printed bar number stands over: the one holding x, else the
+        nearest."""
+        cells = page.idx.staff_cells[staff]
+        held = page.idx.cell_at(staff, x)
+        if held is not None:
+            return held
+        return min(cells, key=lambda c: min(abs(v - x) for v in page.idx.cell_x_range(c)))
+
+    def _numbering(self, anchors: dict, n_bars: int) -> dict:
+        """Bar numbers from printed ones (bar index -> number): counted on from each. A
+        printed number that disagrees with the two around it, which agree with each other, is
+        taken as misread and left out; any other disagreement (numbering that restarts) is
+        followed. Both are flagged."""
+        points = sorted(anchors.items())
+        kept = []
+        for k, (i, n) in enumerate(points):
+            off = n - i
+            around = [b - a for a, b in points[max(0, k - 1) : k] + points[k + 1 : k + 2]]
+            if len(around) == 2 and around[0] == around[1] != off:
+                self.flag(
+                    "bar numbers",
+                    f"printed number {n} over bar {i} disagrees with the count; left out",
+                    bar=i,
+                )
+                continue
+            if kept and kept[-1][1] - kept[-1][0] != off:
+                self.flag(
+                    "bar numbers",
+                    f"printed number {n} over bar {i}, counting gives "
+                    f"{kept[-1][1] + i - kept[-1][0]}; the printed number is followed",
+                    bar=i,
+                )
+            kept.append((i, n))
+        if not kept:
+            kept = [(0, 1)]
+        out = {}
+        for i in range(n_bars):
+            at, n = max((x for x in kept if x[0] <= i), default=kept[0])
+            out[i] = str(n + i - at)
+        return out
+
+    def _number_unanchored(self) -> None:
+        """Without a printed bar number: the first bar is 0 when it is shorter than its time
+        signature (a pickup), else 1. With printed numbers, a document that starts a piece (a
+        time signature in its first bar) whose numbers make the first bar other than 0 or 1
+        is flagged: a printed number may be misread."""
+        if not self._unanchored:
+            first = self.numbers.get(0)
+            if 0 in self.bar_time and first not in ("0", "1") and self.numbers:
+                self.flag(
+                    "bar numbers",
+                    f"the printed bar numbers make the first bar {first}; one may be misread",
+                    bar=0,
+                )
+            return
+        length = self._bar_length(0)
+        content = max(
+            (ev.end for (p, b), m in self.measures.items() if b == 0 for ev in m["events"]),
+            default=None,
+        )
+        base = 0 if length is not None and content is not None and content < length else 1
+        self.flag(
+            "bar numbers",
+            f"no printed bar number; bars counted from {base}"
+            + (" (the first bar is a pickup)" if base == 0 else ""),
+        )
+        for i in self.numbers:
+            self.numbers[i] = str(base + i)
 
     # ---- one system ---------------------------------------------------------------------------
     def _read_system(self, page: Page, system: dict) -> None:
@@ -260,26 +344,30 @@ class _Builder:
         for st in system["staves"]:
             cells = page.idx.staff_cells.get(st["id"], [])
             if not cells:
-                raise StitchError(f"page {page.k + 1} staff {st['id']} has no cells")
+                self.flag("layout", f"page {page.k + 1} staff {st['id']} has no cells; not read")
+                starts[st["id"]] = None
+                continue
             first = [s for s in self._signs(page, st, cells[0], []) if s[2] == "clef"]
             starts[st["id"]] = first[0][3] if first else None
         self._map_parts(page, system, starts)
         for st in system["staves"]:
-            for j, cid in enumerate(page.idx.staff_cells[st["id"]]):
+            for j, cid in enumerate(page.idx.staff_cells.get(st["id"], [])):
                 self._read_cell(page, st, cid, j == 0)
 
     def _signs(self, page: Page, staff: dict, cid: str, evs: list) -> list:
-        """(onset, x, kind, value) of the clefs, keys and time signatures of a cell: read from
-        the marks, each at the onset of the first event right of it, or as the events give
-        them (x None) on a page without symbols."""
-        if page.symbols is None:
-            return [
-                (Fraction(s["onset"]), None, s["kind"], s["value"])
-                for s in page.cell_signs.get(cid, [])
-            ]
+        """(onset, x, kind, value) of the clefs, keys and time signatures of a cell: as the
+        events give them (cell `signs`, x from their marks when the page has symbols), else
+        read from the marks, each at the onset of the first event right of it."""
+        given = page.cell_signs.get(cid)
+        if given is not None or page.symbols is None:
+            out = []
+            for sg in given or []:
+                xs = [page.marks[m]["box"][0] for m in sg.get("marks", []) if m in page.marks]
+                out.append((Fraction(sg["onset"]), min(xs, default=None), sg["kind"], sg["value"]))
+            return sorted(out, key=lambda t: t[0])
         end = _end_of(evs)
         out = []
-        for x, kind, value in mk.signs(
+        for x, kind, value, _ in mk.signs(
             page.staves[staff["id"]], self._cell_marks(page, staff, cid), page.linked
         ):
             after = [ev.onset for ev in evs if ev.x is not None and ev.x > x]
@@ -324,10 +412,17 @@ class _Builder:
                 )
             if not any(s[2] == "key" and s[0] == 0 for s in signs):
                 signs.insert(0, (Fraction(0), None, "key", {"fifths": 0}))
-        for _, _, kind, value in signs:
-            if kind == "time":
-                if self.bar_time.setdefault(bar, value) != value:
-                    self.flag("time", f"bar {bar}: {value} and {self.bar_time[bar]}", part, bar)
+        signs = [s for s in signs if s[3] is not None]  # an unread key: the one before holds
+        end = _end_of(evs)
+        for onset, _, kind, value in signs:
+            if kind != "time":
+                continue
+            # a time signature after the last note holds from the next bar
+            at, onset = (bar + count, Fraction(0)) if onset >= end > 0 else (bar, onset)
+            # parts may differ in metre (a polymetric bar): each keeps its own
+            self.part_time[(part, at)] = (onset, value)
+            self.bar_time.setdefault(at, value)
+            self.time_onset.setdefault(at, onset)
         clefs = [(o, x, v) for o, x, kind, v in signs if kind == "clef"]
         for ev in evs:
             for nt in ev.notes:
@@ -338,32 +433,95 @@ class _Builder:
                 else:
                     cx = [v for o, _, v in clefs if o <= ev.onset and o < _end_of(evs)]
                 clef = cx[-1] if cx else self.clef.get(part)
+                if clef is not None and clef["sign"] not in CLEF_PITCH:
+                    clef = None  # a percussion clef gives no pitch
+                if nt.given_alter is not None:  # the events give the pitch: check it
+                    if clef is None or diatonic(clef, nt.position) != nt.d:
+                        self.disagree.setdefault(page.k, []).append((part, bar, nt.src))
+                    continue
                 if clef is None:
-                    raise StitchError(f"page {page.k + 1} cell {cid}: a note before any clef")
+                    self.flag(
+                        "clef",
+                        f"page {page.k + 1} cell {cid}: a note before any clef "
+                        "that gives pitches; read in the treble clef",
+                        part,
+                        bar,
+                    )
+                    clef = self.clef[part] = TREBLE
                 nt.d = diatonic(clef, nt.position)
         if clefs:
             self.clef[part] = clefs[-1][2]
         self.cell_evs[(page.k, cid)] = evs
-        measure_signs = [(onset, kind, value) for onset, _, kind, value in signs]
+        # a clef or key printed after the last note (before the barline) holds from the next bar
+        measure_signs = []
+        for onset, _, kind, value in signs:
+            if kind != "time" and onset >= end > 0:
+                self.carried.setdefault((part, bar + count), []).append((Fraction(0), kind, value))
+            else:
+                measure_signs.append((onset, kind, value))
         if count == 1:
             self._add_measure(part, bar, measure_signs, evs, None)
             return
         if any(ev.e["kind"] != "rest" for ev in evs) or len(evs) != 1:
-            raise StitchError(f"page {page.k + 1} cell {cid}: a multi-bar rest with other events")
+            self.flag(
+                "multi-bar rest",
+                f"page {page.k + 1} cell {cid} stands for {count} bars "
+                "but holds more than one rest; its events go to the first, rests fill "
+                "the others",
+                part,
+                bar,
+            )
+            self._add_measure(part, bar, measure_signs, evs, None)
+            for i in range(1, count):
+                self._add_measure(part, bar + i, [], [self._rest(part, bar + i, None)], None)
+            return
         rest = evs[0]
+        length = self._bar_length(bar)
+        if length is None:
+            length = rest.duration / count
+            self.flag(
+                "multi-bar rest",
+                f"no time signature for the {count} bars of a multi-bar "
+                f"rest; each taken as {length}",
+                part,
+                bar,
+            )
+        elif rest.duration != count * length:
+            self.flag(
+                "multi-bar rest",
+                f"a rest of {rest.duration} stands for {count} bars of "
+                f"{length}; written as {count} bars of {length}",
+                part,
+                bar,
+            )
         for i in range(count):
             ev = copy.copy(rest)
-            ev.e = {**rest.e, "onset": "0", "duration": str(rest.duration / count)}
-            ev.bar, ev.onset, ev.duration = bar + i, Fraction(0), rest.duration / count
+            ev.e = {**rest.e, "onset": "0", "duration": str(length)}
+            ev.bar, ev.onset, ev.duration = bar + i, Fraction(0), length
             self.events.append(ev)
             self._add_measure(
                 part, bar + i, measure_signs if i == 0 else [], [ev], count if i == 0 else None
             )
         self.events.remove(rest)
 
+    def _bar_length(self, bar: int) -> Fraction | None:
+        """The length of a bar by the time signature in force, or None before any."""
+        printed = [b for b in self.bar_time if b <= bar]
+        if not printed:
+            return None
+        t = self.bar_time[max(printed)]
+        return Fraction(t["beats"], t["beat_type"])
+
     def _add_measure(self, part, bar, signs, evs, multirest) -> None:
         if (part, bar) in self.measures:
-            raise StitchError(f"part {part} bar {bar} is read twice")
+            self.flag(
+                "bar count",
+                f"part {part} bar {bar} is read twice; the second reading is left out",
+                part,
+                bar,
+            )
+            self.events = [ev for ev in self.events if ev not in evs]
+            return
         self.measures[(part, bar)] = {"signs": signs, "events": evs, "multirest": multirest}
 
     def _event(self, page, staff, cid, e, part, bar) -> Ev:
@@ -395,39 +553,57 @@ class _Builder:
             head = [m for m in nmarks if family(m["cls"]) == "notehead"]
             acc = [m for m in nmarks if family(m["cls"]) == "accidental"]
             if len(head) > 1 or len(acc) > 1:
-                raise StitchError(
+                self.flag(
+                    "note",
                     f"page {page.k + 1} note {n['id']}: {len(head)} noteheads, "
-                    f"{len(acc)} accidentals"
+                    f"{len(acc)} accidentals; the first of each is read",
+                    part,
+                    bar,
                 )
             position = head[0]["position"] if head else n.get("position")
-            if position is not None:
-                d = 0
+            printed = None
+            try:
                 if acc:
                     printed = accidental_alter(acc[0]["cls"])
                 elif n.get("accidental") is not None:
                     if n["accidental"] not in NAME_ALTERS:
-                        raise StitchError(f"note {n['id']}: accidental {n['accidental']!r}")
+                        raise StitchError(f"accidental {n['accidental']!r}")
                     printed = NAME_ALTERS[n["accidental"]]
-                else:
-                    printed = None
-            elif n.get("step") is not None:
-                d, printed = n["octave"] * 7 + "CDEFGAB".index(n["step"]), n["alter"]
-                self.given[page.k] = self.given.get(page.k, 0) + 1
+            except StitchError as e:
+                self.flag("note", f"page {page.k + 1} note {n['id']}: {e} not read", part, bar)
+            # a pitch the events give wins over the one read from the staff position
+            given = n.get("step") is not None
+            if given:
+                d = n["octave"] * 7 + "CDEFGAB".index(n["step"])
+                if position is None:
+                    self.given[page.k] = self.given.get(page.k, 0) + 1
+            elif position is not None:
+                d = 0  # from the clef, once the cell's clefs are known
             else:
-                raise StitchError(f"page {page.k + 1} note {n['id']} has no notehead and no pitch")
+                self.flag(
+                    "note",
+                    f"page {page.k + 1} note {n['id']} has no notehead and no pitch; left out",
+                    part,
+                    bar,
+                )
+                continue
             nt = Nt(
                 n["id"],
-                bool(n.get("tie", False)),
+                # a tie flag counts only where no curve says more: no symbols and no spans
+                bool(n.get("tie", False)) and page.symbols is None and not page.has_spans,
                 ev,
                 head[0] if head else None,
                 position,
                 d,
                 printed,
+                n["alter"] if given else None,
             )
             self.notes[(page.k, n["id"])] = nt
             ev.notes.append(nt)
             if head:
                 self.staff_heads.setdefault((page.k, staff["id"]), []).append(nt)
+        if out["kind"] == "note" and not ev.notes:  # every note was left out
+            out["kind"] = "rest"
         self.events.append(ev)
         return ev
 
@@ -456,9 +632,13 @@ class _Builder:
                 self.flag("parts", f"page {page.k + 1} system {system['id']}: parts out of order")
             return
         if len(staves) > len(ids):
-            raise StitchError(
-                f"page {page.k + 1} system {system['id']} has {len(staves)} staves, "
-                f"more than the {len(ids)} parts of the first system"
+            for _ in range(len(staves) - len(ids)):
+                self.parts.append({"id": _new_part_id(ids), "name": None})
+                ids.append(self.parts[-1]["id"])
+            self.flag(
+                "parts",
+                f"page {page.k + 1} system {system['id']} has more staves than "
+                f"the first system; parts added at the end of the score",
             )
         scored = []
         for choice in itertools.combinations(range(len(ids)), len(staves)):
@@ -466,9 +646,7 @@ class _Builder:
             for st, i in zip(staves, choice, strict=True):
                 if st["part"] is not None:
                     score += 10 if st["part"] == ids[i] else -10
-                a, b = _name_key(names.get(st["id"])), _name_key(self.parts[i]["name"])
-                if a and b:
-                    score += 2 if a == b else -2
+                score += self._name_score(names.get(st["id"]), i)
                 clef, have = start_clefs[st["id"]], self.clef.get(ids[i])
                 if clef and have:
                     score += 1 if clef == have else -1
@@ -485,6 +663,20 @@ class _Builder:
         for st, i in zip(staves, best[0], strict=True):
             self.staff_part[(page.k, st["id"])] = ids[i]
 
+    def _name_score(self, name: str | None, i: int) -> int:
+        """Evidence from a printed name that a row is part i: +2 or -2, or 0 when a name is
+        missing, or when it gives the family alone ("Violin") and two parts share that
+        family."""
+        a, b = name_key(name), name_key(self.parts[i]["name"])
+        if not a or not b:
+            return 0
+        if a[0] != b[0]:
+            return -2
+        if a[1] is not None and b[1] is not None:
+            return 2 if a[1] == b[1] else -2
+        family = [p for p in self.parts if (name_key(p["name"]) or (None,))[0] == a[0]]
+        return 2 if len(family) == 1 else 0
+
     # ---- state changes and hidden staves ------------------------------------------------------
     def _fill_and_change(self) -> None:
         n_bars = len(self.numbers)
@@ -498,17 +690,23 @@ class _Builder:
         first_time = self.bar_time[min(self.bar_time)]
         for p in self.parts:
             pid = p["id"]
+            for b in range(n_bars):
+                if (pid, b) in self.measures:
+                    m = self.measures[(pid, b)]
+                    m["signs"] = self.carried.get((pid, b), []) + m["signs"]
             mine = [self.measures[(pid, b)] for b in range(n_bars) if (pid, b) in self.measures]
             firsts = {}
             for m in mine:
                 for _, kind, value in m["signs"]:
                     firsts.setdefault(kind, value)
             if "clef" not in firsts:
-                raise StitchError(f"part {pid} has no clef")
+                self.flag("clef", f"part {pid} prints no clef; the treble clef is written", pid)
+                firsts["clef"] = TREBLE
             state = {"clef": firsts["clef"], "key": firsts.get("key", {"fifths": 0})}
             current_time = None
             for b in range(n_bars):
-                if (pid, b) not in self.measures:
+                filled = (pid, b) not in self.measures
+                if filled:
                     self._fill(pid, b, times[b] or first_time)
                 m = self.measures[(pid, b)]
                 changes = []
@@ -517,10 +715,13 @@ class _Builder:
                         (Fraction(0), "clef", state["clef"]),
                         (Fraction(0), "key", state["key"]),
                     ]
-                t = times[b] or first_time
-                if t != current_time:
-                    changes.append((Fraction(0), "time", t))
-                    current_time = t
+                # the part's own time signature; a bar its system hides follows the others
+                own = self.part_time.get((pid, b))
+                if own is None and (filled or current_time is None):
+                    own = (self.time_onset.get(b, Fraction(0)), times[b] or first_time)
+                if own is not None and own[1] != current_time:
+                    changes.append((own[0] if current_time else Fraction(0), "time", own[1]))
+                    current_time = own[1]
                 for onset, kind, value in m["signs"]:
                     if kind != "time" and value != state[kind]:
                         state[kind] = value
@@ -531,7 +732,8 @@ class _Builder:
     def _fill(self, part: str, bar: int, time: dict) -> None:
         """A bar of a part its system does not show: a whole-bar rest."""
         ev = self._rest(part, bar, time)
-        self.measures[(part, bar)] = {"signs": [], "events": [ev], "multirest": None}
+        signs = self.carried.get((part, bar), [])
+        self.measures[(part, bar)] = {"signs": signs, "events": [ev], "multirest": None}
 
     def _rest(self, part, bar, time, page=-1, staff="", cell="") -> Ev:
         """A rest as long as the bar: its longest part, else its time signature (or the one in
@@ -628,32 +830,30 @@ class _Builder:
                     for sp in spans
                 }
                 waiting = pending.pop(part, [])
-                for sp in [sp for sp in spans if "left" in sp["open"]]:
-                    b = note[sp["mark"]][1]
-                    pick = min(
-                        range(len(waiting)),
-                        key=lambda i: (
-                            waiting[i][1] != sp["kind"],
-                            not (b and waiting[i][0] and b.d == waiting[i][0].d),
-                            i,
-                        ),
-                        default=None,
-                    )
-                    if pick is None:
+                lefts = [sp for sp in spans if "left" in sp["open"]]
+                cands = [
+                    ((*_fit(a, note[sp["mark"]][1]), kind != sp["kind"], i), i, j)
+                    for i, (a, kind) in enumerate(waiting)
+                    for j, sp in enumerate(lefts)
+                ]
+                paired = self._assign(cands, page, st["id"])
+                for i, j in paired:
+                    (a, kind), sp = waiting[i], lefts[j]
+                    if "right" in sp["open"]:
+                        here.setdefault(part, []).append((a, kind))
+                    else:
+                        self._join_kind(a, note[sp["mark"]][1], kind, part)
+                for j, sp in enumerate(lefts):
+                    if j not in {j2 for _, j2 in paired}:
                         self.flag(
                             "curve",
                             f"page {page.k + 1}: curve {sp['mark']} continues "
                             "from no curve of the system before",
                             part,
                         )
-                        continue
-                    a, kind = waiting.pop(pick)
-                    if "right" in sp["open"]:
-                        here.setdefault(part, []).append((a, kind))
-                    else:
-                        self._join_kind(a, b, kind, part)
-                for a, _ in waiting:
-                    self._unresolved(a, "a curve", part)
+                for i, (a, _) in enumerate(waiting):
+                    if i not in {i2 for i2, _ in paired}:
+                        self._unresolved(a, "a curve", part)
                 for sp in spans:
                     if "left" in sp["open"]:
                         continue
@@ -706,13 +906,9 @@ class _Builder:
         for i, (a, _, c, csm) in enumerate(waiting):
             for j, m in enumerate(lefts):
                 b = self._attach(page, sm, m, "right") if "right" not in m["open"] else None
-                same = a is not None and b is not None and a.d == b.d
-                cands.append((0 if same else 1, abs(rel(csm, c, 3) - rel(sm, m, 0)), i, j))
-        cands.sort()
+                cands.append(((*_fit(a, b), abs(rel(csm, c, 3) - rel(sm, m, 0))), i, j))
         used_i, used_j, out = set(), set(), []
-        for _, _, i, j in cands:
-            if i in used_i or j in used_j:
-                continue
+        for i, j in self._assign(cands, page, sm.staff["id"]):
             used_i.add(i)
             used_j.add(j)
             out.append((waiting[i], lefts[j]))
@@ -726,6 +922,34 @@ class _Builder:
                     f"page {page.k + 1} staff {sm.staff['id']}: curve {m['id']} "
                     "continues from no curve of the system before",
                 )
+        return out
+
+    def _assign(self, cands: list, page: Page, staff: str) -> list:
+        """Pairs (i, j) of curves that leave a system and curves that enter the next, best
+        key first, each curve once. When another free pairing has the same key up to its last
+        element (the tie-breaker), the choice is flagged."""
+        cands.sort(key=lambda t: t[0])
+        used_i, used_j, out = set(), set(), []
+        for key, i, j in cands:
+            if i in used_i or j in used_j:
+                continue
+            rivals = [
+                (k2, i2, j2)
+                for k2, i2, j2 in cands
+                if (i2 == i) != (j2 == j)
+                and i2 not in used_i
+                and j2 not in used_j
+                and k2[:-1] == key[:-1]
+            ]
+            if rivals and key[0] == 0:
+                self.flag(
+                    "tie",
+                    f"page {page.k + 1} staff {staff}: a tie across the system break has "
+                    "several plausible continuations; took the first",
+                )
+            used_i.add(i)
+            used_j.add(j)
+            out.append((i, j))
         return out
 
     def _attach(self, page: Page, sm, c: dict, side: str) -> Nt | None:
@@ -749,8 +973,9 @@ class _Builder:
     def _near(self, page: Page, sm, c: dict, side: str) -> list:
         """Notes at the left or right end of a curve, nearest first: the end lies beside or
         over the extent of the note's event (noteheads and stem: a slur may end at the tip of
-        the stem); events as near as each other within half a staff space are ordered by the
-        height of the notehead (in a chord, or against another voice's note in the column)."""
+        the stem), nearest by twice the horizontal distance to the notehead plus the height
+        above or below the event; events as near as each other within half a staff space are
+        ordered by the height of the notehead (in a chord, or against another voice's note)."""
         p = c["geometry"]["points"][0 if side == "left" else 3]
         s = sm.space
         out = []
@@ -759,42 +984,69 @@ class _Builder:
             dx = max(x0 - p[0], p[0] - x1, 0)
             dy = max(y0 - p[1], p[1] - y1, 0)
             if dx < 1.5 * s and dy < 4 * s:
-                head_dy = abs((nt.head["box"][1] + nt.head["box"][3]) / 2 - p[1])
-                out.append((int((dx + dy) / (s / 2)), head_dy, nt))
+                # horizontal distance to the notehead counts double: an end over a stem tip
+                # is far from the head in height, not in width
+                hx = max(nt.head["box"][0] - p[0], p[0] - nt.head["box"][2], 0)
+                out.append((int((2 * hx + dy) / (s / 2)), _head_dy(nt, p), nt))
         out.sort(key=lambda t: t[:2])
         return [t[2] for t in out]
 
     def _prefer_tie(self, page, sm, c, a, b):
-        """Between two chords, the pair of their noteheads that a tie joins, if there is one."""
-        if a is None or b is None or a.d == b.d:
+        """Between two chords, the pair of their noteheads that the curve joins as a tie: of the
+        pairs that pass the tie test, the one whose heads lie nearest its ends. Two pairs about
+        as near (within half a staff space) are flagged."""
+        if a is None or b is None:
             return a, b
-        lefts = [x for x in self._near(page, sm, c, "left") if x.ev is a.ev]
-        rights = [y for y in self._near(page, sm, c, "right") if y.ev is b.ev]
         p0, p3 = c["geometry"]["points"][0], c["geometry"]["points"][3]
-        for x, y in itertools.product(lefts, rights):
-            if self._is_tie(x, y, p0, p3, sm.space):
-                return x, y
-        return a, b
+        pairs = []
+        for x, y in itertools.product(a.ev.notes, b.ev.notes):
+            if (
+                x.head is not None
+                and y.head is not None
+                and self._is_tie(x, y, p0, p3, sm.space)[0]
+            ):
+                pairs.append((_head_dy(x, p0) + _head_dy(y, p3), x, y))
+        if not pairs:
+            return a, b
+        pairs.sort(key=lambda t: t[0])
+        if len(pairs) > 1 and pairs[1][0] - pairs[0][0] < sm.space / 2:
+            self.flag(
+                "tie",
+                f"page {page.k + 1}: curve {c['id']} could tie "
+                + " or ".join(f"{step_octave(x.d)}" for _, x, _ in pairs[:2])
+                + " of the chord; took the nearer",
+                a.ev.part,
+                a.ev.bar,
+            )
+        return pairs[0][1], pairs[0][2]
 
-    def _is_tie(self, a: Nt, b: Nt, p0, p3, space: float) -> bool:
-        """A curve is a tie when it joins two consecutive notes (not grace notes) of the same
-        written step and hugs both noteheads: each end lies within a staff space of its
-        notehead's facing side, and beside the notehead (right of the first, left of the
-        second) or level with it. A slur over the same two notes attaches above or below
-        them. On seven rendered training scores (663 ties and 581 slurs between two notes of the
-        same step) no slur passed the test and 8 ties failed it."""
+    def _is_tie(self, a: Nt, b: Nt, p0, p3, space: float) -> tuple:
+        """(is a tie, decided near a threshold). A curve is a tie when it joins two consecutive
+        notes (not grace notes) of the same written step and hugs both noteheads: each end lies
+        less than a staff space before and 1.5 after its notehead's facing side, less than 1.2
+        staff spaces above or below the head's centre, and beside the head (right of the first,
+        left of the second) or level with it (within 0.9 spaces). A slur over the same two
+        notes attaches above or below them. On seven rendered training scores (663 ties and
+        581 slurs between two notes of the same step) no slur passed the test and 8 ties
+        failed it. A measure within 0.1 staff space of a threshold makes the decision close."""
         if a.d != b.d or a.ev.grace or b.ev.grace or a.tie_to or b.tied_from:
-            return False
+            return False, False
         if not self._consecutive(a, b):
-            return False
+            return False, False
+        tie, close = True, False
         for nt, p, side in ((a, p0, "left"), (b, p3, "right")):
             x0, y0, x1, y1 = nt.head["box"]
             out = (p[0] - x1 if side == "left" else x0 - p[0]) / space  # > 0: beside the head
-            if not -1 < out < 1.5:
-                return False
-            if not (out > -0.1 or abs(p[1] - (y0 + y1) / 2) < 0.9 * space):
-                return False
-        return True
+            dy = abs(p[1] - (y0 + y1) / 2) / space
+            beside, level = out > -0.1, dy < 0.9
+            tie = tie and -1 < out < 1.5 and dy < 1.2 and (beside or level)
+            # the thresholds that decide this end
+            near = [abs(out + 1), abs(out - 1.5)]
+            near += [abs(dy - 1.2)] if beside else [abs(dy - 0.9)]
+            if not level:
+                near.append(abs(out + 0.1))
+            close = close or min(near) < 0.1
+        return tie, close
 
     def _consecutive(self, a: Nt, b: Nt) -> bool:
         ea, eb = a.ev, b.ev
@@ -815,7 +1067,16 @@ class _Builder:
                 (a or b).ev.bar if (a or b) else None,
             )
             return
-        if self._is_tie(a, b, p0, p3, space):
+        tie, close = self._is_tie(a, b, p0, p3, space)
+        if close:
+            self.flag(
+                "tie",
+                f"note {a.src}: a curve near the line between tie and slur, taken as a "
+                + ("tie" if tie else "slur"),
+                part,
+                a.ev.bar,
+            )
+        if tie:
             a.tie_to, b.tied_from = b, a
             return
         self.spans.append({"kind": "slur", "part": part, "start": a, "end": b})
@@ -846,7 +1107,8 @@ class _Builder:
                         (
                             x
                             for later in evs[i + 1 :]
-                            if later.e["voice"] == ev.e["voice"] and later.onset >= ev.end
+                            if later.e["voice"] == ev.e["voice"]
+                            and (later.bar, later.onset) >= (ev.bar, ev.end)
                             for x in later.notes
                             if x.d == nt.d and x.tied_from is None
                         ),
@@ -867,26 +1129,36 @@ class _Builder:
                 keys = [(c[0], c[2]["fifths"]) for c in m["changes"] if c[1] == "key"]
                 fifths = next((f for o, f in keys if o == 0), fifths)
                 acc = Bar(fifths)
-                # grace notes come before the note they precede; the accidentals printed at
-                # one onset hold for every voice there
-                times = sorted({(ev.onset, not ev.grace) for ev in m["events"]})
-                for onset, main in times:
+                for onset, group in _written_order(m["events"]):
                     for o, f in keys:
                         if 0 < o <= onset and acc.fifths != f:
                             acc.fifths, acc.memory = f, {}
-                    notes = [
-                        nt
-                        for ev in m["events"]
-                        if (ev.onset, not ev.grace) == (onset, main)
-                        for nt in ev.notes
-                    ]
-                    for nt in sorted(notes, key=lambda nt: (nt.printed is None, nt.d)):
+                    for nt in sorted(group, key=lambda nt: (nt.printed is None, nt.d)):
                         tied = nt.tied_from
-                        if nt.position is None:
-                            nt.alter = nt.printed
+                        if tied is not None and nt.printed is not None and nt.printed != tied.alter:
+                            self._untie(tied, nt)
+                            tied = None
+                        if nt.given_alter is not None:
+                            nt.alter = nt.given_alter
+                            if nt.printed is not None:
+                                acc.memory[nt.d] = nt.printed
                         else:
                             nt.alter = acc.alter(nt.d, nt.printed, tied and tied.alter)
-                fifths = acc.fifths
+                # a key signature printed after the last note holds from the next bar
+                fifths = keys[-1][1] if keys else acc.fifths
+
+    def _untie(self, a: Nt, b: Nt) -> None:
+        """A tie whose second note prints an accidental the first note does not have joins
+        two pitches: kept as a slur, flagged."""
+        a.tie_to, b.tied_from = None, None
+        self.spans.append({"kind": "slur", "part": a.ev.part, "start": a, "end": b})
+        self.flag(
+            "tie",
+            f"note {b.src} prints an accidental that differs from the note tied to it; "
+            "taken as a slur",
+            a.ev.part,
+            b.ev.bar,
+        )
 
     # ---- hairpins, octave lines, endings ------------------------------------------------------
     def _lines(self) -> None:
@@ -966,7 +1238,7 @@ class _Builder:
             self.endings[-1]["last"] = last
             return
         text = (line.label or "").strip()
-        numbers = [int(n) for n in re.findall(r"\d+", text) if int(n) > 0]
+        numbers = _ending_numbers(text)
         if not numbers:
             self.flag("ending", f"volta bracket over bar {first} has no number", bar=first)
         self.endings.append({"numbers": numbers, "text": text, "first": first, "last": last})
@@ -1143,6 +1415,56 @@ def _end_of(evs: list) -> Fraction:
     return max((ev.end for ev in evs), default=Fraction(0))
 
 
+TREBLE = {"sign": "G", "line": 2, "octave": 0}
+
+
+def _new_part_id(ids: list) -> str:
+    k = len(ids) + 1
+    while f"P{k}" in ids:
+        k += 1
+    return f"P{k}"
+
+
+def _ending_numbers(text: str) -> list:
+    """The passes a volta bracket's printed text names, from 1: "1.", "1, 2.", "1-3" (a range
+    with a hyphen or a dash)."""
+    out = []
+    for a, b in re.findall(r"(\d+)\.?(?:\s*[-\u2013\u2014]\s*(\d+))?", text):
+        lo, hi = int(a), int(b or a)
+        out += [n for n in range(lo, hi + 1) if n > 0 and n not in out]
+    return out
+
+
+def _written_order(events: list) -> list:
+    """(onset, notes) groups of a bar in the order they are read: by onset; at one onset the
+    grace notes first, one at a time from left to right, then the other notes together (an
+    accidental printed at one onset holds for every voice there)."""
+    order = sorted(
+        enumerate(events),
+        key=lambda t: (t[1].onset, not t[1].grace, t[1].x if t[1].x is not None else 0, t[0]),
+    )
+    groups: list = []
+    for _, ev in order:
+        if not ev.grace and groups and groups[-1][0] == (ev.onset, False):
+            groups[-1][1].extend(ev.notes)
+        else:
+            groups.append([(ev.onset, ev.grace), list(ev.notes)])
+    return [(key[0], notes) for key, notes in groups]
+
+
+def _fit(a: Nt | None, b: Nt | None) -> tuple:
+    """How well a curve leaving a system at note a continues to note b on the next: same
+    written step, same voice, no clash of printed accidentals; 0 is better on each."""
+    if a is None or b is None:
+        return (1, 1, 1)
+    clash = a.printed is not None and b.printed is not None and a.printed != b.printed
+    return (int(a.d != b.d), int(a.ev.e["voice"] != b.ev.e["voice"]), int(clash))
+
+
+def _head_dy(nt: Nt, p) -> float:
+    return abs((nt.head["box"][1] + nt.head["box"][3]) / 2 - p[1])
+
+
 def _pitch_order(nt: Nt) -> tuple:
     """Notes of a chord low to high, a lower step first between enharmonic notes."""
     return nt.d, nt.alter
@@ -1183,17 +1505,3 @@ def _span_end(at) -> dict:
     if isinstance(at, Nt):
         return {"bar": at.ev.bar, "onset": str(at.ev.onset), "note": at.id}
     return {"bar": at[0], "onset": str(at[1]), "note": None}
-
-
-def _name_key(name: str | None) -> tuple | None:
-    """(instrument, number) of an instrument name, such as ("violin", 2) for "Vl. II"."""
-    if not name:
-        return None
-    tokens = re.findall(r"[a-z]+|\d+", name.lower())
-    if not tokens:
-        return None
-    instrument = FAMILY_NAMES.get(tokens[0], tokens[0])
-    number = next(
-        (int(t) if t.isdigit() else ROMAN[t] for t in tokens[1:] if t.isdigit() or t in ROMAN), None
-    )
-    return instrument, number

@@ -131,8 +131,10 @@ def _signs_and_spans(layout, events, symbols, truth, ties, by_id) -> None:
                     "kind": kind,
                     "onset": str(min((o for x, o in placed if x > sx), default=end)),
                     "value": value,
+                    "marks": ids,
                 }
-                for sx, kind, value in mk.signs(sm, marks, linked)
+                for sx, kind, value, ids in mk.signs(sm, marks, linked)
+                if value is not None
             ]
             spans = []
             for m in marks:

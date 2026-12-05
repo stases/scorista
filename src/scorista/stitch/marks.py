@@ -29,6 +29,7 @@ class StaffMarks:
 
     staff: dict
     marks: list = field(default_factory=list)
+    problems: list = field(default_factory=list)  # marks not read, for the caller to flag
 
     def y(self, line: int, x: float) -> float:
         return geo.line_y(self.staff["lines"][line], x)
@@ -47,14 +48,17 @@ class StaffMarks:
         return self.y(0, x) <= y <= self.y(4, x)
 
 
-def by_staff(layout: dict, symbols: dict) -> dict:
-    """staff id -> StaffMarks, marks sorted by the left edge of their box."""
+def by_staff(layout: dict, symbols: dict, problems: list | None = None) -> dict:
+    """staff id -> StaffMarks, marks sorted by the left edge of their box. A mark that names
+    a staff the layout does not have is left out and reported in `problems`."""
     out = {st["id"]: StaffMarks(st) for s in layout["systems"] for st in s["staves"]}
     for m in symbols["marks"]:
         if m["staff"] is None:
             continue
         if m["staff"] not in out:
-            raise StitchError(f"mark {m['id']} names staff {m['staff']}, not in the layout")
+            if problems is not None:
+                problems.append(f"mark {m['id']} names staff {m['staff']}, not in the layout")
+            continue
         out[m["staff"]].marks.append(m)
     for sm in out.values():
         sm.marks.sort(key=lambda m: (m["box"][0], m["box"][1]))
@@ -64,8 +68,12 @@ def by_staff(layout: dict, symbols: dict) -> dict:
 def signs(sm: StaffMarks, marks: list, linked: set) -> list:
     """The clefs, key signature and time signature among `marks` (one cell of the staff, and
     for the first cell of a system also the marks of the staff's leading region), as
-    (x, kind, value) with score.json change values. Accidentals linked to a note are not signs;
-    the other accidentals with a position form the key signature."""
+    (x, kind, value, mark ids) with score.json change values. Accidentals linked to a note
+    are not signs; the other accidentals with a position form the key signature (naturals
+    that cancel the key before are dropped). What cannot be read (sharps and flats in one
+    signature, an unknown clef, a time signature that is not two numbers) is left out and
+    reported in `sm.problems`; an unread key signature stays as a sign with value None, so
+    that the key before is known to hold."""
     out = []
     key = [
         m
@@ -75,16 +83,28 @@ def signs(sm: StaffMarks, marks: list, linked: set) -> list:
     if key:
         shapes = {m["cls"].split(".")[1] for m in key}
         if shapes - {"sharp", "flat", "natural"} or {"sharp", "flat"} <= shapes:
-            raise StitchError(f"key signature of {sorted(shapes)} on staff {sm.staff['id']}")
-        n = sum(1 for m in key if m["cls"].split(".")[1] != "natural")
-        fifths = n if "sharp" in shapes else -n
-        out.append((key[0]["box"][0], "key", {"fifths": fifths}))
+            sm.problems.append(
+                f"key signature of {sorted(shapes)} on staff {sm.staff['id']} at x "
+                f"{key[0]['box'][0]:.0f}: not read, the key before holds"
+            )
+            out.append((key[0]["box"][0], "key", None, [m["id"] for m in key]))  # unread
+        else:
+            n = sum(1 for m in key if m["cls"].split(".")[1] != "natural")
+            fifths = n if "sharp" in shapes else -n
+            out.append((key[0]["box"][0], "key", {"fifths": fifths}, [m["id"] for m in key]))
     for m in marks:
         if family(m["cls"]) == "clef":
-            out.append((m["box"][0], "clef", clef_of_mark(m["cls"], m["position"])))
+            try:
+                value = clef_of_mark(m["cls"], m["position"])
+            except StitchError as e:
+                sm.problems.append(f"{e}; not read")
+                continue
+            out.append((m["box"][0], "clef", value, [m["id"]]))
     digits = [m for m in marks if family(m["cls"]) == "timesig" and sm.inside(m)]
     for column in _columns(digits):
-        out.append((column[0]["box"][0], "time", _time(sm, column)))
+        value = _time(sm, column)
+        if value is not None:
+            out.append((column[0]["box"][0], "time", value, [m["id"] for m in column]))
     return sorted(out, key=lambda s: s[0])
 
 
@@ -97,7 +117,8 @@ def multirest_count(sm: StaffMarks, marks: list) -> int | None:
         return None
     text = "".join(m["cls"].split(".")[1] for m in sorted(digits, key=lambda m: m["box"][0]))
     if not text.isdigit():
-        raise StitchError(f"multi-bar rest number {text!r} on staff {sm.staff['id']}")
+        sm.problems.append(f"multi-bar rest number {text!r} on staff {sm.staff['id']}; not read")
+        return None
     return int(text)
 
 
@@ -112,7 +133,7 @@ def _columns(digits: list) -> list:
     return cols
 
 
-def _time(sm: StaffMarks, column: list) -> dict:
+def _time(sm: StaffMarks, column: list) -> dict | None:
     shapes = [m["cls"].split(".")[1] for m in column]
     if len(column) == 1 and shapes[0] in TIME_SYMBOLS:
         beats, beat_type = TIME_SYMBOLS[shapes[0]]
@@ -124,7 +145,8 @@ def _time(sm: StaffMarks, column: list) -> dict:
         m["cls"].split(".")[1] for m in sorted(column, key=lambda m: m["box"][0]) if not sm.above(m)
     )
     if not (top.isdigit() and bottom.isdigit()) or int(top) < 1 or int(bottom) < 1:
-        raise StitchError(f"time signature {top!r}/{bottom!r} on staff {sm.staff['id']}")
+        sm.problems.append(f"time signature {top!r}/{bottom!r} on staff {sm.staff['id']}; not read")
+        return None
     return {"beats": int(top), "beat_type": int(bottom)}
 
 
@@ -148,7 +170,8 @@ def hairpins(sm: StaffMarks) -> list:
             continue
         kind = {"hairpin.cresc": "cresc", "hairpin.dim": "dim"}.get(m["cls"])
         if kind is None:
-            raise StitchError(f"hairpin class {m['cls']}")
+            sm.problems.append(f"hairpin class {m['cls']}; not read")
+            continue
         out.append(
             Line(
                 kind,
@@ -172,13 +195,14 @@ def octave_lines(sm: StaffMarks) -> list:
         if m["cls"] == "octave.8":
             line = next((x for x in marks[k + 1 :] if x["cls"] == "octave.line"), None)
             if line is None:
-                raise StitchError(f"octave mark {m['id']} on staff {sm.staff['id']} has no line")
+                sm.problems.append(f"octave mark {m['id']} on staff {sm.staff['id']} has no line")
+                continue
             continued = k > 0 and marks[k - 1]["cls"] == "octave.paren.left"
             hook = line["box"][3] - line["box"][1] > sm.space / 2
             kind = "8va" if centre(m)[1] < sm.y(0, centre(m)[0]) else "8vb"
             out.append(Line(kind, sm.staff["id"], m["box"][0], line["box"][2], continued, not hook))
         elif m["cls"] not in ("octave.line", "octave.paren.left", "octave.paren.right"):
-            raise StitchError(f"octave class {m['cls']} is not handled")
+            sm.problems.append(f"octave class {m['cls']} is not handled; not read")
     return out
 
 

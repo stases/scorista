@@ -20,6 +20,8 @@ import re
 import xml.etree.ElementTree as ET
 from fractions import Fraction
 
+from ..stitch.names import is_transposing
+
 TYPES = [
     ("breve", Fraction(2)),
     ("whole", Fraction(1)),
@@ -69,6 +71,26 @@ def notated(duration: Fraction) -> tuple | None:
     return None
 
 
+def pieces(duration: Fraction) -> list:
+    """A duration as note values that each have a notated form, longest first: itself when
+    it has one, else its binary parts (in a tuplet when its denominator needs one)."""
+    if notated(duration) is not None:
+        return [duration]
+    for ratio in [None, *TUPLETS]:
+        normal = 2 ** int(math.log2(ratio)) if ratio else 1
+        scaled = duration * (ratio or 1) / normal
+        if scaled.denominator & (scaled.denominator - 1) or scaled > 8:
+            continue
+        out, rest = [], scaled
+        for _, value in TYPES:
+            while rest >= value:
+                out.append(value * normal / (ratio or 1))
+                rest -= value
+        if rest == 0:
+            return out
+    raise ExportError(f"no note values write a duration of {duration}")
+
+
 def musicxml(score: dict) -> str:
     """Partwise MusicXML 4.0 of a score model (score.json)."""
     return _Writer(score).write()
@@ -83,11 +105,12 @@ def _sub(parent, tag, text=None, **attrib):
 
 class _Writer:
     def __init__(self, score: dict):
-        transposing = [f for f in score.get("flags", []) if f["kind"] == "transposition"]
+        transposing = [f["detail"] for f in score.get("flags", []) if f["kind"] == "transposition"]
+        transposing += [repr(p["name"]) for p in score["parts"] if is_transposing(p["name"])]
         if transposing:
             raise ExportError(
                 "the score model holds written pitches and no transposition: "
-                + "; ".join(f["detail"] for f in transposing)
+                + "; ".join(transposing)
             )
         self.score = score
         self.bars = score["bars"]
@@ -219,6 +242,8 @@ class _Writer:
         self.ids = {}
         for k, p in enumerate(self.parts):
             pid = p["id"] if NCNAME.fullmatch(p["id"]) else f"P{k + 1}"
+            while pid in self.ids.values():  # unique XML ids, also for ids such as "1", "P1"
+                pid = f"{pid}_{k + 1}"
             self.ids[p["id"]] = pid
             sp = _sub(plist, "score-part", id=pid)
             _sub(sp, "part-name", p["name"] or "")
@@ -241,8 +266,8 @@ class _Writer:
     def _measure(self, part_el, part: str, bar: dict, endings: dict) -> None:
         b = bar["index"]
         m = self.measures.get((part, b))
-        if m is None:
-            raise ExportError(f"part {part} has no bar {b}")
+        if m is None or not m["events"]:
+            raise ExportError(f"part {part} has no events in bar {b}")
         attrib = (
             {"number": bar["number"]}
             if bar["number"]
@@ -282,10 +307,6 @@ class _Measure:
         self.bar = m["bar"]
         self.time = w.time_at[(part, m["bar"])]
         self.time_length = Fraction(self.time["beats"], self.time["beat_type"]) if self.time else 0
-        self.length = max(
-            Fraction(e["onset"]) + (0 if e["grace"] else Fraction(e["duration"]))
-            for e in m["events"]
-        )
 
     def write(self) -> None:
         m = self.m
@@ -397,60 +418,57 @@ class _Measure:
             _sub(d, "offset", offset)
 
     def _event(self, e: dict) -> None:
+        """One event; a duration no single note value writes is written as tied notes (rests
+        as successive rests), each with its type."""
         dur = Fraction(e["duration"])
-        # a rest alone in its voice that fills the bar is a whole-bar rest: as long as the time
-        # signature says, or in a short bar as long as its longest voice when no note value
-        # writes that length
+        # a rest alone in its voice that lasts the bar's time signature is a whole-bar rest
         alone = sum(1 for x in self.m["events"] if x["voice"] == e["voice"]) == 1
         whole_bar = (
             e["kind"] == "rest"
             and alone
             and Fraction(e["onset"]) == 0
-            and (
-                dur == self.time_length
-                or self.m.get("multirest")
-                or (dur == self.length and notated(dur) is None)
-            )
+            and (dur == self.time_length or bool(self.m.get("multirest")))
         )
-        if not whole_bar:
-            form = notated(dur)
-        notes = e["notes"] or [None]
-        for k, n in enumerate(notes):
-            el = _sub(self.el, "note", **({} if e["visible"] else {"print-object": "no"}))
-            if e["grace"]:
-                _sub(el, "grace")
-            if k:
-                _sub(el, "chord")
-            if n is None:
-                _sub(el, "rest", **({"measure": "yes"} if whole_bar else {}))
-            else:
-                self._pitch(el, e, n)
+        segments = [dur] if whole_bar or e["grace"] else pieces(dur)
+        for si, seg in enumerate(segments):
+            first, last = si == 0, si == len(segments) - 1
+            form = None if whole_bar else notated(seg)
+            for k, n in enumerate(e["notes"] or [None]):
+                el = _sub(self.el, "note", **({} if e["visible"] else {"print-object": "no"}))
+                if e["grace"]:
+                    _sub(el, "grace")
+                if k:
+                    _sub(el, "chord")
+                if n is None:
+                    _sub(el, "rest", **({"measure": "yes"} if whole_bar else {}))
+                else:
+                    self._pitch(el, e, n)
+                if not e["grace"]:
+                    _sub(el, "duration", self._ticks(seg))
+                ties = []
+                if n is not None and (not first or n["id"] in self.w.tie_stops):
+                    ties.append("stop")
+                if n is not None and (not last or n["id"] in self.w.tie_to):
+                    ties.append("start")
+                for t in ties:
+                    _sub(el, "tie", type=t)
+                _sub(el, "voice", e["voice"])
+                if form is not None:
+                    _sub(el, "type", form[0])
+                    for _ in range(form[1]):
+                        _sub(el, "dot")
+                if first and n is not None and n.get("accidental"):
+                    _sub(el, "accidental", n["accidental"])
+                if form is not None and form[2] and not e["grace"]:
+                    tm = _sub(el, "time-modification")
+                    _sub(tm, "actual-notes", form[2][0])
+                    _sub(tm, "normal-notes", form[2][1])
+                if first and k == 0:
+                    for b in e.get("beams", []):
+                        _sub(el, "beam", b["value"], number=b["level"])
+                self._notations(el, e if first and k == 0 else None, n if first else None, ties)
             if not e["grace"]:
-                _sub(el, "duration", self._ticks(dur))
-            ties = []
-            if n is not None and n["id"] in self.w.tie_stops:
-                ties.append("stop")
-            if n is not None and n["id"] in self.w.tie_to:
-                ties.append("start")
-            for t in ties:
-                _sub(el, "tie", type=t)
-            _sub(el, "voice", e["voice"])
-            if not whole_bar and form is not None:
-                _sub(el, "type", form[0])
-                for _ in range(form[1]):
-                    _sub(el, "dot")
-            if n is not None and n.get("accidental"):
-                _sub(el, "accidental", n["accidental"])
-            if not whole_bar and form is not None and form[2] and not e["grace"]:
-                tm = _sub(el, "time-modification")
-                _sub(tm, "actual-notes", form[2][0])
-                _sub(tm, "normal-notes", form[2][1])
-            if k == 0:
-                for b in e.get("beams", []):
-                    _sub(el, "beam", b["value"], number=b["level"])
-            self._notations(el, e if k == 0 else None, n, ties)
-        if not e["grace"]:
-            self.pos += self._ticks(dur)
+                self.pos += self._ticks(seg)
 
     def _pitch(self, el, e, n) -> None:
         octave = n["octave"]

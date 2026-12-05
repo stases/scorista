@@ -271,13 +271,15 @@ def test_transposing_instrument_is_flagged():
     assert [x["part"] for x in score["flags"] if x["kind"] == "transposition"] == ["P1"]
 
 
-def test_note_without_notehead_or_pitch_raises():
+def test_note_without_notehead_or_pitch_is_left_out_and_flagged():
     f = files()
     pages = [truth_input.prepare(*(f[k] for k in truth_input.FILES))]
-    note = pages[0][1]["cells"][0]["events"][0]["notes"][0]
-    note["head"] = note["position"] = None
-    with pytest.raises(StitchError):
-        build_score(copy.deepcopy(pages), "trio")
+    event = pages[0][1]["cells"][0]["events"][0]
+    event["notes"][0]["head"] = event["notes"][0]["position"] = None
+    score = build_score(copy.deepcopy(pages), "trio")
+    first = score["measures"][0]["events"][0]
+    assert (first["kind"], first["notes"]) == ("rest", [])
+    assert any(x["kind"] == "note" for x in score["flags"])
 
 
 def test_fractions_stay_exact():
