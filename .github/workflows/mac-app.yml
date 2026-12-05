@@ -54,9 +54,7 @@ jobs:
         uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
-          cache-dependency-glob: |
-            uv.lock
-            packaging/**
+          cache-dependency-glob: packaging/engine/requirements.txt
 
       - id: electron-cache
         uses: actions/cache@v6
@@ -65,6 +63,12 @@ jobs:
             ~/Library/Caches/electron
             ~/Library/Caches/electron-builder
           key: electron-${{ runner.os }}-${{ hashFiles('app/package-lock.json') }}
+
+      - id: python-cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/scorista-engine-build
+          key: engine-python-${{ hashFiles('packaging/engine/build.sh') }}
 
       - id: build
         run: packaging/ci/step.sh build packaging/build-mac.sh --dmg

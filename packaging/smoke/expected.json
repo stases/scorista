@@ -1,15 +1,27 @@
 {
- "fake": {
-  "musicxml": {
-   "parts": 3,
-   "measures": [
-    6,
-    6,
-    6
-   ],
-   "notes": 46,
-   "rests": 1,
-   "sha256": "ad3e880ebc50056856748a9a41145d18d15f0c4538e7c39dd565af27e5913b19"
-  }
+ "models": {
+  "layout": "layout-pages-v1-inked-yolo26s-best layout-pages-v1-inked-yolo26s after 59 epochs",
+  "reader": "reader-v2-a-e020-last reader-v2-a after 20 epochs"
+ },
+ "page.png": {
+  "parts": 3,
+  "measures": [
+   6,
+   6,
+   6
+  ],
+  "notes": 46,
+  "rests": 1
+ },
+ "pages.pdf": {
+  "parts": 4,
+  "measures": [
+   43,
+   43,
+   43,
+   43
+  ],
+  "notes": 499,
+  "rests": 159
  }
 }

@@ -36,7 +36,7 @@ engine)
   mkdir -p "$build/Smoke Test"
   ditto "$build/Scorista.app" "$copy"
   python3 "$root/packaging/smoke/smoke.py" --engine "$copy/Contents/Resources/engine" \
-    --out "$results" --fake || bad "smoke.py"
+    --models "$copy/Contents/Resources/models" --out "$results" --coreml || bad "smoke.py"
   codesign --verify --deep --strict --verbose=2 "$copy" > "$results/codesign-after-run.txt" 2>&1 \
     && check "signature of the copy still verifies after the engine ran" \
     || bad "signature of the copy broken after the engine ran (the engine wrote into the app)"

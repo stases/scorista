@@ -7,7 +7,8 @@
 # from the inside out, then the install or the disk image. The GitHub workflow
 # .github/workflows/mac-app.yml runs this same script with --dmg.
 #
-# Needs: a Mac with Apple silicon, git, Node.js 22 or later with npm, uv.
+# Needs: a Mac with Apple silicon, git, Node.js 22 or later with npm, uv; the network (models
+# branch, npm packages, the engine's Python and wheels). The app runs on macOS 15 or later.
 set -euo pipefail
 
 mode=install
@@ -30,40 +31,22 @@ rm -rf "$out"
 mkdir -p "$out"
 
 stage "models: the models branch"
-# Stand-in until the models branch exists: an app without models (the engine then runs --fake).
-if git -C "$root" fetch --depth 1 origin models; then
-  mkdir -p "$out/models"
-  git -C "$root" archive FETCH_HEAD | tar -x -C "$out/models"
-  cat "$out/models/manifest.json"
-else
-  echo "no models branch on origin: building without models"
-fi
+git -C "$root" fetch --depth 1 origin +refs/heads/models:refs/remotes/origin/models
+mkdir -p "$out/models"
+git -C "$root" archive origin/models | tar -x -C "$out/models"
+node -e '
+const fs = require("fs"), path = require("path"), crypto = require("crypto");
+const dir = process.argv[1];
+const manifest = JSON.parse(fs.readFileSync(path.join(dir, "manifest.json")));
+for (const kind of ["layout", "reader"]) {
+  const m = manifest[kind];
+  const sha = crypto.createHash("sha256").update(fs.readFileSync(path.join(dir, m.file))).digest("hex");
+  if (sha !== m.sha256) throw new Error(`${m.file}: sha256 ${sha}, the manifest says ${m.sha256}`);
+  console.log(`${kind}: ${m.name} ${m.version}, ${m.file} matches its sha256`);
+}' "$out/models"
 
-stage "engine"
-# Stand-in until packaging/engine/build.sh lands: a relocatable Python from uv with the
-# service's dependencies and the source tree on its path.
-engine_standin() {
-  local dest=$1 tmp site
-  tmp=$(mktemp -d)
-  UV_PYTHON_INSTALL_DIR="$tmp" uv python install 3.12
-  mkdir -p "$dest/bin" "$dest/app/tests/data/fixtures"
-  mv "$(find "$tmp" -mindepth 1 -maxdepth 1 -type d -name 'cpython-3.12*' | head -1)" "$dest/python"
-  uv pip install --python "$dest/python/bin/python3" --system --break-system-packages \
-    numpy==2.5.5 pillow==13.0.0 lxml==6.2.1 opencv-python-headless==5.1.0.95 pymupdf==1.28.2
-  cp -R "$root/src" "$dest/app/src"
-  cp -R "$root/tests/data/fixtures/trio" "$dest/app/tests/data/fixtures/trio"
-  site=$("$dest/python/bin/python3" -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')
-  echo "../../../../app/src" > "$site/scorista.pth"
-  "$dest/python/bin/python3" -m compileall -q "$dest/app/src" "$site"
-  cat > "$dest/bin/scorista-engine" <<'EOF'
-#!/bin/sh
-here=$(cd "$(dirname "$0")/.." && pwd -P)
-exec "$here/python/bin/python3" -I -B -m scorista.service "$@"
-EOF
-  chmod +x "$dest/bin/scorista-engine"
-  rm -rf "$tmp"
-}
-engine_standin "$out/engine"
+stage "engine: packaging/engine/build.sh"
+"$root/packaging/engine/build.sh" "$out/engine" --platform macos-arm64
 
 stage "app: npm ci, build, electron-builder"
 rm -rf "$root/app/release"
@@ -77,20 +60,19 @@ ditto "$(ls -d "$root"/app/release/mac*/Scorista.app)" "$app"
 
 stage "resources: engine and models into the app"
 ditto "$out/engine" "$app/Contents/Resources/engine"
-if [[ -d $out/models ]]; then
-  ditto "$out/models" "$app/Contents/Resources/models"
-fi
+ditto "$out/models" "$app/Contents/Resources/models"
 
 stage "sign: ad hoc, from the inside out"
 # Every Mach-O file, deepest path first; then the nested bundles (frameworks, helper apps),
 # deepest first; then the app. Nothing in the app may change after this.
+xattr -cr "$app"
 find "$app/Contents" -type f -print0 \
   | xargs -0 file -N -F $'\t' \
   | awk -F '\t' '$2 ~ /Mach-O/ && $1 !~ /\(for architecture / {print $1}' \
   | awk -F / '{print NF "\t" $0}' | sort -rn -k1,1 | cut -f2- > "$out/macho.txt"
 echo "$(wc -l < "$out/macho.txt" | tr -d ' ') Mach-O files"
 while IFS= read -r file; do
-  codesign --force --sign - "$file"
+  codesign --force --sign - --timestamp=none "$file"
 done < "$out/macho.txt"
 find "$app/Contents" -depth -type d \( -name '*.framework' -o -name '*.app' \) -print0 \
   | while IFS= read -r -d '' bundle; do codesign --force --sign - "$bundle"; done
