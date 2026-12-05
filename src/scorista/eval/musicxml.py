@@ -198,16 +198,16 @@ def _note(el, events, last, pos, exact, divisions, where, problems):
         if tm is not None and not grace:
             dur = dur * int(_text(tm, "normal-notes")) / int(_text(tm, "actual-notes"))
     here = Fraction(pos, 4 * divisions)
-    onset, steps = exact.get(voice, (None, 0))
-    # follow the divisions where they disagree by more than rounding: in a voice whose notes
-    # the divisions express exactly, any disagreement (a lost sixteenth is never rounding);
-    # after notes they cannot express (tuplets of 7 or 9), less than half this note's value,
-    # however coarsely the writer rounded them
-    off = abs(onset - here) if onset is not None else None
-    if off is None or (off * 4 * divisions > steps and not (steps and off < dur / 2)):
-        onset, steps = here, 0
+    onset, slack = exact.get(voice, (None, 0))
+    # follow the notated values of the voice while the divisions disagree by no more than the
+    # writer rounded the notes since the last agreement (their duration elements against their
+    # notated values: tuplets of 7 or 9 do not divide the divisions); a disagreement beyond
+    # that, such as a lost sixteenth, is real and the divisions win
+    if onset is None or abs(onset - here) * 4 * divisions > slack:
+        onset, slack = here, 0
     if not grace:
-        exact[voice] = (onset + dur, steps + ((dur * 4 * divisions).denominator != 1))
+        written = int(_text(el, "duration", 0))
+        exact[voice] = (onset + dur, slack + abs(written - dur * 4 * divisions))
     e = event(
         "rest" if rest is not None else "note",
         onset,
