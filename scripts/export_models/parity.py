@@ -48,6 +48,8 @@ def data() -> Path:
 
 
 def spread(items: list, n: int) -> list:
+    if len(items) < n:
+        raise ValueError(f"{len(items)} items, {n} wanted")
     return [items[i] for i in np.linspace(0, len(items) - 1, n).round().astype(int)]
 
 
@@ -57,7 +59,7 @@ def pages() -> list[tuple[str, str, int | None, object]]:
 
     out = []
     real = realguard.manifest(data())
-    for work in sorted(realguard.ALLOWED):
+    for work in sorted(realguard.ALLOWED.values()):
         keys = sorted(k for k, p in real.items() if p.work == work and p.xml is not None)
         for key in spread(keys, PER_WORK):
             p = real[key]
