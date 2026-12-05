@@ -2,7 +2,9 @@
 
     python scripts/export_models/export.py snapshot [--run reader-v2/reader-v2-a]
     python scripts/export_models/export.py export --layout L.pt --reader R.pt --out DIR
-    python scripts/export_models/export.py all [--run reader-v2/reader-v2-a] [--layout L.pt]
+    python scripts/export_models/export.py publish --models DIR
+    python scripts/export_models/export.py all [--run reader-v2/reader-v2-a] [--layout L.pt] \
+        [--publish]
 
 `snapshot` copies the run's `weights/best.pt` and `weights/last.pt` once each (never reading
 the live files again) to `$SCORISTA_DATA/weights/<run>/../snapshots/` as
@@ -19,8 +21,12 @@ and batch; NMS is done in `scorista.infer.decode`. The Ultralytics metadata are 
 raw outputs are compared with the torch model on CPU on the fixture page before the manifest is
 written.
 
+`publish` commits the folder's three files to the orphan branch `models` of the repository (from
+a worktree of its own, never a source branch) and pushes it: the copy the app's build fetches.
+
 `all` is `snapshot` and `export` of the chosen snapshot with the layout model into
-`$SCORISTA_DATA/models/layout-v1-<snapshot>/`. jobs/export_models.sbatch runs it.
+`$SCORISTA_DATA/models/layout-v1-<snapshot>/`, and with `--publish` also `publish`.
+jobs/export_models.sbatch runs it.
 """
 
 from __future__ import annotations
@@ -125,19 +131,20 @@ def snapshot(run: str) -> dict:
         )
         scores = ", ".join(f"{k} {taken[-1].get(k)}" for k in METRICS)
         print(f"{kind}.pt -> {final.name}: {epochs} epochs, {scores}", flush=True)
-    best, last = taken
-    newer, older = (last, best) if last["epochs"] >= best["epochs"] else (best, last)
-    worse = [k for k in METRICS if newer.get(k, -1) < older.get(k, -1)]
-    chosen = older if worse else newer
-    why = (
-        f"the newer ({newer['epochs']} epochs) is worse on {', '.join(worse)}"
-        if worse
-        else "both are the same epoch"
-        if newer["epochs"] == older["epochs"]
-        else f"the newer ({newer['epochs']} epochs) is not worse on {', '.join(METRICS)}"
-    )
+    chosen, why = choose(*taken)
     print(f"chosen: {chosen['path'].name} ({why})", flush=True)
     return {**chosen, "why": why, "run": run}
+
+
+def choose(best: dict, last: dict) -> tuple[dict, str]:
+    """The newer snapshot unless it is worse on a validation metric of METRICS; and why."""
+    newer, older = (last, best) if last["epochs"] >= best["epochs"] else (best, last)
+    worse = [k for k in METRICS if newer.get(k, -1) < older.get(k, -1)]
+    if worse:
+        return older, f"the newer ({newer['epochs']} epochs) is worse on {', '.join(worse)}"
+    if newer["epochs"] == older["epochs"]:
+        return newer, "both are the same epoch"
+    return newer, f"the newer ({newer['epochs']} epochs) is not worse on {', '.join(METRICS)}"
 
 
 # ---------------------------------------------------------------- export
@@ -310,6 +317,45 @@ def export(layout_pt: Path, reader_pt: Path, out: Path, chosen: dict | None = No
     return out
 
 
+def publish(folder: Path) -> None:
+    """Commit the models folder's three files to the orphan branch `models` (the copy the app's
+    build fetches) from a worktree of its own, so that no source branch gets binary files, and
+    push it."""
+    from scorista.infer import MANIFEST, read_manifest
+
+    manifest = read_manifest(folder)
+    files = [MANIFEST, manifest["layout"]["file"], manifest["reader"]["file"]]
+    for f in files:
+        if (folder / f).stat().st_size >= 100 * 10**6:
+            raise ValueError(f"{f}: GitHub refuses files of 100 MB or more")
+    git = ["git", "-C", str(ROOT)]
+    have = subprocess.run([*git, "fetch", "origin", "models"], capture_output=True).returncode == 0
+    work = Path(tempfile.mkdtemp(prefix="models-branch-"))
+    subprocess.run([*git, "worktree", "add", "--detach", str(work)], check=True)
+    try:
+        g = ["git", "-C", str(work)]
+        if have:
+            subprocess.run([*g, "checkout", "-q", "-B", "models", "FETCH_HEAD"], check=True)
+        else:
+            subprocess.run([*g, "checkout", "-q", "--orphan", "models"], check=True)
+            subprocess.run([*g, "rm", "-rf", "-q", "."], check=True)
+        for f in files:
+            shutil.copyfile(folder / f, work / f)
+        subprocess.run([*g, "add", *files], check=True)
+        if subprocess.run([*g, "diff", "--cached", "--quiet"]).returncode == 0:
+            print("the models branch already holds these files", flush=True)
+            return
+        message = (
+            f"Models: {manifest['layout']['name']} and {manifest['reader']['name']} "
+            f"(ONNX, manifest format {manifest['format']})"
+        )
+        subprocess.run([*g, "commit", "-q", "-m", message], check=True)
+        subprocess.run([*g, "push", "origin", "models"], check=True)
+        print(subprocess.run([*g, "log", "--oneline", "-1"], capture_output=True, text=True).stdout)
+    finally:
+        subprocess.run([*git, "worktree", "remove", "--force", str(work)], check=True)
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="step", required=True)
@@ -322,16 +368,23 @@ def main(argv=None) -> int:
     a = sub.add_parser("all")
     a.add_argument("--run", default=RUN)
     a.add_argument("--layout", type=Path, default=None)
+    a.add_argument("--publish", action="store_true", help="then publish it (step publish)")
+    p = sub.add_parser("publish")
+    p.add_argument("--models", required=True, type=Path)
     args = ap.parse_args(argv)
     if args.step == "snapshot":
         snapshot(args.run)
     elif args.step == "export":
         export(args.layout, args.reader, args.out)
+    elif args.step == "publish":
+        publish(args.models)
     else:
         chosen = snapshot(args.run)
         layout = args.layout or data_root() / LAYOUT
         name = re.sub(r"-(best|last)$", "", chosen["path"].stem)
-        export(layout, chosen["path"], data_root() / "models" / f"layout-v1-{name}", chosen)
+        out = export(layout, chosen["path"], data_root() / "models" / f"layout-v1-{name}", chosen)
+        if args.publish:
+            publish(out)
     return 0
 
 
