@@ -40,8 +40,10 @@ class Upload:
                 self.doc = pymupdf.open(stream=data, filetype="pdf")
             except Exception as e:  # pymupdf raises its own error types
                 raise ValueError(f"not a readable PDF: {e}") from e
-            if not self.doc.is_pdf or self.doc.needs_pass:
-                raise ValueError("not a readable PDF (encrypted, or not a PDF)")
+            if self.doc.needs_pass:
+                raise ValueError("the PDF is encrypted: it opens only with a password")
+            if not self.doc.is_pdf:
+                raise ValueError("not a readable PDF: it is not a PDF document")
             n = len(self.doc)
             if n > MAX_PAGES:
                 raise ValueError(f"{n} pages; at most {MAX_PAGES} per upload")

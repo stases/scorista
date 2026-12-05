@@ -16,7 +16,12 @@ from scorista.service.fake import FakeModels, init_fake_project
 from scorista.service.server import make_server
 
 sys.path.insert(0, str(Path(__file__).parent))
-from standin import FixtureModels, GatedModels  # noqa: E402  (also used by the engine runner)
+from standin import (  # noqa: E402  (also used by the engine runner)
+    BlankModels,
+    FixtureModels,
+    GatedModels,
+    ShuffledModels,
+)
 
 
 class NoModels:
@@ -139,6 +144,8 @@ def kit():
         NoModels=NoModels,
         FixtureModels=FixtureModels,
         GatedModels=GatedModels,
+        BlankModels=BlankModels,
+        ShuffledModels=ShuffledModels,
         StubDownstream=StubDownstream,
         tree=tree,
     )

@@ -659,7 +659,8 @@ project.json:
 | Page field | Type | Meaning |
 |---|---|---|
 | `id` | string | The folder name, four digits; also the page's name in the service's URLs. |
-| `state` | `"read"`, `"edited"` or `"accepted"` | |
+| `state` | `"read"`, `"edited"`, `"accepted"`, `"no_music"` or `"not_read"` | The last two: a page kept with its image (and an empty layout, or its layout when that alone was valid) but without a reading; it has no symbols, events or flags and is left out of the score. |
+| `reason` | string, optional | Why a `not_read` page could not be read. |
 | `stale` | list of `"events"`, `"flags"` | Stages out of date because their code was missing when the page last changed. |
 | `stale_staves` | list of staff ids | Staves whose geometry the person changed without having them read again. |
 | `right` | list of cell ids | Cells the person marked as read right. |

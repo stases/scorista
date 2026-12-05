@@ -26,6 +26,7 @@ from PIL import Image
 from scorista import __version__
 from scorista.formats.schema import PAGE, SYMBOLS, VERSION, family
 from scorista.formats.validate import sort_marks
+from scorista.layout.predict import NoStaffLines
 
 from .layout import STRUCTURE_SCORE, all_ids, build_layout, producer
 from .marks import marks_from_detections, relink
@@ -75,6 +76,15 @@ def load_models(folder: str | Path, device: str | None = None, threads: int | No
     return Models(*(w.resolve() for w in weights), device)
 
 
+def detection_key(d: dict) -> tuple:
+    return (d["cls"], *d["box"], d["score"], d.get("staff", -1))
+
+
+def has_music(layout: dict) -> bool:
+    """Whether a page's layout has a staff."""
+    return any(s["staves"] for s in layout["systems"])
+
+
 def to_reader_staff(st: dict):
     from scorista.reader.predict import Staff
 
@@ -108,7 +118,7 @@ def detect_staves(gray: Image.Image, layout: dict, staff_ids, models) -> list[di
     if not chosen:
         return []
     dets = []
-    for d in models.read(gray, [rstaves[i] for i in chosen]):
+    for d in sorted(models.read(gray, [rstaves[i] for i in chosen]), key=detection_key):
         i = chosen[d["staff"]]
         x0, y0, x1, y1 = d["box"]
         if nearest_staff(rstaves, (x0 + x1) / 2, (y0 + y1) / 2) == i:
@@ -183,12 +193,21 @@ def read_page(
     progress: Progress | None = None,
     seed: int = 0,
 ) -> dict[str, dict]:
-    """page.json, layout.json and symbols.json of one page image."""
+    """page.json, layout.json and symbols.json of one page image. A page without staff lines
+    gets a layout without systems and no marks (see `has_music`).
+
+    The reader's detections are put in one fixed order (`detection_key`) before marks are
+    made of them (mark ids come from a seeded generator in that order), so the result does not
+    depend on the order the reader returns them in (ties, threads, another machine); the
+    layout is built the same from its boxes in any order."""
     report = progress or (lambda stage, done, total: None)
     gray = image.convert("L")
     ink = ink_mask(np.asarray(gray))
     report("layout", 0, 1)
-    boxes, space = models.detect_layout(gray)
+    try:
+        boxes, space = models.detect_layout(gray)
+    except NoStaffLines:
+        boxes, space = [], 0.0
     heights = [
         (b["box"][3] - b["box"][1]) / 4
         for b in boxes
