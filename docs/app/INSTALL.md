@@ -56,7 +56,7 @@ open ~/Library/Application\ Support/Scorista/projects/logs
 
 ## Known limits
 
-The app reads printed scores; handwriting is not supported. Correcting what it read (the edit mode) is not in this version. The app is built and tested on GitHub's Mac machines, not on every macOS version.
+Reading takes a few seconds a page: on GitHub's slowest Mac (3 cores of an M1) 4 s for a small page and 11 s for a large one, with up to 1.7 GB of memory (docs/app/mac-numbers.md); a newer Mac is faster. The app reads printed scores; handwritten music is not supported. It is tested on GitHub's macOS 26 machines, not on macOS 15 itself.
 
 ## Building it on your Mac
 
