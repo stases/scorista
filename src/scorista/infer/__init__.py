@@ -134,9 +134,10 @@ def class_names(sess) -> list[str]:
 
 def load(folder: str | Path, threads: int | None = None, provider: str | None = None) -> Models:
     """The two models of a models folder. `threads`: ONNX Runtime's threads per model call
-    (default: the cores this process may use on Linux, ONNX Runtime's choice elsewhere); `provider`: "cpu" or "coreml" (macOS; not yet
-    shown to give the same results, docs/app/models.md), by default from the environment
-    variable SCORISTA_PROVIDER, else "cpu"."""
+    (default: the cores this process may use on Linux, ONNX Runtime's choice elsewhere).
+    `provider`: "cpu" or "coreml" (macOS; not yet shown to give the same results,
+    docs/app/models.md), by default from the environment variable SCORISTA_PROVIDER, else
+    "cpu"."""
     folder = Path(folder)
     provider = provider or os.environ.get(PROVIDER_VARIABLE) or "cpu"
     manifest = read_manifest(folder)

@@ -185,7 +185,7 @@ def compare(args) -> None:
             rows.append(row)
         result[f"{a} vs {b}"] = {"summary": summarize(rows), "pages": rows}
         print(f"{a} vs {b}:", json.dumps(result[f"{a} vs {b}"]["summary"], indent=1), flush=True)
-    name = "compare.json" if not args.pairs else "compare-" + "-".join(args.pairs).replace(":", "_") + ".json"
+    name = "-".join(["compare", *(p.replace(":", "_") for p in args.pairs or [])]) + ".json"
     (args.out / name).write_text(json.dumps(result, indent=1) + "\n")
 
 
