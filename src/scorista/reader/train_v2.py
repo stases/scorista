@@ -1,7 +1,7 @@
 """Train the second symbol reader (reader input version 2) on rendered pages, with the shared
 trainer of the first reader.
 
-    python -m scorista.reader.train_v2 --run-name <name> [--sets m1-quartets-v1[:weight] ...]
+    python -m scorista.reader.train_v2 --run-name <name> [--sets m1-quartets-v2[:weight] ...]
         [--mix clean=0.2,engraved_inked_full=0.5,engraved_inked_low=0.2,scan_low=0.1]
         [--model <weights>] [--sample-every N] [--epoch-strips N] [options of scorista.reader.train]
 
@@ -35,6 +35,7 @@ from __future__ import annotations
 import hashlib
 import json
 import multiprocessing
+import os
 import sys
 from copy import copy
 from pathlib import Path
@@ -54,7 +55,7 @@ from scorista.reader.diagnostics import (
 from scorista.reader.train_positions import ClassInfo
 
 RUN_ROOT = "reader-v2"
-SETS = (("m1-quartets-v1", 1.0),)
+SETS = (("m1-quartets-v2", 1.0),)
 FIRST_READER = "weights/first-reader/ds2-strips-positions-yolo26s-best-final.pt"  # in data root
 BATCH = 32
 N_VAL = 2000  # fixed validation strips, each validated clean and once per preset
@@ -65,6 +66,8 @@ SEED = 0  # training draws: (SEED, epoch, position in the epoch)
 VAL_SEED = 1  # validation draws: (VAL_SEED, preset, strip)
 BN_SEED = 2  # BatchNorm strips: (BN_SEED, strip), presets from the mix
 IGNORE_IOA = 0.5
+REAL_EVERY = 10  # epochs between real-scan checks (and one at the end, on best.pt)
+REAL_CHECK_JOB = Path(__file__).resolve().parents[3] / "jobs" / "real_check.sbatch"
 N_SAMPLES = 3  # logged sample strips per split
 AUGMENT = {**shared.AUGMENT, "degrees": 0.0, "translate": 0.0, "scale": 0.0, "hsv_v": 0.0}
 CODE = [
@@ -80,11 +83,70 @@ def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def submit_real_check(weights: Path, run_dir: Path, run_id: str, epoch: int) -> None:
+    """Copy `weights` beside the run's weights (`$SCORISTA_DATA/weights/reader-v2/<run>/`) and
+    submit `jobs/real_check.sbatch <copy> <W&B run id> <epoch>`, the comparison of the real
+    validation scans with their MusicXML, as a job of its own: training does not wait for it.
+    Nothing happens while the job script does not exist; a failure is printed, never raised."""
+    import shutil
+    import subprocess
+
+    script = REAL_CHECK_JOB
+    if not script.exists():
+        return
+    try:
+        folder = shared.data_root() / "weights" / RUN_ROOT / run_dir.name
+        folder.mkdir(parents=True, exist_ok=True)
+        copy = folder / f"epoch_{epoch:03d}{'_best' if weights.name == 'best.pt' else ''}.pt"
+        tmp = copy.with_name(f".{copy.name}.tmp-{os.getpid()}")
+        shutil.copyfile(weights, tmp)
+        os.replace(tmp, copy)
+        logs = os.environ.get("SCORISTA_LOGS", str(Path.home() / "scorista-logs"))
+        cmd = ["sbatch", "-o", f"{logs}/%x-%j.out", str(script), str(copy), run_id, str(epoch)]
+        out = subprocess.run(cmd, cwd=script.parents[1], capture_output=True, text=True, timeout=60)
+        print(f"real check for epoch {epoch}: {(out.stdout or out.stderr).strip()}", flush=True)
+    except Exception as e:  # the check must never stop training
+        print(f"real check for epoch {epoch} not submitted: {type(e).__name__}: {e}", flush=True)
+
+
 def notehead_meta(names: dict[int, str]) -> dict[int, ClassInfo]:
     """ClassInfo of every class: kind, type and position decoded from the name."""
     from scorista.reader.deepscores_strips import kind_of
 
     return {i: ClassInfo(n, *kind_of(n)) for i, n in names.items()}
+
+
+def _iou(a: np.ndarray, b: np.ndarray, over_a: bool = False) -> np.ndarray:
+    """Pairwise IoU of xyxy boxes (rows of a against rows of b), or intersection over the
+    area of a."""
+    lo = np.maximum(a[:, None, :2], b[None, :, :2])
+    hi = np.minimum(a[:, None, 2:], b[None, :, 2:])
+    inter = np.clip(hi - lo, 0, None).prod(-1)
+    area_a = (a[:, 2:] - a[:, :2]).prod(-1)[:, None]
+    if over_a:
+        return inter / np.maximum(area_a, 1e-9)
+    union = area_a + (b[:, 2:] - b[:, :2]).prod(-1)[None, :] - inter
+    return inter / np.maximum(union, 1e-9)
+
+
+def forgiven(det, det_cls, score, gt, gt_cls, ignore) -> np.ndarray:
+    """The detections validation drops as lying in an ignore region: those with at least
+    IGNORE_IOA of their area in one ignore box that are not the scored match of a target.
+    Matching is the scored one: class-aware and one-to-one, by descending score, IoU >= 0.5.
+    So a wrong-class detection or a duplicate on a target inside an ignore box is dropped too
+    (it may belong to the ignored mark), and a matched detection always counts."""
+    det_cls, gt_cls = np.ravel(det_cls), np.ravel(gt_cls)
+    matched = np.zeros(len(det), bool)
+    if len(gt):
+        iou = _iou(det, gt)
+        taken = np.zeros(len(gt), bool)
+        for i in np.argsort(-np.asarray(score), kind="stable"):
+            ok = (gt_cls == det_cls[i]) & ~taken & (iou[i] >= 0.5)
+            if ok.any():
+                j = int(np.argmax(np.where(ok, iou[i], -1)))
+                taken[j] = matched[i] = True
+    inside = _iou(det, ignore, over_a=True).max(1) >= IGNORE_IOA if len(ignore) else matched & False
+    return inside & ~matched
 
 
 def _page_strips(args):
@@ -108,8 +170,13 @@ class ReaderV2Task(shared.Task):
         self.mix = dict(mix)
         self.epoch_strips = epoch_strips  # only the first strips of every epoch (smoke runs)
         self.loaders = {}  # damaged validation loaders, built at the first validation
-        if set(self.mix) - set(VAL_SETS) or min(self.mix.values()) < 0:
-            raise SystemExit(f"mix {self.mix}: presets are clean and {VAL_PRESETS}, weights >= 0")
+        if set(self.mix) - set(VAL_SETS):
+            raise SystemExit(f"mix {self.mix}: presets are clean and {VAL_PRESETS}")
+        try:
+            sv.check_weights(self.mix.values(), [None] * len(self.mix), "mix")
+            sv.check_weights(self.weights, [None] * len(self.sets), "set")
+        except ValueError as e:
+            raise SystemExit(str(e)) from None
 
     # --- data ----------------------------------------------------------------------------------
 
@@ -229,8 +296,13 @@ class ReaderV2Task(shared.Task):
 
     def on_validation(self, trainer, logger) -> dict:
         """Each damaged validation set through the same validator: section `val_<preset>`, and
-        the mean over presets in `main/damaged_*`."""
+        the mean over presets in `main/damaged_*`. Every REAL_EVERY epochs the real-scan check
+        is submitted on a copy of this epoch's checkpoint (`submit_real_check`)."""
         import wandb
+
+        if (trainer.epoch + 1) % REAL_EVERY == 0:
+            last = logger.run_dir / "weights" / "last.pt"
+            submit_real_check(last, logger.run_dir, logger.run.id, trainer.epoch + 1)
 
         from scorista.reader.train_positions import summarize
 
@@ -293,7 +365,7 @@ def v2_classes(task: ReaderV2Task):
         def __init__(self, refs, preset=None, **kwargs):
             self.refs, self.preset = refs, preset
             self.epoch = self.slot = None
-            self.page = (None, None)  # the last page read by this worker
+            self.pages = {}  # the pages this worker read last, oldest first
             sv.widen_texture_cache()
             super().__init__(img_path="", **kwargs)
 
@@ -341,9 +413,11 @@ def v2_classes(task: ReaderV2Task):
                 seed = [SEED, self.epoch, self.slot] if self.augment else [BN_SEED, index]
                 rng = np.random.default_rng(seed)
                 preset = sv.draw_preset(rng, task.mix)
-            if self.page[0] != ref.page:
-                self.page = (ref.page, sv.Page.load(ref.page))
-            s = sv.make_strip(self.page[1], ref, preset, rng, ids)
+            page = self.pages.pop(ref.page, None) or sv.Page.load(ref.page)
+            self.pages[ref.page] = page  # a batch holds about batch / GROUP pages
+            while len(self.pages) > max(2, self.batch_size // sv.GROUP + 2):
+                self.pages.pop(next(iter(self.pages)))
+            s = sv.make_strip(page, ref, preset, rng, ids)
             h, w = shape
             b = np.array([box for _, box in s.targets], np.float32).reshape(-1, 4)
             xywh = np.column_stack([(b[:, :2] + b[:, 2:]) / 2, b[:, 2:] - b[:, :2]])
@@ -367,15 +441,15 @@ def v2_classes(task: ReaderV2Task):
         epoch `first_epoch()`, read when the loader starts (after a resume has set it); every
         further pass is the next epoch. Runs stop only at epoch ends."""
 
-        def __init__(self, first_epoch):
-            self.first_epoch, self.epoch = first_epoch, None
+        def __init__(self, first_epoch, block):
+            self.first_epoch, self.block, self.epoch = first_epoch, block, None
 
         def __len__(self):
             return task.epoch_length
 
         def __iter__(self):
             self.epoch = self.first_epoch() if self.epoch is None else self.epoch + 1
-            order = sv.epoch_order(task.page_index, task.weights, SEED, self.epoch)
+            order = sv.epoch_order(task.page_index, task.weights, SEED, self.epoch, self.block)
             for slot, i in enumerate(order[: task.epoch_length]):
                 yield i, self.epoch, slot
 
@@ -392,37 +466,40 @@ def v2_classes(task: ReaderV2Task):
         return mask
 
     class MaskedBCE(torch.nn.Module):
-        """BCE with logits (no reduction) that is zero at the anchor points in `mask` that no
-        target is assigned to (all target scores zero): no penalty for what lies there."""
+        """BCE with logits (no reduction) that is zero at the anchor points in `mask` that the
+        assigner did not make foreground (`fg`): no penalty for what lies in an ignore region,
+        and every assigned point keeps its loss, also with a target score of zero."""
 
-        mask = None
+        mask = None  # (batch, anchors) inside an ignore box
+        fg = None  # (batch, anchors) the assigner's foreground mask of this call
 
         def forward(self, pred, target):
             loss = F.binary_cross_entropy_with_logits(pred, target, reduction="none")
             if self.mask is None:
                 return loss
-            free = self.mask[..., None] & (target.sum(-1, keepdim=True) == 0)
-            return loss.masked_fill(free, 0.0)
+            return loss.masked_fill((self.mask & ~self.fg)[..., None], 0.0)
 
     class IgnoringLoss(v8DetectionLoss):
         """v8DetectionLoss whose classification loss skips ignore regions (batch key
-        `ignore`: per image an array of xyxy boxes in input pixels)."""
+        `ignore`: per image an array of xyxy boxes in input pixels). The normalisation by the
+        sum of target scores is Ultralytics' own."""
 
         def __init__(self, model, tal_topk=10, tal_topk2=None):
             super().__init__(model, tal_topk, tal_topk2)
             self.bce = MaskedBCE()
+            # the assigner's foreground mask (its fourth output) reaches the BCE of the same call
+            self.assigner.register_forward_hook(
+                lambda _m, _i, out: setattr(self.bce, "fg", out[3].bool())
+            )
 
         def loss(self, preds, batch):
             ignore = batch.get("ignore")
-            self.bce.mask = (
-                None
-                if ignore is None
-                else ignore_mask(preds["feats"], self.stride, ignore, self.device)
-            )
+            if ignore is not None and any(len(b) for b in ignore):
+                self.bce.mask = ignore_mask(preds["feats"], self.stride, ignore, self.device)
             try:
                 return super().loss(preds, batch)
             finally:
-                self.bce.mask = None
+                self.bce.mask = self.bce.fg = None
 
     def install_criterion(model) -> None:
         """The masked criterion, keeping the one-to-many weight schedule of the one it
@@ -446,21 +523,19 @@ def v2_classes(task: ReaderV2Task):
         def update_metrics(self, preds, batch):
             kept = []
             for si, pred in enumerate(preds):
-                boxes = torch.as_tensor(batch["ignore"][si], device=pred["bboxes"].device)
-                if len(boxes) and len(pred["bboxes"]):
-                    p = pred["bboxes"].float()
-                    gt = self._prepare_batch(si, batch)["bboxes"].float()
-                    lo = torch.maximum(p[:, None, :2], boxes[None, :, :2])
-                    hi = torch.minimum(p[:, None, 2:], boxes[None, :, 2:])
-                    inter = (hi - lo).clamp(min=0).prod(-1)
-                    area = (p[:, 2:] - p[:, :2]).prod(-1).clamp(min=1e-9)
-                    inside = (inter / area[:, None]).max(1).values >= IGNORE_IOA
-                    if len(gt):
-                        from ultralytics.utils.metrics import box_iou
-
-                        inside &= box_iou(p, gt).max(1).values < 0.5
-                    self.ignored += int(inside.sum())
-                    pred = {k: v[~inside] for k, v in pred.items()}
+                if len(batch["ignore"][si]) and len(pred["bboxes"]):
+                    gt = self._prepare_batch(si, batch)
+                    drop = forgiven(
+                        pred["bboxes"].float().cpu().numpy(),
+                        pred["cls"].cpu().numpy(),
+                        pred["conf"].float().cpu().numpy(),
+                        gt["bboxes"].float().cpu().numpy(),
+                        gt["cls"].cpu().numpy(),
+                        np.asarray(batch["ignore"][si]),
+                    )
+                    self.ignored += int(drop.sum())
+                    keep = torch.as_tensor(~drop, device=pred["bboxes"].device)
+                    pred = {k: v[keep] for k, v in pred.items()}
                 kept.append(pred)
             super().update_metrics(kept, batch)
 
@@ -492,7 +567,7 @@ def v2_classes(task: ReaderV2Task):
                 # The workers start on the first iteration; until then the index sampler can
                 # be replaced by one that hands each sample its epoch and slot.
                 assert loader.iterator is None
-                loader.batch_sampler.sampler.sampler = MixSampler(lambda: self.epoch)
+                loader.batch_sampler.sampler.sampler = MixSampler(lambda: self.epoch, batch_size)
             return loader
 
         def validation_loader(self, preset):
@@ -556,6 +631,8 @@ def v2_classes(task: ReaderV2Task):
         V2Trainer=V2Trainer,
         ignore_mask=ignore_mask,
         MaskedBCE=MaskedBCE,
+        IgnoringLoss=IgnoringLoss,
+        install_criterion=install_criterion,
     )
 
 
@@ -588,7 +665,21 @@ def main(argv=None) -> int:
     if "--model" not in rest:
         rest += ["--model", str(shared.data_root() / FIRST_READER)]
     data = shared.data_root() / "rendered" / task.sets[0][0]
-    return shared.main(["--data", str(data), *rest], task)
+    status = shared.main(["--data", str(data), *rest], task)
+    run_dir = (
+        shared.data_root() / "runs" / RUN_ROOT / shared.parse_args(["--data", "-", *rest]).run_name
+    )
+    state = shared.read_state(run_dir / shared.STATE_FILE)
+    best = run_dir / "weights" / "best.pt"
+    if (
+        status == 0
+        and state.get("status") == "finished"
+        and best.exists()
+        and not state.get("real_check_final")
+    ):
+        submit_real_check(best, run_dir, state["wandb_run_id"], state["checkpoint"]["epoch"] + 1)
+        shared.write_json_atomic(run_dir / shared.STATE_FILE, {**state, "real_check_final": True})
+    return status
 
 
 if __name__ == "__main__":

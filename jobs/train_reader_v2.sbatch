@@ -4,7 +4,7 @@
 # Submit from the repository root:
 #   sbatch -o "$SCORISTA_LOGS/%x-%j.out" jobs/train_reader_v2.sbatch <run name> <sets> [mix] [options]
 # <sets> is one or more rendered sets under $SCORISTA_DATA/rendered with optional weights,
-# comma-separated: `m1-quartets-v2` or `m1-quartets-v2:3,m1-quartets-v1:1`. [mix] is the damage
+# comma-separated: `m1-quartets-v2` or `m1-quartets-v2:3,other-set:1`. [mix] is the damage
 # mix, `-` for the default (clean=0.2,engraved_inked_full=0.5,engraved_inked_low=0.2,
 # scan_low=0.1). [options] go to scorista.reader.train_v2 (--epochs, --batch, --max-steps,
 # --model, --sample-every, --restart, ...). Submitting again with the same run name resumes the
@@ -15,11 +15,11 @@
 # and exits with status 75, and only then the job requeues itself. To stop a run by hand without
 # requeueing: touch "$SCORISTA_DATA/runs/reader-v2/<run name>/STOP".
 #
-# Resources: the loader makes every strip on the CPU. Measured on delta (m1-quartets-v1, about
-# 15 px per staff space, default mix): 223 strips/s with 12 workers, 252 with 15; the GPU takes
-# about 190 per second. Pages rendered at 30 px per staff space cost more per strip, so the job
-# takes 16 CPUs and 15 training workers. Validation loaders add
-# 2 x workers (clean) and 3 x 4 (damaged) processes; host memory is sized for them.
+# Resources: the loader makes every strip on the CPU; a GPU job gets at most 16 CPUs. Measured on
+# delta with m1-quartets-v2 (30 px per staff space, default mix, batch 32): 247 strips/s with 15
+# workers; the GPU trains about 195 strips/s at batch 32, so it does not wait. Validation
+# loaders add 2 x workers (clean) and 3 x 4 (damaged) processes; host memory is sized for them
+# and for the per-worker page caches (about batch / 8 + 2 pages each).
 #SBATCH -J train_reader_v2
 #SBATCH -p delta
 #SBATCH -A deltausers

@@ -8,7 +8,8 @@ below, 400 px high, pieces of at most 1280 px overlapping by 160 px). Per sample
 1. a damage preset is drawn from the mix (`MIX`: "clean" or a `scorista.damage` preset), and a
    recipe for the whole page at its native resolution (`sample_recipe`);
 2. the page's layout and the marks near the staff are moved through the recipe's map
-   (`cells.map_stage_data`); the cutter fits the strip on the moved staff (`cells.iter_cuts`);
+   (`cells.map_stage_data`); the clean piece's span is carried through the map and the cutter
+   fits the strip over it on the moved staff (`damaged_span`, `cells.strip_span`);
 3. only the page region under that strip is damaged (`damage.apply_fast` with a region: a region
    equals the same window of the whole damaged page) and cut with the strip's affine map
    (bilinear, with a Gaussian band limit when the strip is smaller than the page);
@@ -21,8 +22,11 @@ less than `min_visible`, marks cut by the damaged page's edge, marks whose ink t
 steps), and marks of a class the class list lacks. Layout objects (barlines, brackets, text) are
 no reader class and stay background. Every sample counts what it ignored (`Strip.counts`).
 
+Target boxes are the moved clean boxes grown on every side by the damage's ink growth
+(`ink_growth`), so they hold the damaged ink and keep their centres.
+
 Classes: `CLASSES` (classes_v2.json, with their counts), every glyph-1 class found on the training
-pages of m1-quartets-v1; noteheads carry their staff position as in the first reader
+pages of m1-quartets-v2; noteheads carry their staff position as in the first reader
 (`notehead.black_p+03`, positions -12..+12, `_below` and `_above` beyond; only the positions
 that occur; `deepscores_strips.kind_of` decodes them).
 """
@@ -35,16 +39,25 @@ import json
 import math
 from dataclasses import dataclass, field
 from pathlib import Path
+from statistics import NormalDist
 
 import cv2
 import numpy as np
 
 from scorista import formats, scanaug
-from scorista.cells import CutParams, iter_cuts, map_stage_data
+from scorista.cells import CutParams, iter_cuts, map_stage_data, strip_span
 from scorista.cells.labels import annotations
 from scorista.damage import Recipe, apply_fast, sample_recipe
 from scorista.damage.geometry import Scale, Spatial
-from scorista.damage.pixels import Exposure, Threshold
+from scorista.damage.pixels import (
+    EdgeBumps,
+    Exposure,
+    FieldNoise,
+    GaussianBlur,
+    JointFill,
+    Spread,
+    Threshold,
+)
 from scorista.formats import geometry as geo
 from scorista.reader.deepscores_strips import CLAMP, MAX_WIDTH, OVERLAP
 from scorista.reader.predict import INPUT_HEIGHT, INPUT_WIDTH, pad_window
@@ -57,7 +70,7 @@ PARAMS = CutParams(kinds=("strip",), max_width=MAX_WIDTH, overlap=OVERLAP)
 MIX = {"clean": 0.20, "engraved_inked_full": 0.50, "engraved_inked_low": 0.20, "scan_low": 0.10}
 INK_KEPT_MIN = 0.3  # a target keeping less of its dark pixels than this becomes an ignore region
 NEAR_MARGIN = 2  # staff spaces around a cut within which marks are moved exactly
-GROUP = 4  # consecutive samples of an epoch from one page (epoch_order)
+GROUP = 8  # samples of one page in a run of an epoch (epoch_order): one page decode each
 NO_LAYOUT = {"systems": [], "cells": [], "text_blocks": []}
 EDGE_TOLERANCE = 0.5  # px; a mark reaching further beyond the damaged page is cut by its edge
 COUNTS = (
@@ -131,6 +144,8 @@ def page_strips(folder: Path, split: str) -> list[StripRef]:
     page = formats.load(Path(folder) / "page.json")
     if page["source"] != "render" or page["split"] != SPLITS[split]:
         raise ValueError(f"{folder}: a {page['source']} page of split {page['split']}")
+    if page["render"]["damage"] is not None:  # damage is drawn here, never on top of damage
+        raise ValueError(f"{folder}: the page is already damaged ({page['render']['damage']})")
     layout = formats.load(Path(folder) / "layout.json")
     staves = [s["id"] for system in layout["systems"] for s in system["staves"]]
     return [
@@ -140,15 +155,20 @@ def page_strips(folder: Path, split: str) -> list[StripRef]:
     ]
 
 
-def epoch_order(pages: list[list[list[int]]], weights, seed: int, epoch: int) -> list[int]:
+def epoch_order(
+    pages: list[list[list[int]]], weights, seed: int, epoch: int, block: int = 1
+) -> list[int]:
     """The samples of one epoch, as indices into the concatenated strips of all sets.
 
     `pages[k]` lists set k's pages, each as the indices of its strips. Set k gets the share
     `weights[k]` of the epoch (as many samples as all sets have strips together), its strips
     drawn without replacement as long as they last (every strip once per pass). Strips come in
-    runs of GROUP from one page, so that a loader worker decodes a page once per run; runs are
-    shuffled across pages and sets. Depends only on (seed, epoch).
+    runs of GROUP from one page, runs are shuffled across pages and sets, and then the order is
+    shuffled within consecutive blocks of `block` samples (a training batch): a loader worker,
+    which makes whole batches, decodes each page once per run while a batch mixes about
+    block / GROUP pages in random order. Depends only on (seed, epoch, block).
     """
+    check_weights(weights, [sum(map(len, p)) for p in pages], "set")
     rng = np.random.default_rng([seed, epoch])
     total = sum(len(p) for set_pages_ in pages for p in set_pages_)
     w = np.asarray(weights, float) / np.sum(weights)
@@ -166,7 +186,12 @@ def epoch_order(pages: list[list[list[int]]], weights, seed: int, epoch: int) ->
                     break
                 runs.append(run)
                 taken += len(run)
-    return [i for k in rng.permutation(len(runs)) for i in runs[k]]
+    order = [i for k in rng.permutation(len(runs)) for i in runs[k]]
+    return [
+        order[start + j]
+        for start in range(0, len(order), block)
+        for j in rng.permutation(min(block, len(order) - start))
+    ]
 
 
 def widen_texture_cache() -> None:
@@ -222,16 +247,30 @@ class Page:
 class Strip:
     """A reader input: `image` (INPUT_HEIGHT x INPUT_WIDTH, the strip in the middle, grey
     PAD_VALUE around it, as `predict.pad_window`), `targets` [(class, xyxy)] and `ignore`
-    [xyxy] in its pixels, `counts` (COUNTS), and `record` (what was drawn)."""
+    [xyxy] in its pixels, `counts` (COUNTS), `record` (what was drawn) and `lines`."""
 
     image: np.ndarray
     targets: list[tuple[str, list[float]]]
     ignore: list[list[float]]
     counts: dict[str, int]
     record: dict
+    lines: list[np.ndarray]  # the staff's five lines (moved by the damage), N x 2 in its pixels
+    ids: list[str]  # the mark id of each target
+
+
+def check_weights(weights, sizes, what: str) -> None:
+    """Weights must be finite and non-negative with a positive sum, and every item with a
+    positive weight must have something to draw (`sizes`, None: not checked)."""
+    w = np.asarray(list(weights), float)
+    if not len(w) or not np.isfinite(w).all() or (w < 0).any() or w.sum() <= 0:
+        raise ValueError(f"{what} weights {list(w)}: finite, non-negative, positive sum")
+    for k, (wk, n) in enumerate(zip(w, sizes, strict=True)):
+        if wk > 0 and n == 0:
+            raise ValueError(f"{what} {k} has weight {wk} but nothing to draw")
 
 
 def draw_preset(rng, mix: dict[str, float] = MIX) -> str:
+    check_weights(mix.values(), [None] * len(mix), "mix")
     names = list(mix)
     p = np.array([mix[n] for n in names], float)
     return names[int(np.searchsorted(np.cumsum(p / p.sum()), rng.random(), side="right"))]
@@ -255,6 +294,59 @@ def _outline_points(boxes: np.ndarray) -> np.ndarray:
     xs = np.stack([x0, xm, x1, x1, x1, xm, x0, x0], 1)
     ys = np.stack([y0, y0, y0, ym, y1, y1, y1, ym], 1)
     return np.stack([xs, ys], 2)
+
+
+def ink_growth(recipe: Recipe | None, staff_space: float) -> float:
+    """How far, in cut pixels, the damage of `recipe` moves the outer ink edges of a mark out
+    of its clean outline (a page of `staff_space` px per space): grown by this on every side,
+    a target box holds its damaged ink and keeps its centre (so a notehead keeps its position).
+
+    Print stage (clean page pixels): a blur of sigma followed by smooth noise of amplitude a
+    (three sigma, its clip) and a threshold at L blackens paper out to sigma * Phi^-1((L + a) /
+    255) from an edge; ink spread dilates by its whole-pixel radius; joint fill puts ink into
+    the corners where a mark meets other strokes (staff lines, stems), up to its radius from
+    the mark; edge bumps move edges by at most three sigma. Scan stage: a threshold after the
+    scan blur (some scan_low draws) moves edges like the print threshold. Thinning, holes, the
+    final threshold at 128 and the grey reductions (symmetric blurs read at 128) move no edge
+    outwards. Measured with `check_v2 ink` (docs in its module)."""
+    if recipe is None:
+        return 0.0
+    cut = PARAMS.staff_space / staff_space  # cut px per clean page px
+    geometric = [i for i, step in enumerate(recipe.steps) if isinstance(step, Spatial)]
+    scan = [s for s in recipe.steps if isinstance(s, Scale)][0].target_staff_space
+    to_cut = (cut, PARAMS.staff_space / scan)  # print stage, scan stage
+    grow, sigma, noise = 0.0, 0.0, 0.0
+    for i, step in enumerate(recipe.steps):
+        stage = int(i > geometric[0])
+        match step:
+            case GaussianBlur(s):
+                sigma = math.hypot(sigma, s) if stage else s
+            case FieldNoise(s, _):
+                noise = 3 * s
+            case Threshold(level) if not (stage and level == 128):
+                p = min(level + noise, 254.5) / 255
+                grow += max(0.0, sigma * NormalDist().inv_cdf(p)) * to_cut[stage]
+                sigma, noise = 0.0, 0.0
+            case Spread(radius) if radius >= 1:
+                grow += math.floor(radius) * cut
+            case JointFill(radius):
+                grow += radius * cut
+            case EdgeBumps(s):
+                grow += math.floor(3 * s) * cut
+    return grow
+
+
+def damaged_span(cut: dict, staff: dict, moved: dict, move) -> dict:
+    """The clean piece `cut` of `staff` carried through the damage: its left and right ends
+    on the middle line moved by `move`, cut on the moved staff (`moved`, a one-staff layout)
+    over that span at the cutter's scale, at most `PARAMS.max_width` wide."""
+    (sx, _, left), _ = cut["to_page"]
+    ends = [(x, geo.line_y(staff["lines"][2], x)) for x in (left, left + cut["width"] * sx)]
+    (x0, _), (x1, _) = move(np.array(ends))
+    target = moved["systems"][0]["staves"][0]
+    scale = round(target["staff_space"] / PARAMS.staff_space, 6)
+    width = min(PARAMS.max_width, max(1, round((x1 - x0) / scale)))
+    return strip_span(target, float(x0), width, PARAMS)
 
 
 def _render_region(page: Page, recipe: Recipe | None, region, rng) -> np.ndarray:
@@ -353,9 +445,11 @@ def make_strip(
     canvas = recipe.geometry.size if recipe is not None else size
 
     one = staff_layout(page.layout, ref.staff)
-    moved = one if recipe is None else map_stage_data(one, {"marks": []}, move)[0]
-    pieces = list(iter_cuts(moved, None, PARAMS))
-    cut = pieces[min(ref.piece, len(pieces) - 1)]
+    cut = list(iter_cuts(one, None, PARAMS))[ref.piece]
+    moved = one
+    if recipe is not None:
+        moved = map_stage_data(one, {"marks": []}, move)[0]
+        cut = damaged_span(cut, one["systems"][0]["staves"][0], moved, move)
     # The marks near the cut, by their box outlines moved roughly (8 points each, one call);
     # then those marks moved exactly by the cutter's mapping.
     near = _footprint(cut, page.staff_space * NEAR_MARGIN)
@@ -388,7 +482,7 @@ def make_strip(
         counts["ignored_partial" if mark["staff"] == ref.staff else "ignored_other_staff"] += 1
         ignore.append(row["box"])
 
-    targets = []
+    targets, ids = [], []
     kept = (
         scanaug.ink_kept(image, reference, [t["box"] for t in labels["targets"]])
         if reference is not None and labels["targets"]
@@ -400,9 +494,16 @@ def make_strip(
         counts[reason or "targets"] += 1
         if reason is None:
             targets.append((name, t["box"]))
+            ids.append(t["id"])
         else:
             ignore.append(t["box"])
 
+    grow = ink_growth(recipe, page.staff_space)
+    w, h = cut["width"], cut["height"]
+    targets = [
+        (n, [max(0, b[0] - grow), max(0, b[1] - grow), min(w, b[2] + grow), min(h, b[3] + grow)])
+        for n, b in targets
+    ]
     padded, left, top_pad = pad_window(image)
     shift = np.array([left, top_pad, left, top_pad], float)
     targets = [(n, (np.asarray(b) + shift).tolist()) for n, b in targets]
@@ -416,8 +517,12 @@ def make_strip(
         "staff_space": scale[0] if scale else page.staff_space,
         "clean": recipe is None,
         "width": cut["width"],
+        "to_page": cut["to_page"],
     }
-    return Strip(padded, targets, ignore, counts, record)
+    to_cut = geo.invert(cut["to_page"])
+    staff_lines = moved["systems"][0]["staves"][0]["lines"]
+    lines = [np.array([geo.apply(to_cut, p) for p in line]) + shift[:2] for line in staff_lines]
+    return Strip(padded, targets, ignore, counts, record, lines, ids)
 
 
 assert (INPUT_HEIGHT, INPUT_WIDTH) == (416, 1280)

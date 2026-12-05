@@ -241,6 +241,12 @@ def resolve_model(model: str, ul_dir: Path) -> str:
     return str(ul_dir / path.name)
 
 
+def initial_model(model: str, ul_dir: Path, resume: bool) -> str | None:
+    """The initial weights of a fresh run (`resolve_model`); None for a resumed run, which
+    continues from its last.pt, so its initial weights need not exist any more."""
+    return None if resume else resolve_model(model, ul_dir)
+
+
 def fsync_dir(path: Path) -> None:
     fd = os.open(path, os.O_RDONLY)
     try:
@@ -1383,7 +1389,6 @@ def main(argv=None, task: Task = READER) -> int:
         raise SystemExit(str(e)) from None
     label_dir = args.data.resolve()
     ul_dir = data_root() / "weights" / "ultralytics"
-    model_path = resolve_model(args.model, ul_dir)  # before the working folder changes
     run_dir = data_root() / "runs" / task.run_root / args.run_name
     run_dir.mkdir(parents=True, exist_ok=True)
     lock = acquire_lock(run_dir)  # noqa: F841 (held until the process exits)
@@ -1429,6 +1434,7 @@ def main(argv=None, task: Task = READER) -> int:
     ckpt = read_checkpoint(last) if last.exists() else None
     start = plan_start(state, ckpt, identity, names, args.restart)
     resume = start["kind"] == "resume"
+    model_path = initial_model(args.model, ul_dir, resume)  # before the working folder changes
     if start["kind"] == "restart":
         old = run_dir / "weights"
         if old.exists():

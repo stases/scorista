@@ -1,6 +1,7 @@
 """Reader input version 2 (strips_v2): sampling, damage, labels and ignore regions, on the trio
 fixture page (CPU, no data)."""
 
+import functools
 import math
 from collections import Counter
 from pathlib import Path
@@ -10,6 +11,7 @@ import pytest
 
 from scorista import formats
 from scorista.cells import cut_sample, iter_cuts
+from scorista.formats import geometry as geo
 from scorista.reader import strips_v2 as sv
 from scorista.reader.deepscores_strips import kind_of
 from scorista.reader.diagnostics import GROUPS_V2, class_groups
@@ -224,3 +226,112 @@ def test_page_strips_checks_the_split(tmp_path):
         c["staff"] for c in iter_cuts(formats.load(folder / "layout.json"), None, sv.PARAMS)
     )
     assert pieces == cuts
+
+
+# ---------------------------------------------------------------------------------------------
+# Review fixes
+
+
+@pytest.mark.parametrize("preset", ["engraved_inked_full", "engraved_inked_low"])
+def test_damaged_ink_stays_in_its_box(preset):
+    """The same draw on the page without a mark attributes damaged ink to the mark; it must
+    stay within 2 px of the target box for 95% of the boxes (without the ink growth about 60%
+    of the boxes leak more than 2 px)."""
+    m = ink_fixture().measure(preset, range(2))
+    assert m["boxes"] > 200
+    assert m["beyond_2px"] < 0.05, m
+    assert m["oversize_px"] < 7, m
+
+
+@functools.lru_cache(maxsize=1)
+def ink_fixture():
+    from scorista.reader.check_v2 import InkFixture
+
+    return InkFixture()
+
+
+def test_ink_growth_keeps_centres(page):
+    ref = sv.StripRef(str(PAGE), "st1", 0)
+    for seed in range(3):
+        rng = np.random.default_rng([5, seed])
+        recipe = sv.sample_recipe(
+            "engraved_inked_full", page.gray.shape[::-1], page.staff_space, rng
+        )
+        grow = sv.ink_growth(recipe, page.staff_space)
+        assert 1 < grow < 0.35 * sv.PARAMS.staff_space  # well under the full envelope
+        s = sv.make_strip(page, ref, "engraved_inked_full", [5, seed])
+        for name, (x0, y0, x1, y1) in s.targets:
+            if name.startswith("notehead.") and "_p" in name:
+                p = int(name.split("_p")[1])
+                from scorista.reader.check_v2 import line_position
+
+                assert round(line_position(s.lines, (x0 + x1) / 2, (y0 + y1) / 2)) == p
+    assert sv.ink_growth(None, page.staff_space) == 0
+
+
+def test_damaged_pieces_follow_the_clean_spans(page):
+    """Every clean piece is carried through the damage: the pieces of a staff stay distinct
+    and in order, and each starts where its clean start moves to."""
+    for seed in range(6):
+        for staff in staves(page):
+            n = len(list(iter_cuts(sv.staff_layout(page.layout, staff), None, sv.PARAMS)))
+            lefts = []
+            for k in range(n):
+                s = sv.make_strip(page, sv.StripRef(str(PAGE), staff, k), "scan_low", [3, seed])
+                recipe = sv.sample_recipe(
+                    "scan_low",
+                    page.gray.shape[::-1],
+                    page.staff_space,
+                    np.random.default_rng([3, seed]),
+                )
+                clean = list(iter_cuts(sv.staff_layout(page.layout, staff), None, sv.PARAMS))[k]
+                staff_d = sv.staff_layout(page.layout, staff)["systems"][0]["staves"][0]
+                x = clean["to_page"][0][2]
+                want = recipe.geometry.map_points([[x, geo.line_y(staff_d["lines"][2], x)]])[0, 0]
+                assert s.record["to_page"][0][2] == pytest.approx(want, abs=0.01)
+                lefts.append(s.record["to_page"][0][2])
+            assert lefts == sorted(lefts) and len(set(lefts)) == n
+
+
+def test_input_checks(tmp_path):
+    import shutil
+
+    folder = shutil.copytree(PAGE, tmp_path / "0001")
+    page = formats.load(folder / "page.json")
+    page["split"] = "render_train"
+    page["render"]["damage"] = {"preset": "scan_low"}
+    formats.dump(page, folder / "page.json")
+    with pytest.raises(ValueError, match="already damaged"):
+        sv.page_strips(folder, "train")
+    with pytest.raises(ValueError, match="nothing to draw"):
+        sv.epoch_order([[[0, 1]], []], [1.0, 1.0], 0, 0)
+    with pytest.raises(ValueError, match="positive sum"):
+        sv.epoch_order([[[0, 1]]], [0.0], 0, 0)
+    with pytest.raises(ValueError, match="positive sum"):
+        sv.draw_preset(np.random.default_rng(0), {"clean": 0.0, "scan_low": 0.0})
+    with pytest.raises(ValueError):
+        sv.draw_preset(np.random.default_rng(0), {"clean": -1.0, "scan_low": 2.0})
+    assert len(sv.epoch_order([[[0, 1]], []], [1.0, 0.0], 0, 0)) == 2  # an unused empty set
+
+
+def test_epoch_blocks_mix_pages_within_a_batch():
+    pages = [[list(range(k * 20, k * 20 + 20)) for k in range(10)]]
+    order = sv.epoch_order(pages, [1.0], 0, 0, block=32)
+    assert sorted(order) == list(range(200))
+    for start in range(0, 192, 32):
+        batch = order[start : start + 32]
+        per_page = Counter(i // 20 for i in batch)
+        assert len(per_page) <= 32 // sv.GROUP + 2  # few page decodes per batch
+        assert len(per_page) >= 32 // sv.GROUP
+    unshuffled = sv.epoch_order(pages, [1.0], 0, 0, block=1)
+    assert sorted(unshuffled) == sorted(order) and unshuffled != order
+
+
+def test_line_position():
+    from scorista.reader.check_v2 import line_position
+
+    xs = np.array([0.0, 100.0])
+    lines = [np.column_stack([xs, [160.0 + 20 * k, 170.0 + 20 * k]]) for k in range(5)]
+    assert line_position(lines, 0, 200) == pytest.approx(0)
+    assert line_position(lines, 100, 210) == pytest.approx(0)  # the bent line at its own x
+    assert line_position(lines, 100, 200) == pytest.approx(1)
