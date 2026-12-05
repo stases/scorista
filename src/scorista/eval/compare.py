@@ -1,0 +1,396 @@
+"""Comparison of two readings of the same music, one unit at a time, and `compare_events`.
+
+A unit is what both sides agree to be the same stretch of music: one cell (one staff in one
+bar) for events.json, one part in one bar for MusicXML (`scorista.eval.musicxml`). Inside a
+unit both sides are lists of events in one plain form (`event`): kind, onset and duration as
+exact fractions of a whole note, voice, staff, grace flag, notes and articulations. Ids,
+voice numbers (up to a consistent renaming within the unit) and hidden events play no part.
+
+Matching inside a unit, notes first:
+
+1. A note is found when the other side has a note with the same sounding pitch (MIDI
+   number), onset, duration and grace flag. These pairs are the true positives of the note
+   precision, recall and F1. A found note whose spelling differs (E sharp against F) counts
+   as `spelling`; one whose tie start or printed accidental differs counts as `tie` or
+   `accidental display`.
+2. Of the notes left over, pairs with the same onset, duration and grace flag are pitch
+   errors: `octave` (same letter and alteration, another octave), `alter` (same letter and
+   octave, another sharp, flat or natural), else `pitch` (another letter: the note sits on
+   another line or space of the staff).
+3. Then pairs with the same pitch, onset and grace flag: `duration`.
+4. Then pairs with the same pitch, duration and grace flag, the nearest onset first: `onset`.
+5. Then pairs with the same pitch, onset and duration: `grace`.
+6. What is left is `missing note` (expected, not found) or `extra note` (found, not expected).
+
+Rests are matched the same way on onset and duration: `duration`, `onset`, `missing rest`,
+`extra rest`. Over all pairs of events, voices are mapped one to one by the most pairs; a
+paired event in another voice than the mapped one counts once as `voice`. An expected chord
+whose notes were found in two or more events, or a found event that joins notes of two or more
+expected events, counts once as `chord`. Paired events with other articulations count once as
+`articulation`. A unit is exact when nothing differs; it is exact on notes when every note is
+found and nothing is extra (the true positives alone).
+"""
+
+from __future__ import annotations
+
+from collections import Counter, defaultdict
+from fractions import Fraction
+
+SEMITONES = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
+EVENT_FIELDS = {"id", "kind", "onset", "duration", "voice", "grace", "visible", "notes"}
+EVENT_FIELDS |= {"articulations"}
+NOTE_FIELDS = {"id", "step", "alter", "octave", "tie"}
+IGNORED_EVENTS = (
+    "ids of events and notes",
+    "voice numbers, up to a consistent renaming within a cell",
+    "hidden events (`visible` false), which no reader can see",
+    "the order of events and of the notes of a chord",
+    "fields that events.json version 1 does not define (listed in `fields_not_compared`)",
+)
+
+
+def event(kind, onset, duration, voice, notes, *, staff=1, grace=False, articulations=()):
+    """The plain form of an event; `notes` holds dicts with `step`, `alter`, `octave`, `tie`
+    and `accidental` (the printed accidental, or None when not compared)."""
+    return {
+        "kind": kind,
+        "onset": Fraction(onset),
+        "duration": Fraction(duration),
+        "voice": str(voice),
+        "staff": staff,
+        "grace": bool(grace),
+        "notes": list(notes),
+        "articulations": tuple(sorted(articulations)),
+    }
+
+
+def midi(n) -> int:
+    return 12 * (n["octave"] + 1) + SEMITONES[n["step"]] + n["alter"]
+
+
+def show_note(e, n) -> str:
+    alter = {-2: "bb", -1: "b", 0: "", 1: "#", 2: "x"}.get(n["alter"], f"{n['alter']:+d}")
+    grace = " grace" if e["grace"] else ""
+    return f"{n['step']}{alter}{n['octave']} @{e['onset']} {e['duration']} v{e['voice']}{grace}"
+
+
+def show_event(e) -> str:
+    if e["kind"] == "rest":
+        return f"rest @{e['onset']} {e['duration']} v{e['voice']}"
+    return "+".join(show_note(e, n).split(" @")[0] for n in e["notes"]) + (
+        f" @{e['onset']} {e['duration']} v{e['voice']}"
+    )
+
+
+class UnitResult:
+    """Counts and differences of one unit. `differences` is a list of dicts with `kind`,
+    `staff`, `expected` and `got` (readable text, empty when one side has nothing)."""
+
+    def __init__(self):
+        self.notes_expected = self.notes_got = self.notes_found = 0
+        self.rests_expected = self.rests_got = self.rests_found = 0
+        self.differences: list = []
+
+    @property
+    def exact(self) -> bool:
+        return not self.differences
+
+    @property
+    def exact_notes(self) -> bool:
+        return self.notes_found == self.notes_expected == self.notes_got
+
+    def add(self, kind, staff, expected="", got=""):
+        self.differences.append({"kind": kind, "staff": staff, "expected": expected, "got": got})
+
+
+def compare_unit(expected: list, got: list) -> UnitResult:
+    """Match the events of one unit; see the module docstring."""
+    r = UnitResult()
+    exp_notes = [(i, n) for i, e in enumerate(expected) if e["kind"] == "note" for n in e["notes"]]
+    got_notes = [(j, n) for j, e in enumerate(got) if e["kind"] == "note" for n in e["notes"]]
+    r.notes_expected, r.notes_got = len(exp_notes), len(got_notes)
+    pairs = []  # (expected event index, got event index)
+    vmap = _voice_map(expected, got)
+
+    def other_voice(x, y):
+        e, f = expected[x[0]], got[y[0]]
+        return vmap.get((e["staff"], e["voice"])) != (f["staff"], f["voice"])
+
+    def ev(side, item):
+        return (expected if side == 0 else got)[item[0]]
+
+    left_e, left_g = list(range(len(exp_notes))), list(range(len(got_notes)))
+
+    def match(key, order=None, report=None):
+        groups = defaultdict(list)
+        for k in left_g:
+            groups[key(1, got_notes[k])].append(k)
+        for a in list(left_e):
+            cands = groups.get(key(0, exp_notes[a]))
+            if not cands:
+                continue
+            ea, na = exp_notes[a][0], exp_notes[a][1]
+            b = min(cands, key=lambda k: order(exp_notes[a], got_notes[k])) if order else cands[0]
+            cands.remove(b)
+            left_e.remove(a)
+            left_g.remove(b)
+            pairs.append((ea, got_notes[b][0]))
+            if report:
+                report(expected[ea], na, got[got_notes[b][0]], got_notes[b][1])
+
+    def spelled(n):
+        return (n["step"], n["alter"], n["octave"])
+
+    def found(e, n, f, m):
+        r.notes_found += 1
+        a, b = show_note(e, n), show_note(f, m)
+        if spelled(n) != spelled(m):
+            r.add("spelling", e["staff"], a, b)
+        if n["tie"] != m["tie"]:
+            r.add("tie", e["staff"], f"{a} tie {n['tie']}", f"{b} tie {m['tie']}")
+        if n["accidental"] != m["accidental"]:
+            r.add(
+                "accidental display", e["staff"], f"{a} {n['accidental']}", f"{b} {m['accidental']}"
+            )
+
+    def pitch_error(e, n, f, m):
+        if (n["step"], n["alter"]) == (m["step"], m["alter"]):
+            kind = "octave"
+        elif (n["step"], n["octave"]) == (m["step"], m["octave"]):
+            kind = "alter"
+        else:
+            kind = "pitch"
+        r.add(kind, e["staff"], show_note(e, n), show_note(f, m))
+
+    def other(kind):
+        return lambda e, n, f, m: r.add(kind, e["staff"], show_note(e, n), show_note(f, m))
+
+    def k_found(side, item):
+        e = ev(side, item)
+        return (midi(item[1]), e["onset"], e["duration"], e["grace"])
+
+    def same_spelling_first(x, y):
+        return (spelled(x[1]) != spelled(y[1]), x[1]["tie"] != y[1]["tie"], other_voice(x, y))
+
+    match(k_found, same_spelling_first, found)
+    match(
+        lambda s, it: (ev(s, it)["onset"], ev(s, it)["duration"], ev(s, it)["grace"]),
+        lambda x, y: (abs(midi(x[1]) - midi(y[1])), other_voice(x, y)),
+        pitch_error,
+    )
+    match(
+        lambda s, it: (midi(it[1]), ev(s, it)["onset"], ev(s, it)["grace"]), None, other("duration")
+    )
+    match(
+        lambda s, it: (midi(it[1]), ev(s, it)["duration"], ev(s, it)["grace"]),
+        lambda x, y: abs(expected[x[0]]["onset"] - got[y[0]]["onset"]),
+        other("onset"),
+    )
+    match(
+        lambda s, it: (midi(it[1]), ev(s, it)["onset"], ev(s, it)["duration"]), None, other("grace")
+    )
+    for a in left_e:
+        e, n = expected[exp_notes[a][0]], exp_notes[a][1]
+        r.add("missing note", e["staff"], show_note(e, n), "")
+    for b in left_g:
+        f, m = got[got_notes[b][0]], got_notes[b][1]
+        r.add("extra note", f["staff"], "", show_note(f, m))
+
+    _match_rests(expected, got, r, pairs)
+    _events(expected, got, r, pairs)
+    return r
+
+
+def _event_keys(events):
+    keys = defaultdict(set)
+    for i, e in enumerate(events):
+        if e["kind"] == "rest":
+            keys[("rest", e["onset"], e["duration"])].add(i)
+        for n in e["notes"]:
+            keys[(midi(n), e["onset"], e["duration"], e["grace"])].add(i)
+    return keys
+
+
+def _one_to_one(votes: Counter) -> dict:
+    vmap, used = {}, set()
+    for (a, b), _ in sorted(votes.items(), key=lambda kv: (-kv[1], kv[0])):
+        if a not in vmap and b not in used:
+            vmap[a] = b
+            used.add(b)
+    return vmap
+
+
+def _voice_map(expected, got) -> dict:
+    """(staff, voice) of the expected events -> (staff, voice) of the found ones, voted by the
+    events whose notes or rest occur exactly once on each side."""
+    ke, kg = _event_keys(expected), _event_keys(got)
+    pairs = {
+        (next(iter(ke[k])), next(iter(kg[k])))
+        for k in ke.keys() & kg.keys()
+        if len(ke[k]) == len(kg[k]) == 1
+    }
+    return _one_to_one(
+        Counter(
+            ((expected[i]["staff"], expected[i]["voice"]), (got[j]["staff"], got[j]["voice"]))
+            for i, j in pairs
+        )
+    )
+
+
+def _match_rests(expected, got, r, pairs):
+    left_e = [i for i, e in enumerate(expected) if e["kind"] == "rest"]
+    left_g = [j for j, e in enumerate(got) if e["kind"] == "rest"]
+    r.rests_expected, r.rests_got = len(left_e), len(left_g)
+    for key, kind in (
+        (lambda e: (e["onset"], e["duration"]), None),
+        (lambda e: e["onset"], "duration"),
+        (lambda e: e["duration"], "onset"),
+    ):
+        for i in list(left_e):
+            j = next((j for j in left_g if key(got[j]) == key(expected[i])), None)
+            if j is None:
+                continue
+            left_e.remove(i)
+            left_g.remove(j)
+            pairs.append((i, j))
+            if kind is None:
+                r.rests_found += 1
+            else:
+                r.add(kind, expected[i]["staff"], show_event(expected[i]), show_event(got[j]))
+    for i in left_e:
+        r.add("missing rest", expected[i]["staff"], show_event(expected[i]), "")
+    for j in left_g:
+        r.add("extra rest", got[j]["staff"], "", show_event(got[j]))
+
+
+def _events(expected, got, r, pairs):
+    """Voice, chord and articulation differences over the paired events."""
+    by_exp, by_got = defaultdict(Counter), defaultdict(Counter)
+    for i, j in pairs:
+        by_exp[i][j] += 1
+        by_got[j][i] += 1
+    main = {i: c.most_common(1)[0][0] for i, c in by_exp.items()}  # expected -> got event
+    for i, c in sorted(by_exp.items()):
+        if len(c) > 1:
+            parts = " | ".join(show_event(got[j]) for j in sorted(c))
+            r.add("chord", expected[i]["staff"], show_event(expected[i]), f"split: {parts}")
+    for j, c in sorted(by_got.items()):
+        if len(c) > 1:
+            parts = " | ".join(show_event(expected[i]) for i in sorted(c))
+            r.add("chord", got[j]["staff"], f"separate: {parts}", show_event(got[j]))
+    votes = Counter(
+        ((expected[i]["staff"], expected[i]["voice"]), (got[j]["staff"], got[j]["voice"]))
+        for i, j in main.items()
+    )
+    vmap = _one_to_one(votes)
+    for i, j in sorted(main.items()):
+        e, f = expected[i], got[j]
+        if vmap.get((e["staff"], e["voice"])) != (f["staff"], f["voice"]):
+            r.add("voice", e["staff"], show_event(e), show_event(f))
+        if e["articulations"] != f["articulations"]:
+            r.add(
+                "articulation",
+                e["staff"],
+                f"{show_event(e)} {list(e['articulations'])}",
+                f"{show_event(f)} {list(f['articulations'])}",
+            )
+
+
+def prf(found: int, expected: int, got: int) -> dict:
+    p = found / got if got else (1.0 if not expected else 0.0)
+    rc = found / expected if expected else (1.0 if not got else 0.0)
+    f1 = 2 * p * rc / (p + rc) if p + rc else 0.0
+    return {
+        "expected": expected,
+        "got": got,
+        "found": found,
+        "precision": p,
+        "recall": rc,
+        "f1": f1,
+    }
+
+
+# ---- events.json ---------------------------------------------------------------------------
+
+
+def events_of_cell(events: list, unknown: set) -> list:
+    out = []
+    for e in events:
+        unknown.update(f"event.{k}" for k in set(e) - EVENT_FIELDS)
+        for n in e["notes"]:
+            unknown.update(f"note.{k}" for k in set(n) - NOTE_FIELDS)
+        if not e["visible"]:
+            continue
+        notes = [
+            {"step": n["step"], "alter": n["alter"], "octave": n["octave"], "tie": n["tie"]}
+            | {"accidental": None}
+            for n in e["notes"]
+        ]
+        out.append(
+            event(
+                e["kind"],
+                e["onset"],
+                e["duration"],
+                e["voice"],
+                notes,
+                grace=e["grace"],
+                articulations=e["articulations"],
+            )
+        )
+    return out
+
+
+def compare_events(expected: dict, got: dict) -> dict:
+    """Compare two events.json contents of the same page, cell by cell (cells by id).
+
+    Returns a report: `cells` (expected, got, exact, exact share, exact on notes), `notes`
+    (precision, recall, F1 over notes, see `compare_unit`), `rests`, `differences` (count per
+    kind), `per_cell` (cell id -> exact, exact on notes, counts per kind), `mismatches` (every
+    difference with its cell), `fields_not_compared` and `ignored`. A cell present on one
+    side only counts as `missing cell` or `extra cell`, and its notes as missing or extra."""
+    unknown: set = set()
+    exp = {c["cell"]: events_of_cell(c["events"], unknown) for c in expected["cells"]}
+    gt = {c["cell"]: events_of_cell(c["events"], unknown) for c in got["cells"]}
+    totals = UnitResult()
+    per_cell, mismatches = {}, []
+    exact = exact_notes = 0
+    order = list(exp) + [c for c in gt if c not in exp]
+    for cell in order:
+        res = compare_unit(exp.get(cell, []), gt.get(cell, []))
+        if cell not in gt:
+            res.add("missing cell", 1, f"{len(exp[cell])} events", "")
+        elif cell not in exp:
+            res.add("extra cell", 1, "", f"{len(gt[cell])} events")
+        for k in ("notes_expected", "notes_got", "notes_found"):
+            setattr(totals, k, getattr(totals, k) + getattr(res, k))
+        for k in ("rests_expected", "rests_got", "rests_found"):
+            setattr(totals, k, getattr(totals, k) + getattr(res, k))
+        if cell in exp:
+            exact += res.exact
+            exact_notes += res.exact_notes
+        per_cell[cell] = {
+            "exact": res.exact,
+            "exact_notes": res.exact_notes,
+            "differences": dict(Counter(d["kind"] for d in res.differences)),
+        }
+        mismatches += [
+            {"cell": cell, **{k: v for k, v in d.items() if k != "staff"}} for d in res.differences
+        ]
+    n = len(exp)
+    return {
+        "cells": {
+            "expected": n,
+            "got": len(gt),
+            "exact": exact,
+            "exact_share": exact / n if n else 1.0,
+            "exact_notes": exact_notes,
+            "exact_notes_share": exact_notes / n if n else 1.0,
+        },
+        "notes": prf(totals.notes_found, totals.notes_expected, totals.notes_got),
+        "rests": prf(totals.rests_found, totals.rests_expected, totals.rests_got),
+        "differences": dict(Counter(m["kind"] for m in mismatches)),
+        "per_cell": per_cell,
+        "mismatches": mismatches,
+        "fields_not_compared": sorted(unknown),
+        "ignored": list(IGNORED_EVENTS),
+    }
