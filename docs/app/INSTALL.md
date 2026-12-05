@@ -1,6 +1,6 @@
 # Installing Scorista on a Mac
 
-Scorista runs on Macs with Apple silicon (M1 or later). Everything it needs is inside the app: the reading engine and both models. It reads your files on the Mac and sends nothing anywhere.
+Scorista runs on Macs with Apple silicon (M1 or later) and macOS 15 Sequoia or later. Everything it needs is inside the app: the reading engine and both models. It reads your files on the Mac and sends nothing anywhere.
 
 ## Download
 
@@ -48,10 +48,10 @@ rm -rf ~/Library/Application\ Support/Scorista
 
 ## The log
 
-When a reading fails, the app offers its log. You can also open it directly:
+When a reading fails, the app offers its log. The engine's log is in the projects folder:
 
 ```
-open ~/Library/Logs/Scorista
+open ~/Library/Application\ Support/Scorista/projects/logs
 ```
 
 ## Known limits
