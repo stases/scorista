@@ -11,12 +11,6 @@ MAX_NMS = 30000  # Ultralytics: at most this many boxes, best first, go into NMS
 MAX_WH = 7680  # Ultralytics: per-class coordinate offset that keeps classes apart in NMS
 
 
-def end2end_rows(pred: np.ndarray, score_min: float, max_det: int) -> list[np.ndarray]:
-    """Output of a one-to-one head, (batch, k, 6) rows already ranked: the rows whose score
-    exceeds `score_min`, at most `max_det`."""
-    return [p[p[:, 4] > score_min][:max_det].astype(np.float32) for p in pred]
-
-
 def nms_rows(pred: np.ndarray, score_min: float, iou: float, max_det: int) -> list[np.ndarray]:
     """Output of a one-to-many head, (batch, 4 + classes, anchors) with boxes as centre, width
     and height: per image the best class of every anchor whose best score exceeds `score_min`,

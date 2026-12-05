@@ -16,6 +16,8 @@ from __future__ import annotations
 import ast
 import hashlib
 import json
+import os
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -24,12 +26,12 @@ from PIL import Image
 from scorista.layout import predict as lp
 from scorista.reader import predict as rp
 
-from .decode import end2end_rows, nms_rows
+from .decode import nms_rows
 
 FORMAT = 1
 MANIFEST = "manifest.json"
-PROVIDERS = {"cpu": ["CPUExecutionProvider"], "coreml": ["CoreMLExecutionProvider"]}
-LAYOUT_STRIDES = (8, 16, 32)
+PROVIDERS = {"cpu": "CPUExecutionProvider", "coreml": "CoreMLExecutionProvider"}
+PROVIDER_VARIABLE = "SCORISTA_PROVIDER"  # cpu (default) or coreml
 
 
 class ModelsError(ValueError):
@@ -47,7 +49,8 @@ def input_spec(kind: str) -> dict:
             "max_side": lp.MAX_SIDE,
             "pad_to": 32,
             "pad_value": lp.PAD_VALUE,
-            "output": "one-to-one head: (1, max_det, 6) x0 y0 x1 y1 score class",
+            "output": "one-to-many head: (1, 4 + classes, anchors) cx cy w h scores",
+            "nms_iou": lp.NMS_IOU,
             "max_det": lp.MAX_DET,
         }
     return {
@@ -97,20 +100,28 @@ def read_manifest(folder: Path) -> dict:
 
 
 def session(path: Path, threads: int | None, provider: str):
-    import onnxruntime as ort
-
+    """An ONNX Runtime session on `provider`. CoreML: only on macOS and only when this
+    onnxruntime has it; nodes it cannot run go to the CPU inside the session, as ONNX Runtime
+    always does, but the session itself never falls back to the CPU provider alone."""
     if provider not in PROVIDERS:
         raise ModelsError(f"provider {provider!r}: one of {sorted(PROVIDERS)}")
-    wanted = PROVIDERS[provider][0]
+    wanted = PROVIDERS[provider]
+    if provider == "coreml" and sys.platform != "darwin":
+        raise ModelsError("the CoreML provider runs only on macOS")
+    import onnxruntime as ort
+
     if wanted not in ort.get_available_providers():
         raise ModelsError(f"{wanted} is not available in this onnxruntime")
     opts = ort.SessionOptions()
     if threads:
         opts.intra_op_num_threads = threads
         opts.inter_op_num_threads = 1
-    return ort.InferenceSession(
+    sess = ort.InferenceSession(
         str(path), opts, providers=list(dict.fromkeys([wanted, "CPUExecutionProvider"]))
     )
+    if sess.get_providers()[0] != wanted:
+        raise ModelsError(f"{path.name}: {wanted} was not taken ({sess.get_providers()})")
+    return sess
 
 
 def class_names(sess) -> list[str]:
@@ -119,11 +130,13 @@ def class_names(sess) -> list[str]:
     return [names[i] for i in range(len(names))]
 
 
-def load(folder: str | Path, threads: int | None = None, provider: str = "cpu") -> Models:
+def load(folder: str | Path, threads: int | None = None, provider: str | None = None) -> Models:
     """The two models of a models folder. `threads`: ONNX Runtime's threads per model call
-    (default: its own choice, the physical cores); `provider`: "cpu", or "coreml" on macOS
-    (not yet shown to give the same results; docs/app/models.md)."""
+    (default: its own choice, the physical cores); `provider`: "cpu" or "coreml" (macOS; not yet
+    shown to give the same results, docs/app/models.md), by default from the environment
+    variable SCORISTA_PROVIDER, else "cpu"."""
     folder = Path(folder)
+    provider = provider or os.environ.get(PROVIDER_VARIABLE) or "cpu"
     manifest = read_manifest(folder)
     sessions = {}
     for kind in ("layout", "reader"):
@@ -151,9 +164,8 @@ class Models:
         `scorista.layout.predict.LayoutModel.detect`."""
         gray = gray.convert("L")
         batch, size, space = lp.prepare(gray, space, 32)
-        batch = pad_for_topk(batch, lp.MAX_DET)
         (pred,) = self.layout.run(None, {"images": to_input(batch)})
-        rows = end2end_rows(pred, lp.SCORE_MIN, lp.MAX_DET)[0]
+        rows = nms_rows(pred, lp.SCORE_MIN, lp.NMS_IOU, lp.MAX_DET)[0]
         return lp.to_page(rows, self.layout_classes, gray.size, size), space
 
     def read(self, gray: Image.Image, staves: list) -> list[dict]:
@@ -173,15 +185,3 @@ class Models:
 def to_input(batch: np.ndarray) -> np.ndarray:
     """uint8 (n, h, w, 3) to the networks' float32 (n, 3, h, w) in [0, 1], as torch does it."""
     return np.ascontiguousarray(batch.transpose(0, 3, 1, 2)).astype(np.float32) / np.float32(255)
-
-
-def pad_for_topk(batch: np.ndarray, k: int) -> np.ndarray:
-    """The exported one-to-one head takes the top `k` anchors; an image too small to have that
-    many is padded further at the bottom (only images of a few hundred pixels)."""
-    _, h, w, _ = batch.shape
-    extra = 0
-    while sum(((h + extra) // s) * (w // s) for s in LAYOUT_STRIDES) < k:
-        extra += LAYOUT_STRIDES[-1]
-    if not extra:
-        return batch
-    return np.pad(batch, ((0, 0), (0, extra), (0, 0), (0, 0)), constant_values=lp.PAD_VALUE)

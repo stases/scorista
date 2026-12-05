@@ -69,25 +69,11 @@ def test_nms_equal_scores_keep_their_order_and_empty_images_give_no_rows():
     assert empty.shape == (0, 6) and one.shape == (1, 6)
 
 
-def test_end2end_rows_filter_by_score_and_keep_the_order():
-    pred = np.array([[[0, 0, 1, 1, 0.9, 2], [0, 0, 1, 1, 0.1, 0], [0, 0, 2, 2, 0.5, 1]]])
-    (rows,) = decode.end2end_rows(pred, 0.1, 800)
-    assert rows[:, 4].tolist() == pytest.approx([0.9, 0.5]) and rows.dtype == np.float32
-    assert len(decode.end2end_rows(pred, 0.1, 1)[0]) == 1
-
-
-def test_input_is_scaled_like_torch_and_tiny_pages_are_padded_for_topk():
+def test_input_is_scaled_like_torch():
     batch = np.arange(2 * 4 * 6 * 3, dtype=np.uint8).reshape(2, 4, 6, 3)
     x = infer.to_input(batch)
     assert x.shape == (2, 3, 4, 6) and x.dtype == np.float32
     assert x[1, 2, 3, 5] == np.float32(batch[1, 3, 5, 2]) / np.float32(255)
-    small = np.zeros((1, 64, 64, 3), np.uint8)
-    padded = infer.pad_for_topk(small, 800)
-    h = padded.shape[1]
-    assert sum((h // s) * (64 // s) for s in (8, 16, 32)) >= 800 and h % 32 == 0
-    assert (padded[:, 64:] == lp.PAD_VALUE).all()
-    big = np.zeros((1, 640, 640, 3), np.uint8)
-    assert infer.pad_for_topk(big, 800) is big
 
 
 # ---------------------------------------------------------------- manifest and models
@@ -192,10 +178,8 @@ def page_with_staff(width=1600, height=900, space=10):
 
 def test_layout_boxes_come_back_in_page_pixels(tmp_path, stub_sessions):
     def layout_fn(x):
-        out = np.zeros((1, lp.MAX_DET, 6), np.float32)
-        out[0, 0] = [10, 20, 110, 60, 0.9, 1]  # a staff
-        out[0, 1] = [0, 0, 5, 5, 0.05, 0]  # below the score threshold
-        return out
+        out = raw([(60, 40, 100, 40, 1, 0.9), (2.5, 2.5, 5, 5, 0, 0.05)], len(LAYOUT_NAMES))
+        return out  # a staff, and a box below the score threshold
 
     stub_sessions["layout_fn"] = layout_fn
     models = infer.load(models_folder(tmp_path))
@@ -274,3 +258,12 @@ def test_load_models_picks_onnx_by_manifest_and_names_what_is_missing(tmp_path, 
     assert isinstance(load_models(models_folder(tmp_path)), infer.Models)
     with pytest.raises(FileNotFoundError, match="manifest.json"):
         load_models(tmp_path / "empty")
+
+
+def test_provider_comes_from_the_environment_and_coreml_needs_macos(tmp_path, monkeypatch):
+    folder = models_folder(tmp_path)
+    monkeypatch.setattr(sys, "platform", "linux")
+    for value, words in (("coreml", "only on macOS"), ("gpu", "one of")):
+        monkeypatch.setenv("SCORISTA_PROVIDER", value)
+        with pytest.raises(infer.ModelsError, match=words):
+            infer.load(folder)

@@ -12,9 +12,9 @@ chooses one: the newer, unless it is worse than the other on the run's own valid
 (mAP50-95 or mAP50 of `train_metrics`), then the other.
 
 `export` writes DIR (refused when it exists) with `layout.onnx`, `reader.onnx` and
-`manifest.json` (`scorista.infer`): Ultralytics' ONNX export in FP32, the layout model with its
-one-to-one head (no NMS, top `MAX_DET` boxes, any page size), the reader with its one-to-many
-head (NMS in `scorista.infer.decode`, any batch). The Ultralytics metadata are cut down to what
+`manifest.json` (`scorista.infer`): Ultralytics' ONNX export in FP32 of the one-to-many head
+that the torch path runs (both checkpoints say their head is not end-to-end), any image size
+and batch; NMS is done in `scorista.infer.decode`. The Ultralytics metadata are cut down to what
 `scorista.infer` reads (no paths, no dates), the files are searched for private strings, and the
 raw outputs are compared with the torch model on CPU on the fixture page before the manifest is
 written.
@@ -165,8 +165,8 @@ def export_onnx(pt: Path, kind: str, work: Path) -> tuple[Path, dict]:
     copy = work / f"{kind}.pt"
     shutil.copyfile(pt, copy)
     model = YOLO(str(copy))
-    if kind == "layout" and not getattr(model.model, "end2end", False):
-        raise ValueError(f"{pt}: the layout model has no one-to-one head; the torch path runs NMS")
+    if getattr(model.model, "end2end", False):
+        raise ValueError(f"{pt}: an end-to-end head; scorista.infer decodes the one-to-many head")
     from scorista.layout.predict import MAX_DET as LAYOUT_DET
     from scorista.reader.predict import MAX_DET as READER_DET
 
@@ -174,7 +174,7 @@ def export_onnx(pt: Path, kind: str, work: Path) -> tuple[Path, dict]:
         format="onnx",
         imgsz=TRACE[kind],
         dynamic=True,
-        nms=False if kind == "layout" else None,  # False: one-to-one head; None: raw output
+        nms=None,  # the one-to-many head's raw output; NMS in scorista.infer.decode
         max_det=LAYOUT_DET if kind == "layout" else READER_DET,
         simplify=True,
         half=False,
@@ -188,10 +188,8 @@ def export_onnx(pt: Path, kind: str, work: Path) -> tuple[Path, dict]:
         entry = m.metadata_props.add()
         entry.key, entry.value = k, meta[k]
     m.doc_string = ""
-    if kind == "layout" and meta["end2end"] != "True":
-        raise ValueError("layout export lost its one-to-one head")
-    if kind == "reader" and meta["end2end"] != "False":
-        raise ValueError("reader export kept the one-to-one head")
+    if meta["end2end"] != "False":
+        raise ValueError(f"{kind}: the export has an end-to-end head")
     final = work / f"{kind}.onnx"
     onnx.save(m, final)
     ckpt = load_ckpt(pt)
@@ -214,8 +212,8 @@ def private_strings(path: Path) -> list[str]:
 
 def check_raw(folder: Path, layout_pt: Path, reader_pt: Path) -> dict:
     """Torch (CPU, FP32) against the ONNX files on the fixture page: the layout model's boxes
-    after decoding (its top-k order may swap near-equal scores), and the reader's raw output on
-    the first batch of the page's strip windows, anchor by anchor. Raises beyond RAW."""
+    after decoding, and the reader's raw output on the first batch of the page's strip windows,
+    anchor by anchor. Raises beyond RAW."""
     import numpy as np
     import torch
     from PIL import Image

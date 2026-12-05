@@ -5,7 +5,9 @@ The detector was trained on pages with a staff space of 7 to 12 px and a long si
 the image (`estimate_staff_space`, no labels), becomes `STAFF_SPACE`, and further down if its
 long side would exceed `MAX_SIDE`; it is padded at the bottom and right to the stride and run
 as `scorista.layout.train` runs the real validation scans: the model's own head (one-to-one,
-no NMS, for YOLO26), at most `MAX_DET` boxes. Boxes are scaled back to the page.
+no NMS, when the checkpoint's head says end-to-end; the layout checkpoints of 2026-12-05 do
+not, and get class-aware NMS at IoU `NMS_IOU`), at most `MAX_DET` boxes. Boxes are scaled back
+to the page.
 
     python -m scorista.layout.predict --weights W.pt --image PAGE.png --out OUT.json
 """
@@ -26,6 +28,7 @@ STAFF_SPACE = 9.0  # px; as the real scans in training (scorista.layout.real)
 MAX_SIDE = 1920
 MAX_DET = 800
 SCORE_MIN = 0.1
+NMS_IOU = 0.7  # when the checkpoint's head is not end-to-end (both checkpoints of 2026-12-05)
 PAD_VALUE = 114
 
 
@@ -84,7 +87,7 @@ class LayoutModel:
         x = torch.from_numpy(batch).to(self.device).permute(0, 3, 1, 2).float() / 255
         with torch.no_grad(), torch.autocast(self.device.type, enabled=self.device.type == "cuda"):
             preds = self.model(x)
-        rows = non_max_suppression(preds, score_min, 0.7, max_det=MAX_DET, end2end=self.end2end)
+        rows = non_max_suppression(preds, score_min, NMS_IOU, max_det=MAX_DET, end2end=self.end2end)
         return to_page(rows[0][:, :6].float().cpu().numpy(), self.names, gray.size, size), space
 
 
