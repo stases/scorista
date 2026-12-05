@@ -33,13 +33,22 @@ found and nothing is extra (the true positives alone).
 
 from __future__ import annotations
 
+import copy
 from collections import Counter, defaultdict
 from fractions import Fraction
 
 SEMITONES = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
 EVENT_FIELDS = {"id", "kind", "onset", "duration", "voice", "grace", "visible", "notes"}
 EVENT_FIELDS |= {"articulations"}
-NOTE_FIELDS = {"id", "step", "alter", "octave", "tie"}
+NOTE_FIELDS = {"id", "step", "alter", "octave", "tie", "position", "accidental"}
+UNKNOWN = "not given"  # a side that does not state printed accidentals
+ACCIDENTALS = {
+    "accidental.sharp": "sharp",
+    "accidental.flat": "flat",
+    "accidental.natural": "natural",
+    "accidental.doublesharp": "double-sharp",
+    "accidental.doubleflat": "flat-flat",
+}
 IGNORED_EVENTS = (
     "ids of events and notes",
     "voice numbers, up to a consistent renaming within a cell",
@@ -69,9 +78,13 @@ def midi(n) -> int:
 
 
 def show_note(e, n) -> str:
-    alter = {-2: "bb", -1: "b", 0: "", 1: "#", 2: "x"}.get(n["alter"], f"{n['alter']:+d}")
+    if n["step"] is None:
+        name = f"pos{n['position']:+d}" if n.get("position") is not None else "?"
+    else:
+        alter = {-2: "bb", -1: "b", 0: "", 1: "#", 2: "x"}.get(n["alter"], f"{n['alter']:+d}")
+        name = f"{n['step']}{alter}{n['octave']}"
     grace = " grace" if e["grace"] else ""
-    return f"{n['step']}{alter}{n['octave']} @{e['onset']} {e['duration']} v{e['voice']}{grace}"
+    return f"{name} @{e['onset']} {e['duration']} v{e['voice']}{grace}"
 
 
 def show_event(e) -> str:
@@ -103,14 +116,17 @@ class UnitResult:
         self.differences.append({"kind": kind, "staff": staff, "expected": expected, "got": got})
 
 
-def compare_unit(expected: list, got: list) -> UnitResult:
-    """Match the events of one unit; see the module docstring."""
+def compare_unit(expected: list, got: list, by_position: bool = False) -> UnitResult:
+    """Match the events of one unit; see the module docstring. With `by_position` notes are
+    matched on their staff position instead of their sound (events read from marks, before
+    the clef and key give them a pitch)."""
     r = UnitResult()
+    pitch = (lambda n: n["position"]) if by_position else midi
     exp_notes = [(i, n) for i, e in enumerate(expected) if e["kind"] == "note" for n in e["notes"]]
     got_notes = [(j, n) for j, e in enumerate(got) if e["kind"] == "note" for n in e["notes"]]
     r.notes_expected, r.notes_got = len(exp_notes), len(got_notes)
     pairs = []  # (expected event index, got event index)
-    vmap = _voice_map(expected, got)
+    vmap = _voice_map(expected, got, pitch)
 
     def other_voice(x, y):
         e, f = expected[x[0]], got[y[0]]
@@ -144,17 +160,19 @@ def compare_unit(expected: list, got: list) -> UnitResult:
     def found(e, n, f, m):
         r.notes_found += 1
         a, b = show_note(e, n), show_note(f, m)
-        if spelled(n) != spelled(m):
+        if not by_position and spelled(n) != spelled(m):
             r.add("spelling", e["staff"], a, b)
         if n["tie"] != m["tie"]:
             r.add("tie", e["staff"], f"{a} tie {n['tie']}", f"{b} tie {m['tie']}")
-        if n["accidental"] != m["accidental"]:
+        if n["accidental"] != m["accidental"] and UNKNOWN not in (n["accidental"], m["accidental"]):
             r.add(
                 "accidental display", e["staff"], f"{a} {n['accidental']}", f"{b} {m['accidental']}"
             )
 
     def pitch_error(e, n, f, m):
-        if (n["step"], n["alter"]) == (m["step"], m["alter"]):
+        if by_position:
+            kind = "octave" if (n["position"] - m["position"]) % 7 == 0 else "pitch"
+        elif (n["step"], n["alter"]) == (m["step"], m["alter"]):
             kind = "octave"
         elif (n["step"], n["octave"]) == (m["step"], m["octave"]):
             kind = "alter"
@@ -167,7 +185,7 @@ def compare_unit(expected: list, got: list) -> UnitResult:
 
     def k_found(side, item):
         e = ev(side, item)
-        return (midi(item[1]), e["onset"], e["duration"], e["grace"])
+        return (pitch(item[1]), e["onset"], e["duration"], e["grace"])
 
     def same_spelling_first(x, y):
         return (spelled(x[1]) != spelled(y[1]), x[1]["tie"] != y[1]["tie"], other_voice(x, y))
@@ -175,19 +193,23 @@ def compare_unit(expected: list, got: list) -> UnitResult:
     match(k_found, same_spelling_first, found)
     match(
         lambda s, it: (ev(s, it)["onset"], ev(s, it)["duration"], ev(s, it)["grace"]),
-        lambda x, y: (abs(midi(x[1]) - midi(y[1])), other_voice(x, y)),
+        lambda x, y: (abs(pitch(x[1]) - pitch(y[1])), other_voice(x, y)),
         pitch_error,
     )
     match(
-        lambda s, it: (midi(it[1]), ev(s, it)["onset"], ev(s, it)["grace"]), None, other("duration")
+        lambda s, it: (pitch(it[1]), ev(s, it)["onset"], ev(s, it)["grace"]),
+        None,
+        other("duration"),
     )
     match(
-        lambda s, it: (midi(it[1]), ev(s, it)["duration"], ev(s, it)["grace"]),
+        lambda s, it: (pitch(it[1]), ev(s, it)["duration"], ev(s, it)["grace"]),
         lambda x, y: abs(expected[x[0]]["onset"] - got[y[0]]["onset"]),
         other("onset"),
     )
     match(
-        lambda s, it: (midi(it[1]), ev(s, it)["onset"], ev(s, it)["duration"]), None, other("grace")
+        lambda s, it: (pitch(it[1]), ev(s, it)["onset"], ev(s, it)["duration"]),
+        None,
+        other("grace"),
     )
     for a in left_e:
         e, n = expected[exp_notes[a][0]], exp_notes[a][1]
@@ -201,13 +223,13 @@ def compare_unit(expected: list, got: list) -> UnitResult:
     return r
 
 
-def _event_keys(events):
+def _event_keys(events, pitch):
     keys = defaultdict(set)
     for i, e in enumerate(events):
         if e["kind"] == "rest":
             keys[("rest", e["onset"], e["duration"])].add(i)
         for n in e["notes"]:
-            keys[(midi(n), e["onset"], e["duration"], e["grace"])].add(i)
+            keys[(pitch(n), e["onset"], e["duration"], e["grace"])].add(i)
     return keys
 
 
@@ -220,10 +242,10 @@ def _one_to_one(votes: Counter) -> dict:
     return vmap
 
 
-def _voice_map(expected, got) -> dict:
+def _voice_map(expected, got, pitch) -> dict:
     """(staff, voice) of the expected events -> (staff, voice) of the found ones, voted by the
     events whose notes or rest occur exactly once on each side."""
-    ke, kg = _event_keys(expected), _event_keys(got)
+    ke, kg = _event_keys(expected, pitch), _event_keys(got, pitch)
     pairs = {
         (next(iter(ke[k])), next(iter(kg[k])))
         for k in ke.keys() & kg.keys()
@@ -313,17 +335,20 @@ def prf(found: int, expected: int, got: int) -> dict:
 # ---- events.json ---------------------------------------------------------------------------
 
 
-def events_of_cell(events: list, unknown: set) -> list:
+def events_of_cell(cell: dict, unknown: set) -> list:
+    """The visible events of one cell of events.json in plain form; fields this module does
+    not compare are added to `unknown`."""
+    unknown.update(f"cell.{k}" for k in set(cell) - {"cell", "events"})
     out = []
-    for e in events:
+    for e in cell["events"]:
         unknown.update(f"event.{k}" for k in set(e) - EVENT_FIELDS)
         for n in e["notes"]:
             unknown.update(f"note.{k}" for k in set(n) - NOTE_FIELDS)
         if not e["visible"]:
             continue
         notes = [
-            {"step": n["step"], "alter": n["alter"], "octave": n["octave"], "tie": n["tie"]}
-            | {"accidental": None}
+            {k: n[k] for k in ("step", "alter", "octave", "tie")}
+            | {"position": n.get("position"), "accidental": n.get("accidental", UNKNOWN)}
             for n in e["notes"]
         ]
         out.append(
@@ -340,23 +365,68 @@ def events_of_cell(events: list, unknown: set) -> list:
     return out
 
 
+def with_marks(events: dict, symbols: dict, truth: dict) -> dict:
+    """Ground-truth events with what their marks show, from truth.json: per note the staff
+    position of its notehead (`position_from_pitch`) and the printed accidental linked to it
+    (`accidental`: a MusicXML name, or None). The expected side of `compare_events` when the
+    found events state positions and printed accidentals (events read from marks, before the
+    clef and key give them a pitch). A note without a notehead mark gets position None."""
+    marks = {m["id"]: m for m in symbols["marks"]}
+    position, accidental = {}, {}
+    for mid, row in truth["marks"].items():
+        cls = marks[mid]["cls"]
+        if cls.startswith("notehead."):
+            for target in row["events"]:
+                position[target] = row["position_from_pitch"]
+        elif cls.startswith("accidental."):
+            name = cls.removesuffix(".small")
+            for target in row["events"]:
+                accidental[target] = ACCIDENTALS.get(name, name)
+    out = copy.deepcopy(events)
+    for cell in out["cells"]:
+        for e in cell["events"]:
+            for n in e["notes"]:
+                n["position"] = position.get(n["id"])
+                n["accidental"] = accidental.get(n["id"])
+    return out
+
+
 def compare_events(expected: dict, got: dict) -> dict:
     """Compare two events.json contents of the same page, cell by cell (cells by id).
+
+    When every found note has a pitch, notes are matched on sound as in `compare_musicxml`.
+    When some found note has none (step null: events read from marks before the clef and key
+    are applied), all notes are matched on staff position, and the expected events must
+    carry positions (`with_marks`); `pitch` then means another line or space, `octave` a
+    position off by a multiple of seven. Printed accidentals are compared where both sides
+    state them.
 
     Returns a report: `cells` (expected, got, exact, exact share, exact on notes), `notes`
     (precision, recall, F1 over notes, see `compare_unit`), `rests`, `differences` (count per
     kind), `per_cell` (cell id -> exact, exact on notes, counts per kind), `mismatches` (every
-    difference with its cell), `fields_not_compared` and `ignored`. A cell present on one
-    side only counts as `missing cell` or `extra cell`, and its notes as missing or extra."""
+    difference with its cell), `matched_on` (`"pitch"` or `"position"`), `fields_not_compared`
+    and `ignored`. A cell present on one side only counts as `missing cell` or `extra cell`,
+    and its notes as missing or extra."""
     unknown: set = set()
-    exp = {c["cell"]: events_of_cell(c["events"], unknown) for c in expected["cells"]}
-    gt = {c["cell"]: events_of_cell(c["events"], unknown) for c in got["cells"]}
+    exp = {c["cell"]: events_of_cell(c, unknown) for c in expected["cells"]}
+    gt = {c["cell"]: events_of_cell(c, unknown) for c in got["cells"]}
+    by_position = any(n["step"] is None for es in gt.values() for e in es for n in e["notes"])
+    problems = []
+    if by_position:
+        unplaced = sum(n["position"] is None for es in exp.values() for e in es for n in e["notes"])
+        if unplaced == sum(len(e["notes"]) for es in exp.values() for e in es) and unplaced:
+            raise ValueError(
+                "the found events have no pitches and the expected ones no staff "
+                "positions: give the expected side through with_marks"
+            )
+        if unplaced:
+            problems.append(f"{unplaced} expected notes without a staff position (no notehead)")
     totals = UnitResult()
     per_cell, mismatches = {}, []
     exact = exact_notes = 0
     order = list(exp) + [c for c in gt if c not in exp]
     for cell in order:
-        res = compare_unit(exp.get(cell, []), gt.get(cell, []))
+        res = compare_unit(exp.get(cell, []), gt.get(cell, []), by_position)
         if cell not in gt:
             res.add("missing cell", 1, f"{len(exp[cell])} events", "")
         elif cell not in exp:
@@ -391,6 +461,8 @@ def compare_events(expected: dict, got: dict) -> dict:
         "differences": dict(Counter(m["kind"] for m in mismatches)),
         "per_cell": per_cell,
         "mismatches": mismatches,
+        "matched_on": "position" if by_position else "pitch",
+        "problems": problems,
         "fields_not_compared": sorted(unknown),
         "ignored": list(IGNORED_EVENTS),
     }

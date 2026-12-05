@@ -9,7 +9,8 @@ Modes, each measuring one part of the path from marks to MusicXML (docs/eval.md)
 - `events-to-musicxml`: truth layout, events, text and symbols of every page through
   `stitch.build_score` and `export.musicxml`, against the source MusicXML (the score task);
 - `marks-to-events`: truth layout and symbols of every page through `assemble.assemble_page`,
-  against the truth events of the page (the assembly task);
+  against the truth events of the page with the positions and printed accidentals of their
+  marks (`compare.with_marks`; the assembly task);
 - `marks-to-musicxml`: truth layout and symbols through assembly, score and export, against
   the source MusicXML (both);
 - `predicted-to-musicxml`: as `marks-to-musicxml` with predicted symbols (`--predictions`).
@@ -55,7 +56,7 @@ from lxml import etree
 from scorista import formats
 
 from . import inject
-from .compare import compare_events, prf
+from .compare import compare_events, prf, with_marks
 from .mark_damage import damage_marks, damaged_cells
 from .musicxml import compare_musicxml
 from .musicxml_events import read_mxl
@@ -153,14 +154,21 @@ def run_variant(job) -> dict:
             if args.stand_in == "corrupt" and args.mode == "marks-to-events":
                 got = _corrupt_events(truth, f"{args.seed}/{sid}/{page.name}", injected)
         else:
-            got = fns["assemble"](layout, symbols)
+            try:
+                got = fns["assemble"](layout, symbols)
+            except Exception as e:  # a failed stage is scored as empty output, never skipped
+                _failed(row, f"assembly of page {page.name}", e)
+                got = {**truth, "kind": "prediction", "cells": []}
             if args.damage and fns.get("flags"):
                 flagged = {f["cell"] for f in fns["flags"](layout, symbols, got)}
                 damage["flagged damaged cells"] += len(flagged & damaged)
                 damage["flagged undamaged cells"] += len(flagged - damaged)
         events_out.append((page, layout, got, symbols))
         if args.mode == "marks-to-events":
-            rep = compare_events(truth, got)
+            marked = with_marks(
+                truth, formats.load(page / "symbols.json"), formats.load(page / "truth.json")
+            )
+            rep = compare_events(marked, got)
             _add_events(row, rep)
             for m in rep["mismatches"]:
                 part, bar = cell_info.get((page.name, m["cell"]), (None, {}))
@@ -169,8 +177,10 @@ def run_variant(job) -> dict:
                     | {"number": bar.get("number")}
                     | m
                 )
-            if rep["fields_not_compared"]:
-                row["problems"].append(f"fields not compared: {rep['fields_not_compared']}")
+            row["problems"] += [f"page {page.name}: {p}" for p in rep["problems"]]
+            row["fields not compared"] = sorted(
+                set(row.get("fields not compared", [])) | set(rep["fields_not_compared"])
+            )
 
     if args.mode != "marks-to-events":
         source = variant.parent / f"{sid}.mxl"
@@ -184,7 +194,11 @@ def run_variant(job) -> dict:
                 (layout, events, formats.load(page / "text.json"), symbols)
                 for page, layout, events, symbols in events_out
             ]
-            got_xml = fns["export"](fns["build"](pages_in))
+            try:
+                got_xml = fns["export"](fns["build"](pages_in))
+            except Exception as e:  # scored as an empty score
+                _failed(row, "stitching and export", e)
+                got_xml = b""
         rep = compare_musicxml(source, got_xml)
         _add_musicxml(row, rep)
         for m in rep["mismatches"]:
@@ -199,6 +213,11 @@ def run_variant(job) -> dict:
     row["seconds"] = round(time.time() - t0, 1)
     row["differences"] = dict(Counter(m["kind"] for m in mismatches))
     return {"row": row, "mismatches": mismatches, "injected": injected, "damage": damage}
+
+
+def _failed(row, stage, e):
+    row["problems"].append(f"{stage} failed: {type(e).__name__}: {e}")
+    row["failures"] = row.get("failures", 0) + 1
 
 
 def _symbols(page, variant, args, row):
@@ -285,6 +304,7 @@ def summarise(results: list, args) -> dict:
     for row in rows:
         total.update({k: v for k, v in row.items() if isinstance(v, int)})
     totals = {"notes": prf(total["notes_found"], total["notes_expected"], total["notes_got"])}
+    totals["stage_failures"] = total["failures"]
     if args.mode == "marks-to-events":
         totals["cells"] = {"expected": total["cells"], "exact": total["cells_exact"]}
         totals["cells"]["exact_share"] = total["cells_exact"] / max(1, total["cells"])
@@ -329,6 +349,7 @@ def summarise(results: list, args) -> dict:
         "pages": sum(r["pages"] for r in rows),
         "totals": totals,
         "differences": dict(kinds.most_common()),
+        "fields_not_compared": sorted({f for r in rows for f in r.get("fields not compared", [])}),
         "categories": categories,
         "per_score": rows,
     }
@@ -380,6 +401,9 @@ def markdown(rep: dict) -> str:
         )
         if "omr_ned_mean" in t:
             lines.append(f"| OMR-NED (musicdiff), mean over scores | {t['omr_ned_mean']:.4f} |")
+    lines.append(f"| stage failures (scored as empty output) | {t['stage_failures']} |")
+    if rep["fields_not_compared"]:
+        lines += ["", "Fields of the output not compared: " + ", ".join(rep["fields_not_compared"])]
     if "injected" in rep:
         lines += ["", "| kind | injected | found |", "|---|---|---|"]
         for k in sorted(set(rep["injected"]) | set(rep["differences"])):

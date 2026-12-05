@@ -9,6 +9,7 @@ import pytest
 
 from scorista import formats
 from scorista.eval import compare_events, inject
+from scorista.eval.compare import with_marks
 
 PAGE = Path(__file__).parents[1] / "data" / "fixtures" / "trio" / "pages" / "0001"
 
@@ -87,7 +88,55 @@ def test_articulation_tie_and_alteration(events):
 def test_fields_it_does_not_know_are_named(events):
     changed = copy.deepcopy(events)
     changed["cells"][0]["events"][0]["marks"] = ["m1"]
-    changed["cells"][0]["events"][0]["notes"][0]["position"] = 3
+    changed["cells"][0]["events"][0]["notes"][0]["head"] = "m2"
+    changed["cells"][0]["signs"] = []
     rep = compare_events(events, changed)
-    assert rep["fields_not_compared"] == ["event.marks", "note.position"]
+    assert rep["fields_not_compared"] == ["cell.signs", "event.marks", "note.head"]
     assert rep["differences"] == {}
+
+
+@pytest.fixture
+def marked(events):
+    """The fixture's events with positions and printed accidentals, and a copy as an
+    assembler would write it: positions, no pitches."""
+    expected = with_marks(
+        events, formats.load(PAGE / "symbols.json"), formats.load(PAGE / "truth.json")
+    )
+    read = copy.deepcopy(expected)
+    for c in read["cells"]:
+        for e in c["events"]:
+            for n in e["notes"]:
+                n.update(step=None, alter=None, octave=None)
+    return expected, read
+
+
+def test_with_marks_gives_every_note_its_position_and_accidental(marked):
+    expected, _ = marked
+    notes = [n for c in expected["cells"] for e in c["events"] for n in e["notes"]]
+    assert all(isinstance(n["position"], int) for n in notes)
+    assert [n["accidental"] for n in notes if n["accidental"]] == ["natural"]
+    c6 = next(n for n in notes if (n["step"], n["octave"]) == ("C", 6))
+    assert c6["position"] == 8  # treble clef: middle line B4, C6 eight steps up
+
+
+def test_events_without_pitch_are_matched_on_position(marked):
+    expected, read = marked
+    rep = compare_events(expected, read)
+    assert rep["matched_on"] == "position"
+    assert rep["differences"] == {} and rep["notes"]["f1"] == 1.0
+
+
+def test_position_errors(marked):
+    expected, read = marked
+    notes = [n for c in read["cells"] for e in c["events"] for n in e["notes"]]
+    notes[3]["position"] += 1
+    notes[10]["position"] -= 7
+    next(n for n in notes if n["accidental"])["accidental"] = None
+    rep = compare_events(expected, read)
+    assert rep["differences"] == {"pitch": 1, "octave": 1, "accidental display": 1}
+
+
+def test_positions_needed_on_the_expected_side(events, marked):
+    _, read = marked
+    with pytest.raises(ValueError, match="with_marks"):
+        compare_events(events, read)

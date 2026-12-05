@@ -127,3 +127,15 @@ def _build(pages):
 
 def _export(score):
     return '<score-partwise version="4.0"><part-list/></score-partwise>'
+
+
+def test_a_failing_stage_is_scored_as_empty_output(set_dir, tmp_path, monkeypatch):
+    def broken(*args):
+        raise ValueError("cannot read this")
+
+    stages = {"build_score": broken, "musicxml": _export}
+    monkeypatch.setattr(round_trip, "_stage", lambda m, n: stages.get(n))
+    rep, _ = run(set_dir, tmp_path / "out", "--mode", "events-to-musicxml")
+    assert rep["totals"]["stage_failures"] == 1
+    assert rep["totals"]["notes"]["recall"] == 0.0 and rep["totals"]["bars"]["exact"] == 0
+    assert any("cannot read this" in p for p in rep["per_score"][0]["problems"])
