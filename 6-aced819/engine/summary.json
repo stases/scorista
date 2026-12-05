@@ -1,0 +1,173 @@
+{
+ "platform": "darwin",
+ "machine": "arm64",
+ "models": {
+  "layout": "layout-pages-v1-inked-yolo26s-best layout-pages-v1-inked-yolo26s after 59 epochs",
+  "reader": "reader-v2-a-e020-last reader-v2-a after 20 epochs"
+ },
+ "page.png": {
+  "provider": "cpu",
+  "start_seconds": 1.19,
+  "read_seconds": 3.87,
+  "seconds_per_page": 3.87,
+  "peak_rss_mb": 656.4,
+  "pages": [
+   "0001"
+  ],
+  "without_token": 401,
+  "stopped_after_parent_s": 0.5,
+  "outward_connections": [],
+  "files_under_home": [],
+  "musicxml": {
+   "parts": 3,
+   "measures": [
+    6,
+    6,
+    6
+   ],
+   "notes": 46,
+   "rests": 1,
+   "sha256": "6e914e2c8a9c63215972a949a42da64e5099c58dd3beec9b31ff326f988c975e"
+  },
+  "parity": [
+   "0001.symbols.json: 141 marks, reference 142"
+  ]
+ },
+ "pages.pdf": {
+  "provider": "cpu",
+  "start_seconds": 0.65,
+  "read_seconds": 21.35,
+  "seconds_per_page": 10.68,
+  "peak_rss_mb": 1685.3,
+  "pages": [
+   "0001",
+   "0002"
+  ],
+  "without_token": 401,
+  "stopped_after_parent_s": 1.4,
+  "outward_connections": [],
+  "files_under_home": [],
+  "musicxml": {
+   "parts": 4,
+   "measures": [
+    43,
+    43,
+    43,
+    43
+   ],
+   "notes": 499,
+   "rests": 159,
+   "sha256": "3a7678b7dc28256a352cdea4f9225f54fc01b8786366e313d58916ea8d63aee9"
+  },
+  "parity": [
+   "0002.symbols.json mark 263 staff: st10 vs st12",
+   "0002.symbols.json mark 263 cell: c67 vs c83",
+   "0002.symbols.json mark 263 box differs by 616.48 px",
+   "0002.symbols.json mark 263 score: 0.8539 vs 0.8363",
+   "0002.symbols.json mark 264 staff: st12 vs st10",
+   "0002.symbols.json mark 264 cell: c83 vs c67",
+   "0002.symbols.json mark 264 box differs by 616.48 px",
+   "0002.symbols.json mark 264 score: 0.8363 vs 0.8538",
+   "0002.symbols.json mark 275 cls: artic.staccato vs curve",
+   "0002.symbols.json mark 275 staff: st3 vs st2",
+   "0002.symbols.json mark 275 cell: c18 vs c10",
+   "0002.symbols.json mark 275 box differs by 360.65 px",
+   "0002.symbols.json mark 275 score: 0.8528 vs 0.9503",
+   "0002.symbols.json mark 276 cls: curve vs artic.staccato",
+   "0002.symbols.json mark 276 staff: st2 vs st3",
+   "0002.symbols.json mark 276 cell: c10 vs c18",
+   "0002.symbols.json mark 276 box differs by 360.65 px",
+   "0002.symbols.json mark 276 score: 0.9503 vs 0.8529",
+   "0002.symbols.json mark 1008 box differs by 2.89 px",
+   "0002.symbols.json mark 1164 cls: stem vs rest.8th",
+   "0002.symbols.json mark 1164 staff: st1 vs st5",
+   "0002.symbols.json mark 1164 cell: c8 vs c38",
+   "0002.symbols.json mark 1164 box differs by 1794.48 px",
+   "0002.symbols.json mark 1164 score: 0.6781 vs 0.956",
+   "0002.symbols.json mark 1165 cls: rest.8th vs rest.quarter",
+   "0002.symbols.json mark 1165 staff: st5 vs st6",
+   "0002.symbols.json mark 1165 cell: c38 vs c44",
+   "0002.symbols.json mark 1165 box differs by 404.66 px",
+   "0002.symbols.json mark 1166 staff: st6 vs st7",
+   "0002.symbols.json mark 1166 cell: c44 vs c50",
+   "0002.symbols.json mark 1166 box differs by 427.19 px",
+   "0002.symbols.json mark 1167 staff: st7 vs st8",
+   "0002.symbols.json mark 1167 cell: c50 vs c56",
+   "0002.symbols.json mark 1167 box differs by 431.82 px",
+   "0002.symbols.json mark 1168 cls: rest.quarter vs stem",
+   "0002.symbols.json mark 1168 staff: st8 vs st1",
+   "0002.symbols.json mark 1168 cell: c56 vs c8",
+   "0002.symbols.json mark 1168 box differs by 3025.09 px",
+   "0002.symbols.json mark 1168 score: 0.9518 vs 0.6781"
+  ]
+ },
+ "coreml": {
+  "provider": "coreml",
+  "start_seconds": 1.83,
+  "read_seconds": 4.89,
+  "seconds_per_page": 4.89,
+  "peak_rss_mb": 1678.1,
+  "pages": [
+   "0001"
+  ],
+  "without_token": 401,
+  "stopped_after_parent_s": 0.6,
+  "outward_connections": [],
+  "files_under_home": [],
+  "musicxml": {
+   "parts": 3,
+   "measures": [
+    6,
+    6,
+    6
+   ],
+   "notes": 46,
+   "rests": 1,
+   "sha256": "6e914e2c8a9c63215972a949a42da64e5099c58dd3beec9b31ff326f988c975e"
+  },
+  "same_as_cpu": true,
+  "differences": []
+ },
+ "failures": [
+  "0001.symbols.json: 141 marks, reference 142",
+  "0002.symbols.json mark 263 staff: st10 vs st12",
+  "0002.symbols.json mark 263 cell: c67 vs c83",
+  "0002.symbols.json mark 263 box differs by 616.48 px",
+  "0002.symbols.json mark 263 score: 0.8539 vs 0.8363",
+  "0002.symbols.json mark 264 staff: st12 vs st10",
+  "0002.symbols.json mark 264 cell: c83 vs c67",
+  "0002.symbols.json mark 264 box differs by 616.48 px",
+  "0002.symbols.json mark 264 score: 0.8363 vs 0.8538",
+  "0002.symbols.json mark 275 cls: artic.staccato vs curve",
+  "0002.symbols.json mark 275 staff: st3 vs st2",
+  "0002.symbols.json mark 275 cell: c18 vs c10",
+  "0002.symbols.json mark 275 box differs by 360.65 px",
+  "0002.symbols.json mark 275 score: 0.8528 vs 0.9503",
+  "0002.symbols.json mark 276 cls: curve vs artic.staccato",
+  "0002.symbols.json mark 276 staff: st2 vs st3",
+  "0002.symbols.json mark 276 cell: c10 vs c18",
+  "0002.symbols.json mark 276 box differs by 360.65 px",
+  "0002.symbols.json mark 276 score: 0.9503 vs 0.8529",
+  "0002.symbols.json mark 1008 box differs by 2.89 px",
+  "0002.symbols.json mark 1164 cls: stem vs rest.8th",
+  "0002.symbols.json mark 1164 staff: st1 vs st5",
+  "0002.symbols.json mark 1164 cell: c8 vs c38",
+  "0002.symbols.json mark 1164 box differs by 1794.48 px",
+  "0002.symbols.json mark 1164 score: 0.6781 vs 0.956",
+  "0002.symbols.json mark 1165 cls: rest.8th vs rest.quarter",
+  "0002.symbols.json mark 1165 staff: st5 vs st6",
+  "0002.symbols.json mark 1165 cell: c38 vs c44",
+  "0002.symbols.json mark 1165 box differs by 404.66 px",
+  "0002.symbols.json mark 1166 staff: st6 vs st7",
+  "0002.symbols.json mark 1166 cell: c44 vs c50",
+  "0002.symbols.json mark 1166 box differs by 427.19 px",
+  "0002.symbols.json mark 1167 staff: st7 vs st8",
+  "0002.symbols.json mark 1167 cell: c50 vs c56",
+  "0002.symbols.json mark 1167 box differs by 431.82 px",
+  "0002.symbols.json mark 1168 cls: rest.quarter vs stem",
+  "0002.symbols.json mark 1168 staff: st8 vs st1",
+  "0002.symbols.json mark 1168 cell: c56 vs c8",
+  "0002.symbols.json mark 1168 box differs by 3025.09 px",
+  "0002.symbols.json mark 1168 score: 0.9518 vs 0.6781"
+ ]
+}

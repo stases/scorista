@@ -1,0 +1,27 @@
+2026-12-05 21:58:15.032 Df syspolicyd[235:2c2e5] [com.apple.securityd:SecError] Error checking with notarization daemon: 3
+2026-12-05 21:58:15.173 Df syspolicyd[235:2bbf7] [com.apple.securityd:SecError] Error checking with notarization daemon: 3
+2026-12-05 21:58:15.328 Df CoreServicesUIAgent[353:233d] [com.apple.xpc:connection] [0x858ca0900] activating connection: mach=false listener=false peer=true name=com.apple.coreservices.quarantine-resolver.peer[58722].0x858ca0900
+2026-12-05 21:58:15.546 Df CoreServicesUIAgent[353:233d] [com.apple.xpc:connection] [0x8590a1680] activating connection: mach=true listener=false peer=false name=com.apple.security.translocation
+2026-12-05 21:58:15.933 Df CoreServicesUIAgent[353:233d] [com.apple.xpc:connection] [0x8590a1900] activating connection: mach=true listener=false peer=false name=com.apple.coreservices.quarantine-resolver
+2026-12-05 21:58:15.934 Df CoreServicesUIAgent[353:2c3af] [com.apple.xpc:connection] [0x858ca1c80] activating connection: mach=false listener=false peer=true name=com.apple.coreservices.quarantine-resolver.peer[353].0x858ca1c80
+2026-12-05 21:58:15.942 Df CoreServicesUIAgent[353:2c3af] [com.apple.launchservices:uiagent] GKQuarantineResolver initWithProperties: <private>
+2026-12-05 21:58:16.178 Df syspolicyd[235:2bc07] [com.apple.securityd:SecError] Error checking with notarization daemon: 3
+2026-12-05 21:58:16.768 Df syspolicyd[235:2bc07] [com.apple.securityd:SecError] Error checking with notarization daemon: 3
+2026-12-05 21:58:16.802 Df syspolicyd[235:2c2e5] [com.apple.securityd:SecError] Error checking with notarization daemon: 3
+2026-12-05 21:58:16.851 Df syspolicyd[235:2bc07] [com.apple.securityd:SecError] Error checking with notarization daemon: 3
+2026-12-05 21:58:16.883 Df syspolicyd[235:2bc07] [com.apple.securityd:SecError] Error checking with notarization daemon: 3
+2026-12-05 21:58:16.917 Df syspolicyd[235:2c2e5] [com.apple.securityd:SecError] Error checking with notarization daemon: 3
+2026-12-05 21:58:16.950 Df syspolicyd[235:2bc07] [com.apple.securityd:SecError] Error checking with notarization daemon: 3
+2026-12-05 21:58:16.982 Df syspolicyd[235:2c2e5] [com.apple.securityd:SecError] Error checking with notarization daemon: 3
+2026-12-05 21:58:18.747 Df syspolicyd[235:2c2e8] [com.apple.securityd:SecError] Error checking with notarization daemon: 3
+2026-12-05 21:58:18.789 Df syspolicyd[235:2c2e5] [com.apple.securityd:SecError] Error checking with notarization daemon: 3
+2026-12-05 21:58:18.828 Df syspolicyd[235:2c2e8] [com.apple.securityd:SecError] Error checking with notarization daemon: 3
+2026-12-05 21:58:19.010 Df syspolicyd[235:2bc07] [com.apple.securityd:SecError] Error checking with notarization daemon: 3
+2026-12-05 21:58:24.946 Df syspolicyd[235:2c420] [com.apple.syspolicy.exec:default] Fast Gatekeeper overrides are: inactive
+2026-12-05 21:58:31.838 Df CoreServicesUIAgent[353:2c80b] [com.apple.xpc.transaction:all] os_transaction: 'CSUIQuarantineMessageHandler', created 15 sec ago
+2026-12-05 21:58:32.493 Df CoreServicesUIAgent[353:2c80b] [com.apple.xpc.transaction:all] os_transaction: 'CSUIQuarantineMessageHandler', created 16 sec ago
+2026-12-05 21:58:32.993 Df CoreServicesUIAgent[353:2c80b] [com.apple.xpc.transaction:all] os_transaction: 'CSUIQuarantineMessageHandler', created 17 sec ago
+2026-12-05 21:58:33.493 Df CoreServicesUIAgent[353:2c50e] [com.apple.xpc.transaction:all] os_transaction: 'CSUIQuarantineMessageHandler', created 17 sec ago
+2026-12-05 21:58:33.993 Df CoreServicesUIAgent[353:2c80b] [com.apple.xpc.transaction:all] os_transaction: 'CSUIQuarantineMessageHandler', created 18 sec ago
+2026-12-05 21:58:34.490 Df CoreServicesUIAgent[353:2c80b] [com.apple.xpc.transaction:all] os_transaction: 'CSUIQuarantineMessageHandler', created 18 sec ago
+2026-12-05 21:58:34.914 Df CoreServicesUIAgent[353:2c50e] [com.apple.xpc.transaction:all] os_transaction: 'CSUIQuarantineMessageHandler', created 18 sec ago

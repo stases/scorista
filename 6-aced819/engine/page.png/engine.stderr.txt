@@ -1,0 +1,1 @@
+scorista service on sjc22-be109-de120954-50e2-4539-a23e-caab84f90e44-426195912CB9.local, http://127.0.0.1:49220, projects in /private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/smoke run wr2_2hsm/projects
