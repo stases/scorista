@@ -44,6 +44,47 @@ def test_tuplet_without_ratio_is_timed_by_the_musicxml():
     assert all(e.duration == Fraction(1, 12) for e in events[:3])
 
 
+def _eighths(tuplet: str, note_xml: str):
+    """Three eighths in a tuplet element `tuplet`, then a quarter; the MusicXML notes of the
+    three from `note_xml` at 6 divisions per quarter."""
+    layer = (
+        tuplet
+        + "".join(f'<note xml:id="xn{k}" pname="c" oct="5" dur="8"/>' for k in (1, 2, 3))
+        + '</tuplet><note xml:id="xn4" pname="d" oct="5" dur="4"/>'
+    )
+    notes = "".join(
+        f'<note id="xn{k}"><pitch><step>C</step><octave>5</octave></pitch>{note_xml}'
+        "<type>eighth</type></note>"
+        for k in (1, 2, 3)
+    )
+    xml = (
+        "<score-partwise><part><measure><attributes><divisions>6</divisions></attributes>"
+        f"{notes}"
+        '<note id="xn4"><pitch><step>D</step><octave>5</octave></pitch><duration>6</duration>'
+        "<type>quarter</type></note></measure></part></score-partwise>"
+    )
+    return walk(layer, xml)
+
+
+@pytest.mark.parametrize("tuplet", ['<tuplet xml:id="t1">', '<tuplet xml:id="t1" num="3">'])
+def test_tuplet_with_incomplete_ratio_is_timed_by_musicxml_duration(tuplet):
+    # no time-modification: only <duration> 2 at 6 divisions per quarter says 1/12
+    events = _eighths(tuplet, "<duration>2</duration>")
+    assert [e.onset for e in events] == [0, Fraction(1, 12), Fraction(1, 6), Fraction(1, 4)]
+    assert all(e.duration == Fraction(1, 12) for e in events[:3])
+
+
+def test_tuplet_timing_that_cannot_be_established_fails_loudly():
+    with pytest.raises(source.ScoreError, match="no MusicXML duration or time-modification"):
+        _eighths('<tuplet xml:id="t1">', "")
+    disagree = (
+        "<duration>3</duration><time-modification><actual-notes>3</actual-notes>"
+        "<normal-notes>2</normal-notes></time-modification>"
+    )
+    with pytest.raises(source.ScoreError, match="MusicXML duration 1/8, time-modification 1/12"):
+        _eighths('<tuplet xml:id="t1" numbase="2">', disagree)
+
+
 def test_tuplet_without_ratio_and_without_musicxml_fails_loudly():
     layer = '<tuplet xml:id="t1"><note xml:id="a" pname="c" oct="5" dur="8"/></tuplet>'
     with pytest.raises(source.ScoreError, match="tuplet without num and numbase"):

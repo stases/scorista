@@ -134,6 +134,8 @@ class XmlNote:
     rest: bool
     visible: bool
     duration: Fraction | None  # notated value; None for a whole-bar rest
+    timed: Fraction | None  # <duration> over the divisions in force; None without one
+    modified: bool  # a <time-modification> gives its tuplet ratio
     alter: int
     tie: bool  # a tie starts here
     articulations: list  # MusicXML names, printed or not
@@ -153,29 +155,40 @@ def read_musicxml(path: Path):
 def musicxml_notes(root) -> dict:
     """note id -> XmlNote for every <note> of a MusicXML with ids (`prepare`)."""
     out = {}
-    for n in root.iter("note"):
-        typ = n.findtext("type")
-        rest = n.find("rest")
-        duration = None
-        if typ is not None and not (rest is not None and rest.get("measure") == "yes"):
-            duration = MUSICXML_TYPES[typ.strip()] * (2 - Fraction(1, 2 ** len(n.findall("dot"))))
-            tm = n.find("time-modification")
-            if tm is not None and n.find("grace") is None:
-                duration *= Fraction(
-                    int(tm.findtext("normal-notes")), int(tm.findtext("actual-notes"))
-                )
-        starts = [t.get("type") for t in (*n.iterfind("tie"), *n.iterfind("notations/tied"))]
-        arts = [a.tag for a in n.iterfind("notations/articulations/*")]
-        arts += [a.tag for a in n.iterfind("notations/technical/*") if a.tag in TECHNICAL]
-        out[n.get("id")] = XmlNote(
-            rest=rest is not None,
-            visible=n.get("print-object") != "no",
-            duration=duration,
-            alter=round(float(n.findtext("pitch/alter") or 0)),
-            tie="start" in starts,
-            articulations=arts,
-        )
+    for part in root.iter("part"):
+        divisions = None  # per quarter note, from the part's latest <attributes>
+        for n in part.iter("divisions", "note"):
+            if n.tag == "divisions":
+                divisions = int(n.text)
+                continue
+            out[n.get("id")] = _musicxml_note(n, divisions)
     return out
+
+
+def _musicxml_note(n, divisions: int | None) -> XmlNote:
+    typ = n.findtext("type")
+    rest = n.find("rest")
+    tm = n.find("time-modification")
+    duration = None
+    if typ is not None and not (rest is not None and rest.get("measure") == "yes"):
+        duration = MUSICXML_TYPES[typ.strip()] * (2 - Fraction(1, 2 ** len(n.findall("dot"))))
+        if tm is not None and n.find("grace") is None:
+            duration *= Fraction(int(tm.findtext("normal-notes")), int(tm.findtext("actual-notes")))
+    ticks = n.findtext("duration")
+    timed = Fraction(int(ticks), 4 * divisions) if ticks and divisions else None
+    starts = [t.get("type") for t in (*n.iterfind("tie"), *n.iterfind("notations/tied"))]
+    arts = [a.tag for a in n.iterfind("notations/articulations/*")]
+    arts += [a.tag for a in n.iterfind("notations/technical/*") if a.tag in TECHNICAL]
+    return XmlNote(
+        rest=rest is not None,
+        visible=n.get("print-object") != "no",
+        duration=duration,
+        timed=timed,
+        modified=tm is not None,
+        alter=round(float(n.findtext("pitch/alter") or 0)),
+        tie="start" in starts,
+        articulations=arts,
+    )
 
 
 def octave_shifts(root) -> dict:
@@ -468,7 +481,7 @@ class _Layer:
                 if ch.get("sameas") is None:  # a sameas clef repeats one of another layer
                     self.clefs.append((t, len(self.clefs), _clef_of(ch)))
             elif tag == "tuplet":  # without num and numbase, only MusicXML values time it
-                num, base = ch.get("num"), ch.get("numbase")
+                num, base = ch.get("num"), ch.get("numbase")  # both, or no ratio at all
                 inner = ratio * Fraction(int(base), int(num)) if ratio and num and base else None
                 t = self.run(ch, t, inner)
             elif tag == "fTrem":
@@ -489,6 +502,8 @@ class _Layer:
         xml = [self.walk.xml.get(x.get(XMLID)) for x in (notes or [el])]
         if all(xml):  # tied to MusicXML notes: their notated value, ties, articulations
             dur = None if tag in ("mRest", "multiRest") else xml[0].duration
+            if ratio is None and not grace:  # in a tuplet whose MEI ratio is incomplete
+                dur = _timed(xml[0], el)
             visible = self.visible and any(x.visible for x in xml)
             arts = [a for k, x in enumerate(xml) for a in x.articulations if a not in _seen(xml, k)]
             pitches = [
@@ -515,6 +530,20 @@ class _Layer:
         if el.get("grace") == "unacc":  # an acciaccatura, drawn with a slash
             self.walk.gaps["grace slashes"] += 1
         return t if grace else t + dur
+
+
+def _timed(x: XmlNote, el) -> Fraction:
+    """Duration of a note in a tuplet without its full MEI ratio, from the MusicXML: its
+    <duration> over the divisions, or its type under a <time-modification>. Neither, or the
+    two disagreeing, raises."""
+    where = f"<{_local(el)}> {el.get(XMLID)} in a tuplet without a full MEI ratio"
+    if x.modified and x.timed is not None and x.duration != x.timed:
+        raise ScoreError(f"{where}: MusicXML duration {x.timed}, time-modification {x.duration}")
+    if x.timed is not None:
+        return x.timed
+    if x.modified:
+        return x.duration
+    raise ScoreError(f"{where} has no MusicXML duration or time-modification")
 
 
 def _hidden_rest(xml: XmlNote | None) -> bool:

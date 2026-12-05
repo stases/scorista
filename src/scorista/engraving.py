@@ -5,7 +5,7 @@ draws a set of stroke thicknesses within `RANGES` (in staff spaces); `vrv_option
 into Verovio options (Verovio counts them in its `unit`, half a staff space, and caps staff
 lines at 0.15 spaces). `apply_svg` then edits the drawn SVG for what Verovio has no option
 for: staff lines heavier than its cap (their stroke width is set directly), beams thicker
-than its fixed 0.5 spaces (a stroke with round joins around each beam polygon) and a period
+than its fixed 0.5 spaces (each beam polygon grown at both vertical ends) and a period
 text face in place of Times. `svglabels` reads stroke widths from the SVG and measures text
 boxes by rasterising each text in the face it is drawn in, so the labels stay exact.
 `pagesettings` samples an engraving with every page and applies both.
@@ -36,9 +36,10 @@ RANGES = {
     "stem": (0.14, 0.20),
     "barline": (0.20, 0.32),
     "ledger_line": (0.15, 0.24),
-    # Verovio's ledgerLineExtension, in half staff spaces past each side of the head: 0.3-0.5
-    # draws 0.15-0.25 spaces (its default 0.54 draws 0.27; measured in tests/test_engraving.py)
-    "ledger_extension": (0.3, 0.5),
+    # Verovio's ledgerLineExtension, in half staff spaces past each side of the head: 0.3-0.75
+    # draws 0.15-0.375 spaces (its default 0.54 draws 0.27; measured in tests/test_engraving.py),
+    # around the scans' 0.3 (docs/failures/01-visual-failure-modes.md)
+    "ledger_extension": (0.3, 0.75),
     "slur_mid": (0.20, 0.28),
     "slur_end": (0.025, 0.05),
     "tie_mid": (0.18, 0.26),
@@ -91,11 +92,16 @@ def sample(seed: int) -> dict:
 
 def vrv_options(engraving: dict) -> dict:
     """Verovio options of an engraving; none for an empty one (Verovio's defaults). An
-    engraving recorded before `hairpin_opening` existed draws Verovio's hairpins."""
+    engraving recorded before `hairpin_opening` existed draws Verovio's hairpins; any other
+    missing weight raises."""
     if not engraving:
         return {}
     values = {**engraving, "staff_line": min(engraving["staff_line"], VEROVIO_STAFF_LINE_MAX)}
-    return {opt: round(values[key] * f, 4) for key, (opt, f) in _OPTIONS.items() if key in values}
+    return {
+        opt: round(values[key] * f, 4)
+        for key, (opt, f) in _OPTIONS.items()
+        if key != "hairpin_opening" or key in values
+    }
 
 
 def _classes(el) -> list:
@@ -117,9 +123,24 @@ def units_per_space(root) -> float | None:
     return None
 
 
+def _widened(points: str, extra: float) -> str:
+    """A beam polygon (two vertical ends of two corners each) with each end grown by `extra`
+    drawing units, half up and half down; the polygon stays the beam's whole ink."""
+    nums = [float(v) for v in points.replace(",", " ").split()]
+    pts = list(zip(nums[0::2], nums[1::2], strict=True))
+    ends = {}
+    for x, y in pts:
+        ends.setdefault(x, []).append(y)
+    if len(pts) != 4 or sorted(len(v) for v in ends.values()) != [2, 2]:
+        raise ValueError(f"a beam polygon that is not two vertical ends: {points!r}")
+    out = [(x, y + (extra / 2 if y == max(ends[x]) else -extra / 2)) for x, y in pts]
+    return " ".join(f"{x:g},{y:.1f}" for x, y in out)
+
+
 def apply_svg(svg: str, engraving: dict) -> str:
     """The SVG with staff lines at the engraving's width (where Verovio's cap is lower), beam
-    polygons widened by `beam_extra` spaces and its text in `text_face`. A face that resvg
+    polygons widened by `beam_extra` spaces (the polygon itself, so that the stage writer's beam
+    geometry is its ink) and its text in `text_face`. A face that resvg
     cannot draw raises (`render.text_face`) rather than falling back to another face."""
     root = etree.fromstring(svg.encode())
     face = engraving.get("text_face")
@@ -146,7 +167,5 @@ def apply_svg(svg: str, engraving: dict) -> str:
                 p.set("stroke-width", f"{staff:.1f}")
         if "beam" in classes and extra > 0:
             for poly in g.findall(f"{SVG}polygon"):  # beam segments are direct children
-                poly.set("stroke", "currentColor")
-                poly.set("stroke-width", f"{extra:.1f}")
-                poly.set("stroke-linejoin", "round")
+                poly.set("points", _widened(poly.get("points"), extra))
     return etree.tostring(root, encoding="unicode")

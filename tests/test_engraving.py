@@ -10,8 +10,8 @@ import numpy as np
 import pytest
 from lxml import etree
 
-from scorista import engraving
-from scorista.generator import layout, pagesettings, pixelcheck, render, svglabels
+from scorista import engraving, formats
+from scorista.generator import layout, pagesettings, pixelcheck, render, svglabels, write
 
 DATA = Path(__file__).parent / "data"
 STRESS = DATA / "stress.mei"  # ledger lines
@@ -39,6 +39,12 @@ def test_sample_within_ranges_and_replayable():
         assert options["staffLineWidth"] <= 0.3 and options["ledgerLineThickness"] <= 0.5
         assert 0.2 <= options["ledgerLineExtension"] <= 1 and 1 <= options["hairpinSize"] <= 8
     assert engraving.vrv_options({}) == {} and pagesettings.DEFAULT["engraving"] is None
+    # an engraving recorded before hairpin_opening existed draws Verovio's hairpins; any other
+    # missing weight is an error, not a silent default
+    old = {k: v for k, v in HEAVY.items() if k != "hairpin_opening"}
+    assert "hairpinSize" not in engraving.vrv_options(old)
+    with pytest.raises(KeyError, match="stem"):
+        engraving.vrv_options({k: v for k, v in HEAVY.items() if k != "stem"})
 
 
 def test_hairpins_and_faces_drawn_with_their_probabilities():
@@ -55,8 +61,11 @@ def test_hairpins_and_faces_drawn_with_their_probabilities():
 def test_options_reach_verovio_and_the_page():
     """hairpinSize counts half staff spaces: the box of a narrow hairpin is its opening plus
     its stroke. ledgerLineExtension too: Verovio's default 0.54 draws a ledger line 0.27
-    spaces past each side of its head, the range 0.3-0.5 draws 0.15-0.25."""
-    for e, opening, ext in ((None, 1.5, 0.54), (LIGHT, 0.5, 0.3), (HEAVY, 1.0, 0.5)):
+    spaces past each side of its head, the range 0.3-0.75 draws 0.15-0.375, around the scans'
+    0.3."""
+    lo, hi = engraving.RANGES["ledger_extension"]
+    assert (lo, hi) == (0.3, 0.75)
+    for e, opening, ext in ((None, 1.5, 0.54), (LIGHT, 0.5, lo), (HEAVY, 1.0, hi)):
         settings = {**pagesettings.DEFAULT, "engraving": e}
         r = pagesettings.render_page(QUARTET, settings, 1)
         assert r.tk.getOptions()["hairpinSize"] == pytest.approx(2 * opening)
@@ -157,6 +166,28 @@ def test_narrow_hairpin_label_matches_ink():
         assert max(x0, y0, -x1, -y1) <= 1.0 and max(-x0, -y0, x1, y1) <= 2.0
 
 
+def test_a_face_with_missing_styles_raises(monkeypatch):
+    """With only C059 Roman installed every style of C059 resolves to that one file: the
+    styles must draw unlike each other."""
+    urw = Path("/usr/share/fonts/urw-base35")
+    roman = urw / "C059-Roman.otf"
+    serif = sorted(urw.glob("NimbusRoman-*.otf"))
+    if not roman.is_file() or len(serif) < 4:
+        pytest.skip("URW base35 OpenType fonts are not installed here")
+    only = {
+        "skip_system_fonts": True,
+        "font_files": [str(roman), *map(str, serif)],
+        "serif_family": "Nimbus Roman",
+    }
+    monkeypatch.setattr(render, "resvg_fonts", lambda: only)
+    render.text_face.cache_clear()
+    try:
+        with pytest.raises(RuntimeError, match="'C059' .font-style=.italic..: it draws like roman"):
+            render.text_face("C059")
+    finally:
+        render.text_face.cache_clear()
+
+
 def test_text_faces_draw_and_a_missing_face_raises():
     for face in render.TEXT_FACES:
         assert render.text_face(face) == face
@@ -183,11 +214,13 @@ def _quartet(face):
     return r, svglabels.parse_page(r.svg, r.zoom)
 
 
-@pytest.mark.parametrize("face", render.TEXT_FACES)
+@pytest.mark.parametrize("face", [None, *render.TEXT_FACES])
 def test_text_boxes_cover_the_text_drawn_in_a_face(face):
     """Text ink on the page (dark with the text, not dark without it) lies inside the text
-    boxes measured in the face, every text box holds ink, and the boxes follow the face: most
-    differ from the same texts' boxes in Times."""
+    boxes grown by one pixel, the tolerance the audit gives every label for antialiasing (a
+    text box is the box of the pixels at least half inked when the text is drawn alone; a
+    neighbour's antialiased edge can darken a pixel beside it), in Times as in each face;
+    every text box holds ink; and the boxes follow the face: most differ from Times."""
     _, times = _quartet(None)
     r, page = _quartet(face)
     full = np.asarray(render.rasterise(page.svg(), r.zoom).convert("L")) < 128
@@ -201,9 +234,57 @@ def test_text_boxes_cover_the_text_drawn_in_a_face(face):
         covered[y0:y1, x0:x1] = True
     assert ink.sum() > 1000 and not (ink & ~covered).any()
     assert [t.text for t in page.texts] == [t.text for t in times.texts] and len(page.texts) >= 10
+    if face is None:
+        return
     moved = [
         a.text
         for a, b in zip(page.texts, times.texts, strict=True)
         if abs(a.box[2] - a.box[0] - b.box[2] + b.box[0]) > 3
     ]
     assert len(moved) >= len(page.texts) // 2, moved
+
+
+def test_beam_marks_cover_the_widened_beam_ink(tmp_path):
+    """The heavy engraving widens each beam polygon itself: every dark pixel a beam draws lies
+    in the box of a written beam mark (a pixel is dark when the polygon covers more than half
+    of it, so inside the box rounded out to whole pixels)."""
+    trio = DATA / "fixture_trio.mei"
+    settings = {**pagesettings.DEFAULT, "font": "Leland", "seed": 1, "engraving": HEAVY}
+    write.write_score(trio, tmp_path / "s", settings, None, score_id="fixture_trio")
+    marks = formats.load(tmp_path / "s" / "pages" / "0001" / "symbols.json")["marks"]
+    boxes = [m["box"] for m in marks if m["cls"].split(".")[0] == "beam"]
+    r = pagesettings.render_score(trio, settings)
+    page = svglabels.parse_page(r.svgs[0], r.zoom)
+    root = page.tree.getroot()
+    root.set("visibility", "hidden")
+    beams = [
+        p
+        for g in root.iter(f"{{{svglabels.SVG_NS}}}g")
+        if (g.get("class") or "").split()[:1] == ["beam"]
+        for p in g.findall(f"{{{svglabels.SVG_NS}}}polygon")
+    ]
+    for p in beams:
+        p.set("visibility", "visible")
+    ink = np.asarray(render.rasterise(page.svg(), r.zoom).convert("L")) < 128
+    covered = np.zeros_like(ink)
+    for b in boxes:
+        covered[int(b[1]) : int(np.ceil(b[3])), int(b[0]) : int(np.ceil(b[2]))] = True
+    assert len(boxes) >= 3 and ink.sum() > 1000
+    assert not (ink & ~covered).any(), int((ink & ~covered).sum())
+
+
+def test_written_pixels_are_the_edited_render(tmp_path):
+    """The writer draws the same page as the single-page render with the engraving's SVG
+    edits (staff lines over Verovio's cap, wider beams, the text face)."""
+    from PIL import Image
+
+    settings = {**pagesettings.DEFAULT, "font": "Leland", "seed": 1, "engraving": HEAVY}
+    trio = DATA / "fixture_trio.mei"
+    write.write_score(trio, tmp_path / "s", settings, None, score_id="fixture_trio")
+    written = np.asarray(Image.open(tmp_path / "s" / "pages" / "0001" / "page.png").convert("L"))
+    r = pagesettings.render_page(trio, settings, 1)
+    page = svglabels.parse_page(r.svg, r.zoom)
+    edited = np.asarray(write.quantise(render.rasterise(page.svg(), r.zoom)))
+    plain = pagesettings.render_page(trio, {**settings, "engraving": None}, 1)
+    assert written.shape == edited.shape and (written == edited).all()
+    assert r.svg != plain.svg  # the edits change the drawing

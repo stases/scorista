@@ -58,10 +58,39 @@ ROLES = (
 )
 GROUP_KINDS = {"brace": "brace", "bracket": "bracket", "bracketsq": "square", "line": "line"}
 GAP_PX = 1.0  # strokes closer than this vertically are one stroke
-# Barline strokes: Verovio draws thick ones 0.5 staff spaces wide, thin ones 0.15 by default
-# and up to 0.32 under the heaviest engraving (`scorista.engraving.RANGES["barline"]`).
-THICK_SPACES = 0.4  # a lone stroke wider than this many staff spaces is a heavy barline
-THICK_RATIO = 1.3  # of several strokes, one this many times wider than the thinnest is thick
+# Barline strokes: Verovio draws thin ones 0.15 staff spaces wide by default and up to 0.32
+# under the heaviest engraving (`scorista.engraving.RANGES["barline"]`), thick ones 0.5 by
+# default but 0.34 seen. Widths inside these bands are ambiguous: the encoded barline (MEI
+# measure @left / @right, barLine @form) decides, and a barline it cannot settle raises.
+LONE_AMBIGUOUS = (0.25, 0.45)  # staff spaces: a lone stroke below is thin, above heavy
+RATIO_AMBIGUOUS = (1.15, 2.0)  # of several strokes, width over the thinnest: below thin
+# MEI barline forms -> kinds; "invis" draws nothing
+MEI_FORMS = {
+    "single": "single",
+    "dbl": "double",
+    "end": "final",
+    "rptstart": "repeat_start",
+    "rptend": "repeat_end",
+    "rptboth": "repeat_both",
+    "heavy": "heavy",
+    "dblheavy": "double_heavy",
+    "dashed": "dashed",
+    "dotted": "dotted",
+    "dbldashed": "double_dashed",
+    "dbldotted": "double_dotted",
+}
+# kind -> (strokes, dots left of them, dots right of them) of the plain-stroke kinds
+STRUCTURE = {
+    "single": (1, False, False),
+    "heavy": (1, False, False),
+    "double": (2, False, False),
+    "double_heavy": (2, False, False),
+    "final": (2, False, False),
+    "heavy_light": (2, False, False),
+    "repeat_end": (2, True, False),
+    "repeat_start": (2, False, True),
+    "repeat_both": (3, True, True),
+}
 
 
 @dataclass
@@ -247,9 +276,12 @@ def _strokes(label) -> list:
     ]
 
 
-def barline_kind(label, space: float) -> str:
+def barline_kind(label, space: float, encoded: set | None = None) -> str:
     """Kind of a drawn barline from its strokes (grouped into columns by x), their widths,
-    dashes or dots, and the repeat-dot glyphs beside them."""
+    dashes or dots, and the repeat-dot glyphs beside them. Widths in the ambiguous bands
+    (`LONE_AMBIGUOUS`, `RATIO_AMBIGUOUS`) are settled by `encoded`, the kinds the score encodes
+    for this barline: the one of them whose strokes and dots match what is drawn; none or more
+    than one raises."""
     cols, dashed, dotted = {}, False, False
     for el, b in _strokes(label):
         cols.setdefault(round((b[0] + b[2]) / 2), []).append(b[2] - b[0])
@@ -268,13 +300,22 @@ def barline_kind(label, space: float) -> str:
         return "other"
     if dashed or dotted:
         return ("double_" if len(merged) == 2 else "") + ("dashed" if dashed else "dotted")
-    thin = min(w for _, w in merged)
-    pattern = "".join(
-        "H" if (w > THICK_RATIO * thin if len(merged) > 1 else w > THICK_SPACES * space) else "T"
-        for _, w in merged
-    )
     left_dots = any(d < merged[0][0] for d in dots)
     right_dots = any(d > merged[-1][0] for d in dots)
+    thin = min(w for _, w in merged)
+    lo, hi = LONE_AMBIGUOUS if len(merged) == 1 else RATIO_AMBIGUOUS
+    sizes = [w / space if len(merged) == 1 else w / thin for _, w in merged]
+    if any(lo <= v <= hi for v in sizes):
+        shape = (len(merged), left_dots, right_dots)
+        fit = sorted(k for k in encoded or () if STRUCTURE.get(k) == shape)
+        if len(fit) != 1:
+            raise ValueError(
+                f"barline {label.id}: stroke widths {[round(w / space, 3) for _, w in merged]} "
+                f"staff spaces are ambiguous, and the encoded kinds {sorted(encoded or ())} "
+                f"do not settle them ({len(fit)} fit {shape[0]} strokes and these dots)"
+            )
+        return fit[0]
+    pattern = "".join("H" if v > hi else "T" for v in sizes)
     if pattern == "THT" and left_dots and right_dots:
         return "repeat_both"
     if pattern == "TH":
@@ -284,6 +325,33 @@ def barline_kind(label, space: float) -> str:
     if dots:
         return "other"
     return {"T": "single", "H": "heavy", "TT": "double", "HH": "double_heavy"}.get(pattern, "other")
+
+
+def encoded_kinds(measure, side: str, before, after) -> set:
+    """Kinds a measure's barline on `side` may be drawn as, from the MEI measure and the ones
+    `before` and `after` it: its own @left or @right (a missing @right is single), and what
+    Verovio makes of repeats at a border: a right @rptboth split at a system break into a
+    repeat end and a repeat start on the next measure's left, and a right @rptend merged with
+    the next measure's left @rptstart into a repeat on both sides."""
+    form = measure.get(side) or ("single" if side == "right" else None)
+    out = {MEI_FORMS[form]} if form in MEI_FORMS else set()
+    if side == "right" and form == "rptboth":
+        out.add("repeat_end")
+    if side == "right" and form == "rptend" and after is not None:
+        if after.get("left") == "rptstart":
+            out.add("repeat_both")
+    if side == "left" and before is not None and before.get("right") == "rptboth":
+        out.add("repeat_start")
+    return out
+
+
+def drawn_sides(measure) -> set:
+    """Sides of an MEI measure whose encoded barline draws: @left when set and not invisible,
+    @right unless invisible (single by default)."""
+    out = {"right"} if measure.get("right") != "invis" else set()
+    if measure.get("left") not in (None, "invis"):
+        out.add("left")
+    return out
 
 
 def page_layout(page: Page, mei: str, settings: dict | None = None) -> PageLayout:
@@ -324,6 +392,16 @@ def page_layout(page: Page, mei: str, settings: dict | None = None) -> PageLayou
         systems.append(System(i, s["box"], s["ink"], start, staves, hidden, groups))
 
     first_measure = {i: mids[0] for i, mids in measures_of.items()}
+    mei_measures = list(root.iter(f"{staffpos.MEI}measure"))
+    mei_measure = {m.get(staffpos.XMLID): m for m in mei_measures}
+    before = {
+        m.get(staffpos.XMLID): p
+        for p, m in zip([None, *mei_measures[:-1]], mei_measures, strict=True)
+    }
+    after = {
+        m.get(staffpos.XMLID): n
+        for m, n in zip(mei_measures, [*mei_measures[1:], None], strict=True)
+    }
     # Verovio draws a measure's left barline before its right one: of two, the first is left
     measure_barlines = {}
     for lab in page.labels:
@@ -334,15 +412,27 @@ def page_layout(page: Page, mei: str, settings: dict | None = None) -> PageLayou
         if lab.cls == "other:systemStartLine" and lab.system in first_measure:
             mid, side, kind = first_measure[lab.system], "left", "start"
         elif lab.cls == "barline" and lab.measure in by_measure and lab.staff is None:
-            si = next(iter(by_measure[lab.measure].values()))
-            mid, kind = lab.measure, barline_kind(lab, space)
-            ids = measure_barlines[mid]
+            mid, ids = lab.measure, measure_barlines[lab.measure]
+            m, prev, nxt = mei_measure[mid], before[mid], after[mid]
+            kinds = {side: encoded_kinds(m, side, prev, nxt) for side in ("left", "right")}
             if len(ids) == 2:
                 side = "left" if lab.id == ids[0] else "right"
-            elif len(ids) == 1:
-                side = "left" if (lab.box[0] + lab.box[2]) / 2 < (si.x0 + si.x1) / 2 else "right"
+            elif len(ids) == 1:  # the side the score encodes as drawn
+                sides = drawn_sides(m)
+                if prev is not None and prev.get("right") == "rptboth":
+                    sides.add("left")  # the start half of a repeat split at a system break
+                if len(sides) == 2:  # both encoded: the drawn kind tells which one this is
+                    drawn = barline_kind(lab, space, kinds["left"] | kinds["right"])
+                    sides = {k for k in sides if drawn in kinds[k]}
+                if len(sides) != 1:
+                    raise ValueError(
+                        f"measure {mid} draws one barline, its encoding "
+                        f"{dict(m.attrib)} does not say which side it is"
+                    )
+                (side,) = sides
             else:
                 raise ValueError(f"measure {mid} draws {len(ids)} barlines: {ids}")
+            kind = barline_kind(lab, space, kinds[side])
         else:
             continue
         broken = kind.endswith(("dashed", "dotted"))  # a dash or dot apart is still one stroke

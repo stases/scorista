@@ -76,3 +76,35 @@ def test_red_lyrics_removed(tmp_path):
     assert "la" in text and "I6" not in text and ">V<" not in text
     plain = mxl(tmp_path / "b.mxl", "<score-partwise><part><measure/></part></score-partwise>")
     assert dataset.red_lyrics_removed(plain, tmp_path) == (plain, 0)
+
+
+def test_render_job_draws_the_engraving_it_records(tmp_path, monkeypatch):
+    """A page that fits is drawn through `pagesettings.draw`: the SVG it labels and rasterises
+    carries the sampled engraving's edits (here the text face), as the settings record."""
+    from scorista.generator import pagesettings, svglabels
+
+    seed = next(s for s in range(100) if pagesettings.sample(s)["engraving"]["text_face"])
+    face = pagesettings.sample(seed)["engraving"]["text_face"]
+    body = (
+        "<score-partwise><part-list><score-part id='P1'><part-name>Flute</part-name>"
+        "</score-part></part-list><part id='P1'><measure number='1'><attributes>"
+        "<divisions>1</divisions><time><beats>4</beats><beat-type>4</beat-type></time>"
+        "<clef><sign>G</sign><line>2</line></clef></attributes><direction><direction-type>"
+        "<words>dolce</words></direction-type></direction><note><pitch><step>B</step>"
+        "<octave>4</octave></pitch><duration>4</duration><type>whole</type></note></measure>"
+        "</part></score-partwise>"
+    )
+    job = {"kind": "song", "split": "train", "path": str(mxl(tmp_path / "a.mxl", body)), "k": 0}
+    drawn = []
+
+    class Seen(Exception):
+        pass
+
+    def parse(svg, zoom):
+        drawn.append(svg)
+        raise Seen
+
+    monkeypatch.setattr(svglabels, "parse_page", parse)
+    with pytest.raises(Seen):
+        dataset.render_job({**job, "seed": seed}, tmp_path, read_quartet_splits())
+    assert f'font-family="{face}"' in drawn[0]

@@ -185,7 +185,7 @@ def render_job(job: dict, out: Path, quartets: dict) -> dict:
         tk = pagesettings.load(src, settings)
         pages = tk.getPageCount()
         page_no = random.Random(job["seed"]).randint(1, pages)
-        svg, zoom = render.render_page(tk, page_no)
+        svg, zoom = pagesettings.draw(tk, page_no, settings)
         if pagesettings.overflow(svg, settings) > 1:
             r = pagesettings.render_page(src, settings, page_no)
             tk, page_no, svg, zoom, settings = r

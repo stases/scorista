@@ -79,16 +79,24 @@ def resvg_fonts() -> dict:
 @functools.cache
 def text_face(face: str) -> str:
     """`face` as an SVG font family, after checking that resvg draws each style of it (roman,
-    italic, bold, bold italic) and draws it unlike its fallback for a missing family."""
+    italic, bold, bold italic), each unlike the others (a missing style resolves to another
+    file of the face and would draw like it) and unlike the fallback for a missing family."""
+    drawn = []
     for style in _STYLES:
-        drawn = _probe(face, style, **resvg_fonts())
+        image = _probe(face, style, **resvg_fonts())
         fallbacks = [_probe(f, style, **resvg_fonts()) for f in (_NO_FACE, "serif")]
-        if not (drawn >= 128).any() or any(np.array_equal(drawn, f) for f in fallbacks):
+        same = [
+            s or "roman" for s, d in zip(_STYLES, drawn, strict=False) if np.array_equal(d, image)
+        ]
+        if not (image >= 128).any() or any(np.array_equal(image, f) for f in fallbacks) or same:
             raise RuntimeError(
-                f"resvg does not draw the text face {face!r} ({style or 'roman'}): it is missing "
-                "or in a format resvg cannot read (it reads TrueType and OpenType). Install "
-                "it (C059, P052, URW Bookman: package urw-base35-fonts) or draw no text face."
+                f"resvg does not draw the text face {face!r} ({style or 'roman'})"
+                + (f": it draws like {same[0]}" if same else "")
+                + ": the style is missing or in a format resvg cannot read (it reads TrueType "
+                "and OpenType). Install it (C059, P052, URW Bookman: package urw-base35-fonts) "
+                "or draw no text face."
             )
+        drawn.append(image)
     return face
 
 
