@@ -328,28 +328,26 @@ TRUTH_FILE = obj(
 )
 
 # ---- events.json and score.json -----------------------------------------------------------
-NOTE = obj(
-    {
-        "id": ID,
-        "step": enum(*STEPS),
-        "alter": int_range(-3, 3),
-        "octave": int_range(-1, 10),
-        "tie": BOOL,
-    }
-)
-EVENT = obj(
-    {
-        "id": ID,
-        "kind": enum("note", "rest"),
-        "onset": FRACTION,
-        "duration": FRACTION,
-        "voice": int_range(1),
-        "grace": BOOL,
-        "visible": BOOL,
-        "notes": list_of(NOTE),
-        "articulations": list_of(NONEMPTY),
-    }
-)
+NOTE_FIELDS = {
+    "id": ID,
+    "step": enum(*STEPS),
+    "alter": int_range(-3, 3),
+    "octave": int_range(-1, 10),
+    "tie": BOOL,
+}
+NOTE = obj(NOTE_FIELDS)
+EVENT_FIELDS = {
+    "id": ID,
+    "kind": enum("note", "rest"),
+    "onset": FRACTION,
+    "duration": FRACTION,
+    "voice": int_range(1),
+    "grace": BOOL,
+    "visible": BOOL,
+    "notes": list_of(NOTE),
+    "articulations": list_of(NONEMPTY),
+}
+EVENT = obj(EVENT_FIELDS)
 EVENTS_FILE = obj(
     {**stage_header(EVENTS), "cells": list_of(obj({"cell": ID, "events": list_of(EVENT)}))}
 )
@@ -381,22 +379,88 @@ CHANGE = tagged(
         ),
     },
 )
+# Fields added to score.json in milestone M2 (docs/formats.md, section 11). They are optional
+# keys, all of an object's or none: the stitcher writes them, ground truth written before M2
+# has none.
+ACCIDENTALS = ("sharp", "flat", "natural", "double-sharp", "flat-flat")  # MusicXML names
+BEAM_VALUES = ("begin", "continue", "end", "forward hook", "backward hook")
+SPAN_KINDS = ("slur", "cresc", "dim", "8va", "8vb")
+RIGHT_BARLINES = ("single", "double", "final", "repeat_end", "dashed", "dotted", "invisible")
+DIRECTION_KINDS = ("dynamic", "tempo", "words")
+SCORE_NOTE = obj(
+    NOTE_FIELDS, optional={"tie_to": nullable(ID), "accidental": nullable(enum(*ACCIDENTALS))}
+)
+SCORE_EVENT = obj(
+    {**EVENT_FIELDS, "notes": list_of(SCORE_NOTE)},
+    optional={
+        "beams": list_of(obj({"level": int_range(1, 8), "value": enum(*BEAM_VALUES)})),
+    },
+)
+DIRECTION = obj(
+    {
+        "onset": FRACTION,
+        "kind": enum(*DIRECTION_KINDS),
+        "text": NONEMPTY,
+        "placement": enum("above", "below"),
+        "block": nullable(ID),
+    }
+)
+SPAN_END = obj({"bar": int_range(0), "onset": FRACTION, "note": nullable(ID)})
 SCORE_FILE = obj(
     {
         **stage_header(SCORE, id_key="score"),
         "parts": list_of(obj({"id": ID, "name": nullable(STR)}), min_n=1),
-        "bars": list_of(obj({"index": int_range(0), "number": nullable(STR)})),
+        "bars": list_of(
+            obj(
+                {"index": int_range(0), "number": nullable(STR)},
+                optional={"repeat_start": BOOL, "right": nullable(enum(*RIGHT_BARLINES))},
+            )
+        ),
         "measures": list_of(
             obj(
                 {
                     "part": ID,
                     "bar": int_range(0),
                     "changes": list_of(CHANGE),
-                    "events": list_of(EVENT),
+                    "events": list_of(SCORE_EVENT),
+                },
+                optional={"multirest": nullable(int_range(2)), "directions": list_of(DIRECTION)},
+            )
+        ),
+    },
+    optional={
+        "spans": list_of(
+            obj(
+                {
+                    "id": ID,
+                    "kind": enum(*SPAN_KINDS),
+                    "part": ID,
+                    "start": SPAN_END,
+                    "end": nullable(SPAN_END),
                 }
             )
         ),
-    }
+        "endings": list_of(
+            obj(
+                {
+                    "numbers": list_of(int_range(1)),
+                    "text": STR,
+                    "first": int_range(0),
+                    "last": int_range(0),
+                }
+            )
+        ),
+        "flags": list_of(
+            obj(
+                {
+                    "kind": NONEMPTY,
+                    "part": nullable(ID),
+                    "bar": nullable(int_range(0)),
+                    "detail": STR,
+                }
+            )
+        ),
+    },
 )
 
 SCHEMAS = {

@@ -668,6 +668,7 @@ def _check_score(o: dict, name: str, p: list) -> None:
         _check_event_list(m["events"], w, o["kind"], p)
     if seen != sorted(set(seen)):
         p.append(f"{name}: measures not ordered by bar, then part, each once")
+    _check_score_links(o, name, set(parts), p)
     if o["kind"] != "ground-truth" or p:
         return
     if len(set(seen)) != len(parts) * len(o["bars"]):
@@ -681,6 +682,29 @@ def _check_score(o: dict, name: str, p: list) -> None:
                     f"{name} part {m['part']}: the first bar states {sorted(stated)} at "
                     f"onset 0; a complete score states clef, key and time"
                 )
+
+
+def _check_score_links(o: dict, name: str, parts: set, p: list) -> None:
+    """The references of the fields added in M2: tie targets, spans and endings."""
+    notes = {n["id"] for m in o["measures"] for e in m["events"] for n in e["notes"]}
+    for m in o["measures"]:
+        for e in m["events"]:
+            for n in e["notes"]:
+                if "tie_to" not in n:
+                    continue
+                target = n["tie_to"]
+                if (target is not None) != n["tie"] or target not in notes | {None, "unresolved"}:
+                    p.append(f"{name} note {n['id']}: tie_to {target!r} with tie {n['tie']}")
+    n_bars = len(o["bars"])
+    for s in o.get("spans", []):
+        ends = [s["start"]] + ([s["end"]] if s["end"] is not None else [])
+        if s["part"] not in parts or any(
+            x["bar"] >= n_bars or x["note"] not in notes | {None} for x in ends
+        ):
+            p.append(f"{name} span {s['id']}: unknown part, bar or note")
+    for k, e in enumerate(o.get("endings", [])):
+        if not e["first"] <= e["last"] < n_bars:
+            p.append(f"{name} endings[{k}]: bars {e['first']} to {e['last']} out of order or range")
 
 
 def _check_cuts(o: dict, name: str, p: list) -> None:
