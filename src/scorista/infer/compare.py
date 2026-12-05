@@ -5,8 +5,11 @@
 
 compares ONNX Runtime's CPU provider with another provider (CoreML on a Mac) on the same
 models folder, page by page: the layout model's boxes, then the reader's detections on the
-staves of the reference's layout (so that both read the same strips). It prints one JSON line
-per page and exits with status 1 when the two differ by more than rounding (`AGREE`).
+staves of the reference's layout (so that both read the same strips). First it runs each model
+once with ONNX Runtime's profiler on the other provider and prints which provider ran how many
+of the graph's kernels for how long: a provider that takes no part fails the check, since the
+session would otherwise run on the CPU and agree trivially. It prints one JSON line per page
+and exits with status 1 when the two differ by more than rounding (`AGREE`).
 """
 
 from __future__ import annotations
@@ -14,6 +17,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import tempfile
 from pathlib import Path
 
 import numpy as np
@@ -93,6 +97,40 @@ def compare_page(ref, other, image: Image.Image) -> dict:
     return {"layout": match(boxes_ref, boxes_got), "marks": match(marks_ref, marks_got)}
 
 
+def node_share(events: list[dict]) -> dict:
+    """Per provider, the kernels run and their time in µs, from ONNX Runtime's profile."""
+    out: dict = {}
+    for e in events:
+        provider = (e.get("args") or {}).get("provider")
+        if e.get("cat") == "Node" and e.get("name", "").endswith("_kernel_time") and provider:
+            d = out.setdefault(provider, {"kernels": 0, "us": 0})
+            d["kernels"] += 1
+            d["us"] += int(e.get("dur", 0))
+    return out
+
+
+def provider_ran(share: dict, provider: str) -> bool:
+    """Whether `provider` ran any kernel for any time."""
+    d = share.get(provider)
+    return bool(d and d["kernels"] and d["us"])
+
+
+def provider_shares(folder: Path, provider: str, threads: int | None) -> dict:
+    """{model: node_share} of one profiled run of each model on `provider` (zero input)."""
+    from scorista import infer
+
+    manifest = infer.read_manifest(folder)
+    shapes = {"layout": (1, 3, 640, 640), "reader": (1, 3, 416, 1280)}
+    out = {}
+    with tempfile.TemporaryDirectory() as tmp:
+        for kind in ("layout", "reader"):
+            path = infer.model_file(folder, manifest[kind]["file"])
+            sess = infer.session(path, threads, provider, profile=str(Path(tmp) / kind))
+            sess.run(None, {"images": np.zeros(shapes[kind], np.float32)})
+            out[kind] = node_share(json.loads(Path(sess.end_profiling()).read_text()))
+    return out
+
+
 def main(argv=None) -> int:
     from scorista import infer
 
@@ -102,9 +140,15 @@ def main(argv=None) -> int:
     ap.add_argument("--provider", default="coreml", choices=sorted(infer.PROVIDERS))
     ap.add_argument("--threads", type=int, default=None)
     args = ap.parse_args(argv)
+    ok = True
+    if args.provider != "cpu":
+        shares = provider_shares(args.models, args.provider, args.threads)
+        wanted = infer.PROVIDERS[args.provider]
+        ran = all(provider_ran(s, wanted) for s in shares.values())
+        ok &= ran
+        print(json.dumps({"provider": wanted, "ran": ran, "kernels": shares}), flush=True)
     ref = infer.load(args.models, args.threads, "cpu")
     other = infer.load(args.models, args.threads, args.provider)
-    ok = True
     for path in args.image:
         with Image.open(path) as im:
             result = compare_page(ref, other, im)

@@ -109,11 +109,12 @@ class Recording:
 
 
 def read(args) -> None:
+    from scorista import infer
     from scorista.pipeline.edit import reassemble, rescore
-    from scorista.pipeline.read import Models, detect_staves, load_models, read_page
+    from scorista.pipeline.read import Models, detect_staves, read_page
 
     if args.backend.startswith("onnx"):
-        models = load_models(args.models, threads=args.threads)
+        models = infer.load(args.models, threads=args.threads, provider="cpu")
     else:
         if args.threads:
             import torch
@@ -177,8 +178,9 @@ def compare(args) -> None:
             ea, eb = ((p / "events.json") for p in (pa, pb))
             row["events_same"] = ea.exists() and eb.exists() and ea.read_text() == eb.read_text()
             xa, xb = ((p / "page.musicxml").read_text() for p in (pa, pb))
-            row["musicxml_same"] = xa == xb
-            if xa != xb and not xa.startswith("failed") and not xb.startswith("failed"):
+            row["musicxml_same"] = xml_same(xa, xb)
+            row["failed"] = [n for n, x in ((a, xa), (b, xb)) if failed(x)]
+            if not row["musicxml_same"] and not row["failed"]:
                 rep = compare_musicxml(xa, xb)
                 row["musicxml"] = {
                     "notes_f1": round(rep["notes"]["f1"], 4),
@@ -191,6 +193,16 @@ def compare(args) -> None:
         print(f"{a} vs {b}:", json.dumps(result[f"{a} vs {b}"]["summary"], indent=1), flush=True)
     name = "-".join(["compare", *(p.replace(":", "_") for p in args.pairs or [])]) + ".json"
     (args.out / name).write_text(json.dumps(result, indent=1) + "\n")
+
+
+def failed(xml: str) -> bool:
+    """A page whose assembly, stitching or writing failed (`read` writes the error instead)."""
+    return xml.startswith("failed")
+
+
+def xml_same(a: str, b: str) -> bool:
+    """Both sides wrote MusicXML and it is the same: two failures are not a match."""
+    return not failed(a) and not failed(b) and a == b
 
 
 def strip(layout: dict) -> dict:
@@ -219,6 +231,7 @@ def summarize(rows: list[dict]) -> dict:
     out["layout_json_same"] = sum(r["layout_json_same"] for r in rows)
     out["events_same"] = sum(r["events_same"] for r in rows)
     out["musicxml_same"] = sum(r["musicxml_same"] for r in rows)
+    out["failed"] = [(r["page"], r["failed"]) for r in rows if r["failed"]]
     diff = [r for r in rows if "musicxml" in r]
     out["musicxml_differing"] = [
         {"page": r["page"], **{k: r["musicxml"][k] for k in ("notes_f1", "bars_exact", "bars")}}

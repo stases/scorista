@@ -86,34 +86,79 @@ def sha256(path: Path) -> str:
 def read_manifest(folder: Path) -> dict:
     """The manifest of a models folder, checked against the files and this code."""
     folder = Path(folder)
+    where = folder / MANIFEST
     try:
-        manifest = json.loads((folder / MANIFEST).read_text())
+        manifest = json.loads(where.read_text())
     except (OSError, ValueError) as e:
-        raise ModelsError(f"{folder / MANIFEST}: {e}") from e
-    if manifest.get("format") != FORMAT:
-        raise ModelsError(f"{folder / MANIFEST}: format {manifest.get('format')!r}, not {FORMAT}")
+        raise ModelsError(f"{where}: {e}") from e
+    if not isinstance(manifest, dict) or manifest.get("format") != FORMAT:
+        raise ModelsError(f"{where}: not a manifest of format {FORMAT}")
     for kind in ("layout", "reader"):
         m = manifest.get(kind)
-        missing = {"file", "name", "version", "sha256", "input", "classes"} - set(m or {})
+        if not isinstance(m, dict):
+            raise ModelsError(f"{where}: {kind} is not an object")
+        missing = {"file", "name", "version", "sha256", "input", "classes"} - set(m)
         if missing:
-            raise ModelsError(f"{folder / MANIFEST}: {kind} lacks {sorted(missing)}")
+            raise ModelsError(f"{where}: {kind} lacks {sorted(missing)}")
+        if not all(isinstance(m[k], str) for k in ("file", "name", "version", "sha256")) or not (
+            isinstance(m["classes"], list) and m["classes"]
+        ):
+            raise ModelsError(f"{where}: {kind} has fields of the wrong type")
+        if not all(isinstance(c, str) for c in m["classes"]):
+            raise ModelsError(f"{where}: {kind} classes are not all names")
         if m["input"] != input_spec(kind):
             raise ModelsError(
-                f"{folder / MANIFEST}: {kind} input {m['input']} is not what this "
+                f"{where}: {kind} input {m['input']} is not what this "
                 f"code feeds and decodes ({input_spec(kind)})"
             )
-        path = folder / m["file"]
-        if not path.is_file():
-            raise ModelsError(f"{path}: missing")
+        path = model_file(folder, m["file"])
         if sha256(path) != m["sha256"]:
             raise ModelsError(f"{path}: sha256 differs from the manifest")
     return manifest
 
 
-def session(path: Path, threads: int | None, provider: str):
+def model_file(folder: Path, name: str) -> Path:
+    """A model file named in a manifest: a plain file name in the folder itself, also after
+    links are followed."""
+    if Path(name).name != name or name in ("", ".", ".."):
+        raise ModelsError(f"{folder / MANIFEST}: file {name!r} is not a file name in the folder")
+    path = folder / name
+    if not path.is_file():
+        raise ModelsError(f"{path}: missing")
+    if path.resolve().parent != folder.resolve():
+        raise ModelsError(f"{path}: leads out of the folder")
+    return path
+
+
+def check_graph(sess, kind: str, classes: list[str]) -> None:
+    """The file's graph is what the decoding expects: one input `images` (batch, 3, h, w), one
+    output (batch, 4 + classes, anchors) of the one-to-many head, stride 32, not end-to-end."""
+    inputs, outputs = sess.get_inputs(), sess.get_outputs()
+    meta = sess.get_modelmeta().custom_metadata_map
+    problems = []
+    if len(inputs) != 1 or inputs[0].name != "images" or len(inputs[0].shape) != 4:
+        problems.append(f"inputs {[(i.name, i.shape) for i in inputs]}")
+    elif inputs[0].shape[1] != 3:
+        problems.append(f"input channels {inputs[0].shape[1]}")
+    if len(outputs) != 1 or len(outputs[0].shape) != 3 or outputs[0].shape[1] != 4 + len(classes):
+        problems.append(f"outputs {[(o.name, o.shape) for o in outputs]}, {len(classes)} classes")
+    if meta.get("end2end") != "False" or meta.get("stride") != "32":
+        problems.append(f"end2end {meta.get('end2end')!r}, stride {meta.get('stride')!r}")
+    if problems:
+        raise ModelsError(f"{kind}: the graph is not what scorista.infer decodes: {problems}")
+
+
+def thread_count(threads: int | None) -> int:
+    """Threads per call: as asked or the cores this process may use, at most MAX_THREADS."""
+    return max(1, min(threads or cores(), MAX_THREADS))
+
+
+def session(path: Path, threads: int | None, provider: str, profile: str | None = None):
     """An ONNX Runtime session on `provider`. CoreML: only on macOS and only when this
     onnxruntime has it; nodes it cannot run go to the CPU inside the session, as ONNX Runtime
-    always does, but the session itself never falls back to the CPU provider alone."""
+    always does, but the session never falls back to the CPU provider alone, neither when it
+    is made nor when a run fails. `profile`: a file prefix for ONNX Runtime's profile of the
+    runs (which provider ran which node; `scorista.infer.compare`)."""
     if provider not in PROVIDERS:
         raise ModelsError(f"provider {provider!r}: one of {sorted(PROVIDERS)}")
     wanted = PROVIDERS[provider]
@@ -127,13 +172,17 @@ def session(path: Path, threads: int | None, provider: str):
         raise ModelsError(f"{wanted} is not available in this onnxruntime")
     opts = ort.SessionOptions()
     opts.enable_cpu_mem_arena = False  # memory back after each call (a third less peak, 3% slower)
-    opts.intra_op_num_threads = threads or min(cores(), MAX_THREADS)
+    opts.intra_op_num_threads = thread_count(threads)
     opts.inter_op_num_threads = 1
+    if profile:
+        opts.enable_profiling = True
+        opts.profile_file_prefix = profile
     sess = ort.InferenceSession(
         str(path), opts, providers=list(dict.fromkeys([wanted, "CPUExecutionProvider"]))
     )
     if sess.get_providers()[0] != wanted:
         raise ModelsError(f"{path.name}: {wanted} was not taken ({sess.get_providers()})")
+    sess.disable_fallback()  # a failed run raises instead of running again on the CPU alone
     return sess
 
 
@@ -148,19 +197,25 @@ def cores() -> int:
 
 def class_names(sess) -> list[str]:
     """The class names Ultralytics stored in an exported file, in index order."""
-    names = ast.literal_eval(sess.get_modelmeta().custom_metadata_map.get("names", "{}"))
-    return [names[i] for i in range(len(names))]
+    try:
+        names = ast.literal_eval(sess.get_modelmeta().custom_metadata_map.get("names", "{}"))
+        return [names[i] for i in range(len(names))]
+    except (ValueError, SyntaxError, KeyError, TypeError) as e:
+        raise ModelsError(f"class names stored in the file are unreadable: {e}") from e
 
 
 def load(folder: str | Path, threads: int | None = None, provider: str | None = None) -> Models:
     """The two models of a models folder. `threads`: ONNX Runtime's threads per model call
-    (default: the physical cores this process may use, at most MAX_THREADS).
+    (default: the cores this process may use), at most MAX_THREADS, for OpenCV as well.
     `provider`: "cpu" or "coreml" (macOS; not yet shown to give the same results,
     docs/app/models.md), by default from the environment variable SCORISTA_PROVIDER, else
     "cpu"."""
+    import cv2
+
     folder = Path(folder)
     provider = provider or os.environ.get(PROVIDER_VARIABLE) or "cpu"
     manifest = read_manifest(folder)
+    cv2.setNumThreads(thread_count(threads))  # the strips of scans (cv2.remap)
     sessions = {}
     for kind in ("layout", "reader"):
         sess = session(folder / manifest[kind]["file"], threads, provider)
@@ -168,6 +223,7 @@ def load(folder: str | Path, threads: int | None = None, provider: str | None = 
             raise ModelsError(
                 f"{folder / manifest[kind]['file']}: class names differ from the manifest"
             )
+        check_graph(sess, kind, manifest[kind]["classes"])
         sessions[kind] = sess
     return Models(manifest, sessions["layout"], sessions["reader"])
 
