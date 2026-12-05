@@ -58,7 +58,10 @@ ROLES = (
 )
 GROUP_KINDS = {"brace": "brace", "bracket": "bracket", "bracketsq": "square", "line": "line"}
 GAP_PX = 1.0  # strokes closer than this vertically are one stroke
-THICK_SPACES = 0.3  # a lone stroke wider than this many staff spaces is a heavy barline
+# Barline strokes: Verovio draws thick ones 0.5 staff spaces wide, thin ones 0.15 by default
+# and up to 0.32 under the heaviest engraving (`scorista.engraving.RANGES["barline"]`).
+THICK_SPACES = 0.4  # a lone stroke wider than this many staff spaces is a heavy barline
+THICK_RATIO = 1.3  # of several strokes, one this many times wider than the thinnest is thick
 
 
 @dataclass
@@ -267,7 +270,7 @@ def barline_kind(label, space: float) -> str:
         return ("double_" if len(merged) == 2 else "") + ("dashed" if dashed else "dotted")
     thin = min(w for _, w in merged)
     pattern = "".join(
-        "H" if (w > 1.8 * thin if len(merged) > 1 else w > THICK_SPACES * space) else "T"
+        "H" if (w > THICK_RATIO * thin if len(merged) > 1 else w > THICK_SPACES * space) else "T"
         for _, w in merged
     )
     left_dots = any(d < merged[0][0] for d in dots)

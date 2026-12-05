@@ -1,8 +1,11 @@
-"""A repeat start printed after a long key signature lies right of its bar's middle; it is still
-the bar's left barline (Verovio draws a measure's left barline before its right one), so the
-cells of the written page tile every staff."""
+"""Barlines of a measure: a repeat start printed after a long key signature lies right of its
+bar's middle; it is still the bar's left barline (Verovio draws a measure's left barline before
+its right one), so the cells of the written page tile every staff. Kinds hold under the
+heaviest engraving, whose thin barlines are nearly as wide as Verovio's thick ones."""
 
-from scorista import formats
+import pytest
+
+from scorista import engraving, formats
 from scorista.generator import layout, pagesettings, source, svglabels, write
 
 MEI = """<?xml version="1.0" encoding="UTF-8"?>
@@ -19,14 +22,47 @@ MEI = """<?xml version="1.0" encoding="UTF-8"?>
 <staff n="1"><layer n="1"><note pname="d" oct="5" dur="8"/></layer></staff>
 <staff n="2"><layer n="1"><note pname="d" oct="3" dur="8"/></layer></staff>
 </measure>
+<measure n="3" right="dbl">
+<staff n="1"><layer n="1"><note pname="e" oct="5" dur="8"/></layer></staff>
+<staff n="2"><layer n="1"><note pname="e" oct="3" dur="8"/></layer></staff>
+</measure>
+<measure n="4" right="end">
+<staff n="1"><layer n="1"><note pname="f" oct="5" dur="8"/></layer></staff>
+<staff n="2"><layer n="1"><note pname="f" oct="3" dur="8"/></layer></staff>
+</measure>
 </section></score></mdiv></body></music></mei>"""
 
 
-def test_repeat_start_right_of_the_middle_is_a_left_barline(tmp_path):
+HEAVY = {key: hi for key, (_, hi) in engraving.RANGES.items()}
+
+
+@pytest.fixture
+def src(tmp_path):
     (tmp_path / "rpt.mei").write_text(MEI)
-    src = source.prepare(tmp_path / "rpt.mei", tmp_path / "source.mei")
-    r = pagesettings.render_page(src, pagesettings.DEFAULT, 1)
-    lay = layout.page_layout(svglabels.parse_page(r.svg, r.zoom), r.tk.getMEI(), r.settings)
+    return source.prepare(tmp_path / "rpt.mei", tmp_path / "source.mei")
+
+
+def page_layout(src, settings):
+    r = pagesettings.render_page(src, settings, 1)
+    return layout.page_layout(svglabels.parse_page(r.svg, r.zoom), r.tk.getMEI(), r.settings)
+
+
+@pytest.mark.parametrize("weights", [None, HEAVY], ids=["verovio", "heavy"])
+def test_barline_kinds(src, weights):
+    lay = page_layout(src, {**pagesettings.DEFAULT, "engraving": weights})
+    kinds = [(b.side, b.kind) for b in lay.barlines]
+    assert kinds == [
+        ("left", "start"),
+        ("left", "repeat_start"),
+        ("right", "single"),
+        ("right", "repeat_end"),
+        ("right", "double"),
+        ("right", "final"),
+    ]
+
+
+def test_repeat_start_right_of_the_middle_is_a_left_barline(src, tmp_path):
+    lay = page_layout(src, pagesettings.DEFAULT)
     first = lay.bars[0]
     rpt = next(b for b in lay.barlines if b.kind == "repeat_start")
     assert rpt.side == "left" and first.left == rpt.id and first.right is not None
