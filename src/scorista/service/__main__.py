@@ -52,6 +52,10 @@ STOP_WAIT = 10  # seconds a running job gets to stop at shutdown
 
 def load_models(folder: Path):
     """The models of a models folder (manifest.json), through ONNX Runtime."""
+    # ONNX Runtime 1.32 sends usage events to Microsoft (DNS and HTTPS calls, measured under
+    # strace) and keeps a device id and an event store under ~/.cache unless this is set
+    # before it starts; the engine makes no network call and writes nothing outside the root.
+    os.environ["ORT_DISABLE_TELEMETRY"] = "1"
     from scorista.infer import load
 
     return load(folder)

@@ -27,11 +27,13 @@ mkdir -p "$out"
 for p in linux-x86_64 macos-arm64; do
   start=$SECONDS
   packaging/engine/build.sh "$out/$p" --platform "$p"
-  echo "== $p: built in $((SECONDS - start)) s; on disk $(du -sm "$out/$p" | cut -f1) MB," \
-    "compressed (tar.gz) $(tar -C "$out" -czf - "$p" | wc -c | awk '{printf "%.0f", $1/1e6}') MB"
+  # apparent sizes: /nvmestore compresses, so its blocks understate what a Mac stores
+  echo "== $p: built in $((SECONDS - start)) s; $(du -sm --apparent-size "$out/$p" | cut -f1) MB," \
+    "$(find "$out/$p" -type f | wc -l) files, tar.gz" \
+    "$(tar -C "$out" -czf - "$p" | wc -c | awk '{printf "%.0f", $1/1e6}') MB"
   site="$out/$p/python/lib/python3.12/site-packages"
-  du -sm "$site"/* "$out/$p/python/lib/python3.12" "$out/$p/python/lib"/libpython* \
-    "$out/$p/python/bin/python3.12" "$out/$p/scorista" | sort -rn | head -12 | sed "s|$out/$p/||"
+  du -sm --apparent-size "$site"/* "$out/$p/python/lib/python3.12" "$out/$p/python/bin/python3.12" \
+    "$out/$p/scorista" | sort -rn | head -12 | sed "s|$out/$p/||"
 done
 echo "== Mach-O files in the macOS bundle (each must be signed): $out/macho.txt"
 (cd "$out/macos-arm64" && find . -type f -print0 | xargs -0 file | grep "Mach-O" |
@@ -43,3 +45,8 @@ awk -F': ' '{print $2}' "$out/macho.txt" | sort | uniq -c
 uv sync --locked --group engine -q
 "$UV_PROJECT_ENVIRONMENT/bin/python" packaging/engine/check.py "$out/linux-x86_64" "$out/check" \
   --strace ${models:+--models "$models"}
+# timing without strace (it stops the engine at every system call)
+if [[ -n $models ]]; then
+  "$UV_PROJECT_ENVIRONMENT/bin/python" packaging/engine/check.py "$out/linux-x86_64" \
+    "$out/check-timing" --models "$models" | grep '"page"\|startup_s\|peak_mb\|CHECK'
+fi

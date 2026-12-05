@@ -133,7 +133,7 @@ def pages(data: Path) -> list[tuple[str, bytes, str]]:
     rendered = measure.rendered_pages(data, REPO / "splits" / "quartets.tsv")
     manifest = measure.realguard.manifest(data)
     real = manifest[measure.REAL[0]]
-    real_bytes = measure.realguard.read_real(real.full, manifest, lambda p: p.read_bytes())
+    real_bytes = measure.realguard.read_real(real.full, manifest, lambda p: Path(p).read_bytes())
     doc = pymupdf.open()
     w, h = Image.open(rendered[1] / "page.png").size
     page = doc.new_page(width=w * 72 / 300, height=h * 72 / 300)
@@ -263,10 +263,29 @@ def main(argv=None) -> int:
             out["models"]["network"] = network_calls(trace)
 
     out["bundle_unchanged"] = tree_digest(bundle) == before
+    out["home_files"] = sorted(str(f.relative_to(home)) for f in home.rglob("*") if f.is_file())
     out["log_lines"] = len((work / "projects" / "logs" / "engine.log").read_text().splitlines())
     (work / "check.json").write_text(json.dumps(out, indent=1))
     print(json.dumps(out, indent=1))
-    return 0
+    runs = [out[k] for k in ("fake", "models") if k in out]
+    failed = [
+        why
+        for why, bad in [
+            ("the bundle changed", not out["bundle_unchanged"]),
+            ("files written under HOME", out["home_files"]),
+            ("a run did not exit with 0", any(r["exit"] != 0 for r in runs)),
+            ("MusicXML failed", any(r["musicxml"] != 200 for r in runs)),
+            ("a network call", any(r.get("network", {}).get("outward") for r in runs)),
+            (
+                "a page failed",
+                any(p["state"] != "done" for p in out.get("models", {}).get("pages", [])),
+            ),
+        ]
+        if bad
+    ]
+    if failed:
+        print("CHECK FAILED: " + "; ".join(failed))
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

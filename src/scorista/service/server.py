@@ -357,9 +357,7 @@ class Server(ThreadingHTTPServer):
         self.server_name, self.server_port = self.server_address[:2]
 
 
-def make_server(
-    service: Service, port: int, origins=(), token: str | None = None
-) -> Server:
+def make_server(service: Service, port: int, origins=(), token: str | None = None) -> Server:
     """The service's server on 127.0.0.1:`port` (0: any free port); `origins` are the web
     origins allowed to call it (exactly as the browser sends them); with `token` every request
     must carry it."""
