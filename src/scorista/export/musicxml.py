@@ -35,7 +35,7 @@ TUPLETS = (3, 5, 6, 7, 9, 10, 11, 12, 13, 15)
 ARTICULATIONS = (
     "accent", "strong-accent", "staccato", "tenuto", "detached-legato", "staccatissimo",
     "spiccato", "scoop", "plop", "doit", "falloff", "breath-mark", "caesura", "stress",
-    "unstress", "soft-accent",
+    "unstress", "soft-accent", "other-articulation",
 )  # fmt: skip
 TECHNICAL = ("up-bow", "down-bow", "harmonic", "open-string", "stopped", "snap-pizzicato")
 DYNAMICS = (
@@ -83,6 +83,12 @@ def _sub(parent, tag, text=None, **attrib):
 
 class _Writer:
     def __init__(self, score: dict):
+        transposing = [f for f in score.get("flags", []) if f["kind"] == "transposition"]
+        if transposing:
+            raise ExportError(
+                "the score model holds written pitches and no transposition: "
+                + "; ".join(f["detail"] for f in transposing)
+            )
         self.score = score
         self.bars = score["bars"]
         self.parts = score["parts"]

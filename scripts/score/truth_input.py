@@ -23,13 +23,17 @@ from scorista import formats
 LINKED_FAMILIES = ("notehead", "accidental", "rest", "stem", "flag", "dot", "artic", "beam")
 
 
-def page_input(folder: Path, hidden: bool = False, blind_layout: bool = False) -> tuple:
+def page_input(folder: Path, **kw) -> tuple:
     folder = Path(folder)
-    layout = formats.load(folder / "layout.json")
-    events = formats.load(folder / "events.json")
-    text = formats.load(folder / "text.json")
-    symbols = formats.load(folder / "symbols.json")
-    truth = formats.load(folder / "truth.json")
+    files = [formats.load(folder / f"{k}.json") for k in FILES]
+    return prepare(*files, **kw)
+
+
+FILES = ("layout", "events", "text", "symbols", "truth")
+
+
+def prepare(layout, events, text, symbols, truth, hidden=False, blind_layout=False) -> tuple:
+    """(layout, events, text, symbols) for the stitcher from a page's ground-truth files."""
     family = {m["id"]: m["cls"].split(".")[0] for m in symbols["marks"]}
     links: dict = {}
     for mid, row in truth["marks"].items():

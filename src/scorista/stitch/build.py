@@ -46,6 +46,12 @@ FAMILY_NAMES = {  # instrument name tokens (lower case, without dots) -> instrum
     "contrabass": "bass", "bass": "bass", "cb": "bass", "kb": "bass",
 }  # fmt: skip
 ROMAN = {"i": 1, "ii": 2, "iii": 3, "iv": 4}
+# instruments whose written pitch is not their sound; the score model has no transposition
+TRANSPOSING = re.compile(
+    r"clarinet|clarinetto|klarinette|horn|corno|trumpet|tromba|cornet|sax|piccolo|"
+    r"anglais|english|contrabass|double bass|kontrabass|basso|guitar|celesta|glockenspiel",
+    re.IGNORECASE,
+)
 
 
 @dataclass
@@ -154,6 +160,14 @@ class _Builder:
         self._lines()
         self._directions()
         self._barlines()
+        for p in self.parts:
+            if p["name"] and TRANSPOSING.search(p["name"]):
+                self.flag(
+                    "transposition",
+                    f"{p['name']!r} may be a transposing instrument; "
+                    "its pitches are written pitches",
+                    p["id"],
+                )
         for k, n in self.given.items():
             self.flag(
                 "pitch from events",
@@ -711,10 +725,10 @@ class _Builder:
                 part = self.staff_part[(page.k, st["id"])]
                 sm = page.staves[st["id"]]
                 for line in mk.hairpins(sm) + mk.octave_lines(sm):
-                    start = self._at(page, st, line.x0, "start")
-                    bar, onset, end_time = self._at(page, st, line.x1, "end")
-                    # a hairpin stops at the note under its end, an octave line after it
-                    end = (bar, onset if line.kind in ("cresc", "dim") else end_time)
+                    start = self._at(page, st, line.x0, True)
+                    # a hairpin stops at the note its end reaches, an octave line after the
+                    # last note under it
+                    end = self._at(page, st, line.x1, line.kind in ("cresc", "dim"))
                     key = (part, line.kind)
                     if line.open_left and key in open_:
                         span = open_.pop(key)
@@ -747,28 +761,26 @@ class _Builder:
         for (part, kind), span in open_.items():
             self.flag("line", f"{kind} continues past the last system", part, span["end"][0])
 
-    def _at(self, page: Page, staff: dict, x: float, side: str) -> tuple:
-        """(bar, onset) of a point of a line over a staff: at the first event from x on (start),
-        or at the end of the last event up to x for an octave line and the onset of that event
-        for a hairpin (end)."""
+    def _at(self, page: Page, staff: dict, x: float, after: bool) -> tuple:
+        """(bar, onset) of a point of a line over a staff: the onset of the first event at or
+        right of x (else the end of the cell), or with `after` false the end of the last event
+        at or left of x (else the start of the cell)."""
         cid = page.idx.cell_at(staff["id"], x)
         cells = page.idx.staff_cells[staff["id"]]
         if cid is None:
             cid = cells[0] if x < page.idx.cell_x_range(cells[0])[0] else cells[-1]
         evs = [ev for ev in self.cell_evs[(page.k, cid)] if ev.x is not None]
         tol = page.staves[staff["id"]].space
-        if side == "start":
-            after = [ev for ev in evs if ev.x >= x - tol]
-            ev = min(after, key=lambda ev: (ev.bar, ev.onset), default=None)
-            if ev is None:
-                ev = max(self.cell_evs[(page.k, cid)], key=lambda ev: (ev.bar, ev.end))
-                return ev.bar, ev.end
-            return ev.bar, ev.onset
-        before = [ev for ev in evs if ev.x <= x + tol]
-        ev = max(before, key=lambda ev: (ev.bar, ev.onset), default=None)
+        if after:
+            ev = min((ev for ev in evs if ev.x >= x - tol), key=_place, default=None)
+            if ev is not None:
+                return ev.bar, ev.onset
+            ev = max(self.cell_evs[(page.k, cid)], key=lambda ev: (ev.bar, ev.end))
+            return ev.bar, ev.end
+        ev = max((ev for ev in evs if ev.x <= x + tol), key=_place, default=None)
         if ev is None:
-            return self.cell_bar[(page.k, cid)][0], Fraction(0), Fraction(0)
-        return ev.bar, ev.onset, ev.end
+            return self.cell_bar[(page.k, cid)][0], Fraction(0)
+        return ev.bar, ev.end
 
     def _ending(self, page: Page, staff: dict, line) -> None:
         space = page.staves[staff["id"]].space
@@ -923,6 +935,10 @@ class _Builder:
         for (k, _), evs in groups.items():
             out.update(mk.beam_values(evs, self.pages[k].marks))
         return out
+
+
+def _place(ev: Ev) -> tuple:
+    return ev.bar, ev.onset
 
 
 def _union(boxes: list) -> list | None:
