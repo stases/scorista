@@ -1,0 +1,212 @@
+{
+ "platform": "darwin",
+ "machine": "arm64",
+ "models": {
+  "layout": "layout-pages-v1-inked-yolo26s-best layout-pages-v1-inked-yolo26s after 59 epochs",
+  "reader": "reader-v2-a-e020-last reader-v2-a after 20 epochs"
+ },
+ "page.png": {
+  "provider": "cpu",
+  "start_seconds": 1.65,
+  "read_seconds": 4.92,
+  "seconds_per_page": 4.92,
+  "peak_rss_mb": 698.2,
+  "pages": [
+   "0001"
+  ],
+  "no_music": [],
+  "not_read": [],
+  "without_token": 401,
+  "stopped_after_parent_s": 0.8,
+  "outward_connections": [],
+  "files_under_home": [],
+  "musicxml": {
+   "parts": 3,
+   "measures": [
+    6,
+    6,
+    6
+   ],
+   "notes": 46,
+   "rests": 1,
+   "sha256": "6e914e2c8a9c63215972a949a42da64e5099c58dd3beec9b31ff326f988c975e"
+  },
+  "parity": {
+   "0001.symbols.json": {
+    "marks": 141,
+    "reference_marks": 142,
+    "matched": 141,
+    "largest_box_difference_px": 0.02,
+    "largest_score_difference": 0.0024,
+    "only_here": [],
+    "only_in_reference": [
+     "stem at [738, 1157, 741, 1236] score 0.1003"
+    ],
+    "moved": []
+   },
+   "musicxml": "identical bytes"
+  }
+ },
+ "pages.pdf": {
+  "provider": "cpu",
+  "start_seconds": 0.85,
+  "read_seconds": 18.69,
+  "seconds_per_page": 9.35,
+  "peak_rss_mb": 1673.2,
+  "pages": [
+   "0001",
+   "0002"
+  ],
+  "no_music": [],
+  "not_read": [],
+  "without_token": 401,
+  "stopped_after_parent_s": 1.0,
+  "outward_connections": [],
+  "files_under_home": [],
+  "musicxml": {
+   "parts": 4,
+   "measures": [
+    43,
+    43,
+    43,
+    43
+   ],
+   "notes": 499,
+   "rests": 159,
+   "sha256": "3a7678b7dc28256a352cdea4f9225f54fc01b8786366e313d58916ea8d63aee9"
+  },
+  "parity": {
+   "0001.symbols.json": {
+    "marks": 909,
+    "reference_marks": 909,
+    "matched": 909,
+    "largest_box_difference_px": 0.04,
+    "largest_score_difference": 0.0032,
+    "only_here": [],
+    "only_in_reference": [],
+    "moved": []
+   },
+   "0002.symbols.json": {
+    "marks": 1200,
+    "reference_marks": 1200,
+    "matched": 1200,
+    "largest_box_difference_px": 2.89,
+    "largest_score_difference": 0.0049,
+    "only_here": [],
+    "only_in_reference": [],
+    "moved": []
+   },
+   "musicxml": "identical bytes"
+  }
+ },
+ "title-and-music.pdf": {
+  "provider": "cpu",
+  "start_seconds": 1.2,
+  "read_seconds": 10.51,
+  "seconds_per_page": 5.25,
+  "peak_rss_mb": 1345.0,
+  "pages": [
+   "0001",
+   "0002"
+  ],
+  "no_music": [
+   "0001"
+  ],
+  "not_read": [],
+  "without_token": 401,
+  "stopped_after_parent_s": 1.2,
+  "outward_connections": [],
+  "files_under_home": [],
+  "musicxml": {
+   "parts": 4,
+   "measures": [
+    17,
+    17,
+    17,
+    17
+   ],
+   "notes": 277,
+   "rests": 34,
+   "sha256": "153c40a4b3549e32df2b5d62cd9a3f9128c7448648737da472a647609076eba5"
+  },
+  "parity": {
+   "0002.symbols.json": {
+    "marks": 1133,
+    "reference_marks": 1133,
+    "matched": 1133,
+    "largest_box_difference_px": 0.05,
+    "largest_score_difference": 0.0027,
+    "only_here": [],
+    "only_in_reference": [],
+    "moved": []
+   },
+   "musicxml": "identical bytes"
+  }
+ },
+ "coreml": {
+  "provider": "coreml",
+  "start_seconds": 1.46,
+  "read_seconds": 4.66,
+  "seconds_per_page": 4.66,
+  "peak_rss_mb": 1680.0,
+  "pages": [
+   "0001"
+  ],
+  "no_music": [],
+  "not_read": [],
+  "without_token": 401,
+  "stopped_after_parent_s": 1.2,
+  "outward_connections": [],
+  "files_under_home": [],
+  "musicxml": {
+   "parts": 3,
+   "measures": [
+    6,
+    6,
+    6
+   ],
+   "notes": 46,
+   "rests": 1,
+   "sha256": "6e914e2c8a9c63215972a949a42da64e5099c58dd3beec9b31ff326f988c975e"
+  },
+  "parity_with_cpu": {
+   "0001.symbols.json": {
+    "marks": 141,
+    "reference_marks": 141,
+    "matched": 141,
+    "largest_box_difference_px": 0.0,
+    "largest_score_difference": 0.0001,
+    "only_here": [],
+    "only_in_reference": [],
+    "moved": []
+   },
+   "musicxml": "identical bytes"
+  },
+  "same_as_cpu": true,
+  "differences": []
+ },
+ "failures": []
+}
+CHECK signature of the copy still verifies after the engine ran
+--prepared:/Users/runner/work/scorista/scorista/build/mac/Smoke Test/Scorista.app/Contents/Frameworks/Squirrel.framework/Versions/Current/.
+--prepared:/Users/runner/work/scorista/scorista/build/mac/Smoke Test/Scorista.app/Contents/Frameworks/ReactiveObjC.framework/Versions/Current/.
+--validated:/Users/runner/work/scorista/scorista/build/mac/Smoke Test/Scorista.app/Contents/Frameworks/Squirrel.framework/Versions/Current/.
+--validated:/Users/runner/work/scorista/scorista/build/mac/Smoke Test/Scorista.app/Contents/Frameworks/ReactiveObjC.framework/Versions/Current/.
+--prepared:/Users/runner/work/scorista/scorista/build/mac/Smoke Test/Scorista.app/Contents/Frameworks/Scorista Helper.app
+--validated:/Users/runner/work/scorista/scorista/build/mac/Smoke Test/Scorista.app/Contents/Frameworks/Scorista Helper.app
+--prepared:/Users/runner/work/scorista/scorista/build/mac/Smoke Test/Scorista.app/Contents/Frameworks/Scorista Helper (Plugin).app
+--prepared:/Users/runner/work/scorista/scorista/build/mac/Smoke Test/Scorista.app/Contents/Frameworks/Scorista Helper (Renderer).app
+--validated:/Users/runner/work/scorista/scorista/build/mac/Smoke Test/Scorista.app/Contents/Frameworks/Scorista Helper (Plugin).app
+--validated:/Users/runner/work/scorista/scorista/build/mac/Smoke Test/Scorista.app/Contents/Frameworks/Scorista Helper (Renderer).app
+--prepared:/Users/runner/work/scorista/scorista/build/mac/Smoke Test/Scorista.app/Contents/Frameworks/Mantle.framework/Versions/Current/.
+--validated:/Users/runner/work/scorista/scorista/build/mac/Smoke Test/Scorista.app/Contents/Frameworks/Mantle.framework/Versions/Current/.
+--prepared:/Users/runner/work/scorista/scorista/build/mac/Smoke Test/Scorista.app/Contents/Frameworks/Scorista Helper (GPU).app
+--validated:/Users/runner/work/scorista/scorista/build/mac/Smoke Test/Scorista.app/Contents/Frameworks/Scorista Helper (GPU).app
+--prepared:/Users/runner/work/scorista/scorista/build/mac/Smoke Test/Scorista.app/Contents/Frameworks/Electron Framework.framework/Versions/Current/.
+--prepared:/Users/runner/work/scorista/scorista/build/mac/Smoke Test/Scorista.app/Contents/Frameworks/Electron Framework.framework/Versions/Current/Helpers/app_shim_loader
+--validated:/Users/runner/work/scorista/scorista/build/mac/Smoke Test/Scorista.app/Contents/Frameworks/Electron Framework.framework/Versions/Current/Helpers/app_shim_loader
+--prepared:/Users/runner/work/scorista/scorista/build/mac/Smoke Test/Scorista.app/Contents/Frameworks/Electron Framework.framework/Versions/Current/Helpers/chrome_crashpad_handler
+--validated:/Users/runner/work/scorista/scorista/build/mac/Smoke Test/Scorista.app/Contents/Frameworks/Electron Framework.framework/Versions/Current/Helpers/chrome_crashpad_handler
+--validated:/Users/runner/work/scorista/scorista/build/mac/Smoke Test/Scorista.app/Contents/Frameworks/Electron Framework.framework/Versions/Current/.
+/Users/runner/work/scorista/scorista/build/mac/Smoke Test/Scorista.app: valid on disk
+/Users/runner/work/scorista/scorista/build/mac/Smoke Test/Scorista.app: satisfies its Designated Requirement
