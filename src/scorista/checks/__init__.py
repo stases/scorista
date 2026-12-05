@@ -124,6 +124,7 @@ def flags(layout: dict, symbols: dict, events: dict) -> list:
                         f"a {sp['kind']} whose {' and '.join(lost)} touches no note",
                     )
                 )
+    used |= {i for r in page.readings.values() for i in r.copies}  # read with their twin
     loose = {m["id"]: why for r in page.readings.values() for m, why in r.loose}
     for m in symbols["marks"]:
         if m["staff"] is None or m["id"] in used or family(m["cls"]) not in ATTACHED:

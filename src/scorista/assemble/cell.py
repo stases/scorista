@@ -96,14 +96,21 @@ TUPLET_NORMAL = {
 
 # thresholds, in staff spaces
 STEM_X = 0.3  # a head's left or right edge to its stem's centre line
+STEM_X_FAR = 0.5  # the same for a head and a stem that found nothing nearer (scan boxes)
 STEM_Y = 0.6  # a head's centre beyond the end of its stem
 STEM_END = 0.5  # a stem's notehead end to the centre of its outer notehead
+# glyph families whose marks cannot share their ink with another of the family
+MERGED = ("accidental", "rest", "clef", "timesig", "dot", "artic", "fermata", "tuplet", "flag")
 DUPLICATE_X = 0.25  # two stem marks on one line: the same stroke found twice
 OFF_GRID = 0.35  # staff positions (not spaces) between a notehead's centre and its position
 BEAM_X = 0.35  # a beam stroke's end beyond the stem it ends on
+LEVEL_GAP = 0.5  # strokes closer than this at a stem are one beam level (levels lie 0.75 to
+# 0.83 apart, centre to centre; on scans the strokes of one beam differ by up to about 0.5)
+GRACE_SCALE = 0.7  # grace notes are engraved at about 70% size: their beams lie closer
 BEAM_Y = 0.5  # a beam stroke beyond the end of a stem
-FLAG_X = 0.45
-DOT_X = (0.1, 1.2)  # first dot centre right of the event's right edge
+FLAG_X = 0.65  # a flag's left edge to its stem (scan boxes reach 0.5 left of the stem)
+DOT_X = (0.1, 1.6)  # first dot centre right of the event's right edge (older editions
+# print dots up to 1.5 spaces from the head; the nearest head to the left is taken)
 DOT_NEXT = (0.3, 1.0)  # a further dot right of the dot before it
 DOT_Y = 0.8
 ACC_GAP = 2.2  # accidental's right edge to its head's left edge
@@ -260,12 +267,41 @@ class CellReader:
     def __init__(self, staff: dict, cell_id: str, marks: list, staff_marks: list):
         self.staff, self.cell = staff, cell_id
         self.s = staff["staff_space"]
-        self.marks = marks
+        self.loose, self.doubts = [], []
+        self.marks = self._merge_glyphs(marks)
         self.by_fam = {}
-        for m in marks:
+        for m in self.marks:
             self.by_fam.setdefault(family(m["cls"]), []).append(m)
         self.staff_beams = [m for m in staff_marks if m["cls"] == "beam"]
-        self.loose, self.doubts = [], []
+
+    def _merge_glyphs(self, marks) -> list:
+        """One glyph per glyph: two marks of a family in `MERGED` whose boxes cover each other
+        (box overlap at least half) are one glyph the reader found twice, kept as the one it
+        scored higher; when the two classes differ, the reading is flagged."""
+        kept, self.glyph_copies = [], []
+        for m in sorted(marks, key=lambda m: -(m.get("score") or 1)):
+            twin = next(
+                (
+                    k
+                    for k in kept
+                    if family(k["cls"]) == family(m["cls"]) in MERGED
+                    and _iou(k["box"], m["box"]) >= 0.5
+                ),
+                None,
+            )
+            if twin is None:
+                kept.append(m)
+                continue
+            self.glyph_copies.append(m["id"])
+            if twin["cls"] != m["cls"]:
+                self.doubts.append(
+                    (
+                        "ambiguous",
+                        [twin["id"], m["id"]],
+                        f"one glyph read as {twin['cls']} and as {m['cls']}",
+                    )
+                )
+        return kept
 
     def fam(self, name: str) -> list:
         return self.by_fam.get(name, [])
@@ -286,7 +322,7 @@ class CellReader:
             else:
                 it.other_marks.append(m)
         copies = [m["id"] for st in stems for m in st.copies]
-        copies += [m["id"] for ms in self.head_copies.values() for m in ms]
+        copies += [m["id"] for ms in self.head_copies.values() for m in ms] + self.glyph_copies
         return CellReading(self.cell, items, signs, self.loose, self.doubts, tuplets, copies=copies)
 
     # ---- chords ----------------------------------------------------------------------------
@@ -344,23 +380,33 @@ class CellReader:
                         f"drawn at {raw:.1f})",
                     )
                 )
-        free = []
-        for h in heads:
-            x0, _, x1, _ = h["box"]
-            cy = centre(h)[1]
-            scored = []
-            for st in stems:
-                dx = min(abs(st.x - x0), abs(st.x - x1))
-                beyond = max(0.0, st.top - cy, cy - st.bottom)
-                if dx <= STEM_X * s and beyond <= STEM_Y * s:
-                    scored.append((round(beyond / s, 1), dx, st))
-            if not scored:
-                free.append(h)
-                continue
-            scored.sort(key=lambda t: (t[0], t[1]))
-            if len(scored) > 1 and scored[0][:2] == scored[1][:2]:
-                self.doubts.append(("ambiguous", [h["id"]], "a notehead touches two stems equally"))
-            scored[0][2].heads.append(h)
+        free = list(heads)
+        # first at the head's edge; then the heads left over may take a stem that has no
+        # head yet a little further in or out (scan boxes do not hug the ink)
+        for reach in (STEM_X, STEM_X_FAR):
+            held = {id(st) for st in stems if st.heads} if reach == STEM_X_FAR else set()
+            left = []
+            for h in free:
+                x0, _, x1, _ = h["box"]
+                cy = centre(h)[1]
+                scored = []
+                for st in stems:
+                    if id(st) in held:
+                        continue  # holds the heads of the first pass
+                    dx = min(abs(st.x - x0), abs(st.x - x1))
+                    beyond = max(0.0, st.top - cy, cy - st.bottom)
+                    if dx <= reach * s and beyond <= STEM_Y * s:
+                        scored.append((round(beyond / s, 1), dx, st))
+                if not scored:
+                    left.append(h)
+                    continue
+                scored.sort(key=lambda t: (t[0], t[1]))
+                if len(scored) > 1 and scored[0][:2] == scored[1][:2]:
+                    self.doubts.append(
+                        ("ambiguous", [h["id"]], "a notehead touches two stems equally")
+                    )
+                scored[0][2].heads.append(h)
+            free = left
         items = []
         for st in stems:
             if not st.heads:
@@ -437,14 +483,8 @@ class CellReader:
                 ys = [centre(h)[1] for h in it.heads]
                 if min(ys) - 0.5 * s <= y <= max(ys) + 0.5 * s:
                     continue  # across the heads, not at the free end: not this stem's beam
-                touching.append((abs(y - far), b))
-            touching.sort(key=lambda t: t[0])
-            level, last = 0, None  # strokes at one height are one level (pieces meeting here)
-            for d, b in touching:
-                if last is None or d - last > 0.3 * s:
-                    level += 1
-                last = d
-                it.beams.append((level, b))
+                touching.append((abs(y - far), abs(b["geometry"]["offset"][1]), b))
+            level = self._levels(it, touching)
             mine = []
             for f in flags:
                 fx0, fy0, fx1, fy1 = f["box"]
@@ -453,7 +493,14 @@ class CellReader:
             for f in mine:
                 flags.remove(f)
             it.flags = mine
-            n = level + sum(FLAG_COUNT.get(shape(f["cls"]), 1) for f in mine)
+            # a stem carries one flag glyph (eighth, sixteenth, ...): two found on one stem are
+            # one glyph read twice; the larger count stands, and the doubt is flagged
+            counts = {FLAG_COUNT.get(shape(f["cls"]), 1) for f in mine}
+            if len(counts) > 1:
+                self.doubts.append(
+                    ("ambiguous", [f["id"] for f in mine], "two different flags on one stem")
+                )
+            n = level + max(counts, default=0)
             if shapes == {"diamond"}:  # a hollow diamond (harmonic) at any value
                 head = "black" if n else "half"
                 base = HEAD_VALUE[head]
@@ -480,6 +527,22 @@ class CellReader:
                 self.doubts.append(("no_head", [st.mark["id"]], "a stem whose end has no notehead"))
         for f in flags:
             self.loose.append((f, "a flag on no stem"))
+
+    def _levels(self, it, touching) -> int:
+        """Beam levels at a stem. Strokes whose centres lie within `LEVEL_GAP` of each other
+        at the stem are one level (pieces of one beam meeting there, or one beam found
+        twice): levels lie 0.75 to 0.83 spaces apart, centre to centre. Returns the number
+        of levels."""
+        if not touching:
+            return 0
+        gap = LEVEL_GAP * self.s * (GRACE_SCALE if it.grace else 1)
+        level, last = 0, None
+        for d, _, b in sorted(touching, key=lambda x: x[0]):
+            if last is None or d - last > gap:
+                level += 1
+            last = d
+            it.beams.append((level, b))
+        return level
 
     def _dots(self, items) -> None:
         s = self.s

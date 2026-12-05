@@ -733,7 +733,9 @@ def test_flag_empty_cell_and_repaired_reading():
 @pytest.mark.parametrize("kind", ["delete", "shift", "relabel"])
 def test_damage_is_flagged_or_harmless(kind):
     """Every damaged mark of the fixture either leaves the reading unchanged or is flagged,
-    except the damage no consistency check can see (a lost articulation or curve)."""
+    except the damage no consistency check can see: a lost articulation or curve, and a
+    notehead moved to another staff position with the rhythm unchanged (a pitch error, found
+    by the reader's two position readings, not by assembly)."""
     from scorista.assemble.measure import damage
     from scorista.checks import flags
 
@@ -749,7 +751,8 @@ def test_damage_is_flagged_or_harmless(kind):
                 w.split()[1].split(".")[0] in ("artic", "curve", "ledger", "hairpin")
                 for w in hit[cid]
             )
-            if got[cid] != base[cid] and cid not in flagged and not invisible:
+            pitch_only = [r[:4] for r in got[cid]] == [r[:4] for r in base[cid]]
+            if got[cid] != base[cid] and cid not in flagged and not invisible and not pitch_only:
                 silent += 1
     assert silent <= 2
 
@@ -946,3 +949,109 @@ def test_two_noteheads_over_each_other_at_two_positions_are_flagged():
     c.note(200, 0)
     c.add("notehead.black", [200, 126, 224, 146], position=1)
     assert "ambiguous" in _kinds(c)
+
+
+# ---- scan readings (milestone M2, real validation pages) -----------------------------------
+def test_a_stem_inside_a_wide_notehead_box_still_attaches():
+    """On scans the reader's notehead boxes reach past the ink: a stem whose line lies 0.4
+    spaces inside the box edge belongs to the head when no stem is nearer."""
+    c = Cell()
+    h = c.note(200, 0, stem=None)
+    c.stroke("stem", (h["x1"] - 8, TOP), (h["x1"] - 8, y_of(0)), (1, 0))
+    c.note(400, 1)
+    assert [r[1] for r in _events(c)] == ["1/4", "1/4"]
+    assert "no_stem" not in _kinds(c)
+
+
+def test_a_flag_box_reaching_left_of_its_stem_attaches():
+    c = Cell()
+    h = c.note(200, 0)
+    c.add("flag.8th.up", [h["xs"] - 10, TOP, h["xs"] + 14, TOP + 50])
+    assert [r[1] for r in _events(c)] == ["1/8"]
+
+
+def test_two_flags_on_one_stem_are_one_glyph_and_flagged():
+    c = Cell()
+    h = c.note(200, 0, flag="16th")
+    c.add("flag.8th.up", [h["xs"] - 1, TOP + 2, h["xs"] + 15, TOP + 50])
+    assert [r[1] for r in _events(c)] == ["1/16"]
+    assert "ambiguous" in _kinds(c)
+
+
+def test_beam_pieces_at_slightly_different_heights_are_one_level():
+    c = Cell()
+    a, b, d = c.note(100, 0), c.note(200, 1), c.note(300, 2)
+    c.stroke("beam", (a["xs"], TOP), (b["xs"], TOP), (0, 5))
+    c.stroke("beam", (b["xs"], TOP + 9), (d["xs"], TOP + 9), (0, 5))  # 0.45 spaces lower
+    assert [r[1] for r in _events(c)] == ["1/8", "1/8", "1/8"]
+
+
+def test_beam_levels_a_spacing_apart_are_two_levels():
+    c = Cell()
+    a, b = c.note(100, 0), c.note(200, 1)
+    c.stroke("beam", (a["xs"], TOP), (b["xs"], TOP), (0, 5))
+    c.stroke("beam", (a["xs"], TOP + 16), (b["xs"], TOP + 16), (0, 5))  # 0.8 spaces lower
+    assert [r[1] for r in _events(c)] == ["1/16", "1/16"]
+
+
+def test_grace_beams_lie_closer_and_still_count():
+    c = Cell()
+    a = c.note(100, 3, small=True)
+    b = c.note(140, 4, small=True)
+    for k in (0, 11):  # 0.55 spaces apart: grace notes at about 70% size
+        c.stroke("beam", (a["xs"], TOP + 30 + k), (b["xs"], TOP + 30 + k), (0, 3))
+    c.note(200, 2)
+    assert [r[1] for r in _events(c)][:2] == ["1/16", "1/16"]
+
+
+def test_one_accidental_read_twice_counts_once():
+    """The reader gives a sharp and a natural for one glyph: the key signature before the
+    first note is still read (the higher score wins) and the doubt is flagged."""
+    c = Cell()
+    c.clef(10, "g", -2)
+    for k, x in enumerate((60, 78, 96)):
+        c.accidental(x, "flat", (0, 3, -1)[k])
+    a = c.accidental(170, "sharp", -2)
+    a["score"], a["by"] = 0.8, "model"
+    b = c.accidental(170.5, "natural", -2)
+    b["score"], b["by"] = 0.4, "model"
+    c.note(200, -2)
+    entry = _entry(c)
+    assert ("key", {"fifths": -3}) in [(s["kind"], s["value"]) for s in entry["signs"]]
+    assert entry["events"][0]["notes"][0]["accidental"] == "sharp"
+    assert "ambiguous" in _kinds(c) and "unattached" not in _kinds(c)
+
+
+def test_a_dot_set_well_right_of_its_head_is_read():
+    c = Cell()
+    c.note(100, 1)  # in a space: the dot at the head's height, 1.4 spaces right of it
+    c.add("dot", [100 + 24 + 28 - 4, y_of(1) - 4, 100 + 24 + 28 + 4, y_of(1) + 4])
+    c.note(300, 0, flag="8th")
+    assert [r[1] for r in _events(c)] == ["3/8", "1/8"]
+
+
+def _scan_tie(c, a, b):
+    """A tie as a box on a scan gives it: from above one head's middle to above the next."""
+    ya, yb = min(a["ys"]) - 14, min(b["ys"]) - 14
+    return c.curve(((a["x0"] + a["x1"]) / 2, ya), ((b["x0"] + b["x1"]) / 2, yb), -12)
+
+
+def test_a_curve_hugging_two_adjacent_equal_notes_is_a_tie():
+    c = Cell()
+    a, b = c.note(100, 0, stem="down"), c.note(300, 0, stem="down")
+    _scan_tie(c, a, b)
+    assert [r[6] for r in _events(c)] == [[True], [False]]
+
+
+def test_the_same_curve_over_portato_or_over_a_note_between_is_a_slur():
+    c = Cell()
+    a, b = c.note(100, 0, stem="down"), c.note(300, 0, stem="down")
+    c.glyph("artic.staccato", a, below=True)
+    _scan_tie(c, a, b)
+    assert [r[6] for r in _events(c)] == [[False], [False]]
+    c = Cell()
+    a = c.note(100, 0, stem="down")
+    c.note(200, 2, stem="down")
+    b = c.note(300, 0, stem="down")
+    _scan_tie(c, a, b)
+    assert [r[6] for r in _events(c)] == [[False], [False], [False]]

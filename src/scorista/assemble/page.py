@@ -38,6 +38,7 @@ ALIGN_X = 0.3  # stems of two voices in one column
 WHOLE = ("whole", "doublewhole")
 MAX_READINGS = 64  # tuplet readings tried for a bar that does not add up
 SHAPED = (*STROKE_FAMILIES, *CURVE_FAMILIES)  # families read from their geometry
+TIE_NEAR = 1.0  # a tie's ends lie within this of their heads' centres (slurs clear them)
 SLUR_X, SLUR_Y = 1.0, 4.5  # a slur end beside and above or below its note, in spaces
 
 
@@ -435,8 +436,10 @@ def _curves(layout, idx, readings, staff_marks) -> dict:
     whether it is a tie."""
     out: dict = {}
     heads_of: dict = {}
+    items_of: dict = {}
     for c in layout["cells"]:
         for it in readings[c["id"]].items:
+            items_of.setdefault(c["staff"], []).append(it)
             for h in it.heads:
                 heads_of.setdefault(c["staff"], []).append((h, it))
     for staff_id, ms in staff_marks.items():
@@ -458,12 +461,39 @@ def _curves(layout, idx, readings, staff_marks) -> dict:
                 # short, flat curve (measured: ties 0.70-0.78 spaces high and under 3.6
                 # long, slurs drawn so mostly over 0.8 high and 3 long)
                 short = m["box"][3] - m["box"][1] <= 0.8 * s and p3[0] - p0[0] <= 3 * s
-                tie = same and (tie_start and tie_end or short)
+                # on scans the reader's box makes a tie run from above one head to above the
+                # next: a curve that ends close to both heads (within `TIE_NEAR` of each
+                # centre, as no slur clears its notes) and joins two notes next to each other,
+                # neither marked portato (staccato or tenuto under a slur), is a tie
+                close = (
+                    abs(p0[1] - centre(start[0])[1]) <= TIE_NEAR * s
+                    and abs(p3[1] - centre(end[0])[1]) <= TIE_NEAR * s
+                    and _adjacent(start[1], end[1], items_of.get(staff_id, []))
+                    and not {"staccato", "tenuto"}
+                    & {n for it in (start[1], end[1]) for n, _ in it.articulations}
+                )
+                tie = same and (tie_start and tie_end or short or close)
             else:
                 tie = tie_start if start else tie_end
             span = {"mark": m, "tie": tie, "start": start, "end": end}
             out.setdefault(m["cell"], []).append(span)
     return out
+
+
+def _adjacent(a: Item, b: Item, items: list) -> bool:
+    """`b` is the next note after `a` on their staff: printed to its right with no other
+    note of a voice of theirs between them."""
+    if b.x <= a.x:
+        return False
+    between = [
+        it
+        for it in items
+        if it.kind == "note"
+        and not it.grace
+        and a.box[2] < it.x < b.x
+        and it.voice in (a.voice, b.voice)
+    ]
+    return not between
 
 
 def _curve_end(heads, p, s, side):
