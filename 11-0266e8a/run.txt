@@ -1,0 +1,4 @@
+commit 0266e8a838d3fa49bd31fb0a31e5941012b84ec5 (app-v0.1.1)
+run https://github.com/stases/scorista/actions/runs/47582343335 (attempt 1)
+runner 26.7.2 arm64, Apple M1 (Virtual), 3 CPUs, 7 GB
+node v22.23.5, uv uv 0.13.13 (f213d1e48 2026-12-04 aarch64-apple-darwin)

@@ -1,0 +1,27 @@
+assessments enabled
+/Users/runner/work/scorista/scorista/build/mac/Scorista.app: rejected
+exit 3
+packaging/smoke/mac.sh: line 53: 63372 Terminated: 15          ( sleep "$seconds"; kill -9 "$pid" ) > /dev/null 2>&1
+quarantine on the app inside the mounted dmg: xattr: /Users/runner/work/scorista/scorista/build/mac/Quarantine/mnt/Scorista.app: No such xattr: com.apple.quarantine
+packaging/smoke/mac.sh: line 53: 63399 Terminated: 15          ( sleep "$seconds"; kill -9 "$pid" ) > /dev/null 2>&1
+packaging/smoke/mac.sh: line 53: 63726 Terminated: 15          ( sleep "$seconds"; kill -9 "$pid" ) > /dev/null 2>&1
+the copied app carries the quarantine attribute (inherited from the dmg)
+com.apple.quarantine: 0083;6b149e94;Safari;884684B0-4B24-4192-9953-4FD7410770A4
+/Users/runner/work/scorista/scorista/build/mac/Quarantine/Applications/Scorista.app: rejected
+exit 3
+packaging/smoke/mac.sh: line 53: 63735 Terminated: 15          ( sleep "$seconds"; kill -9 "$pid" ) > /dev/null 2>&1
+screenshot /Users/runner/work/scorista/scorista/build/results/gatekeeper/open-quarantined.png
+open still waiting after 15 s: yes
+engine processes: none
+processes of the app:
+63989 /private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/AppTranslocation/3DD8B0B9-9862-441E-86F9-AC6E614F4A08/d/Scorista.app/Contents/MacOS/Scorista
+packaging/smoke/mac.sh: line 53: 64304 Terminated: 15          ( sleep "$seconds"; kill -9 "$pid" ) > /dev/null 2>&1
+packaging/smoke/mac.sh: line 53: 63985 Terminated: 15          open "$qapp" > "$results/open-quarantined.txt" 2>&1
+packaging/smoke/mac.sh: line 165: 64665 Terminated: 15          ( sleep "$seconds"; kill -9 "$pid" ) > /dev/null 2>&1
+screenshot /Users/runner/work/scorista/scorista/build/results/gatekeeper/open-cleared.png
+app processes: 64667
+engine processes of this copy: 64675
+packaging/smoke/mac.sh: line 53: 64715 Terminated: 15          ( sleep "$seconds"; kill -9 "$pid" ) > /dev/null 2>&1
+CHECK the app runs after the quarantine attribute was removed
+CHECK its engine started (opened through LaunchServices)
+CHECK no engine process after quit

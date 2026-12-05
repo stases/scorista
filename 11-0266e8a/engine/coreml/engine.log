@@ -1,0 +1,22 @@
+2026-12-05 23:29:43,064 61621 INFO scorista 0.1.0, Python 3.12.16, macOS-26.7.2-arm64-arm-64bit, pid 61621, parent 61620
+2026-12-05 23:29:44,007 61621 INFO listening on 127.0.0.1:49330, models {'layout': 'layout-pages-v1-inked-yolo26s-best', 'reader': 'reader-v2-a-e020-last'}
+2026-12-05 23:29:44,108 61621 INFO GET /projects 401 0 ms
+2026-12-05 23:29:44,115 61621 INFO POST /projects 200 6 ms
+2026-12-05 23:29:44,124 61621 INFO POST /pages 202 7 ms
+2026-12-05 23:29:44,461 61621 INFO GET /jobs/{jid} 200 0 ms
+2026-12-05 23:29:44,682 61621 INFO GET /jobs/{jid} 200 0 ms
+2026-12-05 23:29:44,962 61621 INFO GET /jobs/{jid} 200 0 ms
+2026-12-05 23:29:45,280 61621 INFO GET /jobs/{jid} 200 0 ms
+2026-12-05 23:29:45,589 61621 INFO GET /jobs/{jid} 200 0 ms
+2026-12-05 23:29:45,925 61621 INFO GET /jobs/{jid} 200 0 ms
+2026-12-05 23:29:46,236 61621 INFO GET /jobs/{jid} 200 0 ms
+2026-12-05 23:29:46,587 61621 INFO GET /jobs/{jid} 200 0 ms
+2026-12-05 23:29:46,837 61621 INFO GET /jobs/{jid} 200 0 ms
+2026-12-05 23:29:47,043 61621 INFO GET /jobs/{jid} 200 0 ms
+2026-12-05 23:29:47,309 61621 INFO GET /jobs/{jid} 200 0 ms
+2026-12-05 23:29:47,323 61621 INFO job j1 done after 3.2 s
+2026-12-05 23:29:47,631 61621 INFO GET /jobs/{jid} 200 0 ms
+2026-12-05 23:29:47,635 61621 INFO GET /pages/{pid}/{what} 200 3 ms
+2026-12-05 23:29:47,663 61621 INFO GET /musicxml 200 23 ms
+2026-12-05 23:29:48,535 61621 INFO stopping: parent process 61620 has ended
+2026-12-05 23:29:48,644 61621 INFO stopped

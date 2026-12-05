@@ -1,0 +1,23 @@
+Scorista reads printed sheet music on your Mac and exports it as MusicXML. Open or drop PDFs and page images; the pages are read one by one with a progress bar, each shown next to the engraved notes of its reading, and the whole document is exported as one MusicXML file. Everything runs on the Mac: the app carries its own reading engine and both models, and sends nothing anywhere.
+
+It needs a Mac with Apple silicon and macOS 15 or later. Download the .dmg below, open it and drag Scorista onto Applications. The app has no Apple developer signature, so the first open is refused with "“Scorista” Not Opened": click Done, then in System Settings > Privacy & Security click Open Anyway, or run `xattr -dr com.apple.quarantine /Applications/Scorista.app` in Terminal. The full steps are in docs/app/INSTALL.md of the repository.
+
+New in 0.1.1. Pages without music, such as a title page, a preface or a blank page, are kept in the document and skipped; a page that cannot be read is kept with the reason, and the other pages are read. The preview tints only the bars whose rhythm does not add up, per staff. Only one copy of the app runs at a time: a second start waits briefly, then says that Scorista is already open. A reading can be stopped at any point, a document survives a crash of the app, and the app's log holds no file names. The look was refined throughout (dark mode, error screens, About).
+
+Known limits of this version. What was read cannot be corrected in the app yet; correcting and reading again come in a later version. On good scans about 7 of 10 bars come out fully right, so check the result. Reading takes about 4 s for a small page and 11 s for a large one on GitHub's slowest Mac (3 cores of an M1, up to 1.7 GB of memory); a newer Mac is faster. This build uses a snapshot of the symbol reader taken at epoch 20 of its training; a build with the final reader follows.
+
+Built from commit 0266e8a838d3fa49bd31fb0a31e5941012b84ec5, models of 2026-12-05:
+- layout model layout-pages-v1-inked-yolo26s-best, layout-pages-v1-inked-yolo26s after 59 epochs
+- symbol reader reader-v2-a-e020-last, reader-v2-a after 20 epochs
+
+SHA-256:
+```
+c4b3e51029d6216c16955383017825e7ae984469373196f583d2e1b13be64016  Scorista-0.1.1-arm64.dmg
+1d00783a7c8baaa43b360b4f738c7185d621715669ea1e4d2bf233ef8cffc636  Scorista-0.1.1-arm64-mac.zip
+```
+gh version 2.106.0 (2026-11-25)
+release not found
+https://github.com/stases/scorista/releases/tag/app-v0.1.1
+https://github.com/stases/scorista/releases/tag/app-v0.1.1
+Scorista-0.1.1-arm64-mac.zip 272576234
+Scorista-0.1.1-arm64.dmg 278337365
