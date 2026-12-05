@@ -70,3 +70,34 @@ def test_real_check_submission(tmp_path, monkeypatch):
 
     monkeypatch.setattr(subprocess, "run", broken)
     train_v2.submit_real_check(weights, weights.parents[1], "abc", 20)  # printed, not raised
+
+
+def test_real_results_are_logged_once(tmp_path, monkeypatch, capsys):
+    import json
+    import sys
+    import types
+
+    from scorista.reader import train_v2
+
+    monkeypatch.setenv("SCORISTA_DATA", str(tmp_path))
+    folder = tmp_path / "derived/real_check/to_log/run1"
+    folder.mkdir(parents=True)
+    for e in (10, 20):
+        metrics = {"real/epoch": e, "real/notehead_right": 0.5 + e / 100}
+        (folder / f"epoch_{e:03d}.json").write_text(json.dumps({"epoch": e, "metrics": metrics}))
+    # the contract of scorista.reader.real_results (branch m1/real-check)
+    fake = types.ModuleType("scorista.reader.real_results")
+    fake.pending = lambda data, run_id: [
+        (f, json.loads(f.read_text())["metrics"])
+        for f in sorted((data / "derived/real_check/to_log" / run_id).glob("epoch_*.json"))
+    ]
+    fake.mark_logged = lambda path: path.rename(path.with_name(path.name + ".logged"))
+    monkeypatch.setitem(sys.modules, "scorista.reader.real_results", fake)
+    logged = []
+    assert train_v2.log_real_results(logged.append, "run1") == 2
+    assert [m["real/epoch"] for m in logged] == [10, 20]
+    assert train_v2.log_real_results(logged.append, "run1") == 0  # each result once
+    assert train_v2.log_real_results(logged.append, "other") == 0
+    monkeypatch.setitem(sys.modules, "scorista.reader.real_results", None)  # not merged yet
+    assert train_v2.log_real_results(logged.append, "run1") == 0
+    assert "real_results is missing" in capsys.readouterr().out

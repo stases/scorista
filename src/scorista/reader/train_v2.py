@@ -24,6 +24,12 @@ and match no target (IoU >= 0.5); `val*/ignored_detections` counts them.
 Validation: `N_VAL` fixed strips of the validation pages, clean (`main/`, `val/`, `groups/`) and
 with one fixed-seed damage draw per preset (`val_<preset>/`, and their mean in `main/damaged_*`).
 
+Real scans: every REAL_EVERY epochs, and once after the last (on best.pt), the trainer submits
+jobs/real_check.sbatch on a copy of the checkpoint, a job of its own; its results come back as
+files (`scorista.reader.real_results`) that the trainer logs at the next epoch end (`real/*`,
+by `real/epoch`). The check of best.pt ends after training; log it afterwards with
+`python -m scorista.reader.train_v2 --log-real <run name>` (on delta, in the training env).
+
 Initial weights: `--model` (default the first reader, `FIRST_READER`); every layer whose shape
 matches is loaded, the detection head only when the class list is the same (otherwise it starts
 from Ultralytics' initialisation). `--model yolo26s.pt` starts from the COCO weights. What was
@@ -109,6 +115,24 @@ def submit_real_check(weights: Path, run_dir: Path, run_id: str, epoch: int) -> 
         print(f"real check for epoch {epoch} not submitted: {type(e).__name__}: {e}", flush=True)
 
 
+def log_real_results(log, run_id: str) -> int:
+    """Log the results of finished real-scan checks of the run (`real/*`, written by
+    jobs/real_check.sbatch through `scorista.reader.real_results`) with `log` (a dict of
+    metrics, logged at the current training step), mark them logged, and return how many.
+    Without that module (its branch not merged yet) nothing is logged and the log says so."""
+    try:
+        from scorista.reader import real_results
+    except ImportError:
+        print("real-scan results not logged: scorista.reader.real_results is missing", flush=True)
+        return 0
+    done = 0
+    for path, metrics in real_results.pending(shared.data_root(), run_id):
+        log(metrics)
+        real_results.mark_logged(path)
+        done += 1
+    return done
+
+
 def notehead_meta(names: dict[int, str]) -> dict[int, ClassInfo]:
     """ClassInfo of every class: kind, type and position decoded from the name."""
     from scorista.reader.deepscores_strips import kind_of
@@ -170,6 +194,7 @@ class ReaderV2Task(shared.Task):
         self.mix = dict(mix)
         self.epoch_strips = epoch_strips  # only the first strips of every epoch (smoke runs)
         self.loaders = {}  # damaged validation loaders, built at the first validation
+        self.real_metric_defined = False
         if set(self.mix) - set(VAL_SETS):
             raise SystemExit(f"mix {self.mix}: presets are clean and {VAL_PRESETS}")
         try:
@@ -300,6 +325,10 @@ class ReaderV2Task(shared.Task):
         is submitted on a copy of this epoch's checkpoint (`submit_real_check`)."""
         import wandb
 
+        if not self.real_metric_defined:
+            logger.run.define_metric("real/*", step_metric="real/epoch")
+            self.real_metric_defined = True
+        log_real_results(logger.log, logger.run.id)
         if (trainer.epoch + 1) % REAL_EVERY == 0:
             last = logger.run_dir / "weights" / "last.pt"
             submit_real_check(last, logger.run_dir, logger.run.id, trainer.epoch + 1)
@@ -638,6 +667,30 @@ def v2_classes(task: ReaderV2Task):
     )
 
 
+def log_real_after(run_name: str) -> int:
+    """Log the real-scan checks that finished after a run ended (the one on best.pt) into its
+    W&B run, holding the run folder's lock so that no trainer writes at the same time."""
+    import wandb
+
+    run_dir = shared.data_root() / "runs" / RUN_ROOT / shared.check_run_name(run_name)
+    lock = shared.acquire_lock(run_dir)  # noqa: F841 (held until the process exits)
+    state = shared.read_state(run_dir / shared.STATE_FILE)
+    shared.setup_environment(run_dir)
+    run = wandb.init(
+        entity=shared.WANDB_ENTITY,
+        project=shared.WANDB_PROJECT,
+        id=state["wandb_run_id"],
+        resume="must",
+        dir=str(run_dir / "wandb"),
+    )
+    run.define_metric("real/*", step_metric="real/epoch")
+    step = state.get("global_step", 0)
+    done = log_real_results(lambda m: run.log({"trainer/global_step": step, **m}), run.id)
+    run.finish()
+    print(f"logged {done} real-scan results into {run.id}")
+    return 0
+
+
 def parse_sets(values: list[str]) -> list[tuple[str, float]]:
     out = []
     for v in values:
@@ -659,7 +712,10 @@ def main(argv=None) -> int:
     ap.add_argument("--mix", default=",".join(f"{k}={v}" for k, v in sv.MIX.items()))
     ap.add_argument("--sample-every", type=int, default=None)
     ap.add_argument("--epoch-strips", type=int, default=None, help="shorter epochs (smoke runs)")
+    ap.add_argument("--log-real", metavar="RUN", help="only log the run's finished real checks")
     ours, rest = ap.parse_known_args(sys.argv[1:] if argv is None else argv)
+    if ours.log_real:
+        return log_real_after(ours.log_real)
     task = ReaderV2Task(parse_sets(ours.sets), parse_mix(ours.mix), ours.epoch_strips)
     if ours.sample_every:
         task.sample_every = ours.sample_every
