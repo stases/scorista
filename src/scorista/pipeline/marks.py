@@ -10,17 +10,18 @@ more, which this module derives:
   the line or space they refer to, measured at the box centre and moved by the offset of
   their glyph's origin from the centre (`ORIGIN_OFFSET`, staff positions, medians over 123
   rendered training pages); a clef's position is rounded to a line (an even position).
-- geometry of strokes and curves, from the box and the ink inside it (`geometry_from_box`): a
-  stem is a vertical stroke through the box's middle; a ledger line a horizontal one; a beam
-  a stroke from corner to corner, rising or falling as its ink shows, as thick as a beam; a
-  hairpin two strokes from its tip; a curve a symmetric arc bulging up or down as its ink
-  shows. The box of the mark is the box the geometry implies (equal to the detection's box
-  to 0.01 px).
+- geometry of strokes and curves, measured on the ink inside the box (`geometry_from_box`):
+  a stem is the vertical stroke through the columns its ink fills; a beam the straight line
+  between the corners of its box on the diagonal its ink slants along (`_beam`); a curve a
+  symmetric arc between the bottom (or top) corners of its box, bulging up or down as its
+  ink shows. A ledger line is a horizontal stroke and a hairpin two strokes from its tip.
+  Where the pixels show too little, beams are level. The box of the mark is the box the
+  geometry implies.
+- open sides (`open_sides`): a curve that starts left of every notehead of its staff comes
+  from the system before ("left"); one that ends more than a staff space right of every
+  notehead goes on to the next system ("right").
 - staff from the strip, cell from the anchor (docs/formats.md, Ownership), a fresh random id,
   `by` "model" and the score.
-
-What the reader cannot see is not invented: `open` is empty (the reader does not report a
-curve cut by a system break), and the slant of a beam is only told apart from its ink.
 """
 
 from __future__ import annotations
@@ -86,34 +87,94 @@ def _ink(ink: np.ndarray | None, x0, y0, x1, y1) -> float:
     return float(ink[c:d, a:b].mean()) if b > a and d > c else 0.0
 
 
-def _rising(ink, box) -> bool | None:
-    """Whether the ink in a box runs from bottom left to top right (None: no telling)."""
-    x0, y0, x1, y1 = box
-    qw, qh = (x1 - x0) / 4, (y1 - y0) / 2
-    up = _ink(ink, x0, y1 - qh, x0 + qw, y1) + _ink(ink, x1 - qw, y0, x1, y0 + qh)
-    down = _ink(ink, x0, y0, x0 + qw, y0 + qh) + _ink(ink, x1 - qw, y1 - qh, x1, y1)
-    if abs(up - down) < 0.1:
+def _runs(col: np.ndarray, top: int) -> list[tuple[float, int]]:
+    """(centre y, length) of each run of ink in a column of pixels starting at row `top`."""
+    on = np.concatenate([[0], col.astype(np.int8), [0]])
+    d = np.diff(on)
+    return [
+        (top + (a + b) / 2, int(b - a))
+        for a, b in zip(np.flatnonzero(d == 1), np.flatnonzero(d == -1), strict=True)
+    ]
+
+
+def _robust_poly(x, y, degree: int, tol: float):
+    """Polynomial fit that drops points further than `tol` from it, in turn."""
+    x, y = np.asarray(x, float), np.asarray(y, float)
+    keep = np.ones(len(x), bool)
+    for _ in range(6):
+        coef = np.polyfit(x[keep], y[keep], degree)
+        new = np.abs(np.polyval(coef, x) - y) <= tol
+        if new.sum() < degree + 3 or (new == keep).all():
+            break
+        keep = new
+    return np.polyfit(x[keep], y[keep], degree), keep
+
+
+def _rows(box, h: int) -> tuple[int, int]:
+    return max(0, int(np.floor(box[1]))), min(h, int(np.ceil(box[3])))
+
+
+def _stem(ink, box):
+    """x and width of the stem's ink in its box: the columns inked over most of its height."""
+    r0, r1 = _rows(box, ink.shape[0])
+    cols = range(max(0, int(box[0])), min(ink.shape[1], int(np.ceil(box[2]))))
+    full = [c for c in cols if r1 > r0 and ink[r0:r1, c].mean() >= 0.5]
+    if not full:
         return None
-    return up > down
+    return (full[0] + full[-1] + 1) / 2, full[-1] + 1 - full[0]
 
 
-def geometry_from_box(cls: str, box, space: float, ink: np.ndarray | None = None):
-    """(geometry, box) of a mark of class `cls` detected in `box`; geometry is None for a
-    glyph. `ink` (the page's ink mask) decides the slant of beams and the bulge of curves."""
+def _beam(ink, box, space: float):
+    """(left y, right y, half thickness) of a slanted beam, or None for a level one (or when
+    the pixels show too little): its slant is that of the straight line through the centres
+    of the beam-thick runs of ink in the box's columns (stems at its ends left out), its ends
+    are the box's corners on that diagonal, moved inwards by half the measured thickness.
+    (Ends taken from the fitted line itself were nearer the true ends but read fewer bars
+    right: scripts/pipeline_check/geometry.py.)"""
+    x0, x1 = box[0], box[2]
+    w = x1 - x0
+    r0, r1 = _rows(box, ink.shape[0])
+    xs, ys, lens = [], [], []
+    for c in range(int(np.ceil(x0 + 0.08 * w)), int(np.floor(x1 - 0.08 * w))):
+        if not 0 <= c < ink.shape[1]:
+            continue
+        for yc, n in _runs(ink[r0:r1, c], r0):
+            if 0.25 * space <= n <= 0.9 * space:
+                xs.append(c + 0.5)
+                ys.append(yc)
+                lens.append(n)
+    if len(xs) < 4:
+        return None
+    (slope, _), keep = _robust_poly(xs, ys, 1, 0.2 * space)
+    y0, y1 = box[1], box[3]
+    t = min(float(np.median(np.asarray(lens)[keep])) / 2, (y1 - y0) / 2)
+    if abs(slope * w) <= 0.15 * space:
+        return None
+    return (y0 + t, y1 - t, t) if slope > 0 else (y1 - t, y0 + t, t)
+
+
+def geometry_from_box(cls: str, box, staff: dict, ink: np.ndarray | None = None):
+    """(geometry, box) of a mark of class `cls` detected in `box` on `staff`; geometry is None
+    for a glyph. With `ink` (the page's ink mask) stems, beams and the bulge of curves are
+    measured on the pixels inside the box (`_stem`, `_beam`); without it, or where the pixels
+    show too little, they follow a rule on the box alone."""
     fam = family(cls)
+    space = staff["staff_space"]
     x0, y0, x1, y1 = (float(v) for v in box)
     w, h = max(x1 - x0, 0.02), max(y1 - y0, 0.02)
     xc, yc = (x0 + x1) / 2, (y0 + y1) / 2
     if fam in STROKE_FAMILIES:
         if fam == "stem":
-            geom = {"kind": "segments", "segments": [[[xc, y0], [xc, y1]]], "offset": [w / 2, 0]}
+            found = _stem(ink, box) if ink is not None else None
+            sx, sw = found if found else (xc, w)
+            geom = {"kind": "segments", "segments": [[[sx, y0], [sx, y1]]], "offset": [sw / 2, 0]}
         elif fam == "ledger" or (fam == "beam" and h <= BEAM_THICKNESS * space * 1.2):
             geom = {"kind": "segments", "segments": [[[x0, yc], [x1, yc]]], "offset": [0, h / 2]}
         elif fam == "beam":
-            t = BEAM_THICKNESS * space / 2
-            rise = _rising(ink, box)
-            a, b = (y1 - t, y0 + t) if rise else (y0 + t, y1 - t)
-            if rise is None:
+            found = _beam(ink, box, space) if ink is not None else None
+            if found:
+                a, b, t = found
+            else:
                 a = b = yc
                 t = h / 2
             geom = {"kind": "segments", "segments": [[[x0, a], [x1, b]]], "offset": [0, t]}
@@ -181,7 +242,7 @@ def make_mark(
 ) -> dict:
     """One mark of symbols.json, its geometry, box, position and cell derived as above."""
     if geometry is None:
-        geometry, box = geometry_from_box(cls, box, staff["staff_space"], ink)
+        geometry, box = geometry_from_box(cls, box, staff, ink)
     else:
         box = [r2(v) for v in geo.derived_box(geometry)]
     mark = {
@@ -220,7 +281,26 @@ def marks_from_detections(
                 mark_id=fresh_id(used, rng),
             )
         )
+    open_sides(out, idx)
     return out
+
+
+def open_sides(marks: list[dict], idx: geo.LayoutIndex) -> None:
+    """Set `open` of the curves among `marks` that run on past the end of their system: one
+    starting left of every notehead of its staff, or ending more than a staff space right of
+    every one (staves without noteheads among `marks` are left alone)."""
+    heads: dict = {}
+    for m in marks:
+        if family(m["cls"]) == "notehead":
+            lo, hi = heads.get(m["staff"], (m["box"][0], m["box"][2]))
+            heads[m["staff"]] = (min(lo, m["box"][0]), max(hi, m["box"][2]))
+    for m in marks:
+        if family(m["cls"]) not in CURVE_FAMILIES or m["staff"] not in heads:
+            continue
+        lo, hi = heads[m["staff"]]
+        s = idx.staves[m["staff"]]["staff_space"]
+        p0, p3 = m["geometry"]["points"][0], m["geometry"]["points"][3]
+        m["open"] = [side for side, ok in (("left", p0[0] < lo), ("right", p3[0] > hi + s)) if ok]
 
 
 def relink(layout: dict, marks: list[dict]) -> list[dict]:

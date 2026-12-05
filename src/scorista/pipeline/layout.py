@@ -201,14 +201,19 @@ def _start_line(ink: np.ndarray, staves: list[dict]) -> dict | None:
     x0 = min(x_range(st)[0] for st in staves)
     cols = np.arange(math.floor(x0 - 0.5 * s), math.ceil(x0 + 0.5 * s) + 1)
     first, last = staves[0], staves[-1]
-    cov = _coverage(ink, cols, top(first, x0) + 0 * cols, bottom(last, x0) + 0 * cols)
-    on = np.concatenate([[False], cov >= STROKE_COVER, [False]]).astype(np.int8)
-    runs = list(
-        zip(np.flatnonzero(np.diff(on) == 1), np.flatnonzero(np.diff(on) == -1), strict=True)
-    )
+    t, b = top(first, x0), bottom(last, x0)
+    cov = _coverage(ink, cols, t + 0 * cols, b + 0 * cols)
+    # a column inked beyond both outer lines belongs to a bracket or brace (the start line
+    # ends at them; a bracket's hook passes above or below it, not both)
+    above = _coverage(ink, cols, t - 0.45 * s + 0 * cols, t - 0.15 * s + 0 * cols)
+    below = _coverage(ink, cols, b + 0.15 * s + 0 * cols, b + 0.45 * s + 0 * cols)
+    line = (cov >= STROKE_COVER) & (np.minimum(above, below) < 0.5)
+    on = np.concatenate([[False], line, [False]]).astype(np.int8)
+    runs = zip(np.flatnonzero(np.diff(on) == 1), np.flatnonzero(np.diff(on) == -1), strict=True)
+    # a stroke where the staff lines begin, not one left of them
+    runs = [r for r in runs if cols[r[1] - 1] + 1 >= x0 - 1]
     if not runs:
         return None
-    # the stroke nearest the staves' start (a bracket beside it is another stroke)
     a, b = min(runs, key=lambda r: abs((cols[r[0]] + cols[r[1] - 1] + 1) / 2 - x0))
     xa, xb = float(cols[a]), float(cols[b - 1]) + 1
     x = (xa + xb) / 2

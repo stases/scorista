@@ -1,16 +1,25 @@
-"""What each call of the service does (docs/editor/PLAN.md, "The service"), without HTTP.
+"""What each call of the service does (docs/editor/service.md), without HTTP.
 
 Calls that run a model (reading new pages, reading staves again) are jobs: they return a job
 at once and the editor polls it (`Jobs`). A layout edit is a job when a staff's geometry
-changed, else it is applied at once. Every other call is applied at once. A request that
-cannot be applied raises ProjectError (or Busy, NotAvailable) and changes nothing.
+changed and it is read again, else it is applied at once. Every other call is applied at
+once. A request that cannot be applied raises ProjectError (or Busy, NotAvailable) and
+changes nothing.
+
+Every job is started while the project lock is held, after the files it starts from are read:
+from then until it has written its result, edits of its pages answer 409 (Busy), so a job
+never writes over an edit it did not see.
 """
 
 from __future__ import annotations
 
+import contextlib
 import io
+import json
 import random
+import shutil
 import threading
+from pathlib import Path
 
 import numpy as np
 from PIL import Image
@@ -18,13 +27,13 @@ from PIL import Image
 from scorista.formats.schema import EVENTS, LAYOUT, SYMBOLS
 from scorista.pipeline import downstream, edit
 from scorista.pipeline.downstream import NotAvailable
-from scorista.pipeline.marks import fresh_id, relink
+from scorista.pipeline.marks import decode, fresh_id, relink
 from scorista.pipeline.read import read_page
-from scorista.pipeline.source import page_images
+from scorista.pipeline.source import Upload
 from scorista.pipeline.staves import ink_mask
 
 from .jobs import Busy, Jobs
-from .project import Project, ProjectError, check_page, flag_count, structure
+from .project import Project, ProjectError, check_page, flag_count, new_page_entry, structure
 
 STAGES = {
     "layout": "layout.json",
@@ -33,6 +42,14 @@ STAGES = {
     "flags": "flags.json",
     "text": "text.json",
 }
+CLASSES = sorted(
+    {
+        decode(c["name"])[0]
+        for c in json.loads((Path(__file__).parents[1] / "reader" / "classes_v2.json").read_text())[
+            "classes"
+        ]
+    }
+)
 
 
 class Service:
@@ -47,28 +64,34 @@ class Service:
 
     # ---------------------------------------------------------------- reading
     def summary(self) -> dict:
-        info = self.project.info()
-        pages = []
-        for p in info["pages"]:
-            page = self.project.file(p["id"], "page.json")
-            flags = self.project.file(p["id"], "flags.json")
-            pages.append(
-                {
-                    "id": p["id"],
-                    "page": page["id"],
-                    "width": page["width"],
-                    "height": page["height"],
-                    "state": p["state"],
-                    "stale": p["stale"],
-                    "flags": flag_count(flags),
-                }
-            )
+        with self.project.lock:
+            info = self.project.info()
+            log = self.project.edits()
+            pages = []
+            for p in info["pages"]:
+                page = self.project.file(p["id"], "page.json")
+                pages.append(
+                    {
+                        "id": p["id"],
+                        "page": page["id"],
+                        "width": page["width"],
+                        "height": page["height"],
+                        "state": p["state"],
+                        "stale": p["stale"],
+                        "stale_staves": p["stale_staves"],
+                        "right": p["right"],
+                        "flags": flag_count(self.project.file(p["id"], "flags.json")),
+                    }
+                )
         return {
             "title": info["title"],
             "fake": self.fake,
             "pages": pages,
             "job": self.jobs.running(),
-            "edits": len(self.project.edits()["edits"]),
+            "edits": len(log["edits"]),
+            "undo": log["edits"][-1]["id"] if log["edits"] else None,
+            "redo": log["undone"][-1]["id"] if log["undone"] else None,
+            "classes": CLASSES,
         }
 
     def image(self, pid: str) -> bytes:
@@ -93,50 +116,31 @@ class Service:
             return self._images[pid]
 
     def _free(self, pid: str) -> None:
-        if pid in self.jobs.busy_pages():
-            raise ProjectError(
-                f"page {pid} is being read (job {self.jobs.running()['id']}); "
-                f"try again when it has finished",
-                status=409,
-            )
+        """Busy (409, with the job) while a job works on the page."""
+        job = self.jobs.running()
+        if job is not None and pid in job["pages"]:
+            raise Busy(job)
 
     # ---------------------------------------------------------------- downstream
-    def _person_event_cells(self, pid: str, events: dict | None) -> set[str]:
-        """Cells whose events the person edited (from the log), by the current events."""
-        if events is None:
-            return set()
-        ids = {
-            c["id"]
-            for e in self.project.edits()["edits"]
-            if e["page"] == pid and e["call"].endswith("/events")
-            for c in e["changes"]
-            if c["op"] != "delete"
-        }
-        return {
-            c["cell"]
-            for c in events["cells"]
-            if any(
-                ev["id"] in ids or any(n["id"] in ids for n in ev["notes"]) for ev in c["events"]
-            )
-        }
-
-    def _assembled(self, pid: str, old_layout, layout, old_symbols, symbols) -> tuple:
-        """(files, stale, note): events.json and flags.json after a change of layout or marks;
-        when assembly is not available the old events of the cells that remain are kept and
-        marked out of date."""
+    def _assembled(self, pid, old_layout, layout, old_symbols, symbols, entry) -> tuple:
+        """(files, page fields, note) after a change of layout or marks: events and flags
+        from assembly and checks, the events of cells the person edited and whose marks and
+        borders did not change kept as they are (a deleted event stays deleted). When
+        assembly is missing the old events of the cells that remain are kept and the page
+        is marked out of date."""
         events = self.project.file(pid, "events.json")
-        keep = self._person_event_cells(pid, events) - edit.cells_changed(
-            old_layout, layout, old_symbols, symbols
-        )
+        cells = {c["id"] for c in layout["cells"]}
+        changed = edit.cells_changed(old_layout, layout, old_symbols, symbols)
+        keep = (set(entry["person_cells"]) - changed) & cells
+        fields = {"right": [c for c in entry["right"] if c in cells]}
         try:
             new, flags = edit.reassemble(layout, symbols, events, keep)
-            folder = self.project.folder(pid)
-            check_page(folder, {"layout.json": layout, "symbols.json": symbols, "events.json": new})
-            return (
-                {"events.json": new, "flags.json": {"page": layout["page"], "flags": flags}},
-                [],
-                None,
+            check_page(
+                self.project.folder(pid),
+                {"layout.json": layout, "symbols.json": symbols, "events.json": new},
             )
+            files = {"events.json": new, "flags.json": {"page": layout["page"], "flags": flags}}
+            return files, {**fields, "stale": [], "person_cells": sorted(keep)}, None
         except NotAvailable as e:
             note = str(e)
         except ProjectError as e:
@@ -144,7 +148,8 @@ class Service:
         files = {"flags.json": None}
         if events is not None:
             files["events.json"] = edit.drop_lost_cells(events, layout)
-        return files, ["events", "flags"], note
+        kept = set(entry["person_cells"]) & cells
+        return files, {**fields, "stale": ["events", "flags"], "person_cells": sorted(kept)}, note
 
     def _result(self, entry, extra: dict) -> dict:
         return {
@@ -158,35 +163,60 @@ class Service:
     def add_pages(self, data: bytes, content_type: str, name: str = "upload") -> dict:
         if self.fake:
             raise ProjectError("the fake service has no models to read new pages", status=501)
-        try:
-            images = page_images(data, content_type)
-        except ValueError as e:
-            raise ProjectError(str(e)) from e
-        ids = self.project.next_ids(len(images))
-        title = self.project.info()["title"]
+        with self.project.lock:
+            running = self.jobs.running()
+            if running is not None:
+                raise Busy(running)
+            try:
+                upload = Upload(data, content_type)  # sizes only; nothing is decoded yet
+            except ValueError as e:
+                raise ProjectError(str(e)) from e
+            ids = self.project.next_ids(len(upload))
+            title = self.project.info()["title"]
+            staging = f"upload-{ids[0]}"
 
-        def work(progress):
-            for k, (pid, image) in enumerate(zip(ids, images, strict=True)):
+            def work(progress):
+                entries, notes = [], set()
+                try:
+                    for k, (pid, image) in enumerate(zip(ids, upload.pages(), strict=True)):
 
-                def step(stage, done, total, k=k):
-                    progress(f"page {k + 1} of {len(ids)}: {stage}", done, total)
+                        def step(stage, done, total, k=k):
+                            progress(f"page {k + 1} of {len(ids)}: {stage}", done, total)
 
-                files = read_page(image, self.models, f"{title}/{pid}", int(pid), step)
-                buf = io.BytesIO()
-                image.convert("L").save(buf, "PNG")
-                self.project.add_page(pid, files, buf.getvalue())
-            return {"pages": ids}
+                        files = read_page(image, self.models, f"{title}/{pid}", int(pid), step)
+                        try:
+                            events, flags = edit.reassemble(
+                                files["layout.json"], files["symbols.json"], None, set()
+                            )
+                            files["events.json"] = events
+                            files["flags.json"] = {"page": f"{title}/{pid}", "flags": flags}
+                            stale = []
+                        except NotAvailable as e:
+                            notes.add(str(e))
+                            stale = ["events", "flags"]
+                        buf = io.BytesIO()
+                        image.save(buf, "PNG")
+                        self.project.stage_page(staging, pid, files, buf.getvalue())
+                        entries.append(new_page_entry(pid, stale))
+                    self.project.add_pages(staging, entries)
+                except BaseException:
+                    shutil.rmtree(self.project.staging(staging), ignore_errors=True)
+                    with contextlib.suppress(OSError):
+                        self.project.path(".staging").rmdir()
+                    raise
+                return {"pages": ids, "assembled": not notes, "note": "; ".join(sorted(notes))}
 
-        job = self.jobs.submit(f"read {len(ids)} page(s) from {name}", ids, work)
+            job = self.jobs.submit(f"read {len(ids)} page(s) from {name}", ids, work)
         return {"job": job, "pages": ids}
 
     # ---------------------------------------------------------------- edits
-    def put_layout(self, pid: str, body) -> dict:
+    def put_layout(self, pid: str, body, reread: bool = True) -> dict:
         problems = structure(body, LAYOUT, "layout.json")
         if problems:
             raise ProjectError("malformed layout; nothing was changed", problems)
         with self.project.lock:
             self._free(pid)
+            entry = self.project.page(pid)
             old_layout = self.project.file(pid, "layout.json")
             old_symbols = self.project.file(pid, "symbols.json")
             if body["page"] != old_layout["page"]:
@@ -196,38 +226,69 @@ class Service:
                 layout, changed = edit.apply_layout_edit(old_layout, body, ink)
             except (KeyError, IndexError, TypeError, ValueError) as e:
                 raise ProjectError(f"the layout cannot be applied: {e}") from e
-            marks = relink(layout, old_symbols["marks"])
-            symbols = {**old_symbols, "marks": marks}
-            if not changed:
-                return self._finish_layout(pid, old_layout, layout, old_symbols, symbols, [])
-            # validate the layout before any model work
-            check_page(
+            if layout == old_layout:
+                return self._result(None, {"reread": [], "stale_staves": entry["stale_staves"]})
+            symbols = {**old_symbols, "marks": relink(layout, old_symbols["marks"])}
+            staves = {st["id"] for s in layout["systems"] for st in s["staves"]}
+            stale_staves = sorted((set(entry["stale_staves"]) | changed) & staves)
+            if not changed or not reread:
+                return self._finish_layout(
+                    pid, entry, old_layout, layout, old_symbols, symbols, [], stale_staves
+                )
+            check_page(  # the layout is valid before any model work
                 self.project.folder(pid),
                 {"layout.json": layout, "symbols.json": symbols},
-                removed=["events.json"],
+                removed=["events.json", "text.json"],
             )
+            suppressed = entry["suppressed"]
 
-        def work(progress):
-            progress("reading staves", 0, len(changed))
-            new = edit.reread_staff(gray, ink, layout, symbols, changed, self.models, self.rng)
-            progress("reading staves", len(changed), len(changed))
-            with self.project.lock:
-                return self._finish_layout(
-                    pid, old_layout, layout, old_symbols, new, sorted(changed)
+            def work(progress):
+                progress("reading staves", 0, len(changed))
+                new = edit.reread_staff(
+                    gray, ink, layout, symbols, changed, self.models, self.rng, suppressed
                 )
+                progress("reading staves", len(changed), len(changed))
+                with self.project.lock:
+                    left = sorted(set(stale_staves) - changed)
+                    return self._finish_layout(
+                        pid, entry, old_layout, layout, old_symbols, new, sorted(changed), left
+                    )
 
-        return {"job": self.jobs.submit(f"read {len(changed)} staves again", [pid], work)}
+            return {"job": self.jobs.submit(f"read {len(changed)} staves again", [pid], work)}
 
-    def _finish_layout(self, pid, old_layout, layout, old_symbols, symbols, reread) -> dict:
-        files, stale, note = self._assembled(pid, old_layout, layout, old_symbols, symbols)
-        entry = self.project.commit(
+    def _finish_layout(
+        self, pid, entry, old_layout, layout, old_symbols, symbols, reread, stale_staves
+    ) -> dict:
+        files, fields, note = self._assembled(pid, old_layout, layout, old_symbols, symbols, entry)
+        text = self.project.file(pid, "text.json")
+        if text is not None:  # transcriptions of text blocks the layout no longer has
+            blocks = {t["id"] for t in layout["text_blocks"]}
+            files["text.json"] = {
+                **text,
+                "blocks": [b for b in text["blocks"] if b["block"] in blocks],
+            }
+        fields["stale_staves"] = stale_staves
+        fields["suppressed"] = [
+            s
+            for s in entry["suppressed"]
+            if s["staff"] in {st["id"] for sy in layout["systems"] for st in sy["staves"]}
+        ]
+        result = self.project.commit(
             pid,
             f"PUT /pages/{pid}/layout",
             {"layout.json": layout, "symbols.json": symbols, **files},
+            page=fields,
             person=("layout.json",),
-            stale=stale,
         )
-        return self._result(entry, {"reread": reread, "assembled": not stale, "note": note})
+        return self._result(
+            result,
+            {
+                "reread": reread,
+                "stale_staves": stale_staves,
+                "assembled": not fields["stale"],
+                "note": note,
+            },
+        )
 
     def put_symbols(self, pid: str, body) -> dict:
         if isinstance(body, dict) and isinstance(body.get("marks"), list):
@@ -240,6 +301,7 @@ class Service:
             raise ProjectError("malformed symbols; nothing was changed", problems)
         with self.project.lock:
             self._free(pid)
+            entry = self.project.page(pid)
             layout = self.project.file(pid, "layout.json")
             old = self.project.file(pid, "symbols.json")
             if body["page"] != old["page"]:
@@ -249,15 +311,18 @@ class Service:
                 symbols = edit.apply_symbols_edit(old, body, layout, ink, self.rng)
             except (KeyError, IndexError, TypeError, ValueError) as e:
                 raise ProjectError(f"the marks cannot be applied: {e}") from e
-            files, stale, note = self._assembled(pid, layout, layout, old, symbols)
-            entry = self.project.commit(
+            if symbols == old:
+                return self._result(None, {"assembled": not entry["stale"], "note": None})
+            files, fields, note = self._assembled(pid, layout, layout, old, symbols, entry)
+            fields["suppressed"] = entry["suppressed"] + edit.removed_model_marks(old, symbols)
+            result = self.project.commit(
                 pid,
                 f"PUT /pages/{pid}/symbols",
                 {"symbols.json": symbols, **files},
-                stale=stale,
+                page=fields,
                 person=("symbols.json",),
             )
-            return self._result(entry, {"assembled": not stale, "note": note})
+            return self._result(result, {"assembled": not fields["stale"], "note": note})
 
     def put_events(self, pid: str, body) -> dict:
         problems = structure(body, EVENTS, "events.json")
@@ -265,26 +330,44 @@ class Service:
             raise ProjectError("malformed events; nothing was changed", problems)
         with self.project.lock:
             self._free(pid)
+            entry = self.project.page(pid)
             old = self.project.file(pid, "events.json")
             if old is None:
                 raise ProjectError(f"page {pid} has no events to edit yet", status=409)
             if body["page"] != old["page"]:
                 raise ProjectError(f"events of page {body['page']!r} sent to page {pid}")
             events = dict(body, edited_by=list(body["edited_by"]))
-            if {k: v for k, v in events.items() if k != "edited_by"} != {
-                k: v for k, v in old.items() if k != "edited_by"
-            }:
-                edit.add_editor(events)
-            entry = self.project.commit(
-                pid, f"PUT /pages/{pid}/events", {"events.json": events}, person=("events.json",)
+            before = {c["cell"]: c for c in old["cells"]}
+            after = {c["cell"]: c for c in events["cells"]}
+            edited = {c for c in before.keys() | after.keys() if before.get(c) != after.get(c)}
+            if not edited:
+                return self._result(None, {})
+            edit.add_editor(events)
+            layout = self.project.file(pid, "layout.json")
+            symbols = self.project.file(pid, "symbols.json")
+            fields = {"person_cells": sorted(set(entry["person_cells"]) | edited)}
+            try:
+                flags = downstream.flags(layout, symbols, events)
+                files = {"flags.json": {"page": layout["page"], "flags": flags}}
+                fields["stale"] = [s for s in entry["stale"] if s != "flags"]
+            except NotAvailable:
+                files = {"flags.json": None}
+                fields["stale"] = sorted(set(entry["stale"]) | {"flags"})
+            result = self.project.commit(
+                pid,
+                f"PUT /pages/{pid}/events",
+                {"events.json": events, **files},
+                page=fields,
+                person=("events.json",),
             )
-            return self._result(entry, {})
+            return self._result(result, {})
 
     def reread(
         self, pid: str, staves: list[str] | None = None, replace_person: bool = False
     ) -> dict:
         with self.project.lock:
             self._free(pid)
+            entry = self.project.page(pid)
             layout = self.project.file(pid, "layout.json")
             symbols = self.project.file(pid, "symbols.json")
             known = [st["id"] for s in layout["systems"] for st in s["staves"]]
@@ -293,70 +376,106 @@ class Service:
             if unknown or not staves:
                 raise ProjectError(f"no such staves on page {pid}: {unknown or 'none given'}")
             gray, ink = self._pixels(pid)
-        start = symbols
-        if replace_person:
-            start = {
-                **symbols,
-                "marks": [
-                    m
-                    for m in symbols["marks"]
-                    if not (m["by"] == "person" and m["staff"] in staves)
-                ],
-            }
+            start, suppressed = symbols, entry["suppressed"]
+            if replace_person:  # the person asked for the model's reading of these staves
+                start = {
+                    **symbols,
+                    "marks": [
+                        m
+                        for m in symbols["marks"]
+                        if not (m["by"] == "person" and m["staff"] in staves)
+                    ],
+                }
+                suppressed = [s for s in suppressed if s["staff"] not in staves]
 
-        def work(progress):
-            progress("reading staves", 0, len(staves))
-            new = edit.reread_staff(gray, ink, layout, start, staves, self.models, self.rng)
-            progress("reading staves", len(staves), len(staves))
-            with self.project.lock:
-                files, stale, note = self._assembled(pid, layout, layout, symbols, new)
-                entry = self.project.commit(
-                    pid, f"POST /pages/{pid}/reread", {"symbols.json": new, **files}, stale=stale
+            def work(progress):
+                progress("reading staves", 0, len(staves))
+                new = edit.reread_staff(
+                    gray, ink, layout, start, staves, self.models, self.rng, suppressed
                 )
-                return self._result(entry, {"reread": staves, "assembled": not stale, "note": note})
+                progress("reading staves", len(staves), len(staves))
+                with self.project.lock:
+                    files, fields, note = self._assembled(pid, layout, layout, symbols, new, entry)
+                    fields["stale_staves"] = [s for s in entry["stale_staves"] if s not in staves]
+                    fields["suppressed"] = suppressed
+                    result = self.project.commit(
+                        pid,
+                        f"POST /pages/{pid}/reread",
+                        {"symbols.json": new, **files},
+                        page=fields,
+                    )
+                    return self._result(
+                        result,
+                        {"reread": staves, "assembled": not fields["stale"], "note": note},
+                    )
 
-        return {"job": self.jobs.submit(f"read {len(staves)} staves again", [pid], work)}
+            return {"job": self.jobs.submit(f"read {len(staves)} staves again", [pid], work)}
 
     def accept(self, pid: str) -> dict:
         with self.project.lock:
             self._free(pid)
-            entry = self.project.commit(pid, f"POST /pages/{pid}/accept", {}, state="accepted")
-            return self._result(entry, {"state": "accepted"})
+            result = self.project.commit(
+                pid, f"POST /pages/{pid}/accept", {}, page={"state": "accepted"}
+            )
+            return self._result(result, {"state": "accepted"})
 
-    def undo(self) -> dict:
+    def right(self, pid: str, cell: str, right: bool = True) -> dict:
+        """Mark a cell as read right (or take the mark back)."""
         with self.project.lock:
-            log = self.project.edits()["edits"]
+            self._free(pid)
+            entry = self.project.page(pid)
+            layout = self.project.file(pid, "layout.json")
+            if cell not in {c["id"] for c in layout["cells"]}:
+                raise ProjectError(f"no cell {cell!r} on page {pid}")
+            cells = set(entry["right"])
+            cells = cells | {cell} if right else cells - {cell}
+            result = self.project.commit(
+                pid, f"POST /pages/{pid}/right", {}, page={"right": sorted(cells)}
+            )
+            return self._result(result, {"right": sorted(cells)})
+
+    def _step(self, which: str, expected: str | None) -> dict:
+        with self.project.lock:
+            log = self.project.edits()["edits" if which == "undo" else "undone"]
             if log:
                 self._free(log[-1]["page"])
-            entry = self.project.undo()
+            entry = getattr(self.project, which)(expected)
+            key = "undone" if which == "undo" else "redone"
             return {
-                "undone": entry["id"],
+                key: entry["id"],
                 "page": entry["page"],
                 "call": entry["call"],
                 "files": entry["files"],
             }
 
+    def undo(self, expected: str | None = None) -> dict:
+        return self._step("undo", expected)
+
+    def redo(self, expected: str | None = None) -> dict:
+        return self._step("redo", expected)
+
     def history(self) -> dict:
         return self.project.edits()
 
     def musicxml(self) -> str:
-        pages = []
-        for p in self.project.pages():
-            events = self.project.file(p["id"], "events.json")
-            if events is None or "events" in p["stale"]:
-                raise NotAvailable(
-                    f"page {p['id']} has no current events (assembly has not run on it)"
+        with self.project.lock:
+            pages = []
+            for p in self.project.pages():
+                events = self.project.file(p["id"], "events.json")
+                if events is None or "events" in p["stale"]:
+                    raise NotAvailable(
+                        f"page {p['id']} has no current events (assembly has not run on it)"
+                    )
+                pages.append(
+                    (
+                        self.project.file(p["id"], "layout.json"),
+                        events,
+                        self.project.file(p["id"], "text.json"),
+                    )
                 )
-            pages.append(
-                (
-                    self.project.file(p["id"], "layout.json"),
-                    events,
-                    self.project.file(p["id"], "text.json"),
-                )
-            )
-        score, xml = edit.rescore(pages)
-        self.project.write_score(score)
-        return xml
+            score, xml = edit.rescore(pages)
+            self.project.write_score(score)
+            return xml
 
 
-__all__ = ["Busy", "NotAvailable", "ProjectError", "Service", "downstream"]
+__all__ = ["Busy", "NotAvailable", "ProjectError", "Service"]

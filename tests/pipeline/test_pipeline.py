@@ -194,3 +194,80 @@ def test_page_images_from_png_tiff_and_pdf():
 
     with pytest.raises(ValueError):
         page_images(b"not an image", "image/png")
+
+    # a white image over the page with music drawn on top is rendered, not extracted
+    white = io.BytesIO()
+    Image.new("L", (768, 40), 255).save(white, "PNG")
+    doc = pymupdf.open()
+    page = doc.new_page(width=384, height=20)
+    page.insert_image(page.rect, stream=white.getvalue())
+    page.draw_line((0, 10), (384, 10), width=2)
+    (drawn,) = page_images(doc.tobytes(), "application/pdf")
+    assert np.asarray(drawn).min() < 128
+
+
+def test_a_bracket_left_of_the_staves_is_no_start_line():
+    a = np.asarray(synthetic_page()).copy()
+    a[:, X0 : X0 + 2] = 255  # no start line ...
+    for st in range(3):
+        for k in range(5):
+            y = round(float(line_y(st, k, X0)) - 1)
+            a[y : y + 2, X0 : X0 + 2] = 0
+    a[95:485, 94:96] = 0  # ... but a bracket just left of the lines, beyond both outer lines
+    layout = read_page(Image.fromarray(a), StubModels(), "synthetic/0001", 1)["layout.json"]
+    kinds = [b["kind"] for b in layout["systems"][0]["barlines"]]
+    assert kinds == ["single", "single", "final"]
+
+
+def test_a_break_across_all_lines_does_not_end_the_staff():
+    a = np.asarray(synthetic_page()).copy()
+    a[245:345, 700:730] = 255  # staff 1 broken over its whole height for 30 px
+    layout = read_page(Image.fromarray(a), StubModels(), "synthetic/0001", 1)["layout.json"]
+    ends = [(st["lines"][0][0][0], st["lines"][0][-1][0]) for st in layout["systems"][0]["staves"]]
+    assert all(abs(x0 - X0) <= 2 and abs(x1 - X1) <= 2 for x0, x1 in ends), ends
+    assert len(layout["cells"]) == 9
+
+
+def test_slanted_beam_and_open_curve_from_the_pixels():
+    import random
+
+    from scorista.formats import geometry as geo
+    from scorista.pipeline.marks import geometry_from_box, marks_from_detections
+
+    a = np.full((200, 400), 255, np.uint8)
+    for x in range(100, 300):  # a beam falling to the right, 7 px thick
+        y = round(60 + 0.2 * (x - 100))
+        a[y - 3 : y + 4, x] = 0
+    staff = {
+        "id": "st1",
+        "staff_space": 14.0,
+        "lines": [[[0.0, 140.0 + 14 * k], [400.0, 140.0 + 14 * k]] for k in range(5)],
+    }
+    ink = ink_mask(a)
+    geom, box = geometry_from_box("beam", [100, 57, 300, 104], staff, ink)
+    (p, q), off = geom["segments"][0], geom["offset"]
+    assert p[1] < q[1] and abs(p[1] - 60.5) < 1.5 and abs(q[1] - 100.5) < 1.5 and 2 < off[1] < 5
+    rising, _ = geometry_from_box("beam", [100, 57, 300, 104], staff, ink[:, ::-1].copy())
+    assert rising["segments"][0][0][1] > rising["segments"][0][1][1]
+
+    # a tie leaving the system right of the last notehead is open on its right
+    layout = {
+        "systems": [{"id": "sy1", "staves": [staff], "barlines": [], "groups": []}],
+        "cells": [
+            {
+                "id": "c1",
+                "staff": "st1",
+                "left": None,
+                "right": None,
+                "bar": {"number": None, "index": None, "count": 1},
+            }
+        ],
+        "text_blocks": [],
+    }
+    dets = [
+        {"cls": "notehead.black_p+00", "box": [100, 162, 116, 174], "score": 0.9, "staff": 0},
+        {"cls": "curve", "box": [110, 176, 390, 186], "score": 0.9, "staff": 0},
+    ]
+    marks = marks_from_detections(dets, ["st1"], layout, None, set(), random.Random(0))
+    curve = next(m for m in marks if m["cls"] == "curve")
+    assert curve["open"] == ["right"] and geo.derived_box(curve["geometry"])

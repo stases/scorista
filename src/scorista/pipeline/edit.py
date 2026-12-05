@@ -215,19 +215,26 @@ def reread_staff(
     staff_ids,
     models,
     rng: random.Random,
+    suppressed: list[dict] = (),
 ) -> dict:
-    """symbols.json with the model's marks of `staff_ids` read again."""
+    """symbols.json with the model's marks of `staff_ids` read again. A new mark that repeats
+    a mark of the person, or a model mark the person deleted or moved (`suppressed`), is
+    left out."""
     staff_ids = set(staff_ids)
     keep = [m for m in symbols["marks"] if m["by"] == "person" or m["staff"] not in staff_ids]
     used = all_ids(layout) | {m["id"] for m in symbols["marks"]}
     new = read_staves(image.convert("L"), ink, layout, staff_ids, models, used, rng)
-    people = [m for m in keep if m["by"] == "person"]
+    blocked = [m for m in keep if m["by"] == "person"] + [
+        {**s, "same_staff": True} for s in suppressed
+    ]
     new = [
         n
         for n in new
         if not any(
-            family(n["cls"]) == family(p["cls"]) and iou(n["box"], p["box"]) >= DUPLICATE_IOU
-            for p in people
+            family(n["cls"]) == family(p["cls"])
+            and iou(n["box"], p["box"]) >= DUPLICATE_IOU
+            and (not p.get("same_staff") or p["staff"] == n["staff"])
+            for p in blocked
         )
     ]
     return sort_marks({**symbols, "marks": relink(layout, keep + new)})
@@ -260,11 +267,28 @@ def reassemble(
     events = downstream.assemble_page(layout, symbols)
     if previous is not None and keep:
         prev = {c["cell"]: c for c in previous["cells"]}
-        events = {
-            **events,
-            "cells": [prev.get(c["cell"], c) if c["cell"] in keep else c for c in events["cells"]],
-        }
+        new = {c["cell"]: c for c in events["cells"]}
+        cells = []
+        for cid in (c["id"] for c in layout["cells"]):
+            src = prev if cid in keep else new  # a cell the person emptied stays empty
+            if cid in src:
+                cells.append(src[cid])
+        events = {**events, "cells": cells}
     return events, downstream.flags(layout, symbols, events)
+
+
+def removed_model_marks(old: dict, new: dict) -> list[dict]:
+    """Model marks the person deleted, or moved to another box or staff: {staff, cls, box}
+    of the model's version, so that a re-read does not bring them back."""
+    after = {m["id"]: m for m in new["marks"]}
+    out = []
+    for m in old["marks"]:
+        if m["by"] != "model":
+            continue
+        n = after.get(m["id"])
+        if n is None or n["box"] != m["box"] or n["staff"] != m["staff"]:
+            out.append({"staff": m["staff"], "cls": m["cls"], "box": m["box"]})
+    return out
 
 
 def drop_lost_cells(events: dict, layout: dict) -> dict:

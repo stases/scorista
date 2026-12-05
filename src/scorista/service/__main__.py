@@ -30,6 +30,13 @@ def main(argv=None) -> int:
     ap.add_argument("--layout-weights", type=Path)
     ap.add_argument("--reader-weights", type=Path)
     ap.add_argument("--device", default=None, help="cuda, cpu or mps (default: cuda if present)")
+    ap.add_argument(
+        "--allow-origin",
+        action="append",
+        default=[],
+        help="a web origin allowed to call the service, exactly as the browser sends it "
+        "(the editor's development page, for example http://localhost:5173); repeatable",
+    )
     args = ap.parse_args(argv)
     if args.fake:
         project = ensure_fake_project(args.project)
@@ -41,7 +48,7 @@ def main(argv=None) -> int:
 
         project = Project(args.project)
         models = Models(args.layout_weights, args.reader_weights, args.device)
-    server = make_server(Service(project, models, fake=args.fake), args.port)
+    server = make_server(Service(project, models, fake=args.fake), args.port, args.allow_origin)
     print(
         f"scorista service on {socket.gethostname()}, http://127.0.0.1:{args.port}, "
         f"project {args.project}{' (fake)' if args.fake else ''}",

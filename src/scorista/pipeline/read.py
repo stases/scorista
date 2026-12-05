@@ -77,6 +77,14 @@ def read_staves(
     rng: random.Random,
 ) -> list[dict]:
     """New marks of the staves `staff_ids` of `layout`, from the reader."""
+    dets = detect_staves(gray, layout, staff_ids, models)
+    staves = [st["id"] for s in layout["systems"] for st in s["staves"]]
+    return marks_from_detections(dets, staves, layout, ink, used, rng)
+
+
+def detect_staves(gray: Image.Image, layout: dict, staff_ids, models) -> list[dict]:
+    """The reader's detections on the strips of the staves `staff_ids`, each kept by the staff
+    nearest to it; `staff` indexes all staves of the layout."""
     from scorista.reader.predict import nearest_staff
 
     staves = [st for s in layout["systems"] for st in s["staves"]]
@@ -90,7 +98,7 @@ def read_staves(
         x0, y0, x1, y1 = d["box"]
         if nearest_staff(rstaves, (x0 + x1) / 2, (y0 + y1) / 2) == i:
             dets.append({**d, "staff": i})
-    return marks_from_detections(dets, [st["id"] for st in staves], layout, ink, used, rng)
+    return dets
 
 
 def symbols_file(page_id: str, marks: list[dict], names: dict) -> dict:

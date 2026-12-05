@@ -16,9 +16,9 @@ from pathlib import Path
 from scorista import formats
 from scorista.formats import geometry as geo
 from scorista.formats.schema import family
-from scorista.pipeline.downstream import NotAvailable
+from scorista.pipeline import downstream
 
-from .project import Project
+from .project import Project, new_page_entry
 
 FIXTURE = Path(__file__).resolve().parents[3] / "tests" / "data" / "fixtures" / "trio"
 FAKE = {"kind": "model", "name": "fake (fixture ground truth)", "version": "1"}
@@ -45,6 +45,7 @@ def init_fake_project(root: Path, seed: int = 0) -> Project:
     """A project folder holding the fixture's pages as model output."""
     rng = random.Random(seed)
     project = Project(root, title="fixture trio (ground truth served as model output)")
+    entries = []
     for folder in sorted((FIXTURE / "pages").iterdir()):
         layout = _prediction(formats.load(folder / "layout.json"), FAKE)
         for s in layout["systems"]:
@@ -62,7 +63,15 @@ def init_fake_project(root: Path, seed: int = 0) -> Project:
             "text.json": text,
             "events.json": events,
         }
-        project.add_page(folder.name, files, (folder / "page.png").read_bytes())
+        try:
+            flags = downstream.flags(layout, symbols, events)
+            files["flags.json"] = {"page": layout["page"], "flags": flags}
+            stale = []
+        except downstream.NotAvailable:
+            stale = ["flags"]
+        project.stage_page("fixture", folder.name, files, (folder / "page.png").read_bytes())
+        entries.append(new_page_entry(folder.name, stale))
+    project.add_pages("fixture", entries)
     return project
 
 
@@ -88,7 +97,7 @@ class FakeModels:
             self.marks += formats.load(folder / "symbols.json")["marks"]
 
     def detect_layout(self, gray, space=None):
-        raise NotAvailable("the fake service has no layout model")
+        raise downstream.NotAvailable("the fake service has no layout model")
 
     def read(self, gray, staves: list) -> list[dict]:
         """Detections as the reader gives them: each fixture mark on the staff nearest to it."""

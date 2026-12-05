@@ -16,7 +16,8 @@ fit works on the ink of the full page:
 3. Every line is then measured again in each strip near the model (darkness centroid within
    0.35 staff spaces), which places thick lines by their centre, and the model is refitted.
 4. The staff's left and right ends are where at least three of the five lines carry ink, in
-   the longest run that overlaps the box (gaps up to one staff space are bridged). Columns
+   the longest run that overlaps the box (gaps up to one staff space are bridged, and runs
+   less than four staff spaces apart are one staff: a break across all lines). Columns
    inked from the top to the bottom line (a barline, a bracket) do not count as lines; a run
    that reaches one is extended over it, so a staff ends on its start and final barlines.
 
@@ -37,6 +38,7 @@ CENTROID_WINDOW = 0.35  # staff spaces either side of a line for its centroid
 HITS_MIN = 3  # lines that must carry ink in a column inside the staff
 GAP_MAX = 1.0  # staff spaces of a broken stretch still inside the staff
 EXTENT_SPACES = 8.0  # how far beyond the box the lines' ends are looked for
+JOIN_SPACES = 4.0  # a break across all five lines this long or shorter is inside the staff
 STROKE_COVER = 0.8  # share of a column between top and bottom line inked by a vertical stroke
 
 
@@ -217,7 +219,14 @@ def fit_staff(
                 start, gap = None, 0
     if start is not None:
         runs.append((start, len(inside) - 1 - gap))
-    runs = [(a, b) for a, b in runs if cols[b] >= x0 and cols[a] <= x1]
+    # stretches of one staff split by a break across all its lines are one staff
+    joined: list[list[int]] = []
+    for a, b in runs:
+        if joined and a - joined[-1][1] <= JOIN_SPACES * guess:
+            joined[-1][1] = b
+        else:
+            joined.append([a, b])
+    runs = [(a, b) for a, b in joined if cols[b] >= x0 and cols[a] <= x1]
     if not runs:
         raise StaffFitError(f"staff lines in box {box} carry no ink")
     a, b = max(runs, key=lambda r: r[1] - r[0])
