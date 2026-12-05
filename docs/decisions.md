@@ -80,3 +80,12 @@ Open on this date: whether the reader's input is one bar or a staff strip, and w
 - Validation is reported separately for clean strips and for each damaged version with fixed seeds ("not just clean"), plus the real validation pages compared with their MusicXML every 10 epochs.
 - The 22 scores of the quartet render that need new classes or format changes are left out for now.
 - Visual inspectors check labels and damage before a run starts. The reader run and the layout run may start without a further question once their data pass the inspection.
+
+## Open, to decide with the owner (noted 2026-12-06; nothing here is decided or started)
+
+The owner asked to write these down and to discuss them later ("this is a decision for tomorrow"). No training run starts and the sealed test works stay closed until he decides.
+
+- A new reader run with one box per beam line and with articulation classes. Reason: on the 70 real validation pages the largest remaining rhythm error is two beams read as one (220 part-bars), and articulations differ in 358 part-bars. Related items already noted in `TODO.md`: refit the inked damage presets on the 30 px renders, ignore regions that grow with the ink, repeat dots.
+- The tie-or-slur rule in the score step. Reason: 327 part-bars differ only in a tie; the stitcher decides tie against slur with its own thresholds and overrules assembly.
+- The sealed test works, opened once, for an honest number. Reason: all real-scan numbers so far come from the two validation works (Haydn Op. 76 No. 2, Dvořák Op. 51), which were also used to fit the damage and the assembly rules.
+- Smaller open points: the GitHub setting that lets the workflow create release pages (Settings > Actions > General > Workflow permissions); the PyMuPDF licence (AGPL) if the app is ever distributed; whether the correction mode comes back into the app.
