@@ -108,6 +108,10 @@ CONTAINERS = {
 }
 
 Box = tuple  # (x0, y0, x1, y1)
+# Verovio writes coordinates it never set as VRV_UNSET (-2**31 + 1): the frame of an empty
+# direction text, or the text after it, is drawn there. Nothing that far out reaches the page
+# (and measuring such a text alone would rasterise a crop 2**31 units wide).
+UNSET = 2**30
 
 
 def union(a: Box | None, b: Box | None) -> Box | None:
@@ -179,6 +183,7 @@ class Page:
     unlabelled: list = field(default_factory=list)  # drawn primitives no label owns
     texts: list = field(default_factory=list)  # TextPiece per line of text, in drawing order
     undrawn: int = 0  # music-font characters of texts that draw nothing (no SMuFL text font)
+    unplaced: int = 0  # primitives Verovio left at its unset position, far off the page
 
     def svg(self) -> str:
         """The patched SVG (no bounding-box helpers) used for rasterising."""
@@ -365,6 +370,7 @@ def parse_page(svg_text: str, zoom: float) -> Page:
     unlabelled: list = []  # drawn primitives that no label owns (should be empty)
     texts: list[TextPiece] = []
     undrawn = [0]  # music-font characters of texts that draw nothing
+    unplaced = [0]  # primitives at Verovio's unset position
     continuations: dict = {}  # tie/slur id -> number of continuation segments so far
 
     def _continuation(span: str) -> str:
@@ -513,6 +519,11 @@ def parse_page(svg_text: str, zoom: float) -> Page:
             box = _map_box(um, local)
             glyph = ref.lstrip("#").split("-")[0]
         elif tag == "text":
+            if any(
+                abs(float(e.get(k))) >= UNSET for e in el.iter() for k in ("x", "y") if e.get(k)
+            ):
+                unplaced[0] += 1  # a text (or a line of it) Verovio never positioned
+                return
             text_only = True
             box = text_ink_box(el, m, zoom)
             if box is not None:
@@ -529,6 +540,9 @@ def parse_page(svg_text: str, zoom: float) -> Page:
                         texts.append(TextPiece(owner, line_box, string, attr))
         else:
             local = _primitive_box(el)
+            if local is not None and max(abs(v) for v in local) >= UNSET:
+                unplaced[0] += 1  # never positioned by Verovio: drawn nowhere on the page
+                return
             if local is not None:
                 box = _map_box(m, local)
         if box is None:
@@ -627,5 +641,15 @@ def parse_page(svg_text: str, zoom: float) -> Page:
         if mm["system"] is not None and mm["box"] is not None:
             systems[mm["system"]]["box"] = union(systems[mm["system"]]["box"], mm["box"])
     return Page(
-        width, height, labels, staves, measures, systems, tree, unlabelled, texts, undrawn[0]
+        width,
+        height,
+        labels,
+        staves,
+        measures,
+        systems,
+        tree,
+        unlabelled,
+        texts,
+        undrawn[0],
+        unplaced[0],
     )

@@ -253,6 +253,8 @@ class PageBuilder:
         self.exceptions = Counter()  # named exceptions written on this page
         if page.undrawn:
             self.exceptions["music-font character in a text, not drawn"] += page.undrawn
+        if page.unplaced:
+            self.exceptions["drawn at Verovio's unset position, off the page"] += page.unplaced
         self.by_id, self.staff_n, self.sym = ctx.by_id, ctx.staff_n, ctx.sym
         self.part_of = {n: pid for pid, _, n in ctx.score.parts}
 

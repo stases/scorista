@@ -83,3 +83,25 @@ def test_blank_label_is_reported():
     fake = Label(cls="notehead", id="on-blank-paper", box=(100.0, 3000.0, 125.0, 3020.0))
     page.labels.append(fake)
     assert pixelcheck.blank_labels(img, page) == [fake]
+
+
+@pytest.mark.parametrize("words", ["", "tranquillo"])
+def test_framed_direction_at_the_unset_position_is_not_labelled(tmp_path, words):
+    """Verovio draws a framed direction that starts with an empty text at its unset position,
+    2**31 units off the page, frame and text: no label, counted on the page (measuring the
+    text alone would rasterise a crop 2**31 units wide and exhaust the memory)."""
+    framed = MUSICXML.replace(
+        "<note>",
+        '<direction placement="below"><direction-type><words enclosure="rectangle"></words>'
+        f"<words>{words}</words></direction-type></direction><note>",
+    )
+    (tmp_path / "framed.musicxml").write_text(framed)
+    tk = render.load(render.make_toolkit("Leipzig", SEED), tmp_path / "framed.musicxml")
+    svg, zoom = render.render_page(tk, 1)
+    assert "-214748" in svg  # the frame at Verovio's unset position
+    page = svglabels.parse_page(svg, zoom)
+    assert page.unplaced == (2 if words else 1) and page.unlabelled == []
+    assert not [t for t in page.texts if t.text == "tranquillo"]
+    for lab in page.labels:
+        assert 0 <= lab.box[0] < lab.box[2] <= page.width, (lab.cls, lab.box)
+        assert 0 <= lab.box[1] < lab.box[3] <= page.height, (lab.cls, lab.box)
