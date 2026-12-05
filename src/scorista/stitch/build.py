@@ -1,17 +1,16 @@
 """From the events of every cell of a document to the score model (score.json).
 
 `build_score(pages)` takes the pages of one document in reading order, each as
-(layout, events, text, symbols): the four stage files the stitcher may read besides page.json
-(docs/formats.md, section 3). It carries clef, key and time along each staff, gives every
-staff row of every system its part, numbers the bars, turns staff positions into written
-pitches, joins ties, slurs, hairpins and octave lines across cells, systems and pages,
-reads repeats and volta brackets, places dynamics and tempo text, and writes beam values.
+(layout, events, text) or (layout, events, text, symbols); text may be None. It carries
+clef, key and time along each staff, gives every staff row of every system its part,
+numbers the bars, turns staff positions into written pitches, joins ties and slurs across
+cells, systems and pages, reads repeats, places dynamics and tempo text, and writes beam
+values; with symbols it also reads hairpins, octave lines and volta brackets, and decides
+ties and slurs from the curves' geometry.
 
-What it needs from events.json beyond version 1 (docs/formats.md, section 10): every event
-and note points at the marks it was read from (`marks`): a note at its notehead and its
-printed accidental, an event at its rest, stem, flags, dots, articulations and the beam
-strokes over it. A note without a notehead mark keeps the pitch the events give (a hidden
-note); one with neither raises.
+What it reads from events.json beyond version 1 is in docs/formats.md, section 11 ("What the
+stitcher reads"): per note `head`, `position` and `accidental`; per event `marks`, `beams` and
+`whole_bars`; per cell `signs` and `spans`.
 
 Anything the stitcher cannot decide is either raised (`StitchError`: input it does not
 handle) or kept as a flag in score.json `flags` (a choice it made without certainty).
