@@ -1,14 +1,49 @@
-# Scorista viewer
+# Scorista
 
 Needs Node.js 22.12 or later.
 
 ```
-cd app && npm install && npm run app
+cd app && npm install
+SCORISTA_ENGINE_DIR=<engine bundle> SCORISTA_MODELS_DIR=<models folder> npm run app
 ```
 
-`npm run app` builds Scorista.app on a Mac and installs it in /Applications. `npm start` runs the app from this folder without installing it, and `npm test` runs the unit tests. `npm run web` serves the browser-only entry (`web.html`) with the first bundle of `sample/`; `web.html?sample=<folder>` opens another one.
+The app opens on its start screen: PDFs and images go in (dropped on the window or on the Dock icon, File > Open, or Open With in Finder), their pages are read by the engine, and each page is shown with the scan next to what was read, as engraved notes or as the scan with the models' boxes. Export writes MusicXML (compressed `.mxl` or plain `.musicxml`, both the engine's own), MIDI and a PDF of the engraved notes (both made by Verovio from that MusicXML). The bundle viewer and the editor of a service project are under View (Bundle Viewer, Editor). How it is built is below; the contract between the app, the engine and the models is `../docs/app/STANDALONE.md`.
 
-`npm run e2e` runs the end-to-end tests: the browser entry in Chromium through Playwright against the stand-in service (Chromium must be installed for Playwright; on the cluster it is). `npm run standin` starts the stand-in service on 127.0.0.1:8765 (or the port given after `--`), and `npm run web` then opens the editor with `web.html?service=http://127.0.0.1:8765`.
+`npm run app` builds Scorista.app on a Mac and installs it in /Applications; `npm run dist` makes the `.dmg` and `.zip` for macOS arm64 in `release/` (on Linux, `npm run dist` makes the same app as a folder, `release/linux-unpacked`, as a test of the packaging). Both need `SCORISTA_ENGINE_DIR`, the engine bundle of `packaging/engine/build.sh`, and `SCORISTA_MODELS_DIR`, a models folder with `manifest.json`; they become `Contents/Resources/engine` and `Contents/Resources/models`. `npm start` runs the app from this folder without installing it, and `npm test` runs the unit tests. `npm run web` serves the browser-only entry (`web.html`) with the first bundle of `sample/`; `web.html?sample=<folder>` opens another one.
+
+`npm run e2e` runs the end-to-end tests: the browser entry in Chromium through Playwright against the stand-in service and against the flow's host (`e2e/flow.e2e.ts`, `e2e/flow-host.ts`), and, when a display is present, the built app in Electron (`e2e/electron.e2e.ts`; run `npm run build` first; on the cluster under Xvfb). Chromium must be installed for Playwright; on the cluster it is. `npm run standin` starts the stand-in service on 127.0.0.1:8765 (or the port given after `--`), and `npm run web` then opens the editor with `web.html?service=http://127.0.0.1:8765`.
+
+## The engine
+
+The main process starts the engine when the app starts (`src/main/engine.ts`) and stops it when the app quits:
+
+```
+Resources/engine/bin/scorista-engine --project-root <projects> --models Resources/models --port 0 --parent-pid <app pid>
+```
+
+with the token in the environment variable `SCORISTA_TOKEN` (the engine reads it as it reads `--token`; a command line can be seen by other users of the machine, the environment cannot). The projects are `~/Library/Application Support/Scorista/projects/`, one folder per document; the app keeps a small file per document beside them (`documents/<id>.json`: name, date, page count, source file names). The engine says its port on its first line of output; every request from the main process carries the token; the window never sees the token and makes no request of its own. When the engine dies on its own it is started once more; when it dies again the window says so, with Show log (the engine's log, `projects/logs/engine.log`) and Restart. It runs in a process group of its own, which is stopped with SIGTERM on quit and SIGKILL a few seconds later; if the app itself is killed, the engine sees its parent gone and exits. From the repository (`npm start`) the engine is the checkout's service through `uv run` when `SCORISTA_MODELS` names a models folder, else the stand-in `standin/engine.py`: the engine itself with the fixture page in place of the models (its docstring says what it does).
+
+The engine serves one project at a time. Before a call about a document the main process opens its project (`POST /project/open`, or `POST /projects` for a new one), and calls of different documents never overlap (`src/main/host.ts`). While a document is being read the engine opens no other project, so another document opens when the reading has finished, and the window says so.
+
+## Reading and documents
+
+Files opened together become documents: every PDF a document of its own, all images together one document, their pages in the natural order of their names (`src/shared/flow.ts`, `groupFiles`). Files are sent to the engine one at a time, so the pages of a document of images appear one by one; the pages of a PDF appear together when the whole PDF is read, because the engine publishes them together. The page strip shows the pages still to come, and above them the page being read, the time left (the time per page so far times the pages left) and Stop, which cancels the engine's job between pages; the files and pages read before stay. A file the engine cannot read, a page without staves, MusicXML that cannot be made and an engine that stopped are each said where they happen.
+
+The engraving is the document's MusicXML engraved by Verovio with the score's own page and system breaks, which are the scan's: page k of the engraving holds the bars of the k-th scan page with bars, and its systems are the scan's systems. The bar under the pointer is lit on both sides; bars are matched system by system only where the number of bars agrees (`matchBars`), and the engraving is not shown for a page when the number of engraved pages differs from the scan's. Bars the checks flag are tinted on the scan, and their number is on the page in the strip.
+
+## Build and signing
+
+`scripts/build-app.mjs` checks the two folders, draws the icons from `build/icon.svg` with Electron (an iconset made into `build/icon.icns` with `iconutil` on a Mac, PNGs for Linux), builds the code and runs electron-builder with `electron-builder.config.cjs`: targets `dmg` and `zip` for arm64, bundle id `org.scorista.viewer`, `LSMinimumSystemVersion` 15.0 (the engine's OpenCV wheels need macOS 15), Open With for PDF, PNG, JPEG and TIFF, an ad-hoc signature (`identity: '-'`) without hardened runtime. `scripts/after-pack.cjs` checks that the engine (with its bytecode) and the models are in the packed app and, on macOS, clears extended attributes and signs every Mach-O file of the engine ad hoc, deepest first; electron-builder then signs the app, and `scripts/after-sign.cjs` verifies it with `codesign --verify --deep --strict`.
+
+## Smoke session
+
+```
+Scorista --smoke-open <file> --smoke-export <path.musicxml> [--smoke-screenshot <path.png>]
+```
+
+opens the file into a new document, waits until it is read, writes the document's MusicXML to the path and quits with code 0; with `--smoke-screenshot` the window is shown and its own capture of the preview is saved first. Any failure prints one line, `smoke: <reason>`, on stderr and exits with code 1. The engine is stopped before the app exits. The document stays in the app's list.
+
+## Bundles
 
 The app reads bundle versions 0 and 1 ([../docs/bundle-format.md](../docs/bundle-format.md)). The bundles in `sample/` are the first page bundle of a Haydn quartet (version 0, truth only) and three bundles with the predictions of the layout detector and the symbol reader (version 1): rendered quartet pages and DeepScoresV2 pages with truth, and two scanned pages with a reference picture. [../docs/app-install.md](../docs/app-install.md) says how to open them and what the switches do. `python -m scorista.viewer.samples` rebuilds them on the cluster through `jobs/predict_reader.sbatch`.
 

@@ -311,7 +311,7 @@ export function DocumentView(p: Props) {
 
 function Note({ children, detail, muted }: { children: ReactNode; detail?: string; muted?: boolean }) {
   return (
-    <div className={muted ? 'note muted' : 'note'}>
+    <div className={muted ? 'pane-note muted' : 'pane-note'}>
       <div>{children}</div>
       {detail && <div className="muted detail">{detail}</div>}
     </div>

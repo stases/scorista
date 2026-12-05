@@ -3,3 +3,6 @@ dist/
 dist-electron/
 release/
 .cache/
+build/icon.iconset/
+build/icons/
+build/icon.icns

@@ -195,7 +195,8 @@ export class Host {
           job = await this.json<Job>(document, `/jobs/${encodeURIComponent(job.id)}`);
         }
       } catch {
-        if (!this.stopRequested.has(document)) fail('The engine stopped while reading it.');
+        const state = this.engine.state;
+        if (!this.stopRequested.has(document)) fail(state.state === 'failed' ? state.message : 'The engine stopped while reading it.');
         if (engineDown()) break;
         continue;
       } finally {

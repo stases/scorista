@@ -2,7 +2,7 @@
   "name": "scorista",
   "productName": "Scorista",
   "version": "0.1.0",
-  "description": "Viewer for sheet-music pages and their labels.",
+  "description": "Reads sheet music from scans and PDFs and exports MusicXML.",
   "author": "Scorista",
   "private": true,
   "type": "module",
@@ -14,7 +14,8 @@
     "test": "vitest run",
     "e2e": "vitest run -c vitest.e2e.config.ts",
     "app": "node scripts/install-app.mjs",
-    "standin": "node --experimental-strip-types --no-warnings standin/main.ts"
+    "standin": "node --experimental-strip-types --no-warnings standin/main.ts",
+    "dist": "node scripts/build-app.mjs"
   },
   "devDependencies": {
     "@types/node": "24.19.2",

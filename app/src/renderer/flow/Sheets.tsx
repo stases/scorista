@@ -34,10 +34,13 @@ export function About({ flow, onClose }: { flow: FlowApi; onClose(): void }) {
       <div className="about-name">Scorista</div>
       <div className="muted">{info ? `Version ${info.version}` : ''}</div>
       <div className="about-models">
-        <span className="muted">Layout model</span>
-        <span>{info?.models ? `${info.models.layout.name} ${info.models.layout.version}` : info ? 'Not found' : ''}</span>
-        <span className="muted">Symbol reader</span>
-        <span>{info?.models ? `${info.models.reader.name} ${info.models.reader.version}` : info ? 'Not found' : ''}</span>
+        {(['layout', 'reader'] as const).map((k) => (
+          <div key={k} className="about-model">
+            <span className="muted">{k === 'layout' ? 'Layout model' : 'Symbol reader'}</span>
+            <span className="model-name">{info ? info.models?.[k].name ?? 'Not found' : ''}</span>
+            {info?.models && <span className="muted model-version">{info.models[k].version}</span>}
+          </div>
+        ))}
       </div>
     </Sheet>
   );
