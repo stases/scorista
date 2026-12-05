@@ -133,7 +133,7 @@ def pages(data: Path) -> list[tuple[str, bytes, str]]:
     rendered = measure.rendered_pages(data, REPO / "splits" / "quartets.tsv")
     manifest = measure.realguard.manifest(data)
     real = manifest[measure.REAL[0]]
-    real_bytes = measure.realguard.read_real(real.full, manifest, lambda p: p.read_bytes())
+    real_bytes = measure.realguard.read_real(real.full, manifest, lambda p: Path(p).read_bytes())
     doc = pymupdf.open()
     w, h = Image.open(rendered[1] / "page.png").size
     page = doc.new_page(width=w * 72 / 300, height=h * 72 / 300)
