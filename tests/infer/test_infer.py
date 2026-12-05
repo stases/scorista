@@ -80,15 +80,25 @@ def test_input_is_scaled_like_torch():
 
 
 class StubSession:
-    """Stands in for an ONNX Runtime session: returns `fn(input)`, records the inputs."""
+    """Stands in for an ONNX Runtime session of an exported file: one input `images`, one
+    output (batch, 4 + classes, anchors); returns `fn(input)` and records the inputs."""
 
-    def __init__(self, names, fn):
+    def __init__(self, names, fn, out_shape=None, meta=None):
         self.names, self.fn, self.inputs = names, fn, []
+        self.out_shape = out_shape or ["batch", 4 + len(names), "anchors"]
+        self.meta = {"names": str(dict(enumerate(names))), "end2end": "False", "stride": "32"}
+        self.meta.update(meta or {})
 
     def get_modelmeta(self):
         meta = type("Meta", (), {})()
-        meta.custom_metadata_map = {"names": str(dict(enumerate(self.names)))}
+        meta.custom_metadata_map = self.meta
         return meta
+
+    def get_inputs(self):
+        return [type("Arg", (), {"name": "images", "shape": ["batch", 3, "height", "width"]})()]
+
+    def get_outputs(self):
+        return [type("Arg", (), {"name": "output0", "shape": self.out_shape})()]
 
     def run(self, outputs, feeds):
         assert outputs is None and list(feeds) == ["images"]
@@ -137,7 +147,9 @@ def stub_sessions(monkeypatch):
     def session(path, threads, provider):
         kind = path.stem
         names = LAYOUT_NAMES if kind == "layout" else READER_NAMES
-        made[kind] = StubSession(names, made.get(f"{kind}_fn", lambda x: None))
+        made[kind] = StubSession(
+            names, made.get(f"{kind}_fn", lambda x: None), **made.get(f"{kind}_graph", {})
+        )
         return made[kind]
 
     monkeypatch.setattr(infer, "session", session)
@@ -150,7 +162,7 @@ def test_manifest_problems_are_refused(tmp_path, stub_sessions):
         "reader": "reader-test",
     }
     cases = {
-        "format": ({"format": 2}, "format 2"),
+        "format": ({"format": 2}, "format 1"),
         "input": ({"reader__input": {**infer.input_spec("reader"), "nms_iou": 0.5}}, "input"),
         "missing": ({"layout__file": "other.onnx"}, "missing"),
         "lacks": ({"reader__classes": DELETE}, "lacks"),
@@ -168,6 +180,46 @@ def test_manifest_problems_are_refused(tmp_path, stub_sessions):
         infer.load(folder)
 
 
+def test_malformed_manifests_and_files_outside_the_folder_are_refused(tmp_path, stub_sessions):
+    outside = tmp_path / "outside.onnx"
+    outside.write_bytes(b"layout")
+    cases = {
+        "parent": ({"layout__file": "../outside.onnx"}, "not a file name"),
+        "absolute": ({"layout__file": str(outside)}, "not a file name"),
+        "type": ({"reader": "reader.onnx"}, "not an object"),
+        "classes": ({"reader__classes": 3}, "wrong type"),
+        "names": ({"reader__classes": [1, 2, 3]}, "not all names"),
+        "sha": ({"layout__sha256": None}, "wrong type"),
+    }
+    for name, (change, words) in cases.items():
+        with pytest.raises(infer.ModelsError, match=words):
+            infer.load(models_folder(tmp_path / name, **change))
+    folder = models_folder(tmp_path / "link")
+    (folder / "layout.onnx").unlink()
+    (folder / "layout.onnx").symlink_to(outside)
+    with pytest.raises(infer.ModelsError, match="out of the folder"):
+        infer.load(folder)
+    (tmp_path / "list").mkdir()
+    (tmp_path / "list" / "manifest.json").write_text("[1]")
+    with pytest.raises(infer.ModelsError, match="not a manifest"):
+        infer.load(tmp_path / "list")
+
+
+def test_a_graph_other_than_the_one_to_many_head_is_refused(tmp_path, stub_sessions):
+    folder = models_folder(tmp_path)
+    for graph, words in (
+        ({"out_shape": [1, 300, 6]}, "outputs"),  # an end-to-end table
+        ({"meta": {"end2end": "True"}}, "end2end"),
+        ({"meta": {"stride": "16"}}, "stride"),
+    ):
+        stub_sessions["reader_graph"] = graph
+        with pytest.raises(infer.ModelsError, match=words):
+            infer.load(folder)
+    stub_sessions["reader_graph"] = {"meta": {"names": "{0: 'a',"}}
+    with pytest.raises(infer.ModelsError, match="unreadable"):
+        infer.load(folder)
+
+
 def page_with_staff(width=1600, height=900, space=10):
     """A white page with one five-line staff from x 100 to 1500, top line at y 300."""
     page = np.full((height, width), 255, np.uint8)
@@ -177,9 +229,9 @@ def page_with_staff(width=1600, height=900, space=10):
 
 
 def test_layout_boxes_come_back_in_page_pixels(tmp_path, stub_sessions):
-    def layout_fn(x):
-        out = raw([(60, 40, 100, 40, 1, 0.9), (2.5, 2.5, 5, 5, 0, 0.05)], len(LAYOUT_NAMES))
-        return out  # a staff, and a box below the score threshold
+    def layout_fn(x):  # a staff, a box below 0.1, a barline at 0.15
+        boxes = [(60, 40, 100, 40, 1, 0.9), (2.5, 2.5, 5, 5, 0, 0.05), (300, 300, 20, 20, 2, 0.15)]
+        return raw(boxes, len(LAYOUT_NAMES))
 
     stub_sessions["layout_fn"] = layout_fn
     models = infer.load(models_folder(tmp_path))
@@ -189,7 +241,7 @@ def test_layout_boxes_come_back_in_page_pixels(tmp_path, stub_sessions):
     k = lp.scale_for(page.width, page.height, 10.0)
     assert x.dtype == np.float32 and x.shape[2] % 32 == 0 and x.shape[3] % 32 == 0
     assert x.shape[3] == -(-round(page.width * k) // 32) * 32
-    assert space == 10.0 and len(boxes) == 1 and boxes[0]["cls"] == "staff"
+    assert space == 10.0 and [b["cls"] for b in boxes] == ["staff", "barline"]
     sx = page.width / round(page.width * k)
     sy = page.height / round(page.height * k)
     assert boxes[0]["box"] == pytest.approx([10 * sx, 20 * sy, 110 * sx, 60 * sy])
@@ -227,8 +279,9 @@ def test_reader_windows_are_batched_decoded_and_mapped_to_the_page(tmp_path, stu
     first = dets[0]
     assert first["score"] == 0.8 and first["staff"] == 0
     x0, y0, x1, y1 = first["box"]
-    assert ((x0 + x1) / 2 - 100) * strip.scale == pytest.approx(200, abs=0.6)
-    assert (y0 + y1) / 2 == pytest.approx(300, abs=0.6)  # on the top line
+    # the padding is undone exactly: strip column 200, row 160 (the top line, y 300)
+    assert ((x0 + x1) / 2 - 100) * strip.scale == pytest.approx(200, abs=0.01)
+    assert (y0 + y1) / 2 == pytest.approx(300, abs=0.01)
 
 
 # ---------------------------------------------------------------- imports
@@ -327,3 +380,75 @@ def test_cores_on_macos_run_no_program(monkeypatch):
     monkeypatch.setattr(infer.os, "cpu_count", lambda: 10)
     monkeypatch.setattr(subprocess, "run", no_program)
     assert infer.cores() == 10
+
+
+def test_padding_offsets_are_undone_exactly():
+    window = np.zeros((rp.STRIP_HEIGHT, 1000), np.uint8)
+    _, left, top = rp.pad_window(window)
+    assert (left, top) == (140, 8)
+    rows = np.array([[left + 200, top + 150, left + 220, top + 170, 0.9, 1]], np.float32)
+    (back,) = rp.unpad([rows], [(left, top)])
+    assert back[0, :4].tolist() == [200, 150, 220, 170]
+
+
+def test_the_score_threshold_is_strict_at_0_1():
+    at = np.float32(lp.SCORE_MIN)
+    above = np.nextafter(at, np.float32(1))
+    pred = raw([(10, 10, 4, 4, 0, at), (50, 10, 4, 4, 0, above)], 1)
+    (rows,) = decode.nms_rows(pred, lp.SCORE_MIN, 0.7, 300)
+    assert rows[:, 4].tolist() == [above]
+
+
+def test_sessions_are_capped_at_eight_threads_and_never_fall_back(monkeypatch, tmp_path):
+    import types
+
+    made = {}
+
+    class Options:
+        pass
+
+    class Session:
+        def __init__(self, path, opts, providers):
+            made.update(opts=opts, providers=providers, fallback=True)
+
+        def get_providers(self):
+            return made["providers"]
+
+        def disable_fallback(self):
+            made["fallback"] = False
+
+    fake = types.SimpleNamespace(
+        SessionOptions=Options,
+        InferenceSession=Session,
+        get_available_providers=lambda: ["CPUExecutionProvider"],
+    )
+    monkeypatch.setitem(sys.modules, "onnxruntime", fake)
+    infer.session(tmp_path / "x.onnx", 96, "cpu")
+    assert made["opts"].intra_op_num_threads == 8 and made["fallback"] is False
+    assert made["opts"].enable_cpu_mem_arena is False
+    assert infer.thread_count(None) == min(infer.cores(), 8) and infer.thread_count(3) == 3
+
+
+def test_opencv_gets_the_same_thread_cap(tmp_path, stub_sessions, monkeypatch):
+    import cv2
+
+    seen = []
+    monkeypatch.setattr(cv2, "setNumThreads", seen.append)
+    infer.load(models_folder(tmp_path), threads=96)
+    assert seen == [8]
+
+
+def test_the_provider_check_needs_kernels_on_the_provider():
+    from scorista.infer.compare import node_share, provider_ran
+
+    cpu, coreml = "CPUExecutionProvider", "CoreMLExecutionProvider"
+    events = [
+        {"cat": "Node", "name": "a_kernel_time", "dur": 5, "args": {"provider": cpu}},
+        {"cat": "Node", "name": "a_fence_before", "dur": 1, "args": {"provider": coreml}},
+        {"cat": "Session", "name": "model_run", "dur": 9},
+        {"cat": "Node", "name": "CoreML_0_kernel_time", "dur": 7, "args": {"provider": coreml}},
+    ]
+    share = node_share(events)
+    assert share == {cpu: {"kernels": 1, "us": 5}, coreml: {"kernels": 1, "us": 7}}
+    assert provider_ran(share, coreml)
+    assert not provider_ran(node_share(events[:3]), coreml)
