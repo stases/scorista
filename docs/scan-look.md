@@ -8,6 +8,8 @@ The real scans are bilevel pages of heavily engraved editions: staff lines about
 
 With both, staff lines, stems, barlines, beams, slurs (middle and ends), black share, line-thickness variation, skew, fan and bend all land within the real ranges. Small counters (a flat's hole, a half notehead's inside) survive the damage (129% of the undamaged page's count: closed gaps add new small enclosures). A small classifier that tells real patches from rendered ones is given below with its uncertainty. Beams stacked in a group remain too close together, which no Verovio option changes.
 
+The presets `engraved_inked_full` and `engraved_inked_low` add three print effects found later by the failure study: regional inking, joint fill and edge bumps (section "The inked presets").
+
 The damage runs on a fast path (`apply_fast`): OpenCV on uint8, one remap for all geometry, and any region of a page computed on its own; it matches the reference path within a stated tolerance (`tests/damage/test_fast.py`).
 
 ## Terms
@@ -151,6 +153,34 @@ Six pairs in `$SCORISTA_LOGS/m1-scan-look/` (`full_*.png`, `low_*.png`; left rea
 - Text is in a different face (Times italic against the editions' engraved italics).
 - Staff lines now vary in thickness, but break less often than the real ones (0.03 against 0.64 breaks per 100 sp).
 - The renders hold more empty staff per page than the dense Eulenburg miniature score.
+
+## The inked presets
+
+Added 2026-12-05. The failure study (`docs/failures/03-new-degradations.md`) found three print effects that the engraved presets lack and that moved rendered patches measurably closer to the scans: ink squeezed into the corners where strokes meet, regions printed pale or heavy, and bumpy stroke edges at a medium scale. They are three new steps of the damage library and two new presets, `engraved_inked_full` and `engraved_inked_low`. Each is its engraved preset with the same draws (so a seed gives the same base recipe, and `engraved_full` and `engraved_low` are unchanged bit for bit; checked by hashing the outputs of both presets, reference and fast path, before and after the change), plus regional inking on a page with probability 0.6, joint fill with 0.7 and edge bumps with 0.5, the probabilities of the study's training recipe. Line wobble, pinholes, coarse-grid aliasing, hairs, line breaks and glyph jitter are not ported: the study measured them as harmful or of no value.
+
+Regional inking (`RegionalInk`) multiplies the ink darkness of the clean page (255 minus grey) by exp(sigma z), where z is a smooth field of unit standard deviation clipped at three, before the print blur and threshold. Paper stays white and nothing gets darker than black, so at the threshold a pale region loses thin strokes and the edges of thick ones, and a heavy region swells. Sigma is drawn from 0.15-0.5 and the correlation length from the study's 3-15 staff spaces.
+
+Joint fill (`JointFill`) runs after the print threshold and the ink spread, before the holes and specks. It finds horizontal strokes and vertical strokes (openings with lines 1.2 staff spaces long) and blobs (an opening with a disc 0.22 spaces in radius, minus the strokes), and keeps a closing with a disc of the drawn radius only where two different kinds lie within that radius, in a share of the page drawn from 0.6-1.0 (patches 1-4 spaces across in the study's units). The radius is drawn from 0.10-0.25 staff spaces. Edge bumps (`EdgeBumps`) follow it: every edge moves out or in by sigma z through the distance to the edge, with sigma 0.01-0.025 staff spaces and correlation 0.15-0.4 spaces. The study measured the stronger version (0.02-0.05 spaces) as harmful, so the range is fixed in `INKED` and a test keeps every sampled value within it.
+
+The study's smooth fields were cubic interpolations of normals on a lattice; the library's field (`smooth_noise`, the field-noise texture read on a coarse grid for large scales) is white noise blurred by a Gaussian. A Gaussian scale of 0.39 times the lattice spacing has the same distance at which the correlation falls to one half (measured on 20 and 8 fields), so the study's lengths are multiplied by `LATTICE` = 0.39. Two choices differ from the study's prototype. Blobs exclude the strokes: at 30 px per staff space a beam 0.5 spaces thick passes the blob opening, so in the prototype every beam met itself and joint fill closed every gap between stacked beams and between a beam and a staff line, against the study's own rule that two parallel beams away from a stem stay apart. And the test for "within the radius of two kinds" uses a square rather than a disc (the closing itself keeps the disc), which halves the cost. Neither change was measured with the study's realism or reader probes.
+
+Labels do not move: the steps act on pixels only, and every label maps to the same box as without them (tested). For the envelope, regional inking adds nothing to `Recipe.ink_margin` (darkness stays between paper and black, and paper stays white, which is all the tail bound uses), joint fill adds its radius (a closing adds ink only within its radius of ink) and edge bumps add three sigma (the clip of the field); all three are bounded only where no blur or noise is pending, which is where the presets put them, and the margin is infinite elsewhere. The envelopes widen accordingly: over 20 seeds with all three steps on, 0.39-0.59 staff spaces per side on a page and 0.42-0.66 on a strip for `engraved_inked_full` (0.18-0.34 for the same seeds without the steps), 0.48-0.71 for `engraved_inked_low` (0.27-0.43). Tests in `tests/damage/test_inked.py` check that each shape's damaged ink lies in its envelope, that all ink of a drawing with meeting shapes lies in some envelope (20 seeds, and the strongest strengths), and the same on the rendered stress page; that the fast path stays within the tolerance above; and that a region equals that window of the whole page exactly.
+
+Milliseconds on one CPU core (ivi-cn001, one Slurm CPU, `OMP_NUM_THREADS=1`), the stress page (2480 x 3507) and a 400 x 1280 strip of it at 30 px per staff space, median of 9 runs (5 for whole pages with the fast path), noise textures warm; each step alone on the input it gets in the preset (`scripts/scan_look/time_inked.py`):
+
+| | strip | page |
+|---|---|---|
+| regional inking (sigma 0.33, scale 9 sp in the study's units) | 1.3 | 34 |
+| joint fill, radius 0.175 sp | 6.7 | 133 |
+| joint fill, radius 0.25 sp | 8.0 | 156 |
+| edge bumps, sigma 0.0175 sp | 3.8 | 129 |
+| edge bumps, sigma 0.025 sp | 7.3 | |
+| `engraved_full` / `engraved_inked_full`, all three steps on, fast path | 20.8 / 31.8 | 154 / 434 |
+| `engraved_low` / `engraved_inked_low`, all three steps on, fast path | 7.8 / 21.1 | 91 / 402 |
+
+Every step stays under 10 ms per strip. The whole-page time of the inked presets is about three times that of the engraved ones; joint fill and edge bumps are morphology on the whole page at its input resolution, so they scale with pixels. A noise texture not yet in the cache costs tens of milliseconds once per scale (scales are rounded to 0.25 px, and large ones are read from a few small textures).
+
+By eye (six regions of three validation scores next to real crops, `$SCORISTA_LOGS/m1-damage-new/`): joint fill gives the white windows between ledger lines, stems and beams the rounded corners of the scans and fuses ledger lines into combs as in `H17b_ledger_lines`; it fills clefs where they cross the lines. What does not look right: it also glues a staccato dot to its notehead when the dot sits within the radius of the stem's end, which the scans do not do; between stacked beams that Verovio sets 0.14 spaces apart it fills the narrow windows next to stems into slabs (the beams are too close in the renders, an open point below); and at its strongest regional inking makes whole stretches of staff lines vanish for a bar or two (sigma 0.42, one page of six), stronger than the dashed pale regions of the scans. Edge bumps are barely visible at these strengths: at 31 px per space three sigma is 0.9-2.3 px, so they move edges by one or two pixels in places.
 
 ## Reproduce
 
