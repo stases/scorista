@@ -275,7 +275,7 @@ def test_note_without_notehead_or_pitch_raises():
     f = files()
     pages = [truth_input.prepare(*(f[k] for k in truth_input.FILES))]
     note = pages[0][1]["cells"][0]["events"][0]["notes"][0]
-    note["marks"] = []
+    note["head"] = note["position"] = None
     with pytest.raises(StitchError):
         build_score(copy.deepcopy(pages), "trio")
 
@@ -311,3 +311,20 @@ def test_page_from_the_middle_of_a_score():
     score = build(f)
     assert [x["kind"] for x in score["flags"]] == ["time"]
     assert notes(score, "P1", 0)[0][1:4] == ("D", 0, 5)
+
+
+@pytest.mark.parametrize("blind", [False, True])
+def test_from_events_alone(blind):
+    """Pages given as (layout, events, text): signs, staff positions, printed accidentals
+    and curve spans as the assembler writes them. Pitches, ties and every clef, key and time
+    change come out as from the marks; hairpins are not read, which a flag says."""
+    pages = truth_input.score_input(FIXTURE, symbols=False, blind_layout=blind)
+    assert all(len(p) == 3 for p in pages)
+    got = build_score(pages, "trio")
+    want = formats.load(FIXTURE / "score.json")
+    gm = {(m["part"], m["bar"]): m for m in got["measures"]}
+    for m in want["measures"]:
+        assert strip(gm[(m["part"], m["bar"])]) == strip(m), (m["part"], m["bar"])
+        assert gm[(m["part"], m["bar"])]["changes"] == m["changes"]
+    assert [s["kind"] for s in got["spans"]] == ["slur"]
+    assert [x["kind"] for x in got["flags"]] == ["no symbols"]

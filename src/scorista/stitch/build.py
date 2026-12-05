@@ -72,6 +72,7 @@ class Ev:
     stem_x: float | None
     box: list | None  # extent of its noteheads and stem
     marks: list
+    beams: list = field(default_factory=list)  # as the events give them (pages without symbols)
     notes: list = field(default_factory=list)
 
     @property
@@ -85,6 +86,7 @@ class Nt:
     tie_hint: bool  # the events mark a tie starting here
     ev: Ev
     head: dict | None
+    position: int | None  # staff position of the notehead; None for a pitch the events give
     d: int  # diatonic number of the written pitch
     printed: int | None  # alteration of a printed accidental
     alter: int = 0
@@ -98,23 +100,26 @@ class Page:
     k: int
     layout: dict
     events: dict
-    text: dict
-    symbols: dict
+    text: dict | None
+    symbols: dict | None = None
     idx: LayoutIndex = field(init=False)
 
     def __post_init__(self):
         self.idx = LayoutIndex(self.layout)
-        self.staves = mk.by_staff(self.layout, self.symbols)
-        self.marks = {m["id"]: m for m in self.symbols["marks"]}
-        self.cell_events = {c["cell"]: c["events"] for c in self.events["cells"]}
+        self.staves = mk.by_staff(self.layout, self.symbols or {"marks": []})
+        self.marks = {m["id"]: m for m in (self.symbols or {"marks": []})["marks"]}
+        cells = self.events["cells"]
+        self.cell_events = {c["cell"]: c["events"] for c in cells}
+        self.cell_signs = {c["cell"]: c.get("signs") or [] for c in cells}
+        self.cell_spans = {c["cell"]: c.get("spans") or [] for c in cells}
         self.linked = {
             mid
-            for c in self.events["cells"]
+            for c in cells
             for e in c["events"]
-            for mid in [*e.get("marks", []), *(m for n in e["notes"] for m in n.get("marks", []))]
+            for mid in [*e.get("marks", []), *(m for n in e["notes"] for m in _note_marks(n))]
         }
         unknown = self.linked - set(self.marks)
-        if unknown:
+        if self.symbols is not None and unknown:
             raise StitchError(f"page {self.k + 1}: events point at unknown marks {sorted(unknown)}")
         blocks = self.text["blocks"] if self.text is not None else []
         roles = {b["block"]: (b["string"], b["role"]) for b in blocks}
@@ -122,8 +127,12 @@ class Page:
 
 
 def build_score(pages, score_id: str = "document") -> dict:
-    """score.json of a document from its pages, each (layout, events, text, symbols)."""
-    return _Builder([Page(k, *p) for k, p in enumerate(pages)], score_id).run()
+    """score.json of a document from its pages, each (layout, events, text) or (layout,
+    events, text, symbols); text may be None."""
+    pages = [Page(k, *p) for k, p in enumerate(pages)]
+    if len({p.symbols is None for p in pages}) > 1:
+        raise StitchError("some pages come with their symbols and some without")
+    return _Builder(pages, score_id).run()
 
 
 class _Builder:
@@ -146,6 +155,7 @@ class _Builder:
         self.bars: dict = {}  # bar index -> {"repeat_start", "right"}
         self.staff_heads: dict = {}  # (page k, staff id) -> [Nt with a notehead]
         self.given: dict = {}  # page k -> notes whose pitch the events give
+        self.notes: dict = {}  # (page k, note id in events.json) -> Nt
 
     def flag(self, kind: str, detail: str, part: str | None = None, bar: int | None = None):
         self.flags.append({"kind": kind, "part": part, "bar": bar, "detail": detail})
@@ -155,7 +165,15 @@ class _Builder:
         for page, system in self.systems:
             self._read_system(page, system)
         self._fill_and_change()
-        self._curves()
+        if self.pages and self.pages[0].symbols is None:
+            self._event_spans()
+            self.flag(
+                "no symbols",
+                "without the pages' symbols, hairpins, octave lines and "
+                "volta brackets are not read and directions are placed by x alone",
+            )
+        else:
+            self._curves()
         self._ties_from_events()
         self._alterations()
         self._lines()
@@ -202,6 +220,8 @@ class _Builder:
                 for cid in p.idx.staff_cells.get(st["id"], []):
                     count = p.idx.cells[cid]["bar"]["count"]
                     printed = mk.multirest_count(sm, [m for m in sm.marks if m["cell"] == cid])
+                    whole = [e.get("whole_bars") or 1 for e in p.cell_events.get(cid, [])]
+                    printed = printed or (max(whole) if max(whole, default=1) > 1 else None)
                     if printed is not None and count not in (1, printed):
                         self.flag(
                             "multi-bar rest", f"cell {cid}: layout {count}, printed {printed}"
@@ -242,18 +262,30 @@ class _Builder:
             cells = page.idx.staff_cells.get(st["id"], [])
             if not cells:
                 raise StitchError(f"page {page.k + 1} staff {st['id']} has no cells")
-            first = [
-                s
-                for s in mk.signs(
-                    page.staves[st["id"]], self._cell_marks(page, st, cells[0]), page.linked
-                )
-                if s[1] == "clef"
-            ]
-            starts[st["id"]] = first[0][2] if first else None
+            first = [s for s in self._signs(page, st, cells[0], []) if s[2] == "clef"]
+            starts[st["id"]] = first[0][3] if first else None
         self._map_parts(page, system, starts)
         for st in system["staves"]:
             for j, cid in enumerate(page.idx.staff_cells[st["id"]]):
                 self._read_cell(page, st, cid, j == 0)
+
+    def _signs(self, page: Page, staff: dict, cid: str, evs: list) -> list:
+        """(onset, x, kind, value) of the clefs, keys and time signatures of a cell: read from
+        the marks, each at the onset of the first event right of it, or as the events give
+        them (x None) on a page without symbols."""
+        if page.symbols is None:
+            return [
+                (Fraction(s["onset"]), None, s["kind"], s["value"])
+                for s in page.cell_signs.get(cid, [])
+            ]
+        end = _end_of(evs)
+        out = []
+        for x, kind, value in mk.signs(
+            page.staves[staff["id"]], self._cell_marks(page, staff, cid), page.linked
+        ):
+            after = [ev.onset for ev in evs if ev.x is not None and ev.x > x]
+            out.append((min(after, default=end), x, kind, value))
+        return out
 
     def _cell_marks(self, page: Page, staff: dict, cid: str) -> list:
         """The cell's marks, and those of the stretch before it that belongs to no cell: the
@@ -273,7 +305,6 @@ class _Builder:
     def _read_cell(self, page: Page, staff: dict, cid: str, system_start: bool) -> None:
         part = self.staff_part[(page.k, staff["id"])]
         bar, count = self.cell_bar[(page.k, cid)]
-        sm = page.staves[staff["id"]]
         evs = [self._event(page, staff, cid, e, part, bar) for e in page.cell_events.get(cid, [])]
         if not evs:
             self.flag(
@@ -283,11 +314,7 @@ class _Builder:
                 bar,
             )
             evs = [self._rest(part, bar, None, page.k, staff["id"], cid)]
-        end = max(ev.end for ev in evs)
-        signs = []
-        for x, kind, value in mk.signs(sm, self._cell_marks(page, staff, cid), page.linked):
-            after = [ev.onset for ev in evs if ev.x is not None and ev.x > x]
-            signs.append((min(after, default=end), x, kind, value))
+        signs = self._signs(page, staff, cid, evs)
         if system_start:
             if not any(s[2] == "clef" and s[0] == 0 for s in signs):
                 self.flag(
@@ -302,18 +329,21 @@ class _Builder:
             if kind == "time":
                 if self.bar_time.setdefault(bar, value) != value:
                     self.flag("time", f"bar {bar}: {value} and {self.bar_time[bar]}", part, bar)
-        clefs = [(x, v) for _, x, kind, v in signs if kind == "clef"]
+        clefs = [(o, x, v) for o, x, kind, v in signs if kind == "clef"]
         for ev in evs:
             for nt in ev.notes:
-                if nt.head is None:
+                if nt.position is None:
                     continue
-                cx = [v for x, v in clefs if x < nt.head["box"][0]]
+                if nt.head is not None and all(x is not None for _, x, _ in clefs):
+                    cx = [v for _, x, v in clefs if x < nt.head["box"][0]]
+                else:
+                    cx = [v for o, _, v in clefs if o <= ev.onset and o < _end_of(evs)]
                 clef = cx[-1] if cx else self.clef.get(part)
                 if clef is None:
                     raise StitchError(f"page {page.k + 1} cell {cid}: a note before any clef")
-                nt.d = diatonic(clef, nt.head["position"])
+                nt.d = diatonic(clef, nt.position)
         if clefs:
-            self.clef[part] = clefs[-1][1]
+            self.clef[part] = clefs[-1][2]
         self.cell_evs[(page.k, cid)] = evs
         measure_signs = [(onset, kind, value) for onset, _, kind, value in signs]
         if count == 1:
@@ -340,8 +370,8 @@ class _Builder:
     def _event(self, page, staff, cid, e, part, bar) -> Ev:
         out = {k: e[k] for k in ("id", "kind", "onset", "duration", "voice", "grace", "visible")}
         out["notes"], out["articulations"] = [], list(e["articulations"])
-        own = [page.marks[m] for m in e.get("marks", [])]
-        heads = [page.marks[m] for n in e["notes"] for m in n.get("marks", [])]
+        own = [page.marks[m] for m in e.get("marks", []) if m in page.marks]
+        heads = [page.marks[m] for n in e["notes"] for m in _note_marks(n) if m in page.marks]
         drawn = [m for m in own + heads if family(m["cls"]) in ("notehead", "rest")]
         stems = [m for m in own if m["cls"] == "stem"]
         ev = Ev(
@@ -359,9 +389,10 @@ class _Builder:
             stem_x=stems[0]["geometry"]["segments"][0][0][0] if stems else None,
             box=_union([m["box"] for m in drawn + stems]),
             marks=[m["id"] for m in own],
+            beams=list(e.get("beams") or []),
         )
         for n in e["notes"]:
-            nmarks = [page.marks[m] for m in n.get("marks", [])]
+            nmarks = [page.marks[m] for m in _note_marks(n) if m in page.marks]
             head = [m for m in nmarks if family(m["cls"]) == "notehead"]
             acc = [m for m in nmarks if family(m["cls"]) == "accidental"]
             if len(head) > 1 or len(acc) > 1:
@@ -369,14 +400,32 @@ class _Builder:
                     f"page {page.k + 1} note {n['id']}: {len(head)} noteheads, "
                     f"{len(acc)} accidentals"
                 )
-            if head:
-                d, printed = 0, accidental_alter(acc[0]["cls"]) if acc else None
-            elif "step" in n:
+            position = head[0]["position"] if head else n.get("position")
+            if position is not None:
+                d = 0
+                if acc:
+                    printed = accidental_alter(acc[0]["cls"])
+                elif n.get("accidental") is not None:
+                    if n["accidental"] not in NAME_ALTERS:
+                        raise StitchError(f"note {n['id']}: accidental {n['accidental']!r}")
+                    printed = NAME_ALTERS[n["accidental"]]
+                else:
+                    printed = None
+            elif n.get("step") is not None:
                 d, printed = n["octave"] * 7 + "CDEFGAB".index(n["step"]), n["alter"]
                 self.given[page.k] = self.given.get(page.k, 0) + 1
             else:
                 raise StitchError(f"page {page.k + 1} note {n['id']} has no notehead and no pitch")
-            nt = Nt(n["id"], bool(n.get("tie", False)), ev, head[0] if head else None, d, printed)
+            nt = Nt(
+                n["id"],
+                bool(n.get("tie", False)),
+                ev,
+                head[0] if head else None,
+                position,
+                d,
+                printed,
+            )
+            self.notes[(page.k, n["id"])] = nt
             ev.notes.append(nt)
             if head:
                 self.staff_heads.setdefault((page.k, staff["id"]), []).append(nt)
@@ -538,7 +587,7 @@ class _Builder:
                 waiting = pending.pop(part, [])
                 for (a, p0, last, _), c in self._pair_open(waiting, lefts, page, sm):
                     if c is None:
-                        self._unresolved(a, last, part)
+                        self._unresolved(a, f"curve {last['id']}", part)
                     elif "right" in c["open"]:
                         here.setdefault(part, []).append((a, p0, c, sm))
                     else:
@@ -559,7 +608,91 @@ class _Builder:
             pending = here
         for part, waiting in pending.items():
             for a, _, last, _ in waiting:
-                self._unresolved(a, last, part)
+                self._unresolved(a, f"curve {last['id']}", part)
+
+    def _event_spans(self) -> None:
+        """Ties and slurs as the events give them (cell `spans`) on pages without symbols. A
+        curve that leaves a system joins the first left-open curve of the next system that
+        shows its part, a tie first with a tie to a note of the same written step."""
+        pending: dict = {}  # part -> [(start note or None, kind)]
+        for page, system in self.systems:
+            here: dict = {}
+            for st in system["staves"]:
+                part = self.staff_part[(page.k, st["id"])]
+                spans = [
+                    sp for cid in page.idx.staff_cells[st["id"]] for sp in page.cell_spans[cid]
+                ]
+                note = {
+                    sp["mark"]: [
+                        self.notes.get((page.k, sp[k])) if sp[k] else None for k in ("start", "end")
+                    ]
+                    for sp in spans
+                }
+                waiting = pending.pop(part, [])
+                for sp in [sp for sp in spans if "left" in sp["open"]]:
+                    b = note[sp["mark"]][1]
+                    pick = min(
+                        range(len(waiting)),
+                        key=lambda i: (
+                            waiting[i][1] != sp["kind"],
+                            not (b and waiting[i][0] and b.d == waiting[i][0].d),
+                            i,
+                        ),
+                        default=None,
+                    )
+                    if pick is None:
+                        self.flag(
+                            "curve",
+                            f"page {page.k + 1}: curve {sp['mark']} continues "
+                            "from no curve of the system before",
+                            part,
+                        )
+                        continue
+                    a, kind = waiting.pop(pick)
+                    if "right" in sp["open"]:
+                        here.setdefault(part, []).append((a, kind))
+                    else:
+                        self._join_kind(a, b, kind, part)
+                for a, _ in waiting:
+                    self._unresolved(a, "a curve", part)
+                for sp in spans:
+                    if "left" in sp["open"]:
+                        continue
+                    a, b = note[sp["mark"]]
+                    if "right" in sp["open"]:
+                        here.setdefault(part, []).append((a, sp["kind"]))
+                    else:
+                        self._join_kind(a, b, sp["kind"], part)
+            for part, waiting in pending.items():
+                here.setdefault(part, []).extend(waiting)
+            pending = here
+        for part, waiting in pending.items():
+            for a, _ in waiting:
+                self._unresolved(a, "a curve", part)
+
+    def _join_kind(self, a: Nt | None, b: Nt | None, kind: str, part: str) -> None:
+        """Join two notes by a curve the events call a tie or a slur; a tie between notes of
+        different steps, or not one after the other, is kept as a slur and flagged."""
+        if a is None or b is None or a.ev is b.ev:
+            self.flag(
+                "curve",
+                "a curve with an end at no note",
+                part,
+                (a or b).ev.bar if (a or b) else None,
+            )
+            return
+        if kind == "tie":
+            if a.d == b.d and self._consecutive(a, b) and not (a.tie_to or b.tied_from):
+                a.tie_to, b.tied_from = b, a
+                return
+            self.flag(
+                "tie",
+                f"a tie from note {a.src} does not join two notes of one step "
+                "one after the other; kept as a slur",
+                part,
+                a.ev.bar,
+            )
+        self.spans.append({"kind": "slur", "part": part, "start": a, "end": b})
 
     def _pair_open(self, waiting: list, lefts: list, page: Page, sm) -> list:
         """Pair curves open on the right of the system before with the curves open on the left
@@ -688,10 +821,10 @@ class _Builder:
             return
         self.spans.append({"kind": "slur", "part": part, "start": a, "end": b})
 
-    def _unresolved(self, a: Nt | None, c: dict, part: str) -> None:
+    def _unresolved(self, a: Nt | None, what: str, part: str) -> None:
         self.flag(
             "curve",
-            f"curve {c['id']} continues past the last system that shows its part",
+            f"{what} continues past the last system that shows its part",
             part,
             a.ev.bar if a else None,
         )
@@ -750,7 +883,7 @@ class _Builder:
                     ]
                     for nt in sorted(notes, key=lambda nt: (nt.printed is None, nt.d)):
                         tied = nt.tied_from
-                        if nt.head is None:
+                        if nt.position is None:
                             nt.alter = nt.printed
                         else:
                             nt.alter = acc.alter(nt.d, nt.printed, tied and tied.alter)
@@ -856,9 +989,7 @@ class _Builder:
                 part = self.staff_part[(page.k, staff)]
                 sm = page.staves[staff]
                 ref = t["box"][0] + (sm.space / 2 if role == "dynamic" else 0)
-                evs = [ev for ev in self.cell_evs[(page.k, cid)] if ev.x is not None]
-                ev = min(evs, key=lambda ev: abs(ev.x - ref), default=None)
-                bar, onset = (ev.bar, ev.onset) if ev else (self.cell_bar[(page.k, cid)][0], 0)
+                bar, onset = self._onset_at(page, cid, ref)
                 cx, cy = (t["box"][0] + t["box"][2]) / 2, (t["box"][1] + t["box"][3]) / 2
                 self.directions.setdefault((part, bar), []).append(
                     {
@@ -869,6 +1000,19 @@ class _Builder:
                         "block": t["id"],
                     }
                 )
+
+    def _onset_at(self, page: Page, cid: str, x: float) -> tuple:
+        """(bar, onset) of the event nearest to x in a cell; without the events' positions
+        (no symbols), the onset whose share of the bar is nearest to x's share of the cell."""
+        evs = self.cell_evs[(page.k, cid)]
+        placed = [ev for ev in evs if ev.x is not None]
+        if placed:
+            ev = min(placed, key=lambda ev: abs(ev.x - x))
+            return ev.bar, ev.onset
+        x0, x1 = page.idx.cell_x_range(cid)
+        at = _end_of(evs) * Fraction(max(0.0, min(1.0, (x - x0) / (x1 - x0)))).limit_denominator(64)
+        ev = min(evs, key=lambda ev: abs(ev.onset - at))
+        return ev.bar, ev.onset
 
     # ---- barlines -----------------------------------------------------------------------------
     def _barlines(self) -> None:
@@ -977,13 +1121,27 @@ class _Builder:
         """Beam values per event, from the events of each staff on its system (a beam may
         cross a barline)."""
         groups: dict = {}
-        for ev in self.events:
-            if ev.page >= 0:
-                groups.setdefault((ev.page, ev.staff), []).append(ev)
         out = {}
+        for ev in self.events:
+            if ev.page >= 0 and self.pages[ev.page].symbols is not None:
+                groups.setdefault((ev.page, ev.staff), []).append(ev)
+            else:
+                out[ev.id] = ev.beams
         for (k, _), evs in groups.items():
             out.update(mk.beam_values(evs, self.pages[k].marks))
         return out
+
+
+NAME_ALTERS = {v: k for k, v in MUSICXML_ACCIDENTAL.items()}
+
+
+def _note_marks(n: dict) -> list:
+    """The marks a note points at: its notehead (`head`) and any `marks`."""
+    return [m for m in [n.get("head"), *n.get("marks", [])] if m is not None]
+
+
+def _end_of(evs: list) -> Fraction:
+    return max((ev.end for ev in evs), default=Fraction(0))
 
 
 def _pitch_order(nt: Nt) -> tuple:
@@ -1017,7 +1175,7 @@ def _note(nt: Nt) -> dict:
         "tie": target is not None,
         "tie_to": target.id if isinstance(target, Nt) else target,
         "accidental": MUSICXML_ACCIDENTAL[nt.printed]
-        if nt.printed is not None and nt.head is not None
+        if nt.printed is not None and nt.position is not None
         else None,
     }
 

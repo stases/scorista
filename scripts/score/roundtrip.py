@@ -99,9 +99,10 @@ def compare_bar(src: list, got: list) -> tuple[int, list]:
     return matched, diffs
 
 
-def check_score(score_dir: Path, mxl: Path, blind: bool) -> dict:
+def check_score(score_dir: Path, mxl: Path, blind: bool, symbols: bool = True) -> dict:
     t0 = time.time()
-    score = build_score(truth_input.score_input(score_dir, blind_layout=blind), score_dir.name)
+    pages = truth_input.score_input(score_dir, symbols=symbols, blind_layout=blind)
+    score = build_score(pages, score_dir.name)
     xml = musicxml(score)
     xsd = checks.xsd_problems(xml)
     n_vrv, vrv = checks.verovio_counts(xml)
@@ -179,6 +180,7 @@ def main(argv=None) -> int:
     ap.add_argument("--split", default="render_validation")
     ap.add_argument("--scores", nargs="*", help="score ids (default: every score of the split)")
     ap.add_argument("--blind", action="store_true", help="drop parts and bar numbers of layouts")
+    ap.add_argument("--no-symbols", action="store_true", help="pages as (layout, events, text)")
     ap.add_argument("--json", type=Path, required=True)
     args = ap.parse_args(argv)
     result, total = {}, Counter()
@@ -189,7 +191,9 @@ def main(argv=None) -> int:
             continue
         score_dir = variants[0].parent
         try:
-            r = check_score(score_dir, args.set / sid / f"{sid}.mxl", args.blind)
+            r = check_score(
+                score_dir, args.set / sid / f"{sid}.mxl", args.blind, not args.no_symbols
+            )
         except Exception as exc:  # report and go on with the next score
             r = {"error": f"{type(exc).__name__}: {exc}"}
         result[sid] = r

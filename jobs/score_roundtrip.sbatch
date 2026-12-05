@@ -2,8 +2,8 @@
 # Round trip of the stitcher and the MusicXML writer on a rendered set: ground-truth input,
 # MusicXML out, compared with each score's original MusicXML (scripts/score/roundtrip.py).
 # Submit from the repository root:
-#   sbatch -o "$SCORISTA_LOGS/%x-%j.out" jobs/score_roundtrip.sbatch [split] [--blind]
-# The report goes to $SCORISTA_DATA/derived/score_roundtrip/<set>-<split>[-blind].json.
+#   sbatch -o "$SCORISTA_LOGS/%x-%j.out" jobs/score_roundtrip.sbatch [split] [--blind] [--no-symbols]
+# The report goes to $SCORISTA_DATA/derived/score_roundtrip/<set>-<split>[-blind][-no-symbols].json.
 #SBATCH -J scorista-score-roundtrip
 #SBATCH -p delta
 #SBATCH -A deltausers
@@ -22,7 +22,7 @@ SPLIT=${1:-render_validation}
 shift || true
 OUT="$SCORISTA_DATA/derived/score_roundtrip"
 mkdir -p "$OUT"
-NAME="$SET-$SPLIT$([[ "${1:-}" == --blind ]] && echo -blind || true)"
+NAME="$SET-$SPLIT$(echo "$@" | tr -d ' ' | sed 's/--/-/g')"
 echo "host $(hostname), commit $(git rev-parse --short HEAD)"
 "$HOME/.local/bin/uv" run --locked python scripts/score/roundtrip.py \
   "$SCORISTA_DATA/rendered/$SET" --split "$SPLIT" --json "$OUT/$NAME.json" "$@" 2> "$OUT/$NAME.stderr"
