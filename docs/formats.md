@@ -412,7 +412,8 @@ The assembler's output: per cell, the notes and rests it reads from the cell's m
 | Field | Type | Meaning |
 |---|---|---|
 | header | | `format` `"scorista-events"`, `version`, `page`, `kind`, `producer`, `edited_by` |
-| `cells` | list of `{cell, events, signs, spans}` | In layout.json's cell order, each cell at most once; in ground truth every cell, each with at least one event. The assembler lists every cell, an empty one with no events. `signs` and `spans` (M2) are absent from ground truth. |
+| `cells` | list of `{cell, length, events, signs, spans}` | In layout.json's cell order, each cell at most once; in ground truth every cell, each with at least one event. The assembler lists every cell, an empty one with no events. `length`, `signs` and `spans` (M2) are absent from ground truth. |
+| `length` (M2) | fraction or null | The length the assembler expects the bar to have, in whole notes: what the other staves of the bar agree on, a shorter length they all share (a pickup or an incomplete bar), the time signature printed on the page, or the page's usual bar length (`docs/assembly.md`); null when the page shows none. Shorter than the time signature in force marks a pickup or an incomplete bar for the score stage. |
 
 | Event field | Type | Meaning |
 |---|---|---|

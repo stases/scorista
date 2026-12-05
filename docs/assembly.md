@@ -64,7 +64,37 @@ Each curve is attached at both ends. A tie starts at the right side of its head 
 
 `python -m scorista.assemble.measure` (job `jobs/assembly_measure.sbatch`) runs assembly and checks on rendered pages with the ground-truth layout and marks, and compares each cell with the ground-truth events: kind, onset, duration, voice up to renaming, grace, the staff positions of the notes (a truth note's position is its notehead's, joined through truth.json), tie starts, and articulations as sets. Pitch, the new M2 fields, signs and spans are not compared. Events the score hides are left out of the truth; cells that hold any are counted apart. `--damage delete|shift|relabel --rate r` first deletes each mark with probability r, shifts it by up to half a space in x and y (a notehead's position measured again), or relabels it to another class of its family.
 
-Results on the 595 render_validation pages of `m1-quartets-v2` are in the final report of the task and in the job's `summary.json`; development used 150 random render_train pages.
+Development used random render_train pages (150, then 400). Results on all 595 render_validation pages of `m1-quartets-v2` (18 scores, 47,196 cells), commit aaf0df5, job 316712:
+
+| Measure | Value |
+|---|---|
+| Cells exact, all | 46,642 of 47,196 (98.83%) |
+| Cells exact, one voice | 46,515 of 46,993 (98.98%) |
+| Cells exact, one voice, not counting the 185 cells whose ground truth holds an articulation the page does not print | 99.37% |
+| Cells exact, two or more voices | 127 of 203 (62.6%); 106 of 147 (72.1%) without hidden events |
+| Notes with the right onset and duration | 170,892 of 171,808 (99.47%) |
+| Cells flagged although read right (false alarms) | 471 of 46,642 (1.0%), 374 of them `repaired` |
+| Cells read wrong and flagged | 170 of 554 (31%) |
+
+Remaining mismatches, by first category: articulation in the ground truth without a mark on the page 185; tie read as slur or the reverse 124 (ties drawn from the centre of close notes, open fragments); tuplet duration 71 (tuplets with a rest outside the beam, numbers over long beams); hidden events 44; dotted duration 44 (dots after a flag, dots of small rests); notes grouped differently 30 (two whole notes of two voices in one column read as a chord); onset 27 (two voices); articulation placement 18; other durations 7; fingered tremolo 4. Three crops per category were looked at.
+
+Damaged marks (same pages; a cell is damaged when one of its marks is):
+
+| Damage | Cells exact | Damaged cells read wrong | of those flagged | silent, of which by damage no check can see |
+|---|---|---|---|---|
+| delete 1% | 90.4% | 4,057 | 90.3% | 393, 329 |
+| delete 3% | 76.8% | 10,611 | 90.0% | 1,059, 827 |
+| delete 10% | 48.6% | 23,982 | 91.2% | 2,121, 1,603 |
+| shift 1% | 95.0% | 1,915 | 88.6% | 218, 14 |
+| shift 3% | 88.0% | 5,333 | 90.0% | 531, 80 |
+| shift 10% | 70.3% | 13,820 | 91.9% | 1,126, 422 |
+| relabel 1% | 94.8% | 1,916 | 82.9% | 328, 311 |
+| relabel 3% | 87.8% | 5,304 | 85.4% | 773, 715 |
+| relabel 10% | 66.5% | 15,488 | 87.8% | 1,885, 1,633 |
+
+"No check can see" counts lost or relabelled articulations, curves, ledger lines and hairpins: the bar still adds up and nothing is left unattached. The other silent cases are mostly a notehead deleted from a chord or shifted by one staff position. Flags fire on 1.0 to 2.0% of undamaged cells at 1% and 3% damage, 5.2% at 10% deletion (a damaged staff changes the bar length its column agrees on).
+
+On reader predictions (reader-v2-a, last checkpoint of 2026-12-05 12:48, copied before reading; 40 validation pages, ground-truth layout, marks with score at least 0.25, boxes turned into strokes and curves by a rough rule because the reader gives no endpoints): 2,776 of 2,976 cells exact (93.3%), 10,414 of 11,496 notes with the right onset and duration (90.6%), flags on 87% of the cells read wrong and on 22.6% of the cells read right. Most errors are beams whose slope the box-to-stroke rule guessed wrong (a 16th read as a 32nd).
 
 ## Not handled
 

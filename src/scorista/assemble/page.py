@@ -77,7 +77,7 @@ def read_page(layout: dict, symbols: dict) -> PageReading:
         schedule(r, idx, c, whole)
         if confirmed and _end(r) != target:
             _repair(r, idx, c, whole, target)
-        if not r.items and c["bar"]["count"] > 1:  # a multi-bar rest has no mark of its own
+        if not r.items and bars(c) > 1:  # a multi-bar rest has no mark of its own
             r.doubts.append(
                 (
                     "unknown",
@@ -87,8 +87,14 @@ def read_page(layout: dict, symbols: dict) -> PageReading:
                 )
             )
     spans = _curves(layout, idx, readings, staff_marks)
-    events = _write(layout, symbols, idx, readings, spans)
+    events = _write(layout, symbols, idx, readings, spans, lengths)
     return PageReading(layout, symbols, readings, lengths, spans, events)
+
+
+def bars(cell: dict) -> int:
+    """How many bars a cell stands for: 1 unless the layout says more (a prediction may not
+    know)."""
+    return cell["bar"].get("count") or 1
 
 
 def _after_barline(idx, readings) -> None:
@@ -288,9 +294,9 @@ def schedule(r: CellReading, idx, cell: dict, whole: Fraction | None) -> None:
     for v in sorted({it.voice for it in main}):
         mine = [it for it in main if it.voice == v]
         if len(mine) == 1 and mine[0].kind == "rest" and shape(mine[0].rest["cls"]) in WHOLE:
-            mine[0].whole_bars = cell["bar"]["count"]
+            mine[0].whole_bars = bars(cell)
             if whole is not None:
-                mine[0].base = whole * cell["bar"]["count"]
+                mine[0].base = whole * bars(cell)
     # columns left to right; a column starts when every voice in it is free, and after the
     # column before (a voice that skips time has an unprinted space there)
     clock: dict = {}
@@ -447,7 +453,7 @@ def _curve_end(heads, p, s, side):
 
 
 # ---- writing ---------------------------------------------------------------------------------
-def _write(layout, symbols, idx, readings, spans) -> dict:
+def _write(layout, symbols, idx, readings, spans, lengths) -> dict:
     taken = {m["id"] for m in symbols["marks"]}
     taken |= {c["id"] for c in layout["cells"]} | {t["id"] for t in layout["text_blocks"]}
     for sy in layout["systems"]:
@@ -531,9 +537,18 @@ def _write(layout, symbols, idx, readings, spans) -> dict:
             )
             if not value:
                 r.doubts.append(("unknown", it.marks[:1], "an event without a readable value"))
-        if not r.items and c["bar"]["count"] > 1:
+        if not r.items and bars(c) > 1:
             rows.append(_multirest(new_id("e"), c))
-        cells.append({"cell": c["id"], "events": rows, "signs": [], "spans": []})
+        length = lengths[c["id"]][0]
+        cells.append(
+            {
+                "cell": c["id"],
+                "length": None if length is None else str(length),
+                "events": rows,
+                "signs": [],
+                "spans": [],
+            }
+        )
     by_cell = {c["cell"]: c for c in cells}
     for c in layout["cells"]:
         r = readings[c["id"]]
@@ -576,7 +591,7 @@ def _multirest(eid, cell) -> dict:
         "id": eid,
         "kind": "rest",
         "onset": "0",
-        "duration": str(cell["bar"]["count"]),
+        "duration": str(bars(cell)),
         "voice": 1,
         "grace": False,
         "visible": True,
@@ -585,7 +600,7 @@ def _multirest(eid, cell) -> dict:
         "type": None,
         "dots": 0,
         "tuplet": None,
-        "whole_bars": cell["bar"]["count"],
+        "whole_bars": bars(cell),
         "stem": None,
         "beams": [],
         "tremolo": None,

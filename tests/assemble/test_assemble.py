@@ -344,6 +344,35 @@ def test_fixture_ignores_mark_ids_and_order():
     assert again == base
 
 
+def test_predicted_layout_without_parts_or_bar_indices(tmp_path):
+    """A layout model's layout: no parts, no bar indices or counts. Events stay valid, their
+    ids collide with no mark or layout id, and the flags serialise as JSON."""
+    import json
+
+    from scorista.checks import flags
+
+    layout, symbols = formats.load(PAGE + "layout.json"), formats.load(PAGE + "symbols.json")
+    for sy in layout["systems"]:
+        for st in sy["staves"]:
+            st["part"] = None
+    for c in layout["cells"]:
+        c["bar"] = {"number": None, "index": None, "count": None}
+    ev = assemble_page(layout, symbols)
+    assert _rows(ev) == _rows(
+        assemble_page(*map(formats.load, (PAGE + "layout.json", PAGE + "symbols.json")))
+    )
+    formats.dump(ev, tmp_path / "events.json")
+    assert formats.validate_file(tmp_path / "events.json") == []
+    taken = {m["id"] for m in symbols["marks"]} | {c["id"] for c in layout["cells"]}
+    for sy in layout["systems"]:
+        taken |= {sy["id"]} | {o["id"] for k in ("staves", "barlines", "groups") for o in sy[k]}
+    taken |= {b["id"] for b in layout["text_blocks"]}
+    ids = [e["id"] for c in ev["cells"] for e in c["events"]]
+    ids += [n["id"] for c in ev["cells"] for e in c["events"] for n in e["notes"]]
+    assert len(set(ids)) == len(ids) and not set(ids) & taken
+    json.dumps(flags(layout, symbols, ev))
+
+
 def test_event_marks_link_back():
     layout, symbols = formats.load(PAGE + "layout.json"), formats.load(PAGE + "symbols.json")
     ev = assemble_page(layout, symbols)

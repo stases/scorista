@@ -445,11 +445,12 @@ EVENTS_FILE = obj(
             obj(
                 {
                     "cell": ID,
+                    "length": nullable(FRACTION),
                     "events": list_of(READ_EVENT),
                     "signs": list_of(SIGN),
                     "spans": list_of(SPAN),
                 },
-                optional=("signs", "spans"),
+                optional=("length", "signs", "spans"),
             )
         ),
     }
