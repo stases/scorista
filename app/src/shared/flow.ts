@@ -156,10 +156,13 @@ export function shortDate(iso: string, now = new Date()): string {
  * app's own. An unknown message gives a general sentence; the engine's words stay in its log.
  */
 export function plainError(message: string): string {
+  if (/password|encrypted/i.test(message)) return 'This PDF has a password, or it cannot be opened.';
+  if (/image; send PDF, PNG, JPEG or TIFF/i.test(message)) return 'Images are read as PNG, JPEG or TIFF.';
   if (/not a readable PDF|not a PDF|unsupported|cannot identify image|not an image|Content-Type/i.test(message)) return 'This file is not a PDF or an image.';
+  if (/has no pages/i.test(message)) return 'The file has no pages.';
   if (/no staff lines found|no staves/i.test(message)) return 'No music was found in it.';
-  if (/password|encrypted/i.test(message)) return 'This PDF needs a password.';
-  if (/too large|at most \d+ pages|million pixels/i.test(message)) return 'The file is too large to read.';
+  if (/too large|at most \d+ (pages|px)|per upload/i.test(message)) return 'The file is too large to read.';
+  if (/already open/i.test(message)) return message;
   if (/could not start|is missing from the app/i.test(message)) return 'Reading could not start.';
   if (/stopped while reading/i.test(message)) return 'Reading stopped before this file was done.';
   if (/cannot be opened/i.test(message)) return 'The file cannot be opened.';

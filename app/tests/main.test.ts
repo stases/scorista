@@ -176,8 +176,8 @@ describe('the engine process', () => {
       env: { SCORISTA_TOKEN: 'tok' },
     });
     const dev = engineCommand({ packaged: false, resources: '', repo: '/repo', env: { SCORISTA_MODELS: '/m' } }, paths, 'tok', 42);
-    expect(dev.command).toBe('uv');
-    expect(dev.args.slice(0, 6)).toEqual(['run', '--project', '/repo', 'python', '-m', 'scorista.service']);
+    expect(dev.command).toBe('/repo/.venv/bin/python');
+    expect(dev.args.slice(0, 2)).toEqual(['-m', 'scorista.service']);
     const standin = engineCommand({ packaged: false, resources: '', repo: '/repo', env: {} }, paths, 'tok', 42);
     expect(standin.args[0]).toBe('/repo/app/standin/engine.py');
   });
@@ -195,6 +195,17 @@ describe('the engine process, at its edges', () => {
     await Promise.all([e.restart(), e.restart()]);
     await e.stop();
     await until(() => pids.every((p) => !alive(p)));
+  }, 20000);
+
+  it('says Scorista is already open when another engine holds the projects, after waiting once', async () => {
+    const dir = temp();
+    const file = path.join(dir, 'engine.cjs');
+    const count = path.join(dir, 'starts');
+    writeFileSync(file, `require('node:fs').appendFileSync(${JSON.stringify(count)}, 'x'); console.log(JSON.stringify({ error: 'x is in use by another Scorista engine', reason: 'in use' })); process.exit(3);`);
+    const e = new Engine(() => ({ command: process.execPath, args: [file] }), path.join(dir, 'engine.log'));
+    await expect(e.start()).rejects.toThrow('Scorista is already open.');
+    expect(readFileSync(count, 'utf8')).toBe('xx');
+    expect(e.state).toEqual({ state: 'failed', message: 'Scorista is already open.' });
   }, 20000);
 
   it('refuses a port line out of range and gives up when no port comes', async () => {

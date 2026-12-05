@@ -82,6 +82,10 @@ describe('words', () => {
     expect(plainError('Reading could not start.')).toBe('Reading could not start.');
     expect(plainError('The engine stopped while reading it.')).toBe('Reading stopped before this file was done.');
     expect(plainError('the page would not be valid; nothing was changed')).toBe('Something in this file could not be read.');
+    expect(plainError('not a readable PDF (encrypted, or not a PDF)')).toBe('This PDF has a password, or it cannot be opened.');
+    expect(plainError('a GIF image; send PDF, PNG, JPEG or TIFF')).toBe('Images are read as PNG, JPEG or TIFF.');
+    expect(plainError('the file has no pages')).toBe('The file has no pages.');
+    expect(plainError('500 pages; at most 400 per upload')).toBe('The file is too large to read.');
   });
 });
 

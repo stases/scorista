@@ -135,16 +135,18 @@ describe.skipIf(!process.env.DISPLAY)('the app in Electron', () => {
       expect(existsSync(path.join(out, file))).toBe(true);
     }
     const doc = readdirSync(path.join(data(), 'documents'))[0].replace('.json', '');
+    // The document is listed with its pages.
+    await win.getByRole('button', { name: 'Documents' }).click();
+    await expect(win.locator('.doc-row').textContent()).resolves.toContain('2 pages');
+    // The engine's own code on the project, once the app (and its engine, which holds the project) has quit.
+    await app!.close();
+    app = null;
     const expected = engineXml(path.join(data(), 'projects', doc));
     expect(expected).toContain('<score-partwise');
     expect(readFileSync(path.join(out, 'Trio.musicxml'), 'utf8')).toBe(expected);
     expect(unzipScore(path.join(out, 'Trio.mxl'))).toBe(expected);
     expect(readFileSync(path.join(out, 'Trio.mid')).subarray(0, 4).toString()).toBe('MThd');
     expect(readFileSync(path.join(out, 'Trio.pdf')).subarray(0, 5).toString()).toBe('%PDF-');
-
-    // The document is listed with its pages; opening it again shows them.
-    await win.getByRole('button', { name: 'Documents' }).click();
-    await expect(win.locator('.doc-row').textContent()).resolves.toContain('2 pages');
   }, 120000);
 
   it('stops a reading: the pages read so far stay, the rest are not read', async () => {

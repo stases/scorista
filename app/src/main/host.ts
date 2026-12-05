@@ -120,7 +120,9 @@ export class Host {
       const reading = await this.library.get(this.job.document);
       throw new BusyError(`This document opens when the reading of “${reading?.name ?? 'another document'}” has finished.`);
     }
-    if (r.status !== 200) throw new Error(refusal(r));
+    // Held by another process, or a folder the engine refuses: said plainly, the engine's words stay in its log.
+    if (r.status === 409) throw new Error('This document is open in another Scorista.');
+    if (r.status !== 200) throw new Error('This document cannot be opened.');
     this.current = id;
   }
 

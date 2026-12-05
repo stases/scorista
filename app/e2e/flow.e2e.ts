@@ -107,6 +107,8 @@ describe('the simple flow in a browser', () => {
     await page.locator('.sheet .buttons').getByRole('button', { name: 'Export…' }).click();
     await page.waitForSelector('.sheet.export', { state: 'detached' });
     const doc = readdirSync(path.join(host.data, 'documents'))[0].replace('.json', '');
+    // The engine's own code on the project, once the host's engine (which holds the project) has stopped.
+    await host.engine.stop();
     const engine = execFileSync(PYTHON, ['-c', `
 import sys
 from pathlib import Path

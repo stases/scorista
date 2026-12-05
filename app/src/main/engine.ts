@@ -28,9 +28,10 @@ export interface EnginePaths {
 }
 
 /**
- * The command that starts the engine. In the built app: Resources/engine/bin/scorista-engine. From the repository
- * (npm start): the service of the checkout through uv when SCORISTA_MODELS names a models folder, else the stand-in
- * engine (app/standin/engine.py) with the checkout's .venv. Both take the same arguments.
+ * The command that starts the engine. In the built app: Resources/engine/bin/scorista-engine (a launcher that execs its
+ * Python). From the repository (npm start): the checkout's service with its .venv when SCORISTA_MODELS names a models
+ * folder, else the stand-in engine (app/standin/engine.py). All take the same arguments; the engine must be the app's
+ * own child (--parent-pid), so nothing stands between them.
  */
 export function engineCommand(o: { packaged: boolean; resources: string; repo: string; env: NodeJS.ProcessEnv }, paths: EnginePaths,
   token: string, parentPid: number): EngineCommand {
@@ -38,10 +39,9 @@ export function engineCommand(o: { packaged: boolean; resources: string; repo: s
   // The token goes in the environment (the engine reads SCORISTA_TOKEN like --token), which other users cannot see.
   const env = { ...o.env, SCORISTA_TOKEN: token };
   if (o.packaged) return { command: path.join(o.resources, 'engine', 'bin', 'scorista-engine'), args, env };
-  if (o.env.SCORISTA_MODELS) {
-    return { command: 'uv', args: ['run', '--project', o.repo, 'python', '-m', 'scorista.service', ...args], cwd: o.repo, env };
-  }
-  return { command: path.join(o.repo, '.venv', 'bin', 'python'), args: [path.join(o.repo, 'app', 'standin', 'engine.py'), ...args], cwd: o.repo, env };
+  const python = path.join(o.repo, '.venv', 'bin', 'python');
+  if (o.env.SCORISTA_MODELS) return { command: python, args: ['-m', 'scorista.service', ...args], cwd: o.repo, env };
+  return { command: python, args: [path.join(o.repo, 'app', 'standin', 'engine.py'), ...args], cwd: o.repo, env };
 }
 
 /** The models folder: Resources/models in the built app, SCORISTA_MODELS from the repository, else the stand-in's. */
@@ -52,6 +52,12 @@ export function modelsFolder(o: { packaged: boolean; resources: string; repo: st
 
 /** How long the engine may take to say its port. */
 const START_MS = 60_000;
+/** How long a start waits, once, for the projects to be let go by another engine. */
+const IN_USE_WAIT_MS = 2_000;
+
+/** Another engine holds the projects (the engine exits with status 3 and says so). */
+class InUse extends Error {}
+
 /** How long it has to exit after SIGTERM before it is killed. */
 const STOP_MS = 3_000;
 
@@ -97,8 +103,19 @@ export class Engine extends EventEmitter {
     }
   }
 
-  /** Starts the engine (again); resolves when it has said its port. */
-  start(): Promise<void> {
+  /** Starts the engine (again); resolves when it has said its port. An engine of the same projects still held by another
+   * process (a Scorista still open, or one that has just crashed and is letting go) is waited for once. */
+  async start(): Promise<void> {
+    try {
+      return await this.startOnce();
+    } catch (error) {
+      if (!(error instanceof InUse)) throw error;
+      await new Promise((resolve) => setTimeout(resolve, IN_USE_WAIT_MS));
+      return this.startOnce();
+    }
+  }
+
+  private startOnce(): Promise<void> {
     // Never two engines: one still running is killed first.
     if (this.child && this.child.exitCode === null && this.child.signalCode === null) this.kill(this.child, 'SIGKILL');
     this.stopping = false;
@@ -117,6 +134,7 @@ export class Engine extends EventEmitter {
       let buffer = '';
       let said = false;
       let late = false;
+      let inUse = false;
       const timer = setTimeout(() => {
         if (said) return;
         late = true;
@@ -131,7 +149,9 @@ export class Engine extends EventEmitter {
         buffer = (buffer + chunk.toString()).slice(-65536);
         for (const line of buffer.split('\n').slice(0, -1)) {
           try {
-            const port = JSON.parse(line).port;
+            const first = JSON.parse(line);
+            if (first?.reason === 'in use') inUse = true;
+            const port = first?.port;
             if (Number.isInteger(port) && port >= 1 && port <= 65535) {
               said = true;
               clearTimeout(timer);
@@ -155,7 +175,7 @@ export class Engine extends EventEmitter {
         if (this.child !== child) return;
         this.child = null;
         this.base = null;
-        if (!said) reject(new Error('Reading could not start.'));
+        if (!said) reject(inUse || code === 3 ? new InUse('Scorista is already open.') : new Error('Reading could not start.'));
         else if (!this.stopping) this.died(signal ?? `code ${code}`);
       });
     });
