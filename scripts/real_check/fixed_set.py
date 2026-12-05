@@ -29,6 +29,7 @@ import os
 import sys
 from datetime import date
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 import numpy as np
 from PIL import Image
@@ -71,11 +72,13 @@ def validation_pages(data: Path) -> dict:
 def expected_for(data: Path, pages: dict, name: str) -> dict:
     """The page's expectation, from the cache when the MusicXML and the code are unchanged."""
     p = pages[name]
-    xml = realguard.read_real(p.xml, realguard_pages(pages), lambda f: Path(f).read_bytes())
+    xml = realguard.pinned(p.xml).read_bytes()
     code = sha256((HERE / "expected.py").read_bytes())
-    cache = data / FOLDER / "expected" / f"{name}.json"
+    cache = realguard.pinned(data / FOLDER / "expected" / f"{name}.json")
     if cache.exists():
         e = json.loads(cache.read_text())
+        if e.get("page") != name or e.get("musicxml") != str(p.xml):
+            raise realguard.SealedAccess(f"wrong MusicXML or page in {cache}")
         if e["musicxml_sha256"] == sha256(xml) and e["code_sha256"] == code:
             return e
     e = {
@@ -89,27 +92,27 @@ def expected_for(data: Path, pages: dict, name: str) -> dict:
     return e
 
 
-def realguard_pages(pages: dict) -> dict:
-    return {(p.work, p.page): p for p in pages.values()}
-
-
 def write_json(path: Path, obj) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f".{path.name}.tmp-{os.getpid()}")
-    tmp.write_text(json.dumps(obj) + "\n")
-    os.replace(tmp, path)
+    with NamedTemporaryFile("w", dir=path.parent, delete=False) as tmp:
+        tmp.write(json.dumps(obj) + "\n")
+        tmp.flush()
+        os.fsync(tmp.fileno())
+    os.replace(tmp.name, path)
 
 
 def load_layout(data: Path, pages: dict) -> dict:
     """{page name: layout} of the fixed set; refuses a layout that names a file outside the
     manifest."""
     folder = data / FOLDER / "layout"
-    if not (folder / "index.json").exists():
+    if not realguard.pinned(folder / "index.json").exists():
         sys.exit(f"no fixed set in {folder}: run scripts/real_check/fixed_set.py once")
     out = {}
     for name in sorted(pages):
-        lay = json.loads((folder / f"{name}.json").read_text())
-        realguard.check_cache([lay["image"]], realguard_pages(pages))
+        cache = realguard.pinned(folder / f"{name}.json")
+        lay = json.loads(cache.read_text())
+        if lay.get("page") != name or lay.get("image") != str(pages[name].full):
+            raise realguard.SealedAccess(f"wrong scan or page in {cache}")
         out[name] = lay
     return out
 
@@ -239,9 +242,7 @@ def build(data: Path, layout_weights: Path) -> dict:
     for name in sorted(pages):
         p = pages[name]
         expect = expected_for(data, pages, name)
-        gray = realguard.read_real(
-            p.full, realguard_pages(pages), lambda f: Image.open(f).convert("L")
-        )
+        gray = Image.open(realguard.pinned(p.full)).convert("L")
         proto = prototype(gray)
         found = [Staff.from_dict(s) for s in proto["staves"]]
         layout, _ = model.detect(gray, SCORE_MIN)
@@ -252,7 +253,7 @@ def build(data: Path, layout_weights: Path) -> dict:
         ]
         rows = frame_rows(proto, layout, read_staves, expect)
         write_json(
-            data / FOLDER / "layout" / f"{name}.json",
+            realguard.pinned(data / FOLDER / "layout" / f"{name}.json"),
             {
                 "page": name,
                 "image": str(p.full),
@@ -290,7 +291,7 @@ def build(data: Path, layout_weights: Path) -> dict:
         "prototype": str(sys.modules["layout_geo"].__file__),
         **totals,
     }
-    write_json(data / FOLDER / "layout" / "index.json", index)
+    write_json(realguard.pinned(data / FOLDER / "layout" / "index.json"), index)
     return index
 
 

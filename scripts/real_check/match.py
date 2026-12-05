@@ -106,7 +106,9 @@ def frame_page(layout: dict, expect: dict, symbols: list[dict]) -> tuple[list, l
         per_bar = [[] for _ in exp_bars]
         inner = row["edges"][1:-1]
         for s in syms:
-            per_bar[bisect_left(inner, x_centre(s))].append(s)
+            x = x_centre(s)
+            if row["edges"][0] <= x <= row["edges"][-1]:
+                per_bar[bisect_left(inner, x)].append(s)
         for b, eb in enumerate(exp_bars):
             bars.append(
                 {

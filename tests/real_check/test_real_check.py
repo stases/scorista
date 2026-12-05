@@ -216,8 +216,7 @@ def test_class_names_of_no_known_vocabulary_are_refused():
 
 
 def make_data(root: Path, sealed_row=False, sealed_xml=False):
-    """A small SCORISTA_DATA: one validation page per work with its LEGATO MusicXML, and a
-    sealed page on disk."""
+    """A small SCORISTA_DATA: one validation page per work with its LEGATO MusicXML."""
     val = root / "real_pages/validation"
     rows = []
     for work, imslp in (("Haydn_Op76No2", "IMSLP28078"), ("Dvorak_Op51", "IMSLP407265")):
@@ -226,9 +225,6 @@ def make_data(root: Path, sealed_row=False, sealed_xml=False):
         rows.append(
             [work, imslp, f"{imslp}_{work} 1", "1", f"real_pages/validation/{work}/page-001.png"]
         )
-    sealed = root / "real_pages/sealed_test/Elgar_Op83"
-    sealed.mkdir(parents=True)
-    Image.new("L", (40, 30), 0).save(sealed / "page-001.png")
     if sealed_row:
         rows.append(
             [
@@ -243,7 +239,7 @@ def make_data(root: Path, sealed_row=False, sealed_xml=False):
     (val / "pages.tsv").write_text("\n".join("\t".join(r) for r in [cols, *rows]) + "\n")
     leg = root / "legato_quartets"
     works, entries = ["filename\timslp_file_id"], []
-    for i, r in enumerate(rows):
+    for i, r in enumerate(rows[:2]):
         (leg / f"pages/{i:06d}").mkdir(parents=True)
         Image.new("L", (10, 8), 255).save(leg / f"pages/{i:06d}/image_imslp.png")
         (leg / f"pages/{i:06d}/score.musicxml").write_text(quartet_xml([[("B", 4, -20)]] * 4))
@@ -278,14 +274,16 @@ def test_the_check_refuses_anything_else(tmp_path):
     sealed = data / "real_pages/sealed_test/Elgar_Op83/page-001.png"
     opened = []
     with pytest.raises(realguard.SealedAccess):
-        realguard.read_real(sealed, fixed_set.realguard_pages(pages), opened.append)
+        realguard.read_real(sealed, pages, opened.append)
     assert not opened
     # a fixed-set layout that names a page outside the manifest is refused
     folder = data / "derived/real_check/layout"
     folder.mkdir(parents=True)
     (folder / "index.json").write_text("{}")
     for name, p in pages.items():
-        (folder / f"{name}.json").write_text(json.dumps({"image": str(p.full), "rows": []}))
+        (folder / f"{name}.json").write_text(
+            json.dumps({"page": name, "image": str(p.full), "rows": []})
+        )
     assert sorted(fixed_set.load_layout(data, pages)) == sorted(pages)
     (folder / "Dvorak_Op51_p001.json").write_text(json.dumps({"image": str(sealed), "rows": []}))
     with pytest.raises(realguard.SealedAccess):
@@ -317,3 +315,244 @@ def test_results_wait_for_the_trainer(tmp_path):
     real_results.mark_logged(f)
     assert real_results.pending(tmp_path, "abc123") == []
     assert real_results.pending(tmp_path, "other") == []
+    check.write_for_trainer({"new": 1}, tmp_path, "abc123", 10)
+    assert not path.exists()
+    assert real_results.pending(tmp_path, "abc123") == []
+    path.write_text(real_results.receipt(path).read_text())  # an older job republishes
+    assert real_results.pending(tmp_path, "abc123") == []
+
+
+@pytest.mark.parametrize("sign,octave,change", [("F", 3, 0), ("G", 5, 1), ("G", 3, -1)])
+def test_default_clef_line_and_octave_change(sign, octave, change):
+    step = "D" if sign == "F" else "B"
+    xml = f"""<score-partwise><part><measure>
+        <attributes><clef><sign>{sign}</sign>
+        <clef-octave-change>{change}</clef-octave-change></clef></attributes>
+        <note><pitch><step>{step}</step><octave>{octave}</octave></pitch></note>
+        </measure></part></score-partwise>"""
+    [bar] = expected.page_expect(xml)["bars"]
+    assert bar["seq"] == [0] and not bar["unreliable"]
+
+
+def test_key_in_force_at_system_entry():
+    def key(fifths):
+        return f"<attributes><key><fifths>{fifths}</fifths></key></attributes>"
+
+    note = "<note><pitch><step>C</step><octave>4</octave></pitch></note>"
+    body = (
+        f"<measure>{key(-1)}{note}</measure>"
+        f'<measure><print new-system="yes"/>{note}{key(2)}{note}</measure>'
+        f'<measure><print new-system="yes"/>{key(0)}{note}</measure>'
+    )
+    bars = expected.page_expect(f"<score-partwise><part>{body}</part></score-partwise>")["bars"]
+    assert [b["counts"].get("accidental", 0) for b in bars] == [1, 4, 0]
+
+
+def test_dots_of_visible_rests():
+    xml = """<score-partwise><part><measure>
+        <note><rest/><duration>3</duration><dot/><dot/></note>
+        <note print-object="no"><rest/><duration>3</duration><dot/></note>
+        </measure></part></score-partwise>"""
+    [bar] = expected.page_expect(xml)["bars"]
+    assert bar["counts"]["rest"] == 1 and bar["counts"]["dot"] == 2
+
+
+def test_noteheads_within_outer_edges_only():
+    layout = {
+        "page": "p",
+        "rows": [
+            dict(system=0, part=0, bars_expected=2, space=10, read_staves=[0], edges=[10, 50, 90])
+        ],
+    }
+    bars = [dict(system=0, part=0, bar=i, counts={}, unreliable=[], seq=[]) for i in range(2)]
+    symbols = [dict(head(x, x), staff=0) for x in (9, 10, 50, 51, 90, 91)]
+    _, framed = match.frame_page(layout, {"bars": bars}, symbols)
+    assert [[s["token"] for s in bar["symbols"]] for bar in framed] == [[10, 50], [51, 90]]
+
+
+def test_positioned_diamond():
+    assert classes.group_of("notehead.diamond.half_p-07", "glyph-1") == ("notehead", -7)
+
+
+@pytest.mark.parametrize(
+    "role,other",
+    [
+        ("musicxml", "pages/000001/score.musicxml"),
+        ("musicxml", "pages/000000/image_imslp.png"),
+        ("image_imslp", "pages/000001/image_imslp.png"),
+        ("image_imslp", "pages/000000/image_mscore.png"),
+    ],
+)
+def test_legato_paths_belong_to_page_and_role(tmp_path, role, other):
+    data = make_data(tmp_path)
+    index = data / "legato_quartets/pages.jsonl"
+    entries = [json.loads(line) for line in index.read_text().splitlines()]
+    entries[0][role] = other
+    index.write_text("".join(json.dumps(e) + "\n" for e in entries))
+    with pytest.raises(realguard.SealedAccess):
+        fixed_set.validation_pages(data)
+
+
+@pytest.mark.parametrize("root", ["real_pages/validation", "legato_quartets/pages"])
+def test_canonical_roots(tmp_path, root):
+    data = make_data(tmp_path)
+    path = data / root
+    path.rename(tmp_path / "elsewhere")
+    path.symlink_to(tmp_path / "elsewhere", target_is_directory=True)
+    with pytest.raises(realguard.SealedAccess):
+        fixed_set.validation_pages(data)
+
+
+@pytest.mark.parametrize("kind", ["symlink", "hardlink"])
+def test_two_pages_linked_to_one_image(tmp_path, kind):
+    data = make_data(tmp_path)
+    pages = fixed_set.validation_pages(data)
+    a, b = [p.full for p in pages.values()]
+    a.rename(a.with_suffix(".original"))
+    if kind == "symlink":
+        a.symlink_to(b)
+    else:
+        a.hardlink_to(b)
+    with pytest.raises(realguard.SealedAccess):
+        fixed_set.validation_pages(data)
+
+
+@pytest.mark.parametrize("field", ["image", "page"])
+def test_layout_belongs_to_requested_page(tmp_path, field):
+    pages = fixed_set.validation_pages(make_data(tmp_path))
+    folder = tmp_path / fixed_set.FOLDER / "layout"
+    fixed_set.write_json(folder / "index.json", {})
+    name, other = sorted(pages)
+    for n, p in pages.items():
+        record = {"image": str(p.full), "page": n}
+        if n == name:
+            record[field] = other if field == "page" else str(pages[other].full)
+        fixed_set.write_json(folder / f"{n}.json", record)
+    with pytest.raises(realguard.SealedAccess):
+        fixed_set.load_layout(tmp_path, pages)
+
+
+@pytest.mark.parametrize("kind", ["layout", "expected"])
+def test_linked_cache_refused_before_read(tmp_path, kind):
+    pages = fixed_set.validation_pages(make_data(tmp_path))
+    folder = tmp_path / fixed_set.FOLDER / kind
+    fixed_set.write_json(folder / "index.json", {})
+    name = min(pages)
+    target = tmp_path / "invalid-json"
+    target.write_text("this file must never be parsed")
+    (folder / f"{name}.json").symlink_to(target)
+    with pytest.raises(realguard.SealedAccess):
+        if kind == "layout":
+            fixed_set.load_layout(tmp_path, pages)
+        else:
+            fixed_set.expected_for(tmp_path, pages, name)
+
+
+def test_expected_cache_identity_and_xml_rechecked_before_open(tmp_path):
+    pages = fixed_set.validation_pages(make_data(tmp_path))
+    name, other = sorted(pages)
+    wrong = fixed_set.expected_for(tmp_path, pages, other)
+    cache = tmp_path / fixed_set.FOLDER / "expected" / f"{name}.json"
+    fixed_set.write_json(cache, wrong)  # both pages have identical XML hashes
+    with pytest.raises(realguard.SealedAccess):
+        fixed_set.expected_for(tmp_path, pages, name)
+    fixed_set.write_json(cache, {**wrong, "page": name, "musicxml": str(pages[name].xml)})
+    xml = pages[name].xml
+    xml.rename(xml.with_suffix(".original"))
+    xml.symlink_to(pages[other].xml)
+    with pytest.raises(realguard.SealedAccess):
+        fixed_set.expected_for(tmp_path, pages, name)
+
+
+def test_reader_and_digest_use_the_private_copy(tmp_path, monkeypatch):
+    from scorista.reader import predict
+
+    live = tmp_path / "last.pt"
+    live.write_bytes(b"epoch ten")
+    copyfile = check.shutil.copyfile
+
+    def snapshot(src, dst):
+        copyfile(src, dst)
+        live.write_bytes(b"epoch eleven")
+
+    monkeypatch.setattr(check.shutil, "copyfile", snapshot)
+    monkeypatch.setattr(predict, "Reader", lambda path: Path(path).read_bytes())
+    reader, digest = check.read_checkpoint(live)
+    assert reader == b"epoch ten"
+    assert digest == fixed_set.sha256(b"epoch ten")
+
+
+def test_checkpoint_epoch_and_results_per_run(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.setenv("SCORISTA_DATA", str(tmp_path))
+    reader = SimpleNamespace(epoch=19, names={0: "restQuarter"})
+    monkeypatch.setattr(check, "read_checkpoint", lambda path: (reader, "digest"))
+    monkeypatch.setattr(fixed_set, "validation_pages", lambda data: {})
+    monkeypatch.setattr(fixed_set, "load_layout", lambda *args: {})
+    ckpt = str(tmp_path / "weights" / "last.pt")
+    with pytest.raises(ValueError, match="epoch 20"):
+        check.main([ckpt, "--run-id", "first", "--epoch", "10"])
+    assert not (tmp_path / fixed_set.FOLDER).exists()
+    for run, epoch in [("first", 20), ("second", 20), ("first", 30)]:
+        reader.epoch = epoch - 1
+        check.main([ckpt, "--run-id", run, "--epoch", str(epoch)])
+    results = list((tmp_path / fixed_set.FOLDER / "results").rglob("*.json"))
+    assert sorted(json.loads(f.read_text())["epoch"] for f in results) == [20, 20, 30]
+
+
+def test_anonymous_results_with_the_same_epoch_and_stripped_weights(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.setenv("SCORISTA_DATA", str(tmp_path))
+    reader = SimpleNamespace(epoch=-1, names={0: "restQuarter"})
+    monkeypatch.setattr(fixed_set, "validation_pages", lambda data: {})
+    monkeypatch.setattr(fixed_set, "load_layout", lambda *args: {})
+    monkeypatch.setattr(check, "read_checkpoint", lambda path: (reader, path.read_text()))
+    for run in ("first", "second"):
+        path = tmp_path / run / "last.pt"
+        path.parent.mkdir()
+        path.write_text(run)
+        check.main([str(path), "--run-id", "-", "--epoch", "10"])
+    results = (tmp_path / fixed_set.FOLDER / "results").rglob("*.json")
+    assert {json.loads(f.read_text())["checkpoint"]["sha256"] for f in results} == {
+        "first",
+        "second",
+    }
+
+
+def test_republish_during_legacy_acknowledgment(tmp_path, monkeypatch):
+    from scorista.reader import real_results
+
+    pending = check.write_for_trainer({"n": 1}, tmp_path, "run", 10)
+    receipt = real_results.receipt(pending)
+    exists = Path.exists
+
+    def acknowledge_after_check(path):
+        present = exists(path)
+        if path in (pending, receipt) and exists(pending):
+            pending.rename(receipt)
+        return present
+
+    monkeypatch.setattr(Path, "exists", acknowledge_after_check)
+    check.write_for_trainer({"n": 2}, tmp_path, "run", 10)
+    assert not exists(pending)
+    assert json.loads(receipt.read_text())["metrics"]["real/n"] == 1
+
+
+def test_atomic_publication(tmp_path, monkeypatch):
+    from scorista.reader import real_results
+
+    replace = fixed_set.os.replace
+    observed = []
+
+    def before_rename(source, dest):
+        observed.append(real_results.pending(tmp_path, "run"))
+        assert json.loads(Path(source).read_text())["metrics"]["real/epoch"] == 10
+        replace(source, dest)
+
+    monkeypatch.setattr(fixed_set.os, "replace", before_rename)
+    check.write_for_trainer({"n": 123}, tmp_path, "run", 10)
+    assert observed == [[]]
+    [(_, metrics)] = real_results.pending(tmp_path, "run")
+    assert metrics == {"real/n": 123, "real/epoch": 10}

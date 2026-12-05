@@ -96,6 +96,7 @@ def submit_real_check(weights: Path, run_dir: Path, run_id: str, epoch: int) -> 
     Nothing happens while the job script does not exist; a failure is printed, never raised."""
     import shutil
     import subprocess
+    from tempfile import NamedTemporaryFile
 
     script = REAL_CHECK_JOB
     if not script.exists():
@@ -103,10 +104,11 @@ def submit_real_check(weights: Path, run_dir: Path, run_id: str, epoch: int) -> 
     try:
         folder = shared.data_root() / "weights" / RUN_ROOT / run_dir.name
         folder.mkdir(parents=True, exist_ok=True)
-        copy = folder / f"epoch_{epoch:03d}{'_best' if weights.name == 'best.pt' else ''}.pt"
-        tmp = copy.with_name(f".{copy.name}.tmp-{os.getpid()}")
-        shutil.copyfile(weights, tmp)
-        os.replace(tmp, copy)
+        prefix = f"epoch_{epoch:03d}_{weights.stem}_"
+        with NamedTemporaryFile(dir=folder, prefix=prefix, suffix=".pt", delete=False) as snapshot:
+            with weights.open("rb") as source:
+                shutil.copyfileobj(source, snapshot)
+        copy = Path(snapshot.name)
         logs = os.environ.get("SCORISTA_LOGS", str(Path.home() / "scorista-logs"))
         cmd = ["sbatch", "-o", f"{logs}/%x-%j.out", str(script), str(copy), run_id, str(epoch)]
         out = subprocess.run(cmd, cwd=script.parents[1], capture_output=True, text=True, timeout=60)
@@ -115,19 +117,67 @@ def submit_real_check(weights: Path, run_dir: Path, run_id: str, epoch: int) -> 
         print(f"real check for epoch {epoch} not submitted: {type(e).__name__}: {e}", flush=True)
 
 
-def log_real_results(log, run_id: str) -> int:
-    """Log the results of finished real-scan checks of the run (`real/*`, written by
-    jobs/real_check.sbatch through `scorista.reader.real_results`) with `log` (a dict of
-    metrics, logged at the current training step), mark them logged, and return how many.
-    Without that module (its branch not merged yet) nothing is logged and the log says so."""
-    try:
-        from scorista.reader import real_results
-    except ImportError:
-        print("real-scan results not logged: scorista.reader.real_results is missing", flush=True)
-        return 0
+def log_real_results(run, trainer_step: int) -> int:
+    """Deliver pending epochs under the trainer's run lock.
+
+    Reserve the W&B history step before sending. After an interruption, reuse that step or
+    inspect its committed row before sending at a later step. Older jobs have no reservation.
+    """
+    from scorista.reader import real_results
+
+    waiting = real_results.pending(shared.data_root(), run.id)
+    history = None
+    recorded = None
     done = 0
-    for path, metrics in real_results.pending(shared.data_root(), run_id):
-        log(metrics)
+    for path, metrics in waiting:
+        epoch = metrics["real/epoch"]
+        reservation = path.with_suffix(".step")
+        previous = json.loads(reservation.read_text())["step"] if reservation.exists() else None
+        step = run.step
+        if run.resumed or previous is not None:
+            import wandb
+
+            try:
+                if history is None:
+                    history = wandb.Api().run(run.path)
+                if previous is None:
+                    # An older trainer could have sent this file without saving a reservation.
+                    if recorded is None:
+                        recorded = {
+                            row["real/epoch"]
+                            for row in history.scan_history(
+                                keys=["real/epoch", "real/noteheads/right_position"],
+                                use_cache=False,
+                            )
+                        }
+                    delivered = epoch in recorded
+                else:
+                    row = next(
+                        iter(
+                            history.scan_history(
+                                min_step=previous, max_step=previous + 1, use_cache=False
+                            )
+                        ),
+                        {},
+                    )
+                    if not row and previous < step:
+                        print(
+                            f"waiting for W&B history at step {previous} for epoch {epoch}",
+                            flush=True,
+                        )
+                        continue
+                    delivered = (
+                        row.get("real/epoch") == epoch and "real/noteheads/right_position" in row
+                    )
+                    step = max(previous, step)
+            except Exception as exc:
+                print(f"real-scan results waiting for run history: {exc}", flush=True)
+                return done
+            if delivered:
+                real_results.mark_logged(path)
+                continue
+        shared.write_json_atomic(reservation, {"step": step})
+        run.log({"trainer/global_step": trainer_step, **metrics}, step=step, commit=True)
         real_results.mark_logged(path)
         done += 1
     return done
@@ -337,7 +387,7 @@ class ReaderV2Task(shared.Task):
         if not self.real_metric_defined:
             logger.run.define_metric("real/*", step_metric="real/epoch")
             self.real_metric_defined = True
-        log_real_results(logger.log, logger.run.id)
+        log_real_results(logger.run, logger.step)
         if (trainer.epoch + 1) % REAL_EVERY == 0:
             last = logger.run_dir / "weights" / "last.pt"
             submit_real_check(last, logger.run_dir, logger.run.id, trainer.epoch + 1)
@@ -694,7 +744,7 @@ def log_real_after(run_name: str) -> int:
     )
     run.define_metric("real/*", step_metric="real/epoch")
     step = state.get("global_step", 0)
-    done = log_real_results(lambda m: run.log({"trainer/global_step": step, **m}), run.id)
+    done = log_real_results(run, step)
     run.finish()
     print(f"logged {done} real-scan results into {run.id}")
     return 0

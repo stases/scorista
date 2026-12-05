@@ -8,7 +8,7 @@ of another work, any image path outside that work's validation folder, and any L
 whose work in `works.tsv` is not the same allowed work stops it with `SealedAccess`. The page's
 MusicXML (`xml`) is the one its LEGATO index entry names, also inside `legato_quartets/pages`.
 
-`read_real(path, pages, reader)` resolves the path (following links) and opens it only if it
+`read_real(path, pages, reader)` rejects links and opens the path only if it
 is one of the manifest's files. `check_render(path, root)` admits only PNGs inside the
 derived render folder. `check_cache(keys, pages)` rejects a measurement cache that names any
 real file outside the manifest. None of these is an `assert`, so `python -O` keeps them.
@@ -39,67 +39,98 @@ class RealPage:
     xml: Path | None = None  # its LEGATO MusicXML (resolved), when the index names one
 
 
+def pinned(path: Path) -> Path:
+    """Check each component in order, without following a link into another tree."""
+    path = Path(path).absolute()
+    if ".." in path.parts:
+        raise SealedAccess(f"parent traversal in {path}")
+    for parent in reversed(path.parents):
+        if parent.is_symlink():
+            raise SealedAccess(f"linked directory: {parent}")
+    if path.is_symlink():
+        raise SealedAccess(f"linked file: {path}")
+    if path.is_file() and path.stat().st_nlink != 1:
+        raise SealedAccess(f"file has another name: {path}")
+    return path
+
+
 def manifest(data: Path) -> dict[tuple[str, int], RealPage]:
-    data = Path(data).resolve()
+    data = Path(data).absolute()
     validation = data / "real_pages/validation"
-    rows = list(csv.DictReader((validation / "pages.tsv").open(), delimiter="\t"))
-    works = {
-        r["filename"]: r["imslp_file_id"]
-        for r in csv.DictReader((data / "legato_quartets/works.tsv").open(), delimiter="\t")
-    }
+    leg = data / "legato_quartets"
+    with pinned(validation / "pages.tsv").open() as f:
+        rows = list(csv.DictReader(f, delimiter="\t"))
+    with pinned(leg / "works.tsv").open() as f:
+        works = {
+            r["filename"]: (i, r["imslp_file_id"])
+            for i, r in enumerate(csv.DictReader(f, delimiter="\t"))
+        }
     wanted = {r["legato_file"] for r in rows}
     legato = {}
-    with (data / "legato_quartets/pages.jsonl").open() as f:
-        for line in f:
+    with pinned(leg / "pages.jsonl").open() as f:
+        for i, line in enumerate(f):
             entry = json.loads(line)
             if entry["filename"] in wanted:
-                legato[entry["filename"]] = (entry["image_imslp"], entry.get("musicxml"))
+                legato[entry["filename"]] = (i, entry)
     out = {}
     for r in rows:
         imslp, work = r["imslp_file"], r["work"]
         if ALLOWED.get(imslp) != work:
             raise SealedAccess(f"pages.tsv names {imslp} {work}, not a validation work")
         page = int(r["pdf_page"])
-        full = (data / r["image"]).resolve()
-        if full != (validation / work / f"page-{page:03d}.png").resolve():
-            raise SealedAccess(f"image path {r['image']} is not the validation page it claims")
+        full = validation / work / f"page-{page:03d}.png"
+        if data / r["image"] != full or (work, page) in out:
+            raise SealedAccess(f"invalid or duplicate validation page {r['image']}")
         name = r["legato_file"]
-        if works.get(name) != imslp or name not in legato:
-            raise SealedAccess(f"LEGATO page {name} is not a page of {imslp}")
-        image, musicxml = legato[name]
-        low = (data / "legato_quartets" / image).resolve()
-        xml = (data / "legato_quartets" / musicxml).resolve() if musicxml else None
-        for f in (low, xml):
-            if f is not None and not f.is_relative_to((data / "legato_quartets/pages").resolve()):
-                raise SealedAccess(f"LEGATO file {f} lies outside legato_quartets/pages")
-        out[(work, page)] = RealPage(work, page, full, low, float(r.get("scale_x") or 0), xml)
+        if name != f"{imslp}_{work} {page}" or name not in legato:
+            raise SealedAccess(f"wrong LEGATO page for {work} {page}: {name}")
+        i, entry = legato[name]
+        if works.get(name) != (i, imslp):
+            raise SealedAccess(f"LEGATO index mismatch for {name}")
+        # The exporter numbers the page directories in the order of both indexes.
+        folder = Path("pages") / f"{i:06d}"
+        image = Path(entry["image_imslp"])
+        if image not in (folder / "image_imslp.png", folder / "image_imslp.jpeg"):
+            raise SealedAccess(f"wrong scan for {name}: {image}")
+        xml = entry.get("musicxml")
+        if xml is not None and Path(xml) != folder / "score.musicxml":
+            raise SealedAccess(f"wrong MusicXML for {name}: {xml}")
+        out[(work, page)] = RealPage(
+            work,
+            page,
+            pinned(full),
+            pinned(leg / image),
+            float(r.get("scale_x") or 0),
+            pinned(leg / xml) if xml is not None else None,
+        )
     return out
 
 
-def allowed_files(pages: dict[tuple[str, int], RealPage]) -> set[Path]:
-    files = {p.full for p in pages.values()} | {p.low for p in pages.values()}
-    return files | {p.xml for p in pages.values() if p.xml is not None}
+def allowed_images(pages: dict[tuple[str, int], RealPage]) -> set[Path]:
+    return {p.full for p in pages.values()} | {p.low for p in pages.values()}
 
 
 def read_real(path, pages, reader):
-    """reader(path) for a manifest file, after resolving the path; SealedAccess otherwise."""
-    resolved = Path(path).resolve()
-    if resolved not in allowed_files(pages):
+    """Open one full or low-resolution validation image."""
+    resolved = Path(path).absolute()
+    if resolved not in allowed_images(pages):
         raise SealedAccess(f"{path} is not a validation page in the manifest")
-    return reader(str(resolved))
+    return reader(str(pinned(resolved)))
 
 
 def check_render(path, root) -> Path:
     """The resolved path of a rendered PNG inside `root`; SealedAccess otherwise."""
-    resolved, root = Path(path).resolve(), Path(root).resolve()
+    resolved, root = Path(path).absolute(), Path(root).absolute()
     if resolved.suffix != ".png" or not resolved.is_relative_to(root):
         raise SealedAccess(f"{path} is not a rendered page under {root}")
-    return resolved
+    return pinned(resolved)
 
 
 def check_cache(keys, pages) -> None:
     """Reject a cache of real-page measurements that names any file outside the manifest."""
-    allowed = allowed_files(pages)
-    stray = [k for k in keys if Path(k).resolve() not in allowed]
-    if stray:
-        raise SealedAccess(f"cache names {len(stray)} files outside the manifest, e.g. {stray[0]}")
+    allowed = allowed_images(pages)
+    for key in keys:
+        path = Path(key).absolute()
+        if path not in allowed:
+            raise SealedAccess(f"cache names a file outside the manifest: {path}")
+        pinned(path)
