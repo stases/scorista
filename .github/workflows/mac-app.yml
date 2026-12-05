@@ -104,12 +104,15 @@ jobs:
         run: |
           cd build/mac
           {
-            echo "Scorista for Mac with Apple silicon. Ad-hoc signed, not notarized: see docs/app/INSTALL.md for the first open."
+            cat "$GITHUB_WORKSPACE/packaging/release-notes.md"
             echo
-            echo "Commit $GITHUB_SHA"
-            jq -r '"Layout model: \(.layout.name) \(.layout.version)", "Reader model: \(.reader.name) \(.reader.version)", "Models built: \(.built)"' models/manifest.json
+            echo "Built from commit $GITHUB_SHA, models of $(jq -r .built models/manifest.json):"
+            jq -r '"- layout model \(.layout.name), \(.layout.version)", "- symbol reader \(.reader.name), \(.reader.version)"' models/manifest.json
             echo
-            shasum -a 256 ./*.dmg ./*.zip
+            echo "SHA-256:"
+            echo '```'
+            shasum -a 256 ./*.dmg ./*.zip | sed 's| \./| |'
+            echo '```'
           } > notes.txt
           gh release view "$TAG" > /dev/null 2>&1 || gh release create "$TAG" --target "$GITHUB_SHA" --title "Scorista $TAG" --notes-file notes.txt
           gh release edit "$TAG" --notes-file notes.txt

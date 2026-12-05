@@ -4,7 +4,7 @@ Scorista runs on Macs with Apple silicon (M1 or later) and macOS 15 Sequoia or l
 
 ## Download
 
-The app comes as `Scorista-<version>-arm64.dmg`. Take it from the Releases page of the scorista repository on GitHub, under the newest `app-v…` release. Between releases, every build of the workflow "Mac app" keeps its disk image for 30 days: open the repository's Actions tab, click the newest green run of "Mac app", and download the file under Artifacts at the bottom of the page (it arrives as a zip holding the dmg; double-click it).
+The app comes as a disk image, `Scorista-0.1.0-arm64.dmg` for the first release (about 280 MB). Take it from the Releases page of the scorista repository on GitHub: open the newest `app-v…` release and click the `.dmg` under Assets. The release text lists its SHA-256 and the model versions inside. Between releases, every build of the workflow "Mac app" keeps its disk image for 30 days: open the repository's Actions tab, click the newest green run of "Mac app", and download the file under Artifacts at the bottom of the page (it arrives as a zip holding the dmg; double-click it).
 
 When GitHub cannot build it, build it on the Mac itself, as described at the end.
 
@@ -66,4 +66,4 @@ You need Node.js 22 or later (from nodejs.org) and uv (from astral.sh/uv); git a
 packaging/build-mac.sh
 ```
 
-The build fetches the models from the repository's `models` branch and downloads its own Python, so it needs the network; it takes about ten minutes. A copy built this way opens without the first-open step.
+The build fetches the models from the repository's `models` branch and downloads its own Python, so it needs the network; on GitHub's Mac it takes about four minutes. A copy built this way opens without the first-open step.
