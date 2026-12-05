@@ -349,7 +349,16 @@ def publish(folder: Path) -> None:
             f"Models: {manifest['layout']['name']} and {manifest['reader']['name']} "
             f"(ONNX, manifest format {manifest['format']})"
         )
-        subprocess.run([*g, "commit", "-q", "-m", message], check=True)
+        # the identity of the source commits, not one made up from the compute node's name
+        name, email = subprocess.run(
+            [*git, "log", "-1", "--format=%an%n%ae"], capture_output=True, text=True, check=True
+        ).stdout.splitlines()
+        who = {
+            f"GIT_{role}_{key}": value
+            for role in ("AUTHOR", "COMMITTER")
+            for key, value in (("NAME", name), ("EMAIL", email))
+        }
+        subprocess.run([*g, "commit", "-q", "-m", message], check=True, env={**os.environ, **who})
         subprocess.run([*g, "push", "origin", "models"], check=True)
         print(subprocess.run([*g, "log", "--oneline", "-1"], capture_output=True, text=True).stdout)
     finally:
