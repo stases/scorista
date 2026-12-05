@@ -343,9 +343,7 @@ class Reader:
 
         out = []
         for start in range(0, len(windows_), BATCH):
-            chunk = windows_[start : start + BATCH]
-            padded = [pad_window(w) for w in chunk]
-            batch = np.stack([np.repeat(c[:, :, None], 3, axis=2) for c, _, _ in padded])
+            batch, pads = window_batch(windows_[start : start + BATCH])
             x = torch.from_numpy(batch).to(self.device).permute(0, 3, 1, 2).float() / 255
             with (
                 torch.no_grad(),
@@ -355,41 +353,69 @@ class Reader:
             rows = non_max_suppression(
                 preds, score_min, NMS_IOU, multi_label=False, max_det=MAX_DET, end2end=False
             )
-            for r, (_, left, top) in zip(rows, padded, strict=True):
-                r = r[:, :6].float().cpu().numpy().copy()
-                r[:, [0, 2]] -= left
-                r[:, [1, 3]] -= top
-                out.append(r)
+            out += unpad([r[:, :6].float().cpu().numpy() for r in rows], pads)
         return out
 
     def read_page(
         self, page: Image.Image, staves: list[Staff], score_min: float = SCORE_MIN
     ) -> list[dict]:
-        page = page.convert("L")
-        jobs, crops = [], []
-        for si, staff in enumerate(staves):
-            strip = strip_of(staff)
-            full = np.asarray(cut_strip(page, strip))
-            for wi, (off, ww) in enumerate(windows(strip.width)):
-                jobs.append((si, wi, strip, off, ww))
-                crops.append(full[:, off : off + ww])
-        per_staff: list[list[dict]] = [[] for _ in staves]
-        for (si, wi, strip, off, ww), rows in zip(jobs, self.detect(crops, score_min), strict=True):
-            lo, hi = owned_span(off, ww, strip.width)
-            for x0, y0, x1, y1, score, c in rows.tolist():
-                x0, x1 = max(0.0, x0), min(float(ww), x1)
-                y0, y1 = max(0.0, y0), min(float(STRIP_HEIGHT), y1)
-                if x1 <= x0 or y1 <= y0 or not lo <= off + (x0 + x1) / 2 < hi:
-                    continue
-                per_staff[si].append(
-                    {
-                        "cls": self.names[int(c)],
-                        "box": strip.to_page((x0 + off, y0, x1 + off, y1)),
-                        "score": float(score),
-                        "window": wi,
-                    }
-                )
-        return finish_page(staves, per_staff, page.size)
+        return read_page(page, staves, self.detect, self.names, score_min)
+
+
+def window_batch(windows_: list[np.ndarray]) -> tuple[np.ndarray, list[tuple[int, int]]]:
+    """Windows padded to the validator's shape (`pad_window`) as one uint8 batch
+    (n, INPUT_HEIGHT, INPUT_WIDTH, 3), and the left and top padding of each."""
+    padded = [pad_window(w) for w in windows_]
+    batch = np.stack([np.repeat(c[:, :, None], 3, axis=2) for c, _, _ in padded])
+    return batch, [(left, top) for _, left, top in padded]
+
+
+def unpad(rows: list[np.ndarray], pads: list[tuple[int, int]]) -> list[np.ndarray]:
+    """Rows x0 y0 x1 y1 score class of padded windows moved back into each window's pixels."""
+    out = []
+    for r, (left, top) in zip(rows, pads, strict=True):
+        r = r.copy()
+        r[:, [0, 2]] -= left
+        r[:, [1, 3]] -= top
+        out.append(r)
+    return out
+
+
+def read_page(
+    page: Image.Image,
+    staves: list[Staff],
+    detect,
+    names: dict[int, str],
+    score_min: float = SCORE_MIN,
+) -> list[dict]:
+    """Page symbols of `staves`: every staff cut into its strip and windows, `detect(windows,
+    score_min)` run on them (rows x0 y0 x1 y1 score class per window), each window keeping the
+    detections centred in its own part (`owned_span`), then `finish_page`."""
+    page = page.convert("L")
+    jobs, crops = [], []
+    for si, staff in enumerate(staves):
+        strip = strip_of(staff)
+        full = np.asarray(cut_strip(page, strip))
+        for wi, (off, ww) in enumerate(windows(strip.width)):
+            jobs.append((si, wi, strip, off, ww))
+            crops.append(full[:, off : off + ww])
+    per_staff: list[list[dict]] = [[] for _ in staves]
+    for (si, wi, strip, off, ww), rows in zip(jobs, detect(crops, score_min), strict=True):
+        lo, hi = owned_span(off, ww, strip.width)
+        for x0, y0, x1, y1, score, c in rows.tolist():
+            x0, x1 = max(0.0, x0), min(float(ww), x1)
+            y0, y1 = max(0.0, y0), min(float(STRIP_HEIGHT), y1)
+            if x1 <= x0 or y1 <= y0 or not lo <= off + (x0 + x1) / 2 < hi:
+                continue
+            per_staff[si].append(
+                {
+                    "cls": names[int(c)],
+                    "box": strip.to_page((x0 + off, y0, x1 + off, y1)),
+                    "score": float(score),
+                    "window": wi,
+                }
+            )
+    return finish_page(staves, per_staff, page.size)
 
 
 def read_pages(reader: Reader, pages: list[dict], score_min: float = SCORE_MIN) -> dict:

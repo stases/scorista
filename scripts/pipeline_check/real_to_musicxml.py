@@ -15,6 +15,7 @@ paired in order (the four staves of each system, top to bottom) by the compariso
 
     python scripts/pipeline_check/real_to_musicxml.py read --layout-weights L \
         --reader-weights R --out OUT
+    python scripts/pipeline_check/real_to_musicxml.py read --models DIR --out OUT
     python scripts/pipeline_check/real_to_musicxml.py compare --out OUT
 """
 
@@ -45,9 +46,12 @@ def name_of(p) -> str:
 def read(args) -> None:
     from PIL import Image
 
-    from scorista.pipeline.read import Models, read_page
+    from scorista.pipeline.read import Models, load_models, read_page
 
-    models = Models(args.layout_weights, args.reader_weights)
+    if args.models:
+        models = load_models(args.models)
+    else:
+        models = Models(args.layout_weights, args.reader_weights)
     pages = manifest()
     for key in sorted(pages):
         p = pages[key]
@@ -128,12 +132,16 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="step", required=True)
     r = sub.add_parser("read")
-    r.add_argument("--layout-weights", required=True)
-    r.add_argument("--reader-weights", required=True)
+    r.add_argument("--layout-weights")
+    r.add_argument("--reader-weights")
+    r.add_argument("--models", type=Path, help="a models folder (scorista.pipeline.load_models)")
     r.add_argument("--out", required=True, type=Path)
     c = sub.add_parser("compare")
     c.add_argument("--out", required=True, type=Path)
     args = ap.parse_args(argv)
+    weights = args.step == "read" and args.layout_weights and args.reader_weights
+    if args.step == "read" and not args.models and not weights:
+        ap.error("read: give --models, or --layout-weights and --reader-weights")
     read(args) if args.step == "read" else compare(args)
     return 0
 
