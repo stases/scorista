@@ -354,13 +354,15 @@ def test_part_ids_give_unique_xml_ids():
     assert checks.xsd_problems(xml) == []
 
 
-def test_empty_bar_is_refused(tmp_path):
+def test_empty_bar_is_invalid_but_written_as_a_rest(tmp_path):
     score = _small_score()
     score["measures"][0]["events"] = []
     formats.dump(score, tmp_path / "score.json")
     assert any("no events" in p for p in formats.validate_file(tmp_path / "score.json"))
-    with pytest.raises(ExportError, match="no events"):
-        musicxml(score)
+    xml = musicxml(score)
+    assert checks.xsd_problems(xml) == []
+    assert etree.fromstring(xml.encode()).find("part/measure/note/rest") is not None
+    assert any(f["kind"] == "export" and "no events" in f["detail"] for f in score["flags"])
 
 
 def test_tie_into_another_part_is_invalid(tmp_path):
@@ -407,3 +409,64 @@ def test_unreadable_marks_are_flagged_and_the_score_still_comes_out():
     assert len(unread) == 3, unread
     assert len(score["measures"]) == 18
     assert notes(score, "P1", 3)[3][1:4] == ("F", 1, 5)  # one sharp and the treble clef hold
+
+
+# ---- messy predicted input: flagged, written as near as possible, never an exception -------
+def test_very_short_and_unwritable_durations():
+    """A 256th, a duration below a 1024th and one no note values write (1/37): each is
+    written (the last two as the nearest multiple of a 1024th, flagged), the bar is not
+    lost."""
+    doc = page([[one_staff({"events": [
+        note("a", 0, "1/256", 0), note("b", "1/256", "1/4096", 2), note("c", "1/2", "1/37", 4)],
+        "signs": START})]])  # fmt: skip
+    score = build_score([doc])
+    xml = musicxml(score)
+    root = etree.fromstring(xml.encode())
+    assert checks.xsd_problems(xml) == []
+    pitched = [n for n in root.iter("note") if n.find("pitch") is not None]
+    assert pitched[0].findtext("type") == "256th"
+    assert all(n.find("type") is not None for n in pitched)
+    export = [f["detail"] for f in score["flags"] if f["kind"] == "export"]
+    assert len(export) == 2, export
+
+
+def test_zero_and_negative_durations_are_left_out():
+    doc = page([[one_staff({"events": [
+        note("a", 0, "1/2", 0), note("b", "1/2", "0", 2), note("c", "1/2", "-1/4", 4),
+        note("d", "1/2", "1/2", 1)], "signs": START})]])  # fmt: skip
+    score = build_score([doc])
+    assert [len(e["notes"]) for e in score["measures"][0]["events"]] == [1, 1]
+    assert [f["kind"] for f in score["flags"]].count("duration") == 2
+    assert checks.xsd_problems(musicxml(score)) == []
+
+
+def test_overlapping_voice_and_overfull_bar_are_flagged_and_written():
+    doc = page([[one_staff({"events": [
+        note("a", 0, "3/4", 0), note("b", "1/2", "3/4", 2)], "signs": START})]])  # fmt: skip
+    score = build_score([doc])
+    kinds_ = [f["kind"] for f in score["flags"]]
+    assert "voice" in kinds_ and "bar length" in kinds_
+    assert checks.xsd_problems(musicxml(score)) == []
+
+
+def test_writer_survives_a_score_model_with_raw_problems():
+    """Zero durations, a grace note of an odd value and a measure without events written
+    straight into a score model: flags, a valid file."""
+    score = _small_score()
+    events = score["measures"][0]["events"]
+    events.append({**events[0], "id": "ez", "onset": "1/2", "duration": "0", "notes": []})
+    events.append({**events[0], "id": "eg", "grace": True, "duration": "1/7",
+                   "notes": [{**events[0]["notes"][0], "id": "ng", "tie": False,
+                              "tie_to": None}]})  # fmt: skip
+    score["measures"][1]["events"] = []
+    xml = musicxml(score)
+    assert checks.xsd_problems(xml) == []
+    assert len([f for f in score["flags"] if f["kind"] == "export"]) == 2
+
+
+def test_writer_survives_an_empty_part():
+    score = _small_score()
+    score["measures"] = [m for m in score["measures"] if m["part"] == score["parts"][0]["id"]]
+    xml = musicxml(score)
+    assert checks.xsd_problems(xml) == []
+    assert len(etree.fromstring(xml.encode()).findall("part")) == 2

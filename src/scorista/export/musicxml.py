@@ -32,7 +32,11 @@ TYPES = [
     ("32nd", Fraction(1, 32)),
     ("64th", Fraction(1, 64)),
     ("128th", Fraction(1, 128)),
+    ("256th", Fraction(1, 256)),
+    ("512th", Fraction(1, 512)),
+    ("1024th", Fraction(1, 1024)),
 ]
+SHORTEST = TYPES[-1][1]
 TUPLETS = [n for n in range(3, 33) if n & (n - 1)]  # actual notes; normal: the power of 2 below
 ARTICULATIONS = (
     "accent", "strong-accent", "staccato", "tenuto", "detached-legato", "staccatissimo",
@@ -71,9 +75,12 @@ def notated(duration: Fraction) -> tuple | None:
     return None
 
 
-def pieces(duration: Fraction) -> list:
+def pieces(duration: Fraction) -> list | None:
     """A duration as note values that each have a notated form, longest first: itself when
-    it has one, else its binary parts (in a tuplet when its denominator needs one)."""
+    it has one, else its binary parts (in a tuplet when its denominator needs one); None when
+    no note values write it."""
+    if duration <= 0:
+        return None
     if notated(duration) is not None:
         return [duration]
     for ratio in [None, *TUPLETS]:
@@ -88,11 +95,21 @@ def pieces(duration: Fraction) -> list:
                 rest -= value
         if rest == 0:
             return out
-    raise ExportError(f"no note values write a duration of {duration}")
+    return None
+
+
+def nearest(duration: Fraction) -> Fraction:
+    """The nearest duration note values write: a multiple of the shortest value (a 1024th),
+    at least one."""
+    return max(round(duration / SHORTEST), 1) * SHORTEST
 
 
 def musicxml(score: dict) -> str:
-    """Partwise MusicXML 4.0 of a score model (score.json)."""
+    """Partwise MusicXML 4.0 of a score model (score.json). What the writer can only write
+    approximately (a duration no note values write, a bar without events, an articulation
+    MusicXML has no element for, more overlapping slurs or lines than MusicXML numbers) is
+    written as near as it can and added to the score's `flags` (kind `"export"`); it raises
+    only to refuse a transposing part, whose written pitches it cannot sound."""
     return _Writer(score).write()
 
 
@@ -113,6 +130,7 @@ class _Writer:
                 + "; ".join(transposing)
             )
         self.score = score
+        self.problems: list = []  # flags of what was written approximately
         self.bars = score["bars"]
         self.parts = score["parts"]
         self.measures = {(m["part"], m["bar"]): m for m in score["measures"]}
@@ -139,7 +157,10 @@ class _Writer:
             for x in [*m["events"], *m.get("directions", [])]:
                 dens.add((Fraction(x["onset"]) * 4).denominator)
             for e in m["events"]:
-                dens.add((Fraction(e["duration"]) * 4).denominator)
+                d = Fraction(e["duration"])
+                dens.add((d * 4).denominator)
+                if pieces(d) is None:  # written as the nearest multiple of a 1024th
+                    dens.add((SHORTEST * 4).denominator)
             for c in m["changes"]:
                 dens.add((Fraction(c["onset"]) * 4).denominator)
         for s in self.score.get("spans", []):
@@ -194,9 +215,14 @@ class _Writer:
                 here = (s["start"]["bar"], Fraction(s["start"]["onset"]))
                 busy = [b for b in busy if b[0] > here]
                 used = {n for _, n in busy}
-                number = next(k for k in range(1, 17) if k not in used)
-                if number == 16:
-                    raise ExportError(f"more than 15 slurs at once in part {s['part']}")
+                number = next((k for k in range(1, 17) if k not in used), None)
+                if number is None:
+                    self.flag(
+                        f"more than 16 slurs at once in part {s['part']}; one left out",
+                        s["part"],
+                        s["start"]["bar"],
+                    )
+                    continue
                 busy.append(((s["end"]["bar"], Fraction(s["end"]["onset"])), number))
                 out.setdefault(s["start"]["note"], []).append(("start", number))
                 out.setdefault(s["end"]["note"], []).append(("stop", number))
@@ -218,7 +244,19 @@ class _Writer:
             end = (s["end"]["bar"], Fraction(s["end"]["onset"]))
             busy = numbers.setdefault((part, s["kind"] in OCTAVE_SHIFT), [])
             busy[:] = [b for b in busy if b[0] > start]
-            number = next(k for k in range(1, 7) if k not in {n for _, n in busy})
+            number = next((k for k in range(1, 7) if k not in {n for _, n in busy}), None)
+            if number is None:
+                self.flag(
+                    f"more than 6 {s['kind']} lines at once in part {part}; one left out"
+                    + (
+                        ", its notes written at their written pitch"
+                        if s["kind"] in OCTAVE_SHIFT
+                        else ""
+                    ),
+                    part,
+                    start[0],
+                )
+                continue
             busy.append((end, number))
             if s["kind"] in OCTAVE_SHIFT:
                 kind, octaves = OCTAVE_SHIFT[s["kind"]]
@@ -232,6 +270,9 @@ class _Writer:
             items.setdefault((part, start[0]), []).append((start[1], "line", start_el))
             items.setdefault((part, end[0]), []).append((end[1], "line", stop_el))
         return items
+
+    def flag(self, detail: str, part=None, bar=None) -> None:
+        self.problems.append({"kind": "export", "part": part, "bar": bar, "detail": detail})
 
     # ---- document -----------------------------------------------------------------------------
     def write(self) -> str:
@@ -253,6 +294,8 @@ class _Writer:
             for bar in self.bars:
                 self._measure(part, p["id"], bar, endings)
         ET.indent(root, space=" ")
+        if self.problems:
+            self.score.setdefault("flags", []).extend(self.problems)
         return HEADER + ET.tostring(root, encoding="unicode") + "\n"
 
     def _endings(self) -> dict:
@@ -267,7 +310,11 @@ class _Writer:
         b = bar["index"]
         m = self.measures.get((part, b))
         if m is None or not m["events"]:
-            raise ExportError(f"part {part} has no events in bar {b}")
+            self.flag(f"part {part} has no events in bar {b}; written as a whole-bar rest", part, b)
+            m = {
+                **(m or {"part": part, "bar": b, "changes": []}),
+                "events": [_bar_rest(self, part, b)],
+            }
         attrib = (
             {"number": bar["number"]}
             if bar["number"]
@@ -296,6 +343,24 @@ class _Writer:
                 _sub(bl, "ending", number=number, type="stop")
             if right == "repeat_end":
                 _sub(bl, "repeat", direction="backward")
+
+
+def _bar_rest(w: _Writer, part: str, bar: int) -> dict:
+    """A whole-bar rest for a bar the score model leaves empty: as long as the time signature
+    in force, else a whole note."""
+    t = w.time_at.get((part, bar))
+    length = Fraction(t["beats"], t["beat_type"]) if t else Fraction(1)
+    return {
+        "id": f"empty-{part}-{bar}",
+        "kind": "rest",
+        "onset": "0",
+        "duration": str(length),
+        "voice": 1,
+        "grace": False,
+        "visible": True,
+        "notes": [],
+        "articulations": [],
+    }
 
 
 class _Measure:
@@ -429,7 +494,23 @@ class _Measure:
             and Fraction(e["onset"]) == 0
             and (dur == self.time_length or bool(self.m.get("multirest")))
         )
-        segments = [dur] if whole_bar or e["grace"] else pieces(dur)
+        if dur <= 0 and not e["grace"]:
+            self.w.flag(f"an event of duration {dur} at {e['onset']} left out", self.part, self.bar)
+            return
+        if whole_bar:
+            segments = [dur]
+        elif e["grace"]:  # a grace note takes no time: its value is only printed
+            segments = [dur if notated(dur) else (pieces(nearest(dur)) or [SHORTEST])[0]]
+        else:
+            segments = pieces(dur)
+            if segments is None:
+                self.w.flag(
+                    f"a duration of {dur} at {e['onset']} that no note values write, written as "
+                    f"{nearest(dur)}",
+                    self.part,
+                    self.bar,
+                )
+                segments = pieces(nearest(dur))
         for si, seg in enumerate(segments):
             first, last = si == 0, si == len(segments) - 1
             form = None if whole_bar else notated(seg)
@@ -496,7 +577,11 @@ class _Measure:
         tech = [a for a in arts if a in TECHNICAL]
         unknown = set(arts) - set(plain) - set(tech)
         if unknown:
-            raise ExportError(f"articulations {sorted(unknown)} have no MusicXML element")
+            self.w.flag(
+                f"articulations {sorted(unknown)} have no MusicXML element; left out",
+                self.part,
+                self.bar,
+            )
         if plain:
             a = _sub(nt, "articulations")
             for x in plain:

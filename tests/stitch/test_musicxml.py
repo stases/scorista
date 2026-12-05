@@ -159,11 +159,12 @@ def test_transposing_part_is_refused():
         musicxml(build(f))
 
 
-def test_unknown_articulation_is_refused():
+def test_unknown_articulation_is_left_out_and_flagged():
     score = build(files())
     score["measures"][0]["events"][0]["articulations"] = ["wobble"]
-    with pytest.raises(ExportError, match="wobble"):
-        musicxml(score)
+    xml = musicxml(score)
+    assert "wobble" not in xml and checks.xsd_problems(xml) == []
+    assert any(f["kind"] == "export" and "wobble" in f["detail"] for f in score["flags"])
 
 
 @pytest.mark.parametrize(

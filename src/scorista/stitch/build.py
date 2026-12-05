@@ -393,6 +393,7 @@ class _Builder:
         part = self.staff_part[(page.k, staff["id"])]
         bar, count = self.cell_bar[(page.k, cid)]
         evs = [self._event(page, staff, cid, e, part, bar) for e in page.cell_events.get(cid, [])]
+        evs = [ev for ev in evs if ev is not None]
         if not evs:
             self.flag(
                 "empty cell",
@@ -527,7 +528,16 @@ class _Builder:
             return
         self.measures[(part, bar)] = {"signs": signs, "events": evs, "multirest": multirest}
 
-    def _event(self, page, staff, cid, e, part, bar) -> Ev:
+    def _event(self, page, staff, cid, e, part, bar) -> Ev | None:
+        if Fraction(e["duration"]) <= 0 and not e["grace"]:
+            self.flag(
+                "duration",
+                f"page {page.k + 1} cell {cid} event {e['id']}: a duration of "
+                f"{e['duration']}; left out",
+                part,
+                bar,
+            )
+            return None
         out = {k: e[k] for k in ("id", "kind", "onset", "duration", "voice", "grace", "visible")}
         out["notes"], out["articulations"] = [], list(e["articulations"])
         own = [page.marks[m] for m in e.get("marks", []) if m in page.marks]
@@ -1322,7 +1332,36 @@ class _Builder:
                     put(b, "right", "single")
 
     # ---- output -------------------------------------------------------------------------------
+    def _check_bars(self) -> None:
+        """Flag what predicted events can hold and a bar cannot: events of one voice that
+        overlap, and a bar longer than its time signature. Both are written as they are."""
+        for p in self.parts:
+            time = None
+            for b in range(len(self.numbers)):
+                m = self.measures[(p["id"], b)]
+                time = next((v for _, k, v in m["changes"] if k == "time"), time)
+                ends: dict = {}
+                overlap = False
+                for ev in sorted(m["events"], key=lambda ev: ev.onset):
+                    if ev.grace:
+                        continue
+                    v = ev.e["voice"]
+                    overlap = overlap or ev.onset < ends.get(v, 0)
+                    ends[v] = max(ends.get(v, 0), ev.end)
+                if overlap:
+                    self.flag("voice", "events of one voice overlap", p["id"], b)
+                length = Fraction(time["beats"], time["beat_type"]) if time else None
+                longest = max(ends.values(), default=0)
+                if length is not None and longest > length and not m["multirest"]:
+                    self.flag(
+                        "bar length",
+                        f"the bar lasts {longest}, its time signature {length}",
+                        p["id"],
+                        b,
+                    )
+
     def _output(self) -> dict:
+        self._check_bars()
         n_bars = len(self.numbers)
         beams = self._beams()
         e_count = n_count = 0
