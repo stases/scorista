@@ -1,0 +1,1 @@
+scorista service on sat12-bq158-d8d5eaf4-8c3a-4598-910f-9331fcd84066-A6E30BBC4999.local, http://127.0.0.1:49221, projects in /private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/smoke run 2wvn21ta/projects
