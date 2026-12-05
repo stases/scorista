@@ -14,6 +14,12 @@ projects the service lists, makes and opens through calls (docs/editor/service.m
 it alone no project is open at start. The engine's log is `<root>/logs/engine.log` (the root
 is the folder that holds --project when no --project-root is given), rotated by size.
 
+One engine at a time: with --project-root the engine takes an exclusive lock on the root
+before anything else, and every project it opens takes its own; when another process holds
+either, the engine does not start: stdout carries `{"error": ..., "reason": "in use"}` in place
+of the port line and the exit status is 3. App mode (--project-root or --parent-pid) needs a
+non-empty token, and --parent-pid must be the engine's own parent.
+
 Stdout carries one line, `{"port": N}`, once the service listens; anything else written to
 stdout, by Python or a library, goes to stderr. SIGTERM, SIGINT or the end of the process
 --parent-pid stop the service cleanly: no new requests, a running job is cancelled (reading
@@ -42,12 +48,13 @@ from scorista import __version__
 from .app import Service
 from .fake import FakeModels, ensure_fake_project
 from .jobs import NotRunning
-from .project import Project
+from .project import Locked, Project, hold
 from .server import make_server
 
 log = logging.getLogger("scorista.service")
 LOG_BYTES, LOG_FILES = 1_000_000, 3  # engine.log and up to three older ones
 STOP_WAIT = 10  # seconds a running job gets to stop at shutdown
+IN_USE = 3  # exit status when another engine holds the root or the project
 
 
 def load_models(folder: Path):
@@ -81,18 +88,18 @@ def setup_logging(folder: Path) -> None:
     logger.propagate = False
 
 
-def parent_gone(pid: int, direct: bool) -> bool:
-    """Whether process `pid` has ended. For our own parent the parent pid changes when it
-    ends, also when it was killed (no confusion with a later process of the same pid)."""
-    if direct:
-        return os.getppid() != pid
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return True
-    except PermissionError:
-        return False
-    return False
+def parent_gone(pid: int) -> bool:
+    """Whether our parent `pid` has ended: then our parent pid changes, also when it was
+    killed, and a later process with the same pid cannot be taken for it."""
+    return os.getppid() != pid
+
+
+def refuse(out, message: str) -> int:
+    """Stop before serving: one line `{"error": ..., "reason": "in use"}` on stdout (in place
+    of the port line) and the message on stderr; exit status 3."""
+    print(json.dumps({"error": message, "reason": "in use"}), file=out, flush=True)
+    print(f"scorista engine: {message}", file=sys.stderr, flush=True)
+    return IN_USE
 
 
 def shut_down(server, service: Service, why: str) -> None:
@@ -159,14 +166,29 @@ def main(argv=None) -> int:
         and not (args.layout_weights and args.reader_weights)
     ):
         ap.error("give --models (or SCORISTA_MODELS), both --*-weights, or --fake")
+    if args.token is not None and not args.token.strip():
+        ap.error("the token is empty")
+    if (args.project_root or args.parent_pid is not None) and args.token is None:
+        ap.error("an engine for the app (--project-root, --parent-pid) needs a token")
+    if args.parent_pid is not None and (args.parent_pid <= 1 or args.parent_pid != os.getppid()):
+        ap.error(f"--parent-pid {args.parent_pid} is not this process's parent")
 
     stop = threading.Event()
     why = ["signal"]
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, lambda *_: stop.set())
-    direct = args.parent_pid is not None and os.getppid() == args.parent_pid
     out = port_channel()
     root = (args.project_root or args.project.resolve().parent).resolve()
+    project = None
+    try:  # the root's or the project's lock comes before any recovery or log line
+        if args.project_root is not None:
+            hold(root)
+        if args.fake:
+            project = ensure_fake_project(args.project)
+        elif args.project is not None:
+            project = Project(args.project)
+    except Locked as e:
+        return refuse(out, str(e))
     setup_logging(root / "logs")
     log.info(
         "scorista %s, Python %s, %s, pid %d, parent %s",
@@ -178,9 +200,8 @@ def main(argv=None) -> int:
     )
     try:
         if args.fake:
-            project, models = ensure_fake_project(args.project), FakeModels()
+            models = FakeModels()
         else:
-            project = None if args.project is None else Project(args.project)
             if models_folder is not None:
                 models = load_models(models_folder)
             else:
@@ -197,14 +218,13 @@ def main(argv=None) -> int:
     log.info("listening on 127.0.0.1:%d, models %s", port, getattr(models, "names", None))
     print(json.dumps({"port": port}), file=out, flush=True)
     print(
-        f"scorista service on {socket.gethostname()}, http://127.0.0.1:{port}, "
-        f"{'project ' + str(args.project) if args.project else 'projects in ' + str(root)}"
+        f"scorista service on {socket.gethostname()}, http://127.0.0.1:{port}"
         f"{' (fake)' if args.fake else ''}",
         file=sys.stderr,
         flush=True,
     )
     while not stop.wait(1):
-        if args.parent_pid is not None and parent_gone(args.parent_pid, direct):
+        if args.parent_pid is not None and parent_gone(args.parent_pid):
             why[0] = f"parent process {args.parent_pid} has ended"
             break
     shut_down(server, service, why[0])

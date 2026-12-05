@@ -315,15 +315,15 @@ def test_threads_default_to_the_cores_at_most_eight(monkeypatch):
     assert infer.cores() == 12 and min(infer.cores(), infer.MAX_THREADS) == 8
 
 
-@pytest.mark.parametrize("platform", ["darwin", "linux"])
-def test_cores_never_fails_with_a_bare_path(monkeypatch, platform):
-    """The engine of the app runs with a bare PATH (Finder, the smoke test): no lookup by name."""
-    monkeypatch.setenv("PATH", "")
-    monkeypatch.setattr(infer.sys, "platform", platform)
-    assert infer.cores() >= 1
+def test_cores_on_macos_run_no_program(monkeypatch):
+    """The engine may start with no PATH: counting cores must not call a program."""
+    import subprocess
 
-    def missing(*args, **kwargs):
-        raise FileNotFoundError(args[0][0])
+    def no_program(*a, **k):
+        raise AssertionError("a program was run")
 
-    monkeypatch.setattr(infer.subprocess, "run", missing)
-    assert infer.cores() >= 1
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.delattr(infer.os, "sched_getaffinity", raising=False)
+    monkeypatch.setattr(infer.os, "cpu_count", lambda: 10)
+    monkeypatch.setattr(subprocess, "run", no_program)
+    assert infer.cores() == 10

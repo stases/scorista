@@ -76,10 +76,9 @@ class Client:
         req = urllib.request.Request(self.base + path, data=data, method=method)
         if data is not None:
             req.add_header("Content-Type", ctype)
-        if self.token is not None:
-            req.add_header("X-Scorista-Token", self.token)
-        for k, v in (headers or {}).items():
-            req.add_header(k, v)
+        for k, v in {"X-Scorista-Token": self.token, **(headers or {})}.items():
+            if v is not None:  # None: the header is not sent
+                req.add_header(k, v)
         try:
             with urllib.request.urlopen(req) as r:
                 return r.status, dict(r.headers), r.read()
