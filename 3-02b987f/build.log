@@ -1,0 +1,7 @@
+== models: the models branch (at 0 s)
+From https://github.com/stases/scorista
+ * [new branch]      models     -> origin/models
+layout: layout-pages-v1-inked-yolo26s-best layout-pages-v1-inked-yolo26s after 59 epochs, layout.onnx matches its sha256
+reader: reader-v2-a-e020-last reader-v2-a after 20 epochs, reader.onnx matches its sha256
+== engine: packaging/engine/build.sh (at 6 s)
+/Users/runner/work/scorista/scorista/packaging/engine/build.sh: line 15: macos: unbound variable
