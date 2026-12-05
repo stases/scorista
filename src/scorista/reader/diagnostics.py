@@ -1,10 +1,10 @@
 """Grouped validation diagnostics: what the detector misses, by symbol group (pure Python).
 
 Every class of both label sets (`classes`, `positions`) belongs to exactly one group of
-`GROUPS`. Group precision, recall and F1 pool the true positives, false positives and false
-negatives of the group's classes (`class_counts`), so a frequent class weighs more than a rare
-one. Notehead position accuracy is also split into three staff-position bands
-(`position_bands`).
+`GROUPS`; every class of the second reader (glyph-1, `strips_v2`) to one of `GROUPS_V2`.
+Group precision, recall and F1 pool the true positives, false positives and false negatives of
+the group's classes (`class_counts`), so a frequent class weighs more than a rare one. Notehead
+position accuracy is also split into three staff-position bands (`position_bands`).
 """
 
 from __future__ import annotations
@@ -33,26 +33,47 @@ GROUPS = {
     ),
 }
 
+# The second reader's classes (glyph-1 names, `strips_v2.CLASSES`).
+GROUPS_V2 = {
+    "noteheads": r"notehead\..*",
+    "stems": r"stem",
+    "beams": r"beam(\.tremolo)?",
+    "flags": r"flag\..*",
+    "accidentals": r"accidental\..*",
+    "clefs": r"clef\..*",
+    "rests": r"rest\..*",
+    "dots": r"dot",
+    "curves": r"curve",  # ties and slurs: one class
+    "ledgers": r"ledger",
+    "time_signatures": r"timesig\..*",
+    "hairpins": r"hairpin\..*",
+    "articulations_ornaments": r"artic\..*|fermata\..*|breath\..*|caesura|ornament\..*|wiggle\..*",
+    "other": (
+        r"tuplet\..*|tremolo\..*|slash|paren\..*|bracket\..*|octave\..*|extender\..*|ending\..*"
+        r"|gliss\..*|repeat\..*|barline\..*"
+    ),
+}
+
 # Notehead position bands over reference noteheads of the positions label set: |position| 0..4
 # is on or between the staff lines, 5..8 near the staff (up to two ledger lines), 9 and beyond
 # (including the classes of noteheads beyond the clamped range) far from it.
 BANDS = ("staff_0-4", "ledger_5-8", "ledger_9+")
 
 
-def group_of(name: str) -> str:
-    """The group of a class name; ValueError unless exactly one group matches."""
-    hits = [g for g, pattern in GROUPS.items() if re.fullmatch(pattern, name)]
+def group_of(name: str, table: dict[str, str] = GROUPS) -> str:
+    """The group of a class name in `table`; ValueError unless exactly one group matches."""
+    hits = [g for g, pattern in table.items() if re.fullmatch(pattern, name)]
     if len(hits) != 1:
         raise ValueError(f"class {name!r} matches groups {hits}, expected exactly one")
     return hits[0]
 
 
-def class_groups(names: dict[int, str]) -> dict[int, str]:
+def class_groups(names: dict[int, str], table: dict[str, str] = GROUPS) -> dict[int, str]:
     """{class id: group}; ValueError listing every class that maps to no group or to several."""
     out, bad = {}, []
     for c, name in names.items():
         try:
-            out[c] = group_of(name)
+            out[c] = group_of(name, table)
         except ValueError as e:
             bad.append(str(e))
     if bad:
@@ -98,8 +119,9 @@ def scores(tp: int, fp: int, fn: int) -> dict:
 def group_scores(
     tp: Sequence[int], fp: Sequence[int], fn: Sequence[int], groups: dict[int, str]
 ) -> dict[str, dict]:
-    """{group: scores of the pooled counts of its classes}, in the order of GROUPS."""
-    pooled = {g: [0, 0, 0] for g in GROUPS}
+    """{group: scores of the pooled counts of its classes}, in the order of GROUPS (then of
+    GROUPS_V2)."""
+    pooled = {g: [0, 0, 0] for g in (*GROUPS, *GROUPS_V2)}
     for c, g in groups.items():
         pooled[g][0] += tp[c]
         pooled[g][1] += fp[c]

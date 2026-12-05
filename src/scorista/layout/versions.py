@@ -121,13 +121,20 @@ def _run_through(dark: np.ndarray, row: int) -> np.ndarray:
     return np.where(dark[row], up + down - 1, 0)
 
 
-def line_thickness(printed: np.ndarray, clean: np.ndarray, staff_boxes, step: int = 2) -> float:
-    """Staff-line thickness of a print at PRINT_STAFF_SPACE, in staff spaces: the median, over
+def line_thickness(
+    printed: np.ndarray,
+    clean: np.ndarray,
+    staff_boxes,
+    step: int = 2,
+    space: float = PRINT_STAFF_SPACE,
+) -> float:
+    """Staff-line thickness of a print at `space` px per staff space (PRINT_STAFF_SPACE unless
+    given), in staff spaces: the median, over
     the five lines of every staff and every `step`th column where the clean page shows the bare
     line (its run through the line's centre at most PLAIN spaces long), of the print's dark run
     through that centre (merged lines and closed spaces count in full); NaN without any."""
     h, w = printed.shape
-    r = int(PRINT_STAFF_SPACE)
+    r = int(space)
     runs = []
     for x0, y0, x1, y1 in np.asarray(staff_boxes, float).reshape(-1, 4):
         xa, xb = max(0, int(x0)), min(w, int(np.ceil(x1)))
@@ -137,10 +144,10 @@ def line_thickness(printed: np.ndarray, clean: np.ndarray, staff_boxes, step: in
             if not ya <= y < yb or xb <= xa:
                 continue
             base = _run_through(clean[ya:yb, xa:xb:step] < INK_LEVEL, y - ya)
-            plain = (base > 0) & (base <= PLAIN * PRINT_STAFF_SPACE)
+            plain = (base > 0) & (base <= PLAIN * space)
             runs.append(_run_through(printed[ya:yb, xa:xb:step] < INK_LEVEL, y - ya)[plain])
     runs = np.concatenate(runs) if runs else np.zeros(0)
-    return float(np.median(runs)) / PRINT_STAFF_SPACE if len(runs) else float("nan")
+    return float(np.median(runs)) / space if len(runs) else float("nan")
 
 
 def print_page(hi: np.ndarray, boxes_hi, staff, scale: float, size: tuple[int, int], seed) -> dict:

@@ -184,6 +184,24 @@ def _split_parent(cut, params):
     )
 
 
+def strip_span(staff, left, width, params=DEFAULT_PARAMS):
+    """A strip cut of `width` cut pixels on `staff` whose left edge lies at page x `left`,
+    fitted as `iter_cuts` fits its pieces: a given span of a staff (for example a piece of
+    the clean page carried through a damage map) rather than the cutter's own pieces."""
+    height = max(1, ceil((2 * params.vertical_margin + 4) * params.staff_space))
+    matrix, _ = _fit(staff, left, width, params)
+    return dict(
+        id="span",
+        kind="strip",
+        staff=staff["id"],
+        cells=[],
+        width=width,
+        height=height,
+        to_page=matrix,
+        image=None,
+    )
+
+
 def iter_cuts(layout, symbols=None, params=DEFAULT_PARAMS):
     """Yield reader cut descriptors, substituting split pieces for oversized strips."""
     for cut, _, _ in _descriptors(formats.LayoutIndex(layout), symbols, params):
