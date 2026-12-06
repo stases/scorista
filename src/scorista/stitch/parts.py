@@ -5,9 +5,8 @@ exactly two staves of it makes one part of two staves (piano, harp) when the nam
 clefs say it is one instrument (`braced_pairs`); every other staff is a part of its own. A
 system with as many staves is read in order from the top. A system with fewer staves is either
 one that hides resting parts or a misread layout; its staves are matched to rows by `align`,
-on printed names and clefs, and the match is uncertain (and flagged by the builder) when the
-evidence allows more than one match, contradicts it, or the system looks like a misread
-layout.
+on names, groups, clefs and key signatures. The builder flags uncertainty when the evidence
+admits close alternatives, contradicts the assignment, or suggests a misread layout.
 
 Before that, `join_split` puts back together a system the layout split into pieces (a system
 box that stops short leaves the staves below it as systems of one staff each). Two systems
@@ -30,6 +29,7 @@ alone pass 409 pairs of different systems; docs/stitch-parts.md has the rest.
 
 from __future__ import annotations
 
+from functools import lru_cache
 from itertools import pairwise
 
 from ..formats import geometry as geo
@@ -38,6 +38,9 @@ EDGE_SPACES = 1.0  # staves of one system start and end within this many staff s
 COLUMN_SPACES = 0.5  # barlines of one system stand within this many staff spaces
 ONSET_SPACES = 1.0  # notes of one onset in one system stand within this many staff spaces
 GAP_FACTOR = 1.0  # a gap inside a system is at most this times the largest one seen
+NAME_WEIGHT = 16
+GROUP_WEIGHT = 4
+CLOSE_MARGIN = 1
 RUN = 3  # neighbouring one-staff systems joined in a document without systems of several
 
 
@@ -213,44 +216,81 @@ def braced_pairs(system: dict, clefs: list, name_boxes: set) -> list[int]:
     return sorted(out)
 
 
-def align(n_rows: int, n_template: int, score, pairs: set, template_pairs: set) -> tuple:
-    """The best order-keeping match of a system's rows 0..n_rows-1 to the score's rows
-    0..n_template-1, every system row to one score row: (total score, number of matches with
-    that score, the match as a list of score rows). `score(i, j)` is the evidence that system
-    row i is score row j. Rows i, i + 1 of a brace pair (i in `pairs`) go together to a
-    score part of two staves (j in `template_pairs`). Of equal matches the one higher on the
-    page is taken."""
-    memo: dict = {}
+def roster_cuts(system, anchors, size):
+    """Boundaries between successive ordered reductions inside an oversized box.
+    Adjacent runs must repeat two distinct identified instruments. Never cut a bracket."""
+    rows = system["staves"]
+    resets = [k for k in range(1, len(anchors)) if anchors[k][1] < anchors[k - 1][1]]
+    if not resets:
+        return []
+    runs = [{j for _, j in anchors[a:b]} for a, b in pairwise([0, *resets, len(anchors)])]
+    if any(len(a & b) < 2 for a, b in pairwise(runs)):
+        return []
+    groups = group_rows(system)
+    cuts = [0]
+    for k in resets:
+        choices = [
+            i
+            for i in range(anchors[k - 1][0] + 1, anchors[k][0] + 1)
+            if i - cuts[-1] <= size and not any(g[0] < i <= g[-1] for _, g in groups if g)
+        ]
+        if not choices:
+            return []
+        cuts.append(max(choices, key=lambda i: gap(rows[i - 1], rows[i])))
+    return cuts[1:] if len(rows) - cuts[-1] <= size else []
 
-    def best(i: int, j: int) -> tuple:
+
+def align(n_rows: int, n_template: int, score, pairs: set, template_pairs: set) -> list:
+    """The two highest-scoring distinct ordered assignments. Ties take the higher rows.
+
+    A suffix either skips template row j or takes it (two consecutive rows for a brace).
+    These branches are disjoint. Only the two leaders per suffix can reach the final two.
+    """
+
+    @lru_cache(None)
+    def best(i, j):
         if i == n_rows:
-            return 0, 1, []
+            return [(0, ())]
         if n_template - j < n_rows - i:
-            return None
-        if (i, j) in memo:
-            return memo[(i, j)]
-        options = []
-        if i in pairs:
-            nxt = best(i + 2, j + 2) if j in template_pairs else None
-            if nxt is not None:
-                options.append(
-                    (score(i, j) + score(i + 1, j + 1) + nxt[0], nxt[1], [j, j + 1] + nxt[2])
-                )
-        else:
-            nxt = best(i + 1, j + 1)
-            if nxt is not None:
-                options.append((score(i, j) + nxt[0], nxt[1], [j] + nxt[2]))
-        skip = best(i, j + 1)
-        if skip is not None:
-            options.append(skip)
-        if not options:
-            memo[(i, j)] = None
-            return None
-        top = max(o[0] for o in options)
-        count = sum(o[1] for o in options if o[0] == top)
-        first = next(o for o in options if o[0] == top)
-        memo[(i, j)] = (top, count, first[2])
-        return memo[(i, j)]
+            return []
+        options = best(i, j + 1).copy()
+        width = 2 if i in pairs else 1
+        if width == 1 or j in template_pairs:
+            taken = tuple(range(j, j + width))
+            weight = sum(score(i + k, col) for k, col in enumerate(taken))
+            options.extend((weight + v, taken + tail) for v, tail in best(i + width, j + width))
+        return sorted(options, key=lambda a: (-a[0], a[1]))[:2]
 
-    found = best(0, 0)
-    return found if found is not None else (0, 0, [])
+    return best(0, 0)
+
+
+def group_rows(system):
+    """The ordered row indices in each bracket or brace drawn around a family."""
+    rows = {st["id"]: i for i, st in enumerate(system["staves"])}
+    return [
+        (g["kind"], tuple(sorted(rows[s] for s in g["staves"] if s in rows)))
+        for g in system["groups"]
+        if g["kind"] in ("brace", "bracket")
+    ]
+
+
+def group_evidence(system, template_groups, names):
+    """Possible template slots for each grouped row, using labelled peers to locate its family."""
+    evidence = {}
+    for kind, members in group_rows(system):
+        if not members:
+            continue
+        compatible = [g for k, g in template_groups if k == kind and len(g) >= len(members)]
+        if not compatible:
+            continue
+
+        def support(group, members=members):
+            return sum(any(names(i, j) > 0 for j in group) for i in members)
+
+        top = max(map(support, compatible))
+        groups = [g for g in compatible if support(g) == top]
+        for k, i in enumerate(members):
+            # Leave enough slots for the preceding and following members of this group.
+            slots = {j for g in groups for j in g[k : len(g) - len(members) + k + 1]}
+            evidence.setdefault(i, []).append(slots)
+    return evidence

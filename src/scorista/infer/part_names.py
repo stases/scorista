@@ -116,7 +116,7 @@ def near_owner(box, label, staff, system):
     return False
 
 
-def single_pitch_letter(crop, words, index):
+def single_pitch_letter(crop, words, index, parenthesized=False):
     """Check that the natural key token has just one glyph; CTC can omit a music accidental."""
     _, ink = cv2.threshold(np.asarray(crop), 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
     _, _, stats, _ = cv2.connectedComponentsWithStats(ink)
@@ -137,6 +137,10 @@ def single_pitch_letter(crop, words, index):
         return False
     edges = [0, *sorted(i for _, i in boundaries), len(boxes)]
     token = boxes[edges[index] : edges[index + 1]]
+    if parenthesized:
+        if len(token) != 3:
+            return False
+        token = token[1:2]
     if len(token) != 1:
         return False
     left, right, height = token[0]
@@ -159,10 +163,12 @@ def accept(string, confidence, box, staff, system, crop, limits=LIMITS):
     if not near_owner(box, label, staff, system):
         return False
     words = [word.rstrip(".") for word in string.casefold().split()]
-    if label.key == "b" and not ("klarinette" in words and "in" in words):
+    enclosed = f"({label.key})" in words
+    if label.key == "b" and not (enclosed or ("klarinette" in words and "in" in words)):
         return False
     if label.key and len(label.key) == 1 and "la" not in words:
-        return label.key in words and single_pitch_letter(crop, words, words.index(label.key))
+        token = f"({label.key})" if enclosed else label.key
+        return token in words and single_pitch_letter(crop, words, words.index(token), enclosed)
     return True
 
 

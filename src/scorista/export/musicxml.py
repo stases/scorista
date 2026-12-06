@@ -460,10 +460,12 @@ class _Measure:
             if v["octave"]:
                 _sub(el, "clef-octave-change", v["octave"])
         if first and self.part in self.w.transpositions:
-            diatonic, chromatic = self.w.transpositions[self.part]
+            diatonic, chromatic, octaves = self.w.transpositions[self.part]
             transpose = _sub(at, "transpose")
             _sub(transpose, "diatonic", diatonic)
             _sub(transpose, "chromatic", chromatic)
+            if octaves:
+                _sub(transpose, "octave-change", octaves)
         if multirest:
             _sub(_sub(at, "measure-style"), "multiple-rest", multirest)
 

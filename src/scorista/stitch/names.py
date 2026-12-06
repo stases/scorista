@@ -19,7 +19,8 @@ TRANSPOSING = {
     "clarinet", "clarinets", "clarinetto", "clarinetti", "klarinette", "klarinetten", "cl",
     "clar", "horn", "horns", "hn", "hr", "cor", "corno", "corni", "trumpet", "trumpets", "tpt",
     "tr", "tromba", "trombe", "trompete", "cornet", "cornetto", "sax", "saxophone", "piccolo",
-    "picc", "anglais", "englischhorn", "contrabass", "contrabasso", "kontrabass", "cb", "db",
+    "picc", "contrabassoon", "anglais", "englischhorn", "contrabass", "contrabasso", "kontrabass",
+    "cb", "db",
     "guitar", "gtr", "chitarra", "celesta", "glockenspiel", "glock", "xylophone",
 }  # fmt: skip
 TRANSPOSING_PHRASES = ("english horn", "double bass", "alto flute", "bass flute", "bass clarinet")

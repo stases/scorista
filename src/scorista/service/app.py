@@ -41,7 +41,7 @@ from scorista.pipeline.marks import decode, fresh_id, relink
 from scorista.pipeline.read import has_music, page_file, read_page
 from scorista.pipeline.source import Upload
 from scorista.pipeline.staves import ink_mask
-from scorista.stitch.instruments import LABEL_MODEL, LABEL_VERSION
+from scorista.stitch.instruments import LABEL_MODEL, LABEL_VERSION, READABLE_LABEL_VERSIONS
 
 from .jobs import Busy, Jobs, NotRunning, TooLate
 from .project import (
@@ -402,7 +402,7 @@ class Service:
                         for b in kept
                         if b["by"] != "model"
                         or (
-                            text["producer"]["version"] == LABEL_VERSION
+                            text["producer"]["version"] in READABLE_LABEL_VERSIONS
                             and previous.get(b["block"]) == blocks[b["block"]]
                             and old_layout["systems"] == layout["systems"]
                         )
@@ -762,7 +762,9 @@ class Service:
                     and text["producer"]["name"] == LABEL_MODEL
                     and text["producer"]["version"] != LABEL_VERSION
                 )
-                if stale_names:
+                if stale_names and (
+                    reader or text["producer"]["version"] not in READABLE_LABEL_VERSIONS
+                ):
                     text = {**text, "blocks": [b for b in text["blocks"] if b["by"] != "model"]}
                 if (
                     (text is None or stale_names)
