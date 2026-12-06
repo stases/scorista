@@ -1,0 +1,2 @@
+7dd76c53e3f0673471d1a42a2d7da8bba5f1a989cc7fbb9ae418210cc33b751c  Scorista-0.1.2-arm64.dmg
+artifact: https://github.com/stases/scorista/actions/runs/47589746218 (Artifacts, at the bottom of the page)
