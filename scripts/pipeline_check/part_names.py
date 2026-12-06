@@ -16,6 +16,7 @@ from scorista import infer
 from scorista.infer.part_names import LabelReader, accept, name_crop
 from scorista.pipeline.layout import iou
 from scorista.pipeline.read import read_page
+from scorista.stitch.instruments import instrument
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scan_look"))
 import realguard  # noqa: E402
@@ -107,7 +108,9 @@ def store_page(out, image, layout, reference=None, strings=None):
         if target and nearest and abs(centre(nearest) - centre(st)) <= nearest["staff_space"]:
             same = target["owner"] == nearest["id"]
             group = any({target["owner"], nearest["id"]} <= g for g in groups)
-        name_crop(image, t["box"]).save(out / (t["id"] + ".png"))
+        crop = name_crop(image, t["box"])
+        if crop is not None:
+            crop.save(out / (t["id"] + ".png"))
         obs.append(dict(block=t, target=tid, staff=same, part=same or group))
     (out / "metrics.json").write_text(
         json.dumps(dict(truth=strings or {}, predicted=obs, systems=layout["systems"]))
@@ -167,6 +170,17 @@ REAL_TRUTH = {
 REAL_NAMES = ("Violino I", "Violino II", "Viola", "Violoncello")
 
 
+def real_truth(m, work, number):
+    if number == "0001":
+        m["truth"] = dict(zip(REAL_TRUTH[work], REAL_NAMES, strict=True))
+        for p in m["predicted"]:
+            block = p["block"]["id"]
+            if block in m["truth"]:
+                p["target"] = block
+                n = REAL_TRUTH[work].index(block)
+                p["staff"] = p["part"] = p["block"]["owner"] == m["systems"][0]["staves"][n]["id"]
+
+
 def score(out):
     from name_templates import Templates
 
@@ -182,19 +196,15 @@ def score(out):
             raise realguard.SealedAccess("cache entry outside the validation manifest")
         m = read(f)
         owners = {st["id"]: (st, sy) for sy in m["systems"] for st in sy["staves"]}
-        if kind == "real" and number == "0001":
-            m["truth"] = dict(zip(REAL_TRUTH[work], REAL_NAMES, strict=True))
-            for p in m["predicted"]:
-                block = p["block"]["id"]
-                if block in m["truth"]:
-                    p["target"] = block
-                    n = REAL_TRUTH[work].index(block)
-                    p["staff"] = p["part"] = (
-                        p["block"]["owner"] == m["systems"][0]["staves"][n]["id"]
-                    )
+        if kind == "real":
+            real_truth(m, work, number)
         result = []
         for b in m["predicted"]:
-            with Image.open(f.parent / (b["block"]["id"] + ".png")) as crop:
+            path = f.parent / (b["block"]["id"] + ".png")
+            if not path.exists():
+                result.append([b["block"]["id"], "", 0, 0, False, "", 0])
+                continue
+            with Image.open(path) as crop:
                 tic = time.perf_counter()
                 string, confidence = reader.read(crop)
                 accepted = accept(
@@ -225,6 +235,85 @@ def score(out):
             ),
             flush=True,
         )
+
+
+def crosscheck(out):
+    """Reuse the fixed detector boxes, but take every crop anew from its source page."""
+    reader = LabelReader(SCRATCH / "latin-v5")
+    folders = {(kind, work): folder for kind, work, folder in renders()}
+    manifest = realguard.manifest(DATA)
+    observations = []
+    for f in sorted(out.glob("*/*/*/metrics.json")):
+        kind, work, number = f.parent.relative_to(out).parts
+        m = read(f)
+        if kind == "real":
+            entry = manifest[work, int(number)]
+            image = realguard.read_real(entry.full, manifest, lambda p: Image.open(p).convert("L"))
+            real_truth(m, work, number)
+        else:
+            with Image.open(folders[kind, work] / number / "page.png") as im:
+                image = im.convert("L")
+        owners = {st["id"]: (st, sy) for sy in m["systems"] for st in sy["staves"]}
+        for pred in m["predicted"]:
+            block = pred["block"]
+            crop = name_crop(image, block["box"])
+            string, conf = reader.read(crop)
+            string = " ".join(string.split())
+            allowed = accept(string, conf, block["box"], *owners[block["owner"]], crop, (0, 0))
+            truth = m["truth"].get(pred["target"])
+            correct = bool(truth and pred["part"] and string.casefold() == truth.casefold())
+            label = instrument(string)
+            row = dict(
+                kind=kind,
+                page=f"{work}/{number}",
+                block=block["id"],
+                text=string,
+                truth=truth,
+                correct=correct,
+                eligible=allowed,
+                confidence=conf,
+                keyed=bool(label and label.key),
+            )
+            print(json.dumps(row), flush=True)
+            observations.append(row)
+        matched = {p["target"] for p in m["predicted"]}
+        if set(m["truth"]) - matched:
+            raise ValueError(f"unmatched reference in fixed detector audit: {f}")
+
+    kinds = {"quartet", "song", "orchestra"}
+    for held in ["quartet", "song", "orchestra", None]:
+        fit = kinds - {held}
+        train = [r for r in observations if r["kind"] in fit and r["eligible"]]
+        limits = []
+        for keyed in [False, True]:
+            rows = [r for r in train if r["keyed"] == keyed]
+            # Maximize coverage at zero training errors. Prefer the strictest tie.
+            options = []
+            for limit in [0.80, 0.85, 0.90, 0.95, 0.97, 0.99, 0.995, 1.0, float("inf")]:
+                keep = [r for r in rows if r["confidence"] >= limit]
+                if all(r["correct"] for r in keep):
+                    options.append((len(keep), limit))
+            limits.append(max(options)[1])
+        for kind in [held, "real"] if held else sorted(kinds | {"real"}):
+            rows = [r for r in observations if r["kind"] == kind]
+            keep = [r for r in rows if r["eligible"] and r["confidence"] >= limits[r["keyed"]]]
+            print(
+                "FOLD",
+                sorted(fit),
+                limits,
+                kind,
+                "printed",
+                sum(bool(r["truth"]) for r in rows),
+                "detected",
+                len(rows),
+                "accepted",
+                len(keep),
+                "refused",
+                len(rows) - len(keep),
+                "wrong",
+                sum(not r["correct"] for r in keep),
+                flush=True,
+            )
 
 
 def export_real():
@@ -339,6 +428,7 @@ if __name__ == "__main__":
             "real",
             "sheet",
             "score",
+            "crosscheck",
             "export-real",
             "export-render",
             "spellings",
@@ -360,4 +450,6 @@ if __name__ == "__main__":
     else:
         if not re.fullmatch(r"[a-zA-Z0-9_-]+", args.arg or ""):
             ap.error("supply a run name inside the part-name scratch directory")
-        {"render": collect, "real": collect_real, "score": score}[args.mode](SCRATCH / args.arg)
+        {"render": collect, "real": collect_real, "score": score, "crosscheck": crosscheck}[
+            args.mode
+        ](SCRATCH / args.arg)

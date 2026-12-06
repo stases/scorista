@@ -7,7 +7,7 @@ import pytest
 from scorista.export import musicxml
 from scorista.infer.part_names import near_owner
 from scorista.stitch import build_score
-from scorista.stitch.instruments import LABEL_MODEL, instrument
+from scorista.stitch.instruments import LABEL_MODEL, LABEL_VERSION, instrument
 
 sys.path.insert(0, str(Path(__file__).parent))
 from mini import TREBLE, key, note, page, time  # noqa: E402
@@ -79,7 +79,7 @@ def test_transpose_needs_key_signature_evidence(name, ks, expected):
 def test_conflicting_model_readings_keep_the_generic_name():
     docs = [page([[staff(name, 0, i)]], k=i) for i, name in enumerate(("Violino I", "Violino II"))]
     for _, _, text in docs:
-        text["producer"] = {"name": LABEL_MODEL}
+        text["producer"] = {"name": LABEL_MODEL, "version": LABEL_VERSION}
     assert ET.fromstring(musicxml(build_score(docs))).findtext(".//part-name") == "Part 1"
 
 
@@ -140,3 +140,75 @@ def test_later_key_change_can_veto_an_apparently_confirmed_interval():
     clarinet = next(m for m in score["measures"] if m["part"] == score["parts"][0]["id"])
     clarinet["changes"].append({"onset": "1/2", "kind": "key", "value": {"fifths": 1}})
     assert ET.fromstring(musicxml(score)).find(".//transpose") is None
+
+
+@pytest.mark.parametrize(
+    ("text", "kept"),
+    [("Violino II", 9), ("Violoncello", 6), ("Cornetto", 3), ("Violino III", 10), ("Flauto 3", 7)],
+)
+def test_short_layout_box_recovers_the_printed_suffix(text, kept):
+    from PIL import Image, ImageChops, ImageDraw, ImageFont
+
+    from scorista.infer.part_names import name_crop
+
+    image = Image.new("L", (500, 140), 255)
+    draw = ImageDraw.Draw(image)
+    font = ImageFont.load_default(size=40)
+    draw.text((40, 35), text, fill=0, font=font)
+    x, y, _, b = draw.textbbox((40, 35), text, font=font)
+    r = draw.textbbox((40, 35), text[:kept], font=font)[2] + 1
+    crop = name_crop(image, (x, y, r, b))
+    ink = ImageChops.invert(crop)
+    original = ImageChops.invert(image)
+    assert ink.crop(ink.getbbox()).tobytes() == original.crop(original.getbbox()).tobytes()
+    assert crop.width - ink.getbbox()[2] >= 3
+
+
+@pytest.mark.parametrize("edge", ["left", "top", "bottom", "right", "gap", "limit"])
+def test_cut_ink_or_insufficient_paper_refuses_even_a_certain_prefix(edge):
+    from PIL import Image, ImageDraw
+
+    from scorista.infer.part_names import accept, name_crop
+
+    image = Image.new("L", (110, 30), 255)
+    draw = ImageDraw.Draw(image)
+    bounds = {
+        "left": (0, 5, 50, 25),
+        "top": (10, 0, 50, 25),
+        "bottom": (10, 5, 50, 29),
+        "right": (10, 5, 109, 25),
+        "gap": (10, 5, 107, 25),
+        "limit": (10, 10, 107, 17),
+    }
+    draw.rectangle(bounds[edge], fill=0)
+    box = (0, 0, 110, 30) if edge != "limit" else (5, 9, 55, 18)
+    crop = name_crop(image, box)
+    staff = {"staff_space": 12, "lines": [[(115, 15)]] * 5}
+    assert not accept("Violon", 1.0, box, staff, {}, crop)
+
+
+def test_stitching_only_saved_stages_cannot_verify_a_previously_clipped_label():
+    doc = page([[staff("Violon", 0, 0)]])
+    doc[2]["producer"] = {"name": LABEL_MODEL, "version": "614ffc2d6d39"}
+    assert ET.fromstring(musicxml(build_score([doc]))).findtext(".//part-name") == "Part 1"
+
+
+def test_word_gap_before_a_number_and_a_gap_before_a_barline():
+    from PIL import Image, ImageDraw
+
+    from scorista.infer.part_names import accept, name_crop
+
+    box = (9, 10, 52, 30)
+    owner = {"staff_space": 12, "lines": [[(100, 20)]] * 5}
+    image = Image.new("L", (180, 50), 255)
+    ink = ImageDraw.Draw(image)
+    ink.rectangle((10, 12, 42, 28), fill=0)
+    ink.rectangle((55, 11, 62, 29), fill=0)
+    # Twelve columns of paper precede a separate numeral just beyond the box.
+    crop = name_crop(image, box)
+    assert crop.getpixel((55 - 5, 15 - 6)) == 0
+    # The same gap before a full-height barline can terminate a name.
+    ink.rectangle((55, 0, 62, 49), fill=0)
+    crop = name_crop(image, box)
+    assert crop.width == 55 - 5
+    assert accept("Violon", 0.999, box, owner, {}, crop)

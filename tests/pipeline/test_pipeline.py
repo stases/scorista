@@ -503,13 +503,17 @@ def test_read_page_names_only_the_confident_margin_label(tmp_path):
 
     class Reader:
         def __init__(self):
-            self.strings = iter([("Violino II", 0.97), ("Cl. in A", 0.96), ("Allegro", 0.9999)])
+            self.strings = iter([("Violino II", 0.97), ("Cl. in A", 0.89), ("Allegro", 0.9999)])
 
         def read(self, crop):
             assert crop.width > 0 and crop.height > 0
             return next(self.strings)
 
+    from PIL import ImageDraw
+
     image = synthetic_page()
+    for top, label in zip(TOPS, ("Violino II", "Cl. in A", "Allegro"), strict=True):
+        ImageDraw.Draw(image).text((7, top + 8), label, fill=0)
     models = Named()
     models.label_reader = Reader()
     files = read_page(image, models, "synthetic/0001", 1)

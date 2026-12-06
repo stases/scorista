@@ -41,7 +41,7 @@ from scorista.pipeline.marks import decode, fresh_id, relink
 from scorista.pipeline.read import has_music, page_file, read_page
 from scorista.pipeline.source import Upload
 from scorista.pipeline.staves import ink_mask
-from scorista.stitch.instruments import LABEL_MODEL
+from scorista.stitch.instruments import LABEL_MODEL, LABEL_VERSION
 
 from .jobs import Busy, Jobs, NotRunning, TooLate
 from .project import (
@@ -393,6 +393,7 @@ class Service:
                     kept = [b for b in kept if b["by"] != "model"]
                     edited = {b["block"] for b in kept}
                     fresh = transcribe(self._pixels(pid)[0], layout, reader)
+                    text = {**text, "producer": fresh["producer"]}
                     kept += [b for b in fresh["blocks"] if b["block"] not in edited]
                 else:
                     previous = {t["id"]: t for t in old_layout["text_blocks"]}
@@ -401,7 +402,8 @@ class Service:
                         for b in kept
                         if b["by"] != "model"
                         or (
-                            previous.get(b["block"]) == blocks[b["block"]]
+                            text["producer"]["version"] == LABEL_VERSION
+                            and previous.get(b["block"]) == blocks[b["block"]]
                             and old_layout["systems"] == layout["systems"]
                         )
                     ]
@@ -755,8 +757,15 @@ class Service:
                 layout = self.project.file(pid, "layout.json")
                 text = self.project.file(pid, "text.json")
                 reader = getattr(self.models, "label_reader", None)
+                stale_names = (
+                    text is not None
+                    and text["producer"]["name"] == LABEL_MODEL
+                    and text["producer"]["version"] != LABEL_VERSION
+                )
+                if stale_names:
+                    text = {**text, "blocks": [b for b in text["blocks"] if b["by"] != "model"]}
                 if (
-                    text is None
+                    (text is None or stale_names)
                     and reader
                     and any(t["role"] == "instrument_name" for t in layout["text_blocks"])
                 ):
@@ -764,7 +773,14 @@ class Service:
                     from scorista.infer.part_names import transcribe
 
                     with Image.open(self.project.folder(pid) / "page.png") as image:
-                        text = transcribe(image.convert("L"), layout, reader)
+                        fresh = transcribe(image.convert("L"), layout, reader)
+                    if text:
+                        edited = {b["block"] for b in text["blocks"]}
+                        fresh["blocks"] = text["blocks"] + [
+                            b for b in fresh["blocks"] if b["block"] not in edited
+                        ]
+                        fresh["edited_by"] = text["edited_by"]
+                    text = fresh
                 pages.append((layout, events, text, self.project.file(pid, "symbols.json")))
             if not pages:
                 raise ProjectError("no page of the document has music that was read", status=409)

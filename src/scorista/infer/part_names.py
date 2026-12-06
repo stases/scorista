@@ -8,23 +8,48 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from scorista.stitch.instruments import LABEL_MODEL, instrument
+from scorista.stitch.instruments import LABEL_MODEL, LABEL_VERSION, instrument
 
 WEIGHTS = "614ffc2d6d3902d360fad7f1b0dd455ee45e877069d14c4e51a99dc4ef144409"
 DICTIONARY = "3c0a8a79b612653c25f765271714f71281e4e955962c153e272b7b8c1d2b13ff"
+LIMITS = (0.80, 0.90)  # plain and keyed labels
+INK = 205  # 8-bit grayscale
+
+
+def _margin(height):
+    """Minimum visible paper between a label and the music to its right."""
+    return max(3, math.ceil(0.30 * height))
 
 
 def name_crop(image, box):
+    """Follow ink to the right of a layout box. None means no safe end was visible."""
     x, y, r, b = box
     pad = (b - y) * 0.18
-    return image.crop(
-        (
-            max(0, int(x - pad)),
-            max(0, int(y - pad)),
-            min(image.width, int(r + pad + 1)),
-            min(image.height, int(b + pad + 1)),
-        )
-    )
+    left, top = max(0, int(x - pad)), max(0, int(y - pad))
+    bottom = min(image.height, int(b + pad + 1))
+    right = min(image.width, math.ceil(r + 4 * (b - y)))
+    if right <= left or bottom <= top:
+        return None
+    probe = image.crop((left, top, right, bottom))
+    ink = np.asarray(probe) < INK
+    clear = _margin(probe.height)
+    word_gap = max(clear, math.ceil(0.65 * probe.height))
+    start = max(0, math.ceil(r) - left - clear + 1)
+    gap_start = start
+    for stop in [*(start + np.flatnonzero(ink[:, start:].any(axis=0))), probe.width]:
+        gap = stop - gap_start
+        if gap >= word_gap:
+            return probe.crop((0, 0, gap_start + word_gap, probe.height))
+        if gap >= clear and stop < probe.width:
+            # At the start of the music a brace or barline may be closer than
+            # a word space. Every ink component at that column must span the
+            # whole padded text band. A separate letter or number stays inside.
+            _, ids, stats, _ = cv2.connectedComponentsWithStats(ink[:, stop:].astype("uint8"))
+            touching = np.unique(ids[:, 0][ink[:, stop]])
+            if np.all(stats[touching, cv2.CC_STAT_HEIGHT] == probe.height):
+                return probe.crop((0, 0, stop, probe.height))
+        gap_start = stop + 1
+    return None
 
 
 class LabelReader:
@@ -39,8 +64,14 @@ class LabelReader:
 
     def read(self, crop):
         """Decode the CTC path and take the weakest non-space character probability."""
-        if not crop.height or not crop.width:
+        if crop is None or not crop.height or not crop.width:
             return "", 0.0
+        # The wide strip of paper proves the label ends. Keep the recognizer's
+        # usual padding for inference after that evidence has been collected.
+        ink_cols = np.flatnonzero((np.asarray(crop) < INK).any(axis=0))
+        if len(ink_cols):
+            right = min(crop.width, int(ink_cols[-1]) + 1 + math.ceil(crop.height * 0.13))
+            crop = crop.crop((0, 0, right, crop.height))
         width = math.ceil(48 * crop.width / crop.height)
         if not 3 <= width <= 640:
             return "", 0.0
@@ -112,9 +143,18 @@ def single_pitch_letter(crop, words, index):
     return bool((right - left) / height <= 1.25)
 
 
-def accept(string, confidence, box, staff, system, crop):
+def accept(string, confidence, box, staff, system, crop, limits=LIMITS):
     label = instrument(string)
-    if not label or confidence < (0.99 if label.key else 0.90):
+    if crop is None or not label or confidence < limits[bool(label.key)]:
+        return False
+    ink = np.asarray(crop) < INK
+    if (
+        not ink.any()
+        or ink[0].any()
+        or ink[-1].any()
+        or ink[:, 0].any()
+        or ink[:, -_margin(crop.height) :].any()
+    ):
         return False
     if not near_owner(box, label, staff, system):
         return False
@@ -133,6 +173,8 @@ def transcribe(image, layout, reader):
         if t["role"] != "instrument_name" or t["owner"] not in owners:
             continue
         crop = name_crop(image, t["box"])
+        if crop is None:
+            continue
         string, confidence = reader.read(crop)
         string = " ".join(string.split())
         if accept(string, confidence, t["box"], *owners[t["owner"]], crop):
@@ -150,7 +192,7 @@ def transcribe(image, layout, reader):
         "version": 1,
         "page": layout["page"],
         "kind": "prediction",
-        "producer": {"kind": "model", "name": LABEL_MODEL, "version": WEIGHTS[:12]},
+        "producer": {"kind": "model", "name": LABEL_MODEL, "version": LABEL_VERSION},
         "edited_by": [],
         "blocks": result,
     }

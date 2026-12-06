@@ -4,6 +4,7 @@ import re
 from typing import NamedTuple
 
 LABEL_MODEL = "latin_PP-OCRv5_mobile_rec"
+LABEL_VERSION = "614ffc2d6d39.2"  # weight digest prefix and reading rule revision
 
 # Ambiguous initials such as V. (voice or violin) do not identify an instrument.
 ALIASES = {

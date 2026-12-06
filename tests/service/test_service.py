@@ -9,6 +9,8 @@ import http.client
 import json
 import threading
 
+import pytest
+
 from scorista import formats
 from scorista.formats import geometry as geo
 from scorista.service.fake import FakeModels
@@ -463,3 +465,32 @@ def test_export_names_an_older_project_without_a_text_stage(served, kit):
     status, _, xml = c.call("GET", "/musicxml")
     assert status == 200
     assert "Flûte" in [n.text for n in ET.fromstring(xml).findall(".//part-name")]
+
+
+@pytest.mark.parametrize("with_reader", [False, True])
+def test_export_rechecks_old_model_names_and_keeps_corrections(served, kit, with_reader):
+    from xml.etree import ElementTree as ET
+
+    from scorista.stitch.instruments import LABEL_MODEL
+
+    class Reader:
+        def read(self, crop):
+            return "Viola", 0.999
+
+    models = kit.NoModels()
+    if with_reader:
+        models.label_reader = Reader()
+    c, root = served(models)
+    folder = root / "pages" / "0001"
+    text = formats.load(folder / "text.json")
+    text["producer"].update(name=LABEL_MODEL, version="614ffc2d6d39")
+    text["blocks"] = [b for b in text["blocks"] if b["role"] == "instrument_name"]
+    for b in text["blocks"]:
+        b.update(string="Violon", by="model", score=0.9999)
+    text["blocks"][0].update(string="Bassoon", by="person", score=None)
+    formats.dump(text, folder / "text.json")
+    status, _, xml = c.call("GET", "/musicxml")
+    assert status == 200
+    parts = [n.text for n in ET.fromstring(xml).findall(".//part-name")]
+    assert "Bassoon" in parts and "Violon" not in parts
+    assert ("Viola" in parts) == with_reader
