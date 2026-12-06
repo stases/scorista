@@ -1,0 +1,320 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' file:; connect-src 'none'">
+<title>Scorista · Score editor</title>
+<style>
+*{box-sizing:border-box}
+:root{--surface:#fff;--desk:#eceef1;--ink:#15171a;--muted:#5e6570;--line:#dde0e5;--hover:#f1f3f6;--paper:#fff;--model:#275db3;--user:#883475;--doubt:#885600;--checked:#176447;--mono:ui-monospace,'SF Mono',Menlo,monospace;color-scheme:light}
+:root.dark{--surface:#1b1e23;--desk:#101215;--ink:#eceef1;--muted:#a2a9b5;--line:#353a42;--hover:#292e35;--paper:#f4f2ec;--model:#96bcff;--user:#f0a8d7;--doubt:#f0c271;--checked:#86d3ad;color-scheme:dark}
+body{margin:0;color:var(--ink);background:var(--desk);font:13px/1.4 -apple-system,BlinkMacSystemFont,'SF Pro Text',system-ui,sans-serif}
+button,select{font:inherit;color:inherit;background:var(--surface);border:1px solid var(--line);border-radius:6px;min-height:32px;padding:4px 10px;cursor:pointer}
+button:hover:enabled,select:hover{background:var(--hover)}button:disabled{opacity:.42;cursor:default}
+button:focus-visible,select:focus-visible,[tabindex]:focus-visible{outline:2px solid currentColor;outline-offset:2px}
+.glyph{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.55;stroke-linecap:round;stroke-linejoin:round;vertical-align:-3px;flex:none}
+.icon{display:inline-grid;place-items:center;min-width:32px;padding:0}
+header,footer,.row,.tools,.pager,.status,.item,.pair,.subhead{display:flex;align-items:center}
+header,footer,aside{background:var(--surface)}header{height:48px;gap:12px;padding:0 20px;border-bottom:1px solid var(--line)}
+.brand{display:flex;gap:9px;align-items:center;font-size:15px;font-weight:650;letter-spacing:-.3px}.brand svg{width:26px;height:25px}.slash{color:var(--muted);opacity:.55}
+header select{max-width:45vw}.push{margin-left:auto}.quiet,.subhead,footer{color:var(--muted)}
+main{display:grid;grid-template-columns:minmax(0,1fr) 274px;height:calc(100dvh - 87px)}
+article{min-width:0;overflow:auto;padding:26px clamp(18px,3vw,54px) 30px}
+.workspace{max-width:1130px;margin:auto}.row{gap:12px}.workhead{margin:0 0 18px}.workhead .tools{margin-left:auto}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(19px,2vw,27px);font-weight:600;letter-spacing:-.8px;line-height:1.18}
+.subhead{font-size:12px;gap:8px;margin-top:5px}.tools{gap:2px}.tools button{background:var(--surface)}.zoom{min-width:50px;font-variant-numeric:tabular-nums}
+.paper{border:1px solid var(--line);box-shadow:0 2px 9px #0000000c;background:var(--paper);color:#17191c;border-radius:4px;overflow:hidden}
+.paper-head,.reading-head{display:flex;align-items:center;justify-content:space-between;gap:16px}
+.paper-head{padding:14px 20px 10px}.caption{font-size:12px;font-weight:600}.paper-note{font:11px var(--mono);color:#5b626c}
+.viewport{overflow:auto;overscroll-behavior:contain;max-height:min(52vh,560px);min-height:140px;scrollbar-width:thin}
+#scan{display:block;width:100%;margin:auto;touch-action:pan-x pan-y;user-select:none}#scan{background:white;mix-blend-mode:multiply}.reading img{mix-blend-mode:multiply}
+#scan.editable{touch-action:none}.scan-rect{vector-effect:non-scaling-stroke;fill:none}
+#scan text{font-family:var(--mono)}.reading{border-top:1px solid #838a932f;padding:14px 20px 17px}
+.reading-head{margin-bottom:8px}.staff{display:flex;align-items:center;min-height:84px;overflow:auto}
+.staff img{display:block;max-width:100%;object-fit:contain;object-position:left center}.compare{display:grid;grid-template-columns:1fr 1fr;gap:16px}.compare>div+div{padding-left:16px;border-left:1px solid #838a9340}
+.compare .caption{color:#555d65;margin-bottom:4px}.comparison-title{margin-bottom:12px}
+aside{min-width:0;border-left:1px solid var(--line);overflow:auto;padding:22px 18px}
+.pager{justify-content:space-between;margin-bottom:12px}h2{font-size:23px;font-weight:600;letter-spacing:-.7px}.pager .tools{gap:4px}
+.facts{color:var(--muted);font-size:12px;margin-top:-8px}.status{gap:7px;margin:16px 0 8px;font-weight:550}
+.status.doubt{color:var(--doubt)}.status.checked{color:var(--checked)}.status.user{color:var(--user)}.status.model{color:var(--model)}
+section.rule{border-top:1px solid var(--line);padding-top:16px;margin-top:16px}h3{font-size:13px;font-weight:600;margin-bottom:8px}
+.reason{font-size:12.5px;line-height:1.5;margin:5px 0 9px}.wide{width:100%;justify-content:center;gap:8px;display:flex;align-items:center}
+.pair{gap:6px;margin-top:10px}.pair button{flex:1}.item{width:100%;gap:10px;text-align:left;background:transparent;border-color:transparent;padding:5px 6px;margin:1px 0}.item .tail{margin-left:auto}
+kbd{font:11px var(--mono);color:var(--muted)}.field{display:grid;gap:4px;margin:10px 0}.field span,.hint{font-size:12px;color:var(--muted)}.field select{width:100%}.hint{line-height:1.5}
+.strong{background:var(--ink);color:var(--surface);border-color:var(--ink)}button.strong:hover:enabled{background:color-mix(in srgb,var(--ink) 85%,var(--surface))}
+.progress{height:3px;background:var(--hover);overflow:hidden;margin:12px 0}.progress i{display:block;width:35%;height:100%;background:var(--muted);animation:move 1.8s ease-in-out infinite alternate}
+@keyframes move{to{transform:translateX(185%)}}
+@media(prefers-reduced-motion:reduce){.progress i{animation:none}}
+footer{height:39px;border-top:1px solid var(--line);padding:0 18px;gap:10px;font-size:12px}
+footer select{font-size:12px;min-height:26px;padding:1px 6px}footer .keys{margin-left:auto}footer kbd{font-weight:600;color:var(--ink)}
+@media(max-width:980px){main{grid-template-columns:minmax(0,1fr) 234px}article{padding:18px 14px}aside{padding:17px 13px}.workhead{margin-bottom:13px}.paper-head,.reading{padding-left:13px;padding-right:13px}}
+@media(max-width:720px){main{display:block;height:auto}article,aside{overflow:visible}aside{border-top:1px solid var(--line)}.viewport{max-height:45vh}footer .keys{display:none}header{padding:0 12px;gap:7px}.slash,.app-title{display:none}}
+</style></head><body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<symbol id="prev" viewBox="0 0 20 20"><path d="m12 5-5 5 5 5"/></symbol>
+<symbol id="next" viewBox="0 0 20 20"><path d="m8 5 5 5-5 5"/></symbol>
+<symbol id="moon" viewBox="0 0 20 20"><path d="M16 12A7 7 0 0 1 8 4a7 7 0 1 0 8 8Z"/></symbol>
+<symbol id="sun" viewBox="0 0 20 20"><circle cx="10" cy="10" r="3"/><path d="M10 1v2m0 14v2M1 10h2m14 0h2M4 4l1.5 1.5m9 9L16 16M4 16l1.5-1.5m9-9L16 4"/></symbol>
+<symbol id="warn" viewBox="0 0 20 20"><path d="m10 2 8 15H2zM10 7v4m0 2.5v.1"/></symbol>
+<symbol id="tick" viewBox="0 0 20 20"><path d="m3.5 10 4 4 9-9"/></symbol>
+<symbol id="open" viewBox="0 0 20 20"><circle cx="10" cy="10" r="6.5"/></symbol>
+<symbol id="mark" viewBox="0 0 20 20"><path d="M5 8V4h4m2 0h4v4m0 4v4h-4m-2 0H5v-4"/><ellipse cx="10" cy="10" rx="2.4" ry="1.6" transform="rotate(-23 10 10)"/></symbol>
+<symbol id="draw" viewBox="0 0 20 20"><path d="m4 12 9-9 3 3-9 9-4 1zM11 5l3 3"/></symbol>
+<symbol id="line" viewBox="0 0 20 20"><path d="M10 5v10M6 6H2m12 0h4M6 14H2m12 0h4"/><rect x="8" y="1" width="4" height="4"/><rect x="8" y="15" width="4" height="4"/></symbol>
+<symbol id="read" viewBox="0 0 20 20"><path d="M15.5 7A6.2 6.2 0 1 0 16 12M16 3v5h-5"/></symbol>
+<symbol id="plus" viewBox="0 0 20 20"><path d="M4 10h12m-6-6v12"/></symbol>
+<symbol id="minus" viewBox="0 0 20 20"><path d="M4 10h12"/></symbol>
+</defs></svg>
+<header><div class="brand"><svg viewBox="0 0 28 26" aria-hidden="true"><path d="M1 7h26M1 10h26M1 13h26M1 16h26M1 19h26" fill="none" stroke="currentColor" opacity=".58"/><path d="M17 15V4" stroke="currentColor" stroke-width="1.6"/><ellipse cx="14" cy="16" rx="3.6" ry="2.3" fill="currentColor" transform="rotate(-18 14 16)"/></svg>Scorista</div><span class="slash">/</span><span class="app-title">Score editor</span><select id="example" class="push" aria-label="Score excerpt"><option value="scan">Haydn · Validation scan</option><option value="render">Mozart · Validation render</option></select><button id="theme" class="icon"></button></header>
+<main><article><div class="workspace"><div class="row workhead"><div><h1 id="title"></h1><p class="subhead" id="location"></p></div><div class="tools"><button id="less" class="icon" aria-label="Zoom out"></button><button id="fit" class="zoom" title="Fit excerpt">Fit</button><button id="more" class="icon" aria-label="Zoom in"></button></div></div>
+<div class="paper"><div class="paper-head"><span class="caption" id="source"></span><span class="paper-note" id="range"></span></div><div class="viewport" id="viewport"><svg id="scan" role="group" aria-label="Source excerpt"></svg></div><div id="reading" class="reading"></div></div></div></article>
+<aside aria-label="Selected bar"><div class="pager"><h2 id="bar"></h2><div class="tools"><button class="icon" id="back" aria-label="Previous bar" title="Previous bar (←)"></button><button class="icon" id="forward" aria-label="Next bar" title="Next bar (→)"></button></div></div>
+<p class="facts" id="part"></p><div id="status"></div><button id="doubtful" class="wide">Next doubtful <span aria-hidden="true">→</span></button><div id="panel"></div></aside></main>
+<footer><label for="state">Mockup state</label><select id="state"><option value="bar">Selected bar</option><option value="step">Stepping</option><option value="mark">Selected mark</option><option value="draw">Draw a mark</option><option value="line">Redraw barline</option><option value="doubt">Doubtful</option><option value="checked">Checked</option><option value="read">Re-reading</option><option value="result">Before and after</option></select><span class="keys"><kbd>← →</kbd> Step through bars &nbsp; · &nbsp; <kbd>D</kbd> Next doubtful</span></footer>
+<script id="data" type="application/json">{"scan":{"image":[469,511,3241,1389],"space":33.34,"cells":[{"id":"c1","bar":"1","box":[491.0,695.8,1843.5,829.1],"barline":[[1843.5,692.0],[1843.5,825.3],[1845.5,992.4],[1845.5,1127.2],[1847.0,1341.9],[1847.0,1476.7],[1850.0,1653.3],[1850.0,1787.3]],"marks":[["m1e01a934","clef.g",[543.08,638.29,648.81,894.01],null],["md82c07cd","accidental.flat",[672.37,694.29,720.38,797.36],null],["m756b0715","ledger",[775.92,650.67,859.67,678.35],null],["m2648ee38","beam",[787.85,751.44,1092.23,793.52],null],["mefe6171b","stem",[795.0,643.38,808.0,784.92],null],["mc838a145","notehead.black",[797.0,619.6,838.0,675.84],["eighth",0,"B♭5"]],["mdff3334b","curve",[805.21,593.87,922.55,642.53],null],["m6025f0ae","ledger",[865.08,650.43,949.24,677.97],null],["m72f774b1","stem",[881.0,660.21,903.0,784.25],null],["m7d859725","notehead.black",[885.0,636.35,923.0,691.89],["eighth",0,"A5"]],["m2371ea2c","ledger",[962.02,650.12,1046.03,677.42],null],["m9bf1f1d1","stem",[980.0,659.59,1000.0,783.62],null],["m1c6a4b5e","notehead.black",[981.0,635.92,1021.0,691.73],["eighth",0,"A5"]],["me9bb17bc","artic.staccato",[990.49,605.6,1022.49,638.42],null],["m56672017","ledger",[1055.38,649.62,1139.67,676.72],null],["mc3121af6","stem",[1072.0,659.08,1088.0,783.15],null],["me19b5837","notehead.black",[1074.0,635.03,1112.0,690.85],["eighth",0,"A5"]],["mce164dba","artic.staccato",[1082.88,613.79,1115.0,646.33],null],["m403d1f83","curve",[1163.33,736.95,1265.29,789.42],null],["m5723a959","slash",[1166.82,650.33,1230.59,712.04],null],["mc09fcd8f","notehead.black.small",[1169.0,706.04,1197.0,752.09],["eighth",0,"D5"]],["m0597aab6","flag.8th.up.small",[1180.0,641.4,1228.05,743.2],null],["m0a614be3","stem",[1184.0,642.78,1198.0,734.66],null],["m29f2c3c7","ledger",[1233.99,646.45,1314.07,673.87],null],["m2640211e","ledger",[1234.65,612.49,1313.97,640.37],null],["m656fa7e6","stem",[1253.0,606.06,1267.0,770.06],null],["md1c3d1bc","notehead.black",[1254.0,581.47,1296.0,637.46],["quarter",0,"D6"]],["m65111656","ledger",[1479.87,640.69,1561.63,668.63],null],["mfd42f697","ledger",[1479.88,606.26,1562.32,633.66],null],["mb341facd","beam",[1490.31,712.63,1612.11,766.59],null],["meabca8d0","beam",[1490.62,739.67,1789.13,812.76],null],["mc31277fd","stem",[1497.0,614.0,1517.0,771.01],null],["mf1dd50bf","notehead.black",[1499.0,592.03,1540.0,647.91],["eighth",0,"C6"]],["m8b5885ca","curve",[1507.19,546.42,1811.28,654.26],null],["m1d69d9fc","ledger",[1579.68,644.65,1656.93,672.07],null],["m22696227","stem",[1589.0,636.56,1616.0,784.78],null],["m5306f3f5","beam",[1593.03,722.17,1710.06,775.82],null],["m30c32323","notehead.black",[1597.0,612.56,1643.0,668.97],["16th",0,"B♭5"]],["m7a62722e","ledger",[1674.0,644.78,1759.45,672.8],null],["m35d4cd35","stem",[1687.0,654.62,1713.0,796.0],null],["m964a870c","beam",[1690.81,736.66,1788.76,785.59],null],["m1fd3af07","notehead.black",[1693.0,631.0,1734.0,686.79],["16th",0,"A5"]],["mc9c5fef1","stem",[1769.0,671.58,1783.0,805.1],null],["m26c06e67","notehead.black",[1771.0,648.0,1815.0,703.53],["16th",0,"G5"]]],"why":["The music runs a sixteenth note over the bar.","A notehead falls between a line and a space."],"removed":[],"afterWhy":["The music runs a sixteenth note over the bar.","A notehead falls between a line and a space."],"readings":[["scan-1.png",1151,333],["scan-1.png",1151,333]],"afterEvents":{}},{"id":"c2","bar":"2","box":[1843.5,689.9,2857.5,823.3],"barline":[[2857.5,688.8],[2857.5,822.2],[2857.5,988.7],[2857.5,1123.7],[2857.5,1337.5],[2857.5,1472.0],[2858.5,1649.7],[2858.5,1783.8]],"marks":[["md334886f","notehead.black",[1901.0,664.18,1942.0,719.78],["quarter",1,"F5"]],["m1eda4209","stem",[1901.0,687.8,1912.0,817.22],null],["m5bf49c04","curve",[1910.34,586.94,2287.34,671.26],null],["m09f6048f","dot",[1959.35,660.09,1991.85,692.9],null],["m2ba4b180","beam",[2162.23,736.68,2266.93,783.29],null],["m552116dd","beam",[2162.79,762.81,2267.84,810.2],null],["m9c9d03f3","notehead.black",[2169.0,646.86,2213.0,702.27],["16th",0,"G5"]],["mf55b2e5c","stem",[2169.0,670.64,2188.0,795.37],null],["me377b008","stem",[2241.0,686.7,2262.0,802.46],null],["mc5c14262","notehead.black",[2248.0,662.79,2288.0,718.36],["16th",0,"F5"]],["m0b9475b1","beam",[2314.59,819.94,2510.38,871.37],null],["m1734a26c","notehead.black",[2320.0,679.13,2364.0,734.55],["eighth",0,"E5"]],["m14d4dad6","stem",[2320.0,702.91,2339.0,853.57],null],["m1beb3711","artic.staccato",[2329.36,651.56,2361.58,684.74],null],["ma25b59fd","beam",[2413.5,800.89,2510.16,844.29],null],["ma3ef802e","stem",[2417.0,735.71,2436.0,859.17],null],["md5627386","notehead.black",[2418.0,712.2,2461.0,767.69],["16th",0,"C5"]],["m4ae302f3","stem",[2486.0,719.17,2504.0,862.22],null],["m27e969e2","notehead.black",[2491.0,695.37,2531.0,750.49],["16th",0,"D5"]],["m1fdb8b32","beam",[2555.01,761.47,2799.01,842.04],null],["ma28f5ab0","beam",[2555.6,762.69,2645.32,815.19],null],["madb6da35","notehead.black",[2562.0,678.54,2605.0,733.7],["16th",0,"E5"]],["m92a651d7","stem",[2562.0,701.92,2580.0,835.31],null],["m6f1bdd07","stem",[2624.0,685.09,2649.0,821.7],null],["m9371a71f","beam",[2626.36,750.88,2713.19,800.8],null],["m62584ab3","notehead.black",[2631.0,661.61,2670.0,716.95],["16th",0,"F5"]],["mfb0323a1","beam",[2694.47,732.52,2798.5,788.51],null],["m6f6ddf79","stem",[2695.0,668.72,2716.0,808.86],null],["m26c00984","notehead.black",[2699.0,645.17,2740.0,700.15],["16th",0,"G5"]],["meb70ba65","ledger",[2760.89,642.44,2844.14,669.02],null],["m862f78e1","stem",[2773.0,651.52,2794.0,791.53],null],["mfbbff9e0","notehead.black",[2781.0,628.19,2818.0,683.14],["16th",0,"A5"]]],"why":[],"removed":["m09f6048f"],"afterWhy":["The music runs an eighth note short of the bar."],"readings":[["scan-2.png",1114,355],["scan-2-proposal.png",1076,355]],"afterEvents":{"md334886f":["quarter",0,"F5"]}},{"id":"c3","bar":"3","box":[2857.5,688.8,3688.0,822.2],"barline":[[3688.0,689.8],[3688.0,823.2],[3688.0,988.5],[3688.0,1123.7],[3686.0,1337.2],[3686.0,1471.5],[3686.0,1650.4],[3686.0,1784.7]],"marks":[["m10da8a95","ledger",[2906.03,641.91,2987.71,668.79],null],["m6b770df1","notehead.half",[2924.0,606.42,2969.0,663.79],["half",0,"B♭5"]],["m7df0fe6b","stem",[2924.0,628.83,2935.0,765.05],null],["m259cff81","notehead.half",[3321.0,677.61,3367.0,733.03],["half",0,"E5"]],["m441030ae","stem",[3321.0,700.94,3332.0,831.03],null]],"why":[],"removed":[],"afterWhy":[],"readings":[["scan-3.png",760,355],["scan-3.png",760,355]],"afterEvents":{}}]},"render":{"image":[529,1698,1149,787],"space":21.22,"cells":[{"id":"c56","bar":"13","box":[543.5,1981.7,910.5,2066.5],"barline":[[910.5,1811.5],[910.5,1896.6],[910.5,1981.7],[910.5,2066.5],[910.5,2164.6],[910.5,2248.8],[910.5,2334.4],[910.5,2418.9]],"marks":[["madc0da7a","ledger",[561.4,2086.05,599.85,2089.55],null],["m6a1689ad","notehead.black",[569.0,2076.55,594.0,2099.08],["eighth",0,"C4"]],["m3e70f16a","curve",[577.82,2087.51,869.42,2134.55],null],["m2df96747","stem",[592.0,1979.13,594.0,2084.56],null],["m88561712","beam",[592.79,1976.1,879.7,1987.2],null],["m4f6fa985","notehead.black",[627.0,2055.42,648.0,2077.89],["eighth",0,"E4"]],["m5419eefc","stem",[649.0,1979.22,652.0,2063.33],null],["mf76fbfb8","notehead.black",[683.0,2034.19,709.0,2056.67],["eighth",0,"G4"]],["m564ae909","stem",[706.0,1979.04,709.0,2041.97],null],["m635518f7","notehead.black",[741.0,2055.41,766.0,2077.92],["eighth",0,"E4"]],["mf9ea2c64","stem",[764.0,1979.06,766.0,2063.3],null],["m0edc6d2b","notehead.black",[798.0,2034.16,823.0,2056.66],["eighth",0,"G4"]],["m1db2b452","stem",[821.0,1979.19,823.0,2042.17],null],["m6a174c1c","notehead.black",[856.0,2055.39,879.0,2077.86],["eighth",0,"E4"]],["m4d4985dc","stem",[878.0,1979.3,881.0,2063.27],null]],"why":[],"removed":[],"afterWhy":[],"readings":[["render-13.png",894,410],["render-13.png",894,410]],"afterEvents":{}},{"id":"c57","bar":"14","box":[910.5,1981.6,1277.0,2066.5],"barline":[[1277.0,1811.6],[1277.0,1896.6],[1277.0,1981.6],[1277.0,2066.5],[1277.0,2164.6],[1277.0,2248.8],[1277.0,2334.4],[1277.0,2418.9]],"marks":[["mec62b2c8","ledger",[928.36,2086.03,966.55,2089.37],null],["m09e469e6","ledger",[928.54,2107.24,966.46,2110.66],null],["meac1c14f","curve",[944.54,2076.91,1235.91,2153.09],null],["mfdd2ed7a","stem",[959.0,1979.14,961.0,2116.26],null],["me6f4590b","beam",[960.0,1976.1,1246.62,1987.14],null],["mb0d9c2aa","notehead.black",[992.0,2044.72,1018.0,2067.23],["eighth",0,"F4"]],["mbff773ce","stem",[1016.0,1979.22,1018.0,2052.67],null],["mad1b8f60","notehead.black",[1052.0,2034.13,1072.0,2056.68],["eighth",0,"G4"]],["m64d09913","stem",[1073.0,1979.2,1076.0,2042.09],null],["m753c7c99","notehead.black",[1107.0,2044.73,1132.0,2067.24],["eighth",0,"F4"]],["meb8f2056","stem",[1130.0,1978.95,1133.0,2053.06],null],["md86dbf11","notehead.black",[1165.0,2034.14,1190.0,2056.67],["eighth",0,"G4"]],["made6c5e9","stem",[1188.0,1979.12,1190.0,2042.07],null],["m55fea08e","notehead.black",[1222.0,2044.71,1247.0,2067.22],["eighth",0,"F4"]],["mfd0ba70e","stem",[1245.0,1979.09,1247.0,2052.6],null]],"why":["The music runs an eighth note short of the bar.","A slur starts away from a note.","A stem ends without a notehead."],"removed":["made6c5e9","mfd0ba70e"],"afterWhy":["A filled notehead has no stem.","A slur starts away from a note.","A stem ends without a notehead.","The reading assumes a triplet without a printed number."],"readings":[["render-14.png",804,355],["render-14-proposal.png",900,355]],"afterEvents":{"md86dbf11":["quarter",0,"G4"],"m55fea08e":["quarter",0,"F4"]}},{"id":"c58","bar":"15","box":[1277.0,1981.7,1663.5,2066.6],"barline":[[1663.5,1811.6],[1663.5,1896.6],[1663.5,1981.8],[1663.5,2066.7],[1663.5,2164.5],[1663.5,2248.8],[1663.5,2334.4],[1663.5,2419.0]],"marks":[["me5eeac76","ledger",[1314.59,2086.08,1353.26,2089.54],null],["mb306d1a8","ledger",[1314.64,2107.33,1353.13,2110.87],null],["m8b0163c1","curve",[1330.85,2077.11,1622.47,2153.24],null],["mda54f267","stem",[1345.0,1979.09,1348.0,2115.55],null],["maf19922a","beam",[1346.33,1976.07,1633.52,1987.35],null],["mbd30291a","notehead.black",[1379.0,2044.8,1404.0,2067.32],["eighth",0,"F4"]],["m739cd488","stem",[1402.0,1979.2,1405.0,2052.83],null],["m402d0baf","notehead.black",[1437.0,2034.24,1462.0,2056.74],["eighth",0,"G4"]],["m33a1d1c2","stem",[1460.0,1979.28,1462.0,2042.31],null],["m8b5885ca","notehead.black",[1494.0,2044.8,1519.0,2067.34],["eighth",0,"F4"]],["m41a8a6e1","stem",[1517.0,1979.39,1519.0,2052.75],null],["m713b7e05","notehead.black",[1553.0,2034.23,1573.0,2056.8],["eighth",0,"G4"]],["m32ae2a20","stem",[1574.0,1979.14,1577.0,2042.18],null],["m2284b7a4","notehead.black",[1608.0,2044.9,1634.0,2067.43],["eighth",0,"F4"]],["mfba52e59","stem",[1632.0,1979.37,1634.0,2052.87],null]],"why":["The music runs an eighth note short of the bar.","A slur starts away from a note.","A stem ends without a notehead."],"removed":[],"afterWhy":["The music runs an eighth note short of the bar.","A slur starts away from a note.","A stem ends without a notehead."],"readings":[["render-15.png",881,355],["render-15.png",881,355]],"afterEvents":{}}]}}</script>
+<script>
+const $ = id => document.getElementById(id);
+const pages = JSON.parse($('data').textContent);
+const info = {
+  scan: {title:'String Quartet in D minor', location:'Haydn · Op. 76 No. 2', page:2, system:1, part:1, meter:'4/4', source:'Printed scan'},
+  render: {title:'String Quartet in F major', location:'Mozart · K. 158', page:1, system:3, part:2, meter:'3/4', source:'Rendered page'}
+};
+const icon = name => '<svg class="glyph" aria-hidden="true"><use href="#'+name+'"/></svg>';
+const btn = (act,label,cls='wide') => '<button data-action="'+act+'" class="'+cls+'">'+label+'</button>';
+const rect = (x,y,w,h,attrs='') => '<rect x="'+x+'" y="'+y+'" width="'+Math.max(0,w)+'" height="'+Math.max(0,h)+'" '+attrs+'/>';
+const checked = new Set(), accepted = new Set();
+let candidates=[];
+let key='scan', at=1, mode='bar', zoom=1, chosen, draftName, draftValue, drawBox, shift=0, timer, drag, spaceDown=false;
+const excerpt=()=>pages[key], cell=()=>excerpt().cells[at], id=(c=cell())=>key+c.id;
+const reasons=c=>accepted.has(id(c))?c.afterWhy:c.why;
+const marks=()=>cell().marks.filter(m=>!accepted.has(id()) || !cell().removed.includes(m[0]));
+const activeMark=()=>marks().find(m=>m[0]===chosen) || marks().find(m=>m[3]) || marks()[0];
+const names={'notehead.black':'Filled notehead','notehead.black.small':'Small filled notehead','notehead.half':'Open notehead','clef.g':'Treble clef','accidental.flat':'Flat','dot':'Augmentation dot','ledger':'Ledger line','beam':'Beam','stem':'Stem','curve':'Tie or slur','artic.staccato':'Staccato','slash':'Grace-note slash','flag.8th.up.small':'Grace-note flag'};
+const values={'quarter':'quarter','half':'half','eighth':'eighth','16th':'sixteenth'};
+const category=n=>n.startsWith('clef')?'Clef':n.startsWith('notehead')?'Notehead':n.startsWith('accidental')?'Accidental':n.startsWith('artic')?'Articulation':n==='dot'?'Dot':'Mark';
+function alternatives(m){
+  const name=names[m[1]], group=category(m[1]);
+  return [...new Set([name,...({Clef:['Treble clef','Bass clef','Alto clef','Tenor clef'],Notehead:['Filled notehead','Open notehead','Whole-note head'],Accidental:['Flat','Natural','Sharp'],Articulation:['Staccato','Tenuto','Accent'],Dot:['Augmentation dot','Staccato']}[group] || ['Stem','Beam','Ledger line'])])];
+}
+const field=(label,choices,value,control)=>'<label class="field"><span>'+label+'</span><select id="'+control+'">'+choices.map(n=>'<option'+(value===n?' selected':'')+'>'+n+'</option>').join('')+'</select></label>';
+const localState=()=>checked.has(id())?'checked':reasons(cell()).length?'doubt':'bar';
+function setMode(next){
+  clearTimeout(timer); candidates=[]; drag=null; shift=0; draftName=null; draftValue=null; chosen=null; drawBox=null;
+  mode=next; zoom=1;
+  if(mode==='draw'){
+    const [x,y,r]=activeMark()[2], s=excerpt().space;
+    drawBox=[(x+r)/2-s*.24,y-s*.95,(x+r)/2+s*.24,y-s*.47];
+    draftName='Staccato';
+    if(key==='render'&&cell().id==='c57'){
+      // The first stem ends on a printed head absent from symbols.json.
+      const stem=cell().marks.find(m=>m[1]==='stem')[2];
+      drawBox=[stem[0]-s,stem[3]-s*.5,stem[2],stem[3]+s*.42];
+      draftName='Filled notehead';
+    }else if(key==='scan'&&accepted.has(id())&&cell().removed.length){
+      const dot=cell().marks.find(m=>m[0]===cell().removed[0]);
+      drawBox=[...dot[2]];draftName='Augmentation dot';
+    }
+  }
+  if(mode==='line')shift=-excerpt().space*.55;
+  render();
+}
+function go(to){if(to<0||to>=excerpt().cells.length)return;at=to;setMode('step')}
+function nextDoubt(){
+  const cells=excerpt().cells;
+  for(let n=1;n<=cells.length;n++){
+    const i=(at+n)%cells.length;
+    if(reasons(cells[i]).length&&!checked.has(id(cells[i]))){at=i;setMode('doubt');return}
+  }
+}
+function scene(next){
+  // The state bar opens example snapshots. The actual editing controls retain review state.
+  if(next==='doubt'){
+    const i=excerpt().cells.findIndex(c=>reasons(c).length);
+    if(i>=0){at=i;checked.delete(id())}
+  }else if(['result','read'].includes(next)){
+    at=1;accepted.delete(id());checked.delete(id());
+  }else if(['mark','draw','line'].includes(next)){
+    at=1;
+    if(next==='draw'&&key==='scan')accepted.add(id());else accepted.delete(id());
+  }
+  else if(next==='step'){go((at+1)%3);return}
+  else if(next==='checked')checked.add(id());
+  setMode(next);
+}
+function startRead(){
+  setMode('read');
+  timer=setTimeout(()=>{if(mode==='read')setMode('result')},1500);
+}
+function status(){
+  const state=localState(), c=cell(), group=state==='doubt'?'doubt':state==='checked'?'checked':'';
+  const label={bar:'Unchecked',doubt:'Doubtful',checked:'Checked'}[state];
+  const why=state==='doubt'?reasons(c).map(t=>'<p class="reason">'+t+'</p>').join(''):'';
+  $('status').innerHTML='<div class="status '+group+'">'+icon(state==='doubt'?'warn':state==='checked'?'tick':'open')+label+'</div>'+why;
+  $('doubtful').disabled=!excerpt().cells.some(v=>reasons(v).length&&!checked.has(id(v)));
+}
+function panel(){
+  const tool=(name,symbol,label)=>btn(name,icon(symbol)+label+icon('next').replace('class="glyph"','class="glyph tail"'),'item');
+  const end=btn('close',mode==='draw'||mode==='line'||(mode==='mark'&&(draftName||draftValue))?'Discard draft':mode==='read'?'Cancel re-read':'Back to bar');
+  let content='';
+  if(mode==='mark'){
+    const m=activeMark(), ev=(accepted.has(id())&&cell().afterEvents[m[0]])||m[3], selected=draftName||names[m[1]];
+    const changed=Boolean(draftName||draftValue);
+    const musical=ev?(ev[1]?'Dotted ':'')+values[ev[0]]+' note · '+ev[2]:names[m[1]];
+    content='<h3>Selected mark</h3><div class="status '+(changed?'user':'model')+'">'+icon('mark')+(changed?'Your draft':'Model mark')+'</div><p>'+musical[0].toUpperCase()+musical.slice(1)+'</p>'+field(category(m[1]),alternatives(m),selected,'classChoice')
+      +(ev?field('Note value',['Sixteenth','Eighth','Quarter','Dotted quarter','Half','Whole'],draftValue||((ev[1]?'Dotted ':'')+values[ev[0]]).replace(/^./,a=>a.toUpperCase()),'valueChoice'):'')
+      +'<div class="pair">'+btn('prevmark','Previous mark')+btn('nextmark','Next mark')+'</div><p class="hint">Click ink to select it. Cycle through marks where they overlap.</p>';
+  }else if(mode==='draw'){
+    content='<h3>Draw a mark</h3>'+field('Mark to add',['Filled notehead','Augmentation dot','Staccato','Tenuto','Accent','Sharp','Natural','Quarter rest'],draftName,'drawChoice')+'<p class="hint">Drag a box around the printed mark. Drag again to replace the box.</p><div class="status user">'+icon('draw')+'Your draft</div>';
+  }else if(mode==='line'){
+    content='<h3>Redraw right barline</h3><p class="hint">Drag a square handle, or nudge the line across all four staves.</p><div class="pair">'+btn('left','Nudge left')+btn('right','Nudge right')+'</div><div class="status user">'+icon('line')+'Proposed boundary</div><p class="hint">The dotted line shows the current boundary.</p>';
+  }else if(mode==='read'){
+    content='<h3>Re-reading Part '+info[key].part+'…</h3><div class="progress" role="progressbar" aria-label="Reading staff"><i></i></div><p class="hint">Reading the whole staff with a stricter threshold. Only this bar will be compared.</p>'+btn('show','Show result');
+  }else if(mode==='result'){
+    const change=(accepted.has(id())?[]:cell().removed).map(mid=>names[cell().marks.find(m=>m[0]===mid)[1]].toLowerCase());
+    const removed=change.length===2&&change[0]===change[1]?'2 '+change[0]+'s':change.join(', ');
+    content='<h3>Re-read result</h3><p class="reason">'+(removed?'This reading omits '+(change.length===1?'one ':'')+removed+'.':'Both readings contain the same marks.')+'</p>'
+      +cell().afterWhy.map(t=>'<p class="reason">'+t+'</p>').join('')
+      +'<div class="pair">'+btn('keep','Keep before','strong')+btn('use','Use after')+'</div>';
+  }else{
+    content='<h3>Correct this bar</h3>'+tool('mark','mark','Inspect marks')+tool('draw','draw','Draw a mark')+tool('line','line','Redraw barline')+tool('reread','read','Re-read bar')
+      +'<section class="rule">'+btn('check',icon(checked.has(id())?'open':'tick')+(checked.has(id())?'Reopen bar':'Mark as checked'))+'</section>';
+  }
+  $('panel').innerHTML='<section class="rule">'+content+'</section>'+(['draw','mark','line','read'].includes(mode)?'<section class="rule">'+end+'</section>':'');
+}
+function reading(){
+  const c=cell(), readingImage=(i,title)=>{const [file,w,h]=c.readings[i];return '<div><div class="caption">'+title+'</div><div class="staff"><img src="'+file+'" style="width:'+Math.round(w*.32)+'px" alt="'+title+' engraving of bar '+c.bar+'"></div></div>'};
+  let body=mode==='result'?'<div class="compare">'+readingImage(accepted.has(id())?1:0,'Before')+readingImage(1,'After')+'</div>':readingImage(accepted.has(id())?1:0,'');
+  $('reading').innerHTML='<div class="reading-head"><span class="caption">'+(mode==='result'?'Compare readings':'Current reading')+'</span><span class="paper-note">Part '+info[key].part+' · Bar '+c.bar+'</span></div>'+body;
+}
+function drawScan(){
+  const c=cell(), s=excerpt().space, [x,y,w,h]=excerpt().image, [l,t,r,b]=c.box;
+  const detail=mode==='mark'||mode==='draw', pad=2*s, vx=detail?Math.max(x,l-pad):x, vw=detail?Math.min(x+w,r+pad)-vx:w;
+  const top=detail?Math.max(y,Math.min(t-4.8*s,...marks().map(m=>m[2][1]))-s*.4):y;
+  const bottom=detail?Math.min(y+h,Math.max(b+1.6*s,...marks().map(m=>m[2][3]))+s*.4):y+h;
+  const width=$('viewport').clientWidth, cap=Math.max(145,Math.min(innerHeight*.46,innerHeight-398,500));
+  const scale=Math.min((width-26)/vw,cap/(bottom-top)), margin=12/scale, band=22/scale;
+  const view=[vx-margin,top-band,vw+2*margin,bottom-top+band+margin];
+  const svg=$('scan');svg.setAttribute('viewBox',view.join(' '));
+  svg.style.width=zoom*100+'%';svg.style.height=Math.round(view[3]*scale*zoom)+'px';
+  const unit=1/(scale*zoom);
+  const stroke=(colour,weight,extra='')=>'class="scan-rect" stroke="'+colour+'" stroke-width="'+weight+'" '+extra;
+  let ink='<image class="scan-image" href="'+key+'.png" x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" preserveAspectRatio="none"/>';
+  // Hide adjacent systems and headers outside the requested source rectangle when magnified.
+  ink='<defs><clipPath id="window"><rect x="'+vx+'" y="'+top+'" width="'+vw+'" height="'+(bottom-top)+'"/></clipPath></defs><g clip-path="url(#window)">'+ink;
+  ink+=rect(vx,top,l-vx,bottom-top,'fill="white" opacity=".65"')+rect(r,top,vx+vw-r,bottom-top,'fill="white" opacity=".65"');
+  if(!detail){
+    const ry=t-s*.85, rh=b-t+1.7*s, type=localState();
+    if(type==='doubt')ink+=rect(l,ry,r-l,rh,'fill="#d79a20" opacity=".14"');
+    // Neutral brackets identify focus independently of authorship and review status.
+    const tip=Math.min(13*unit,s), edge=(a,dir)=>'M'+(a+dir*tip)+' '+ry+'H'+a+'v'+rh+'h'+dir*tip;
+    ink+='<path d="'+edge(l,1)+edge(r,-1)+'" '+stroke('#313842',1.8)+'/>';
+  }
+  if(mode==='line'){
+    const pts=c.barline, outline=dx=>pts.map(([px,py])=>(px+dx)+','+py).join(' ');
+    ink+='<polyline points="'+outline(0)+'" '+stroke('#354454',2,'stroke-dasharray="2 3"')+'/>';
+    ink+='<polyline points="'+outline(shift)+'" '+stroke('#883475',2.4)+'/>';
+    for(const [px,py] of [pts[0],pts.at(-1)]){
+      const size=9*unit;ink+=rect(px+shift-size/2,py-size/2,size,size,'fill="white" stroke="#883475" stroke-width="'+(2*unit)+'"');
+    }
+  }
+  if(mode==='mark'){
+    const m=activeMark(), [a,d,e,f]=m[2], u=2.2*unit;
+    ink+=rect(a-u,d-u,e-a+2*u,f-d+2*u,stroke(draftName||draftValue?'#883475':'#275db3',2,draftName||draftValue?'stroke-dasharray="5 2"':''));
+  }
+  if(mode==='draw'&&drawBox){
+    const [a,d,e,f]=drawBox;ink+=rect(a,d,e-a,f-d,'fill="#883475" fill-opacity=".09" stroke="#883475" vector-effect="non-scaling-stroke" stroke-width="2" stroke-dasharray="5 2"');
+    for(const [px,py] of [[a,d],[e,f]])ink+=rect(px-3*unit,py-3*unit,6*unit,6*unit,'fill="#883475"');
+  }
+  ink+='</g>';
+  for(const other of detail?[c]:excerpt().cells){
+    const active=other===c, mid=(other.box[0]+other.box[2])/2, cy=top-band/2;
+    const label='Bar '+other.bar, size=11*unit;
+    if(!detail&&(checked.has(id(other))||reasons(other).length)){
+      const reviewed=checked.has(id(other)), colour=reviewed?'#176447':'#885600';
+      ink+='<svg x="'+(mid+27*unit)+'" y="'+(cy-7*unit)+'" width="'+14*unit+'" height="'+14*unit+'" fill="none" stroke="'+colour+'" stroke-width="1.8"><use href="#'+(reviewed?'tick':'warn')+'"/></svg>';
+    }
+    if(active)ink+=rect(mid-24*unit,cy-9*unit,48*unit,18*unit,'rx="'+4*unit+'" fill="#343a43"');
+    ink+='<text x="'+mid+'" y="'+(cy+size*.35)+'" font-size="'+size+'" fill="'+(active?'white':'#5a616a')+'" text-anchor="middle">'+label+'</text>';
+    if(!detail)ink+=rect(other.box[0],top-band,other.box[2]-other.box[0],band,'data-bar="'+excerpt().cells.indexOf(other)+'" fill="transparent" style="cursor:pointer"');
+  }
+  svg.innerHTML=ink;
+  svg.classList.toggle('editable',detail||mode==='line'||zoom>1);
+}
+function render(){
+  const p=info[key],c=cell();
+  $('title').textContent=p.title;$('location').textContent=p.location+' · Page '+p.page+' · System '+p.system;
+  $('source').textContent=p.source;$('range').textContent=(key==='scan'?'Bars on page · ':'Bars ')+excerpt().cells[0].bar+'–'+excerpt().cells.at(-1).bar;
+  $('bar').textContent=(key==='scan'?'Page bar ':'Bar ')+c.bar;$('part').textContent='Part '+p.part+' · '+p.meter+(key==='scan'?' assumed':'');
+  $('fit').textContent=zoom===1?'Fit':Math.round(zoom*100)+'%';$('less').disabled=zoom===1;$('more').disabled=zoom===3;
+  $('back').disabled=at===0;$('forward').disabled=at===2;$('state').value=mode;
+  $('theme').innerHTML=icon(document.documentElement.classList.contains('dark')?'sun':'moon');
+  $('theme').setAttribute('aria-label',document.documentElement.classList.contains('dark')?'Light appearance':'Dark appearance');
+  status();panel();reading();drawScan();
+}
+function cycleMark(dir){
+  const list=candidates.length>1?candidates:marks();chosen=list[(list.indexOf(activeMark())+dir+list.length)%list.length][0];
+  draftName=null;draftValue=null;render();
+}
+function nudge(amount){
+  const s=excerpt().space;shift=Math.max(-2*s,Math.min(2*s,amount));drawScan();
+}
+function changeZoom(factor){
+  const pane=$('viewport'), anchor=activeMark()[2], mid=(cell().box[0]+cell().box[2])/2;
+  zoom=Math.max(1,Math.min(3,zoom+factor));render();
+  const pt=new DOMPoint(mid,(anchor[1]+anchor[3])/2).matrixTransform($('scan').getScreenCTM()), r=pane.getBoundingClientRect();
+  pane.scrollBy(pt.x-r.x-r.width/2,pt.y-r.y-r.height/2);
+}
+$('back').onclick=()=>go(at-1);$('forward').onclick=()=>go(at+1);$('doubtful').onclick=nextDoubt;
+$('fit').onclick=()=>changeZoom(-3);$('less').onclick=()=>changeZoom(-.5);$('more').onclick=()=>changeZoom(.5);
+$('theme').onclick=()=>{document.documentElement.classList.toggle('dark');render()};
+$('state').onchange=e=>scene(e.target.value);
+$('example').onchange=e=>{key=e.target.value;at=key==='scan'?1:0;setMode('bar')};
+$('panel').onclick=e=>{
+  const action=e.target.closest('button')?.dataset.action;if(!action)return;
+  if(action==='prevmark'||action==='nextmark')cycleMark(action==='nextmark'?1:-1);
+  else if(action==='left'||action==='right')nudge(shift+(action==='left'?-1:1)*excerpt().space*.15);
+  else if(action==='check'){if(checked.has(id()))checked.delete(id());else checked.add(id());setMode(localState())}
+  else if(action==='use'){accepted.add(id());checked.delete(id());setMode(localState())}
+  else if(action==='reread')startRead();
+  else if(action==='show')setMode('result');
+  else setMode(['keep','close'].includes(action)?localState():action);
+};
+$('panel').onchange=e=>{const control=e.target.id;if(control==='valueChoice')draftValue=e.target.value;else draftName=e.target.value;panel();drawScan();$(control)?.focus()};
+const svg=$('scan'),pane=$('viewport');
+const point=e=>new DOMPoint(e.clientX,e.clientY).matrixTransform(svg.getScreenCTM().inverse());
+svg.onpointerdown=e=>{
+  const p=point(e), c=cell(), s=excerpt().space, scale=svg.getScreenCTM().a;
+  if(spaceDown||e.button===1){drag={kind:'pan',x:e.clientX,y:e.clientY,left:pane.scrollLeft,top:pane.scrollTop}}
+  else if(mode==='draw'){drag={kind:'draw',x:p.x,y:p.y}}
+  else if(mode==='line'&&Math.abs(p.x-c.box[2]-shift)<Math.max(14/scale,s*.5)){drag={kind:'line',x:p.x,shift}}
+  else if(mode==='mark'){
+    const hits=marks().map(m=>{
+      const [x,y,r,b]=m[2], dx=Math.max(x-p.x,0,p.x-r),dy=Math.max(y-p.y,0,p.y-b);
+      return {m,d:Math.hypot(dx,dy),area:(r-x)*(b-y)};
+    }).filter(h=>h.d*scale<=14).sort((a,b)=>a.d-b.d||a.area-b.area);
+    if(hits.length){candidates=hits.map(hit=>hit.m);chosen=hits[0].m[0];draftName=null;draftValue=null;render()}
+  }else if(!['line','read','result'].includes(mode)){
+    const index=excerpt().cells.findIndex(v=>p.x>=v.box[0]&&p.x<=v.box[2]);if(index>=0)go(index);
+  }
+  if(drag){e.preventDefault();svg.setPointerCapture(e.pointerId)}
+};
+svg.onpointermove=e=>{
+  if(!drag)return;
+  const p=point(e);
+  if(drag.kind==='pan'){pane.scrollTo(drag.left+drag.x-e.clientX,drag.top+drag.y-e.clientY)}
+  if(drag.kind==='line')nudge(drag.shift+p.x-drag.x);
+  if(drag.kind==='draw'){
+    const [l,t,r,b]=cell().box,s=excerpt().space, x=v=>Math.max(l,Math.min(r,v)),y=v=>Math.max(t-5*s,Math.min(b+4*s,v));
+    drawBox=[x(Math.min(drag.x,p.x)),y(Math.min(drag.y,p.y)),x(Math.max(drag.x,p.x)),y(Math.max(drag.y,p.y))];drawScan();
+  }
+};
+svg.onpointerup=svg.onpointercancel=()=>{drag=null};
+document.onkeydown=e=>{
+  if(e.target.matches('select,input')||e.metaKey||e.ctrlKey||e.altKey)return;
+  const k=e.key.toLowerCase();
+  if(k===' '&&!e.target.matches('button')){spaceDown=true;e.preventDefault()}
+  else if(k==='arrowleft'||k==='arrowright'){e.preventDefault();go(at+(k==='arrowright'?1:-1))}
+  else if(k==='d')nextDoubt();else if(k==='escape')setMode(localState());
+};
+document.onkeyup=e=>{if(e.key===' ')spaceDown=false};window.onblur=()=>{spaceDown=false;drag=null};
+$('less').innerHTML=icon('minus');$('more').innerHTML=icon('plus');$('back').innerHTML=icon('prev');$('forward').innerHTML=icon('next');
+new ResizeObserver(drawScan).observe(pane);render();
+</script></body></html>
