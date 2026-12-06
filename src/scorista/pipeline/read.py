@@ -327,25 +327,8 @@ def page_file(page_id: str, size, page_number: int | None) -> dict:
     }
 
 
-def read_page(
-    image: Image.Image,
-    models,
-    page_id: str,
-    page_number: int | None = None,
-    progress: Progress | None = None,
-    seed: int = 0,
-) -> dict[str, dict]:
-    """page.json, layout.json and symbols.json of one page image. A page without staff lines
-    gets a layout without systems and no marks (see `has_music`).
-
-    The reader's detections are put in one fixed order (`detection_key`) before marks are
-    made of them (mark ids come from a seeded generator in that order), so the result does not
-    depend on the order the reader returns them in (ties, threads, another machine); the
-    layout is built the same from its boxes in any order."""
-    report = progress or (lambda stage, done, total: None)
-    gray = image.convert("L")
-    ink = ink_mask(np.asarray(gray))
-    report("layout", 0, 1)
+def detect_layout_boxes(gray: Image.Image, models, report: Progress):
+    """Page detections, estimated staff space and flags after the scale and tile passes."""
     try:
         boxes, space = models.detect_layout(gray)
     except NoStaffLines:
@@ -379,6 +362,29 @@ def read_page(
                 f"the layout model saw this page at {seen:.1f} px per staff space and it is too "
                 f"large to read in tiles ({n}); staves may be missing"
             )
+    return boxes, space, flags
+
+
+def read_page(
+    image: Image.Image,
+    models,
+    page_id: str,
+    page_number: int | None = None,
+    progress: Progress | None = None,
+    seed: int = 0,
+) -> dict[str, dict]:
+    """page.json, layout.json and symbols.json of one page image. A page without staff lines
+    gets a layout without systems and no marks (see `has_music`).
+
+    The reader's detections are put in one fixed order (`detection_key`) before marks are
+    made of them (mark ids come from a seeded generator in that order), so the result does not
+    depend on the order the reader returns them in (ties, threads, another machine); the
+    layout is built the same from its boxes in any order."""
+    report = progress or (lambda stage, done, total: None)
+    gray = image.convert("L")
+    ink = ink_mask(np.asarray(gray))
+    report("layout", 0, 1)
+    boxes, space, flags = detect_layout_boxes(gray, models, report)
     layout = build_layout(ink, boxes, page_id, producer(models.names["layout"]), space, flags)
     staves = [st["id"] for s in layout["systems"] for st in s["staves"]]
     report("reading staves", 0, len(staves))

@@ -1,0 +1,197 @@
+kind	view	dimension	bin	stage	pages	pages_exact	systems	systems_exact	rows	bars_exact	found	labelled_staves	fit_errors	tiled	systems_per_page_exact	staves_per_system_exact	bars_per_row_exact	staff_recall
+orchestra	val	all	all	boxes	75	74	77	36	1364	567					0.986667	0.467532	0.415689	
+orchestra	val	all	all	fit	75	74	77	68	1364	1133	1330	1364	1	29	0.986667	0.883117	0.830645	0.975073
+orchestra	val	bars/system	1-4	boxes	27	27	27	14	479	213					1.0	0.518519	0.444676	
+orchestra	val	bars/system	1-4	fit	27	27	27	27	479	478	477	479	0	11	1.0	1.0	0.997912	0.995825
+orchestra	val	bars/system	5-8	boxes	40	39	41	18	729	308					0.975	0.439024	0.422497	
+orchestra	val	bars/system	5-8	fit	40	40	41	35	729	603	722	729	0	14	1.0	0.853659	0.82716	0.990398
+orchestra	val	bars/system	9+	boxes	8	8	9	4	156	46					1.0	0.444444	0.294872	
+orchestra	val	bars/system	9+	fit	8	7	9	6	156	52	131	156	1	4	0.875	0.666667	0.333333	0.839744
+orchestra	val	px/space	7-<8.5	boxes	25	24	26	8	488	142					0.96	0.307692	0.290984	
+orchestra	val	px/space	7-<8.5	fit	25	24	26	21	488	373	458	488	1	25	0.96	0.807692	0.764344	0.938525
+orchestra	val	px/space	8.5-<10	boxes	47	47	48	26	805	378					1.0	0.541667	0.469565	
+orchestra	val	px/space	8.5-<10	fit	47	47	48	45	805	712	802	805	0	1	1.0	0.9375	0.884472	0.996273
+orchestra	val	px/space	<7	boxes	3	3	3	2	71	47					1.0	0.666667	0.661972	
+orchestra	val	px/space	<7	fit	3	3	3	2	71	48	70	71	0	3	1.0	0.666667	0.676056	0.985915
+orchestra	val	staves/system	13+	boxes	64	64	64	27	1231	473					1.0	0.421875	0.38424	
+orchestra	val	staves/system	13+	fit	64	63	64	56	1231	1013	1199	1231	1	26	0.984375	0.875	0.822908	0.974005
+orchestra	val	staves/system	5-12	boxes	11	10	13	9	133	94					0.909091	0.692308	0.706767	
+orchestra	val	staves/system	5-12	fit	11	11	13	12	133	120	131	133	0	3	1.0	0.923077	0.902256	0.984962
+orchestra	val_inked_full	all	all	boxes	75	74	77	44	1364	692					0.986667	0.571429	0.507331	
+orchestra	val_inked_full	all	all	fit	75	75	77	70	1364	1176	1354	1364	0	28	1.0	0.909091	0.86217	0.992669
+orchestra	val_inked_full	bars/system	1-4	boxes	27	27	27	17	479	270					1.0	0.62963	0.563674	
+orchestra	val_inked_full	bars/system	1-4	fit	27	27	27	27	479	479	479	479	0	10	1.0	1.0	1.0	1.0
+orchestra	val_inked_full	bars/system	5-8	boxes	40	39	41	23	729	388					0.975	0.560976	0.532236	
+orchestra	val_inked_full	bars/system	5-8	fit	40	40	41	36	729	623	722	729	0	14	1.0	0.878049	0.854595	0.990398
+orchestra	val_inked_full	bars/system	9+	boxes	8	8	9	4	156	34					1.0	0.444444	0.217949	
+orchestra	val_inked_full	bars/system	9+	fit	8	8	9	7	156	74	153	156	0	4	1.0	0.777778	0.474359	0.980769
+orchestra	val_inked_full	px/space	7-<8.5	boxes	26	25	27	12	506	203					0.961538	0.444444	0.401186	
+orchestra	val_inked_full	px/space	7-<8.5	fit	26	26	27	24	506	434	500	506	0	25	1.0	0.888889	0.857708	0.988142
+orchestra	val_inked_full	px/space	8.5-<10	boxes	46	46	47	31	787	465					1.0	0.659574	0.590851	
+orchestra	val_inked_full	px/space	8.5-<10	fit	46	46	47	44	787	694	784	787	0	0	1.0	0.93617	0.88183	0.996188
+orchestra	val_inked_full	px/space	<7	boxes	3	3	3	1	71	24					1.0	0.333333	0.338028	
+orchestra	val_inked_full	px/space	<7	fit	3	3	3	2	71	48	70	71	0	3	1.0	0.666667	0.676056	0.985915
+orchestra	val_inked_full	staves/system	13+	boxes	64	64	64	34	1231	589					1.0	0.53125	0.478473	
+orchestra	val_inked_full	staves/system	13+	fit	64	64	64	58	1231	1055	1222	1231	0	25	1.0	0.90625	0.857027	0.992689
+orchestra	val_inked_full	staves/system	5-12	boxes	11	10	13	10	133	103					0.909091	0.769231	0.774436	
+orchestra	val_inked_full	staves/system	5-12	fit	11	11	13	12	133	121	132	133	0	3	1.0	0.923077	0.909774	0.992481
+orchestra	val_inked_low	all	all	boxes	75	74	77	41	1364	634					0.986667	0.532468	0.464809	
+orchestra	val_inked_low	all	all	fit	75	72	77	68	1364	1132	1334	1364	1	28	0.96	0.883117	0.829912	0.978006
+orchestra	val_inked_low	bars/system	1-4	boxes	27	27	27	16	479	248					1.0	0.592593	0.517745	
+orchestra	val_inked_low	bars/system	1-4	fit	27	26	27	26	479	455	479	479	0	10	0.962963	0.962963	0.949896	1.0
+orchestra	val_inked_low	bars/system	5-8	boxes	40	39	41	20	729	340					0.975	0.487805	0.466392	
+orchestra	val_inked_low	bars/system	5-8	fit	40	39	41	36	729	625	702	729	1	14	0.975	0.878049	0.857339	0.962963
+orchestra	val_inked_low	bars/system	9+	boxes	8	8	9	5	156	46					1.0	0.555556	0.294872	
+orchestra	val_inked_low	bars/system	9+	fit	8	7	9	6	156	52	153	156	0	4	0.875	0.666667	0.333333	0.980769
+orchestra	val_inked_low	px/space	7-<8.5	boxes	26	25	27	11	506	186					0.961538	0.407407	0.367589	
+orchestra	val_inked_low	px/space	7-<8.5	fit	26	25	27	23	506	414	480	506	1	25	0.961538	0.851852	0.818182	0.948617
+orchestra	val_inked_low	px/space	8.5-<10	boxes	46	46	47	28	787	401					1.0	0.595745	0.50953	
+orchestra	val_inked_low	px/space	8.5-<10	fit	46	45	47	43	787	670	784	787	0	0	0.978261	0.914894	0.851334	0.996188
+orchestra	val_inked_low	px/space	<7	boxes	3	3	3	2	71	47					1.0	0.666667	0.661972	
+orchestra	val_inked_low	px/space	<7	fit	3	2	3	2	71	48	70	71	0	3	0.666667	0.666667	0.676056	0.985915
+orchestra	val_inked_low	staves/system	13+	boxes	64	64	64	32	1231	542					1.0	0.5	0.440292	
+orchestra	val_inked_low	staves/system	13+	fit	64	61	64	56	1231	1011	1202	1231	1	25	0.953125	0.875	0.821284	0.976442
+orchestra	val_inked_low	staves/system	5-12	boxes	11	10	13	9	133	92					0.909091	0.692308	0.691729	
+orchestra	val_inked_low	staves/system	5-12	fit	11	11	13	12	133	121	132	133	0	3	1.0	0.923077	0.909774	0.992481
+orchestra	val_scan_low	all	all	boxes	75	53	77	31	1364	513					0.706667	0.402597	0.3761	
+orchestra	val_scan_low	all	all	fit	75	44	77	39	1364	639	901	1364	11	12	0.586667	0.506494	0.468475	0.660557
+orchestra	val_scan_low	bars/system	1-4	boxes	27	19	27	12	479	199					0.703704	0.444444	0.415449	
+orchestra	val_scan_low	bars/system	1-4	fit	27	16	27	16	479	264	321	479	5	6	0.592593	0.592593	0.551148	0.670146
+orchestra	val_scan_low	bars/system	5-8	boxes	40	28	41	18	729	309					0.7	0.439024	0.423868	
+orchestra	val_scan_low	bars/system	5-8	fit	40	25	41	20	729	341	501	729	4	5	0.625	0.487805	0.467764	0.687243
+orchestra	val_scan_low	bars/system	9+	boxes	8	6	9	1	156	5					0.75	0.111111	0.032051	
+orchestra	val_scan_low	bars/system	9+	fit	8	3	9	3	156	34	79	156	2	1	0.375	0.333333	0.217949	0.50641
+orchestra	val_scan_low	px/space	7-<8.5	boxes	23	23	23	16	413	267					1.0	0.695652	0.646489	
+orchestra	val_scan_low	px/space	7-<8.5	fit	23	22	23	19	413	327	399	413	0	10	0.956522	0.826087	0.791768	0.966102
+orchestra	val_scan_low	px/space	8.5-<10	boxes	18	18	19	8	309	111					1.0	0.421053	0.359223	
+orchestra	val_scan_low	px/space	8.5-<10	fit	18	17	19	15	309	233	294	309	0	1	0.944444	0.789474	0.754045	0.951456
+orchestra	val_scan_low	px/space	<7	boxes	34	12	35	7	642	135					0.352941	0.2	0.21028	
+orchestra	val_scan_low	px/space	<7	fit	34	5	35	5	642	79	208	642	11	1	0.147059	0.142857	0.123053	0.323988
+orchestra	val_scan_low	staves/system	13+	boxes	64	44	64	23	1231	433					0.6875	0.359375	0.351747	
+orchestra	val_scan_low	staves/system	13+	fit	64	35	64	30	1231	557	783	1231	11	11	0.546875	0.46875	0.452478	0.636068
+orchestra	val_scan_low	staves/system	5-12	boxes	11	9	13	8	133	80					0.818182	0.615385	0.601504	
+orchestra	val_scan_low	staves/system	5-12	fit	11	9	13	9	133	82	118	133	0	1	0.818182	0.692308	0.616541	0.887218
+quartet	val	all	all	boxes	150	148	541	528	2164	2111					0.986667	0.97597	0.975508	
+quartet	val	all	all	fit	150	150	541	540	2164	2132	2162	2164	0	32	1.0	0.998152	0.985213	0.999076
+quartet	val	bars/system	1-4	boxes	41	41	145	144	580	576					1.0	0.993103	0.993103	
+quartet	val	bars/system	1-4	fit	41	41	145	145	580	575	580	580	0	8	1.0	1.0	0.991379	1.0
+quartet	val	bars/system	5-8	boxes	92	91	338	330	1352	1319					0.98913	0.976331	0.975592	
+quartet	val	bars/system	5-8	fit	92	92	338	338	1352	1330	1351	1352	0	21	1.0	1.0	0.983728	0.99926
+quartet	val	bars/system	9+	boxes	17	16	58	54	232	216					0.941176	0.931034	0.931034	
+quartet	val	bars/system	9+	fit	17	17	58	57	232	227	231	232	0	3	1.0	0.982759	0.978448	0.99569
+quartet	val	px/space	7-<8.5	boxes	26	25	103	98	412	392					0.961538	0.951456	0.951456	
+quartet	val	px/space	7-<8.5	fit	26	26	103	103	412	410	411	412	0	26	1.0	1.0	0.995146	0.997573
+quartet	val	px/space	8.5-<10	boxes	124	123	438	430	1752	1719					0.991935	0.981735	0.981164	
+quartet	val	px/space	8.5-<10	fit	124	124	438	437	1752	1722	1751	1752	0	6	1.0	0.997717	0.982877	0.999429
+quartet	val	staves/system	1-4	boxes	150	148	541	528	2164	2111					0.986667	0.97597	0.975508	
+quartet	val	staves/system	1-4	fit	150	150	541	540	2164	2132	2162	2164	0	32	1.0	0.998152	0.985213	0.999076
+quartet	val_inked_full	all	all	boxes	150	148	541	528	2164	2110					0.986667	0.97597	0.975046	
+quartet	val_inked_full	all	all	fit	150	150	541	540	2164	2132	2161	2164	0	27	1.0	0.998152	0.985213	0.998614
+quartet	val_inked_full	bars/system	1-4	boxes	41	41	145	144	580	576					1.0	0.993103	0.993103	
+quartet	val_inked_full	bars/system	1-4	fit	41	41	145	145	580	575	580	580	0	7	1.0	1.0	0.991379	1.0
+quartet	val_inked_full	bars/system	5-8	boxes	92	91	338	330	1352	1318					0.98913	0.976331	0.974852	
+quartet	val_inked_full	bars/system	5-8	fit	92	92	338	338	1352	1330	1350	1352	0	17	1.0	1.0	0.983728	0.998521
+quartet	val_inked_full	bars/system	9+	boxes	17	16	58	54	232	216					0.941176	0.931034	0.931034	
+quartet	val_inked_full	bars/system	9+	fit	17	17	58	57	232	227	231	232	0	3	1.0	0.982759	0.978448	0.99569
+quartet	val_inked_full	px/space	7-<8.5	boxes	28	28	111	110	444	440					1.0	0.990991	0.990991	
+quartet	val_inked_full	px/space	7-<8.5	fit	28	28	111	111	444	442	443	444	0	24	1.0	1.0	0.995495	0.997748
+quartet	val_inked_full	px/space	8.5-<10	boxes	122	120	430	418	1720	1670					0.983607	0.972093	0.97093	
+quartet	val_inked_full	px/space	8.5-<10	fit	122	122	430	429	1720	1690	1718	1720	0	3	1.0	0.997674	0.982558	0.998837
+quartet	val_inked_full	staves/system	1-4	boxes	150	148	541	528	2164	2110					0.986667	0.97597	0.975046	
+quartet	val_inked_full	staves/system	1-4	fit	150	150	541	540	2164	2132	2161	2164	0	27	1.0	0.998152	0.985213	0.998614
+quartet	val_inked_low	all	all	boxes	150	148	541	529	2164	2115					0.986667	0.977819	0.977357	
+quartet	val_inked_low	all	all	fit	150	150	541	540	2164	2129	2161	2164	0	28	1.0	0.998152	0.983826	0.998614
+quartet	val_inked_low	bars/system	1-4	boxes	41	41	145	144	580	576					1.0	0.993103	0.993103	
+quartet	val_inked_low	bars/system	1-4	fit	41	41	145	145	580	576	580	580	0	7	1.0	1.0	0.993103	1.0
+quartet	val_inked_low	bars/system	5-8	boxes	92	91	338	331	1352	1324					0.98913	0.97929	0.97929	
+quartet	val_inked_low	bars/system	5-8	fit	92	92	338	338	1352	1330	1350	1352	0	18	1.0	1.0	0.983728	0.998521
+quartet	val_inked_low	bars/system	9+	boxes	17	16	58	54	232	215					0.941176	0.931034	0.926724	
+quartet	val_inked_low	bars/system	9+	fit	17	17	58	57	232	223	231	232	0	3	1.0	0.982759	0.961207	0.99569
+quartet	val_inked_low	px/space	7-<8.5	boxes	27	27	107	106	428	424					1.0	0.990654	0.990654	
+quartet	val_inked_low	px/space	7-<8.5	fit	27	27	107	107	428	428	428	428	0	25	1.0	1.0	1.0	1.0
+quartet	val_inked_low	px/space	8.5-<10	boxes	123	121	434	423	1736	1691					0.98374	0.974654	0.974078	
+quartet	val_inked_low	px/space	8.5-<10	fit	123	123	434	433	1736	1701	1733	1736	0	3	1.0	0.997696	0.979839	0.998272
+quartet	val_inked_low	staves/system	1-4	boxes	150	148	541	529	2164	2115					0.986667	0.977819	0.977357	
+quartet	val_inked_low	staves/system	1-4	fit	150	150	541	540	2164	2129	2161	2164	0	28	1.0	0.998152	0.983826	0.998614
+quartet	val_scan_low	all	all	boxes	150	139	541	457	2164	1804					0.926667	0.844732	0.833641	
+quartet	val_scan_low	all	all	fit	150	120	541	396	2164	1179	1432	2164	20	18	0.8	0.731978	0.544824	0.661738
+quartet	val_scan_low	bars/system	1-4	boxes	41	38	145	120	580	479					0.926829	0.827586	0.825862	
+quartet	val_scan_low	bars/system	1-4	fit	41	33	145	106	580	300	378	580	7	4	0.804878	0.731034	0.517241	0.651724
+quartet	val_scan_low	bars/system	5-8	boxes	92	87	338	290	1352	1146					0.945652	0.857988	0.847633	
+quartet	val_scan_low	bars/system	5-8	fit	92	75	338	253	1352	743	907	1352	10	12	0.815217	0.748521	0.549556	0.670858
+quartet	val_scan_low	bars/system	9+	boxes	17	14	58	47	232	179					0.823529	0.810345	0.771552	
+quartet	val_scan_low	bars/system	9+	fit	17	12	58	37	232	136	147	232	3	2	0.705882	0.637931	0.586207	0.633621
+quartet	val_scan_low	px/space	7-<8.5	boxes	26	26	99	98	396	392					1.0	0.989899	0.989899	
+quartet	val_scan_low	px/space	7-<8.5	fit	26	24	99	92	396	296	316	396	1	16	0.923077	0.929293	0.747475	0.79798
+quartet	val_scan_low	px/space	8.5-<10	boxes	62	61	219	215	876	849					0.983871	0.981735	0.969178	
+quartet	val_scan_low	px/space	8.5-<10	fit	62	57	219	199	876	614	669	876	4	2	0.919355	0.908676	0.700913	0.763699
+quartet	val_scan_low	px/space	<7	boxes	62	52	223	144	892	563					0.83871	0.64574	0.631166	
+quartet	val_scan_low	px/space	<7	fit	62	39	223	105	892	269	447	892	15	0	0.629032	0.470852	0.30157	0.501121
+quartet	val_scan_low	staves/system	1-4	boxes	150	139	541	457	2164	1804					0.926667	0.844732	0.833641	
+quartet	val_scan_low	staves/system	1-4	fit	150	120	541	396	2164	1179	1432	2164	20	18	0.8	0.731978	0.544824	0.661738
+song	val	all	all	boxes	75	75	245	243	757	745					1.0	0.991837	0.984148	
+song	val	all	all	fit	75	66	245	211	757	644	755	757	0	16	0.88	0.861224	0.850727	0.997358
+song	val	bars/system	1-4	boxes	32	32	98	97	301	296					1.0	0.989796	0.983389	
+song	val	bars/system	1-4	fit	32	28	98	82	301	248	299	301	0	7	0.875	0.836735	0.82392	0.993355
+song	val	bars/system	5-8	boxes	34	34	115	114	360	353					1.0	0.991304	0.980556	
+song	val	bars/system	5-8	fit	34	31	115	104	360	321	360	360	0	6	0.911765	0.904348	0.891667	1.0
+song	val	bars/system	9+	boxes	9	9	32	32	96	96					1.0	1.0	1.0	
+song	val	bars/system	9+	fit	9	7	32	25	96	75	96	96	0	3	0.777778	0.78125	0.78125	1.0
+song	val	px/space	7-<8.5	boxes	15	15	46	46	140	140					1.0	1.0	1.0	
+song	val	px/space	7-<8.5	fit	15	15	46	46	140	139	139	140	0	15	1.0	1.0	0.992857	0.992857
+song	val	px/space	8.5-<10	boxes	60	60	199	197	617	605					1.0	0.98995	0.980551	
+song	val	px/space	8.5-<10	fit	60	51	199	165	617	505	616	617	0	1	0.85	0.829146	0.818476	0.998379
+song	val	staves/system	1-4	boxes	73	73	241	240	733	727					1.0	0.995851	0.991814	
+song	val	staves/system	1-4	fit	73	64	241	207	733	620	731	733	0	16	0.876712	0.858921	0.845839	0.997271
+song	val	staves/system	5-12	boxes	2	2	4	3	24	18					1.0	0.75	0.75	
+song	val	staves/system	5-12	fit	2	2	4	4	24	24	24	24	0	0	1.0	1.0	1.0	1.0
+song	val_inked_full	all	all	boxes	75	75	245	244	757	750					1.0	0.995918	0.990753	
+song	val_inked_full	all	all	fit	75	65	245	206	757	628	757	757	0	14	0.866667	0.840816	0.82959	1.0
+song	val_inked_full	bars/system	1-4	boxes	32	32	98	98	301	300					1.0	1.0	0.996678	
+song	val_inked_full	bars/system	1-4	fit	32	28	98	81	301	244	301	301	0	7	0.875	0.826531	0.810631	1.0
+song	val_inked_full	bars/system	5-8	boxes	34	34	115	114	360	354					1.0	0.991304	0.983333	
+song	val_inked_full	bars/system	5-8	fit	34	31	115	104	360	321	360	360	0	4	0.911765	0.904348	0.891667	1.0
+song	val_inked_full	bars/system	9+	boxes	9	9	32	32	96	96					1.0	1.0	1.0	
+song	val_inked_full	bars/system	9+	fit	9	6	32	21	96	63	96	96	0	3	0.666667	0.65625	0.65625	1.0
+song	val_inked_full	px/space	7-<8.5	boxes	15	15	46	46	140	140					1.0	1.0	1.0	
+song	val_inked_full	px/space	7-<8.5	fit	15	15	46	46	140	137	140	140	0	14	1.0	1.0	0.978571	1.0
+song	val_inked_full	px/space	8.5-<10	boxes	60	60	199	198	617	610					1.0	0.994975	0.988655	
+song	val_inked_full	px/space	8.5-<10	fit	60	50	199	160	617	491	617	617	0	0	0.833333	0.80402	0.795786	1.0
+song	val_inked_full	staves/system	1-4	boxes	73	73	241	241	733	732					1.0	1.0	0.998636	
+song	val_inked_full	staves/system	1-4	fit	73	63	241	202	733	604	733	733	0	14	0.863014	0.838174	0.824011	1.0
+song	val_inked_full	staves/system	5-12	boxes	2	2	4	3	24	18					1.0	0.75	0.75	
+song	val_inked_full	staves/system	5-12	fit	2	2	4	4	24	24	24	24	0	0	1.0	1.0	1.0	1.0
+song	val_inked_low	all	all	boxes	75	75	245	244	757	750					1.0	0.995918	0.990753	
+song	val_inked_low	all	all	fit	75	61	245	194	757	595	757	757	0	15	0.813333	0.791837	0.785997	1.0
+song	val_inked_low	bars/system	1-4	boxes	32	32	98	98	301	300					1.0	1.0	0.996678	
+song	val_inked_low	bars/system	1-4	fit	32	25	98	71	301	217	301	301	0	7	0.78125	0.72449	0.72093	1.0
+song	val_inked_low	bars/system	5-8	boxes	34	34	115	114	360	354					1.0	0.991304	0.983333	
+song	val_inked_low	bars/system	5-8	fit	34	29	115	98	360	303	360	360	0	5	0.852941	0.852174	0.841667	1.0
+song	val_inked_low	bars/system	9+	boxes	9	9	32	32	96	96					1.0	1.0	1.0	
+song	val_inked_low	bars/system	9+	fit	9	7	32	25	96	75	96	96	0	3	0.777778	0.78125	0.78125	1.0
+song	val_inked_low	px/space	7-<8.5	boxes	15	15	46	46	140	140					1.0	1.0	1.0	
+song	val_inked_low	px/space	7-<8.5	fit	15	14	46	44	140	134	140	140	0	14	0.933333	0.956522	0.957143	1.0
+song	val_inked_low	px/space	8.5-<10	boxes	60	60	199	198	617	610					1.0	0.994975	0.988655	
+song	val_inked_low	px/space	8.5-<10	fit	60	47	199	150	617	461	617	617	0	1	0.783333	0.753769	0.747164	1.0
+song	val_inked_low	staves/system	1-4	boxes	73	73	241	241	733	732					1.0	1.0	0.998636	
+song	val_inked_low	staves/system	1-4	fit	73	59	241	190	733	571	733	733	0	15	0.808219	0.788382	0.77899	1.0
+song	val_inked_low	staves/system	5-12	boxes	2	2	4	3	24	18					1.0	0.75	0.75	
+song	val_inked_low	staves/system	5-12	fit	2	2	4	4	24	24	24	24	0	0	1.0	1.0	1.0	1.0
+song	val_scan_low	all	all	boxes	75	70	245	215	757	658					0.933333	0.877551	0.869221	
+song	val_scan_low	all	all	fit	75	53	245	155	757	397	590	757	8	4	0.706667	0.632653	0.524439	0.779392
+song	val_scan_low	bars/system	1-4	boxes	32	31	98	89	301	272					0.96875	0.908163	0.903654	
+song	val_scan_low	bars/system	1-4	fit	32	24	98	64	301	148	214	301	5	2	0.75	0.653061	0.491694	0.710963
+song	val_scan_low	bars/system	5-8	boxes	34	31	115	99	360	307					0.911765	0.86087	0.852778	
+song	val_scan_low	bars/system	5-8	fit	34	25	115	80	360	219	297	360	3	1	0.735294	0.695652	0.608333	0.825
+song	val_scan_low	bars/system	9+	boxes	9	8	32	27	96	79					0.888889	0.84375	0.822917	
+song	val_scan_low	bars/system	9+	fit	9	4	32	11	96	30	79	96	0	1	0.444444	0.34375	0.3125	0.822917
+song	val_scan_low	px/space	7-<8.5	boxes	14	14	49	49	152	152					1.0	1.0	1.0	
+song	val_scan_low	px/space	7-<8.5	fit	14	12	49	43	152	114	140	152	0	4	0.857143	0.877551	0.75	0.921053
+song	val_scan_low	px/space	8.5-<10	boxes	27	27	86	85	269	263					1.0	0.988372	0.977695	
+song	val_scan_low	px/space	8.5-<10	fit	27	21	86	65	269	190	261	269	0	0	0.777778	0.755814	0.70632	0.97026
+song	val_scan_low	px/space	<7	boxes	34	29	110	81	336	243					0.852941	0.736364	0.723214	
+song	val_scan_low	px/space	<7	fit	34	20	110	47	336	93	189	336	8	0	0.588235	0.427273	0.276786	0.5625
+song	val_scan_low	staves/system	1-4	boxes	73	68	241	212	733	640					0.931507	0.879668	0.873124	
+song	val_scan_low	staves/system	1-4	fit	73	51	241	151	733	385	569	733	8	4	0.69863	0.626556	0.525239	0.776262
+song	val_scan_low	staves/system	5-12	boxes	2	2	4	3	24	18					1.0	0.75	0.75	
+song	val_scan_low	staves/system	5-12	fit	2	2	4	4	24	12	21	24	0	0	1.0	1.0	0.5	0.875

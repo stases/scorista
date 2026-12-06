@@ -1,0 +1,55 @@
+# Layout run 2 decision
+
+My reading. Defer training. Straightening pages using their pixels raised exact bar counts from 51.7% to 91.3% on generic simulated scans with the existing weights. Giving the fitter labelled boxes and nominal staff spacing raised them to 56.7%.
+
+| Kind | Validation pages | Clean | Inked full | Inked low | Generic scan | Generic scan straightened |
+|---|---:|---:|---:|---:|---:|---:|
+| Quartet | 150 | 98.5% | 98.5% | 98.4% | 54.5% | 98.3% |
+| Song | 75 | 85.1% | 83.0% | 78.6% | 52.4% | 80.4% |
+| Orchestra | 75 | 83.1% | 86.2% | 83.0% | 46.8% | 86.1% |
+
+Measured. Exact bars means the correct count per staff row. A wrong system count invalidates the page. A wrong staff count invalidates that system.
+
+Measured. On the same 4,285 generic-scan rows, the original fit scored 2,215, labelled boxes scored 2,429, and undoing the recorded rotation scored 3,834. Estimating the angle from pixels scored 3,912. One page lacked an angle and stayed as supplied. Fit exceptions fell from 39 pages to zero.
+
+Measured. The guarded real check reproduced 1,114/1,120 exact bar counts (99.5%), 280/280 staff counts and 70/70 system counts. With full-resolution fitting, 1,094 rows were exact before straightening and 1,093 afterwards. Both kept every system and staff count.
+
+## Where the errors come from
+
+Measured. Across 1,200 views, detector precision/recall was 99.6/99.2% for bars, 99.9/98.5% for staves and 99.0/98.6% for systems. The fitted layout scored 13,916/17,140 staff rows. Labelled boxes and nominal spacing yielded 14,344, a net 2.5 points. This control also changes box confidence and scale.
+
+Below seven input pixels per staff space, 28.1% of bar counts were exact. The next two bands, 7–<8.5 and 8.5–<10 pixels, scored 87.6% and 88.9%. Of 130 generic views below seven, 129 had a second scale pass and one triggered tiling. This pass estimates spacing from staff-box height, which slant inflates. Nine or more bars per system scored 65.5%. Thirteen or more staves scored 73.8%.
+
+On 65 clean orchestral pages with five-line staves, 1,111/1,147 rows were exact. On ten pages containing short staves, 22/217 were exact. Clean song box counts scored 98.4% before fitting and 85.1% afterwards.
+
+My reading, from 40 failures sampled across kinds, views and symptoms. Seven showed one-line percussion against a five-line fit, three split a voice from its piano, and five counted repeat signs as extra cells. Five lost staff crossings, four raised fit exceptions and three lost rows under skew. Nine detector count errors disappeared after fitting. Broader text examples could help two role mistakes. Two others exposed ambiguous source roles, including “in Tempo” labelled expression. [Picture index, grouped by cause](run2-inspection.tsv)
+
+## How much music v1 used
+
+Measured. V1 sampled individual pages under different engravings. Generator totals count whole scores at one engraving.
+
+| Kind | V1 train pages / scores | V1 validation pages / scores | Full-score generator pages / written scores | Written scores also in v1 |
+|---|---:|---:|---:|---:|
+| Quartet | 1,500 / 167 | 150 / 19 | 6,585 / 181 of 188 | 179 |
+| Song | 746 / 374 | 75 / 38 | 1,408 / 389 of 400 sampled from 1,317 eligible | 120 |
+| Orchestra | 738 / 84 | 75 / 8 | 3,390 / 82 of 86 eligible | 78 |
+
+V1 training included 89 pages from ten subsequently sealed orchestral movements and 86 pages from ten now assigned to validation. Song training had zero overlaps. Thirty original validation songs now belong to reader training. All 300 v1 validation pages cleared the ID check. No sealed score or page was opened. [Overlap IDs](run2-overlap.tsv)
+
+## What would justify another run
+
+My reading. Test when to straighten and how to map the fit back onto the original page. Handle empty staff-fit windows and fix voice–piano grouping. One-line percussion needs explicit geometry. Keep inference tiles for genuinely small staves. An earlier scale sweep found 116/141 staves at 6.5 pixels and 141/141 at eight. [Prior scale experiment](orchestra.md)
+
+Only reconsider training if a detector deficit persists after those repairs. A comparison would use fresh YOLO26s weights from generic pretraining, 1,500 training pages and 150 validation pages per kind. Rotate through eligible scores. Admit only pinned training IDs. Reserve validation works and the original validation songs. Keep 1,920-pixel whole pages, four offline prints and the 20/50/20/10 clean/full/low/generic mix.
+
+Estimate. Allow 3–4 GPU-hours for 60 epochs on one 48 GB GPU with 16 CPUs, plus 1–2 hours for the build. V1 took 2.24 GPU-hours. These estimates scale by page count. The run inventory contained v0 and v1.
+
+Proposed threshold. Require three percentage points more exact bars averaged equally across kinds and views, under identical preprocessing. Allow at most one point loss per kind. Retain all real system and staff counts. Require at least 1,114/1,120 real detector bar counts and 1,094/1,120 fitted counts.
+
+Not tested. Real songs, real orchestras, training on tiles, barline positions and MusicXML accuracy after straightening remain open. The real quartet works were previously tuned. V1 exposure precludes a full-pipeline sealed claim on the affected orchestral works.
+
+## Measurement details
+
+Measured `layout-pages-v1-inked-yolo26s` from the e033 ONNX bundle on CPU at `2f8189e`. Split tables came from `97028dc`. Detector scores include the app's scale selection and tile merging. Detections match by descending confidence ≥0.25 and same-class intersection over union ≥0.5. Empty rates have zero denominator. Difficulty uses each page's largest system, busiest staff row and nominal spacing after whole-page resizing.
+
+Box counts use view labels. Fitted counts use the clean score structure before symbol reading. Staff recall pairs fitted centre lines within 1.5 fitted spaces of labelled centres, covering half the labelled width. Fit exceptions score zero. The real check reproduces four-page padding and nine-pixel spacing. Real MusicXML supplies structural counts without reference boxes. [Counts and difficulty strata](run2-counts.tsv) · [Precision and recall for every class](run2-detector.tsv) · [CPU study job](../../jobs/study_layout.sbatch)
