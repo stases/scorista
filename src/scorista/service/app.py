@@ -41,6 +41,7 @@ from scorista.pipeline.marks import decode, fresh_id, relink
 from scorista.pipeline.read import has_music, page_file, read_page
 from scorista.pipeline.source import Upload
 from scorista.pipeline.staves import ink_mask
+from scorista.stitch.instruments import LABEL_MODEL, LABEL_VERSION
 
 from .jobs import Busy, Jobs, NotRunning, TooLate
 from .project import (
@@ -382,11 +383,33 @@ class Service:
         files, fields, note = self._assembled(pid, old_layout, layout, old_symbols, symbols, entry)
         text = self.project.file(pid, "text.json")
         if text is not None:  # transcriptions of text blocks the layout no longer has
-            blocks = {t["id"] for t in layout["text_blocks"]}
-            files["text.json"] = {
-                **text,
-                "blocks": [b for b in text["blocks"] if b["block"] in blocks],
-            }
+            blocks = {t["id"]: t for t in layout["text_blocks"]}
+            kept = [b for b in text["blocks"] if b["block"] in blocks]
+            if text["producer"]["name"] == LABEL_MODEL:
+                # A moved box may cover a different word. Re-evaluate the edited geometry.
+                if reader := getattr(self.models, "label_reader", None):
+                    from scorista.infer.part_names import transcribe
+
+                    kept = [b for b in kept if b["by"] != "model"]
+                    edited = {b["block"] for b in kept}
+                    fresh = transcribe(self._pixels(pid)[0], layout, reader)
+                    text = {**text, "producer": fresh["producer"]}
+                    kept += [b for b in fresh["blocks"] if b["block"] not in edited]
+                else:
+                    previous = {t["id"]: t for t in old_layout["text_blocks"]}
+                    kept = [
+                        b
+                        for b in kept
+                        if b["by"] != "model"
+                        or (
+                            text["producer"]["version"] == LABEL_VERSION
+                            and previous.get(b["block"]) == blocks[b["block"]]
+                            and old_layout["systems"] == layout["systems"]
+                        )
+                    ]
+                order = {tid: i for i, tid in enumerate(blocks)}
+                kept.sort(key=lambda b: order[b["block"]])
+            files["text.json"] = {**text, "blocks": kept}
         fields["stale_staves"] = stale_staves
         fields["suppressed"] = [
             s
@@ -730,14 +753,35 @@ class Service:
                     raise NotAvailable(
                         f"page {p['id']} has no current events (assembly has not run on it)"
                     )
-                pages.append(
-                    (
-                        self.project.file(p["id"], "layout.json"),
-                        events,
-                        self.project.file(p["id"], "text.json"),
-                        self.project.file(p["id"], "symbols.json"),
-                    )
+                pid = p["id"]
+                layout = self.project.file(pid, "layout.json")
+                text = self.project.file(pid, "text.json")
+                reader = getattr(self.models, "label_reader", None)
+                stale_names = (
+                    text is not None
+                    and text["producer"]["name"] == LABEL_MODEL
+                    and text["producer"]["version"] != LABEL_VERSION
                 )
+                if stale_names:
+                    text = {**text, "blocks": [b for b in text["blocks"] if b["by"] != "model"]}
+                if (
+                    (text is None or stale_names)
+                    and reader
+                    and any(t["role"] == "instrument_name" for t in layout["text_blocks"])
+                ):
+                    # Old projects already hold the pixels and boxes. Read only their names.
+                    from scorista.infer.part_names import transcribe
+
+                    with Image.open(self.project.folder(pid) / "page.png") as image:
+                        fresh = transcribe(image.convert("L"), layout, reader)
+                    if text:
+                        edited = {b["block"] for b in text["blocks"]}
+                        fresh["blocks"] = text["blocks"] + [
+                            b for b in fresh["blocks"] if b["block"] not in edited
+                        ]
+                        fresh["edited_by"] = text["edited_by"]
+                    text = fresh
+                pages.append((layout, events, text, self.project.file(pid, "symbols.json")))
             if not pages:
                 raise ProjectError("no page of the document has music that was read", status=409)
             score, xml = edit.rescore(pages)

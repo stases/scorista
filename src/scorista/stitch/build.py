@@ -28,6 +28,7 @@ from ..formats import LayoutIndex
 from ..formats.schema import family
 from . import marks as mk
 from . import parts as pt
+from .instruments import LABEL_MODEL, LABEL_VERSION, confirmed_transpositions, instrument
 from .names import is_transposing, name_key
 from .pitch import (
     CLEF_PITCH,
@@ -120,9 +121,26 @@ class Page:
                 f"events point at marks symbols.json does not have: {sorted(unknown)[:5]}; left out"
             )
             self.linked -= unknown
-        blocks = self.text["blocks"] if self.text is not None else []
+        text = self.text or {}
+        producer = text.get("producer", {})
+        blocks = text.get("blocks", [])
+        automatic = set()
+        if producer.get("name") == LABEL_MODEL:
+            automatic = {b["block"] for b in blocks if b.get("by", "model") == "model"}
+            if producer.get("version") != LABEL_VERSION:
+                # A stage-only caller has no page pixels to verify the old crop.
+                blocks = [b for b in blocks if b["block"] not in automatic]
         roles = {b["block"]: (b["string"], b["role"]) for b in blocks}
         self.blocks = [(t, *roles[t["id"]]) for t in self.layout["text_blocks"] if t["id"] in roles]
+        # A person's correction or supplied reference text can identify a row directly.
+        self.mapping_names = {}
+        self.automatic_names = {}
+        for t, string, role in self.blocks:
+            if role == "instrument_name":
+                if t["id"] in automatic:
+                    self.automatic_names.setdefault(t["owner"], []).append(string)
+                else:
+                    self.mapping_names[t["owner"]] = string
 
 
 def build_score(pages, score_id: str = "document") -> dict:
@@ -141,6 +159,7 @@ class _Builder:
         self.joined: dict = {}  # (page k, system id) -> ids of the layout's systems it is made of
         self.flags: list = []
         self.parts: list = []  # {id, name}: one per staff row of the score
+        self.mapping_names: dict = {}  # part id -> name with independent support for alignment
         self.staff_part: dict = {}  # (page k, staff id) -> part id
         self.template_pairs: set = set()  # row j where rows j, j + 1 are one part (a brace)
         self.template_clefs: dict = {}  # part id -> clef at the start of the fullest system
@@ -191,22 +210,6 @@ class _Builder:
         self._lines()
         self._directions()
         self._barlines()
-        for p in self.parts:
-            if p["name"] and is_transposing(p["name"]):
-                self.flag(
-                    "transposition",
-                    f"{p['name']!r} may be a transposing instrument; its notes are exported "
-                    "as printed (written pitch), so playback may sound at another pitch",
-                    p["id"],
-                )
-        unnamed = [p for p in self.parts if not p["name"]]
-        if unnamed and len(self.parts) - len(self.template_pairs) >= TRANSPOSING_ENSEMBLE:
-            self.flag(
-                "transposition",
-                f"{len(unnamed)} parts have no instrument name read; notes are exported as "
-                "printed (written pitch), so a transposing instrument (clarinet, horn, "
-                "trumpet) may sound at another pitch on playback",
-            )
         for page in self.pages:
             seen = list(page.problems)
             for sid, sm in page.staves.items():
@@ -238,7 +241,47 @@ class _Builder:
                 f"page {k + 1}: {n} notes have no notehead mark; "
                 "their pitch is taken from the events",
             )
-        return self._output()
+        score = self._output()
+        self._drop_conflicting_names(score["parts"])
+        unnamed = [p for p in score["parts"] if not p["name"]]
+        if unnamed and len(score["parts"]) >= TRANSPOSING_ENSEMBLE:
+            self.flag(
+                "transposition",
+                f"{len(unnamed)} parts have no instrument name read; notes are exported as "
+                "printed (written pitch), so a transposing instrument (clarinet, horn, "
+                "trumpet) may sound at another pitch on playback",
+            )
+        confirmed = confirmed_transpositions(score)
+        for p in score["parts"]:
+            if is_transposing(p["name"]) and p["id"] not in confirmed:
+                self.flag(
+                    "transposition",
+                    f"{p['name']!r} may be a transposing instrument; its notes are exported "
+                    "as printed (written pitch), so playback may sound at another pitch",
+                    p["id"],
+                )
+        return score
+
+    def _drop_conflicting_names(self, parts):
+        # A cropped number or a different keyed instrument on a later system can
+        # contradict an otherwise convincing label. Keep the generic part in that case.
+        seen = {}
+        for page in self.pages:
+            if not page.text or page.text.get("producer", {}).get("name") != LABEL_MODEL:
+                continue
+            for block, string, role in page.blocks:
+                pid = self.staff_part.get((page.k, block["owner"]))
+                label = instrument(string)
+                if pid and role == "instrument_name" and label:
+                    seen.setdefault(self.score_part[pid], []).append(label)
+        for part in parts:
+            readings = seen.get(part["id"], [])
+            if any(
+                len({v for v in column if v is not None}) > 1
+                for column in zip(*readings, strict=True)
+            ):
+                part["name"] = None
+                self.flag("parts", "Conflicting printed instrument names on this row.", part["id"])
 
     # ---- systems and the score's rows ---------------------------------------------------------
     def _document_systems(self) -> None:
@@ -298,6 +341,7 @@ class _Builder:
                 self.systems.append((page, system))
         if known or not self.systems:
             return
+        self._confirm_mapping_names()
         page, fullest = max(self.systems, key=lambda ps: len(ps[1]["staves"]))  # the first one
         pairs = set(self._pairs(page, fullest))
         names = self._names(page, fullest)
@@ -309,6 +353,9 @@ class _Builder:
             pid = st["part"] if st["part"] is not None else _new_part_id(sorted(used), j + 1)
             used.add(pid)
             self.parts.append({"id": pid, "name": name})
+            self.mapping_names[pid] = page.mapping_names.get(st["id"])
+            if j - 1 in pairs and not self.mapping_names[pid]:
+                self.mapping_names[pid] = self.mapping_names[self.parts[j - 1]["id"]]
             self.template_clefs[pid] = self._start_clef(page, st)
         self.template_pairs = pairs
         self._check_template(page, fullest)
@@ -337,16 +384,29 @@ class _Builder:
                     "staves (an organ?) is read as one part per staff",
                 )
 
+    def _confirm_mapping_names(self):
+        """One vote per joined system. Conflicting readings at a row veto its OCR evidence."""
+        slots = {}
+        for page, system in self.systems:
+            for i, st in enumerate(system["staves"]):
+                strings = page.automatic_names.get(st["id"], [])
+                if strings:
+                    slot = (len(system["staves"]), i)
+                    slots.setdefault(slot, []).append((page, st["id"], strings))
+        for votes in slots.values():
+            identities = {instrument(s) for _, _, strings in votes for s in strings}
+            if len(votes) >= 2 and len(identities) == 1 and None not in identities:
+                for page, sid, strings in votes:
+                    page.mapping_names.setdefault(sid, strings[-1])
+
     def _sequence(self, page: Page, staves: list) -> list:
         """What tells staves apart without reading them: start clef and printed name."""
-        names = {}
-        for t, string, role in page.blocks:
-            if role == "instrument_name":
-                names[t["owner"]] = name_key(string)
         out = []
         for st in staves:
             clef = self._start_clef(page, st)
-            out.append((clef and (clef["sign"], clef["line"]), names.get(st["id"])))
+            out.append(
+                (clef and (clef["sign"], clef["line"]), name_key(page.mapping_names.get(st["id"])))
+            )
         return out
 
     def _against_join(self, page: Page, prev: dict, upper: dict, lower: dict, most: int):
@@ -878,7 +938,7 @@ class _Builder:
         def told(i: int, j: int) -> int:  # what names and known part ids say
             st, pid = staves[i], self.parts[j]["id"]
             known = 0 if st["part"] is None else (10 if st["part"] == pid else -10)
-            return known + self._name_score(names.get(st["id"]), j)
+            return known + self._name_score(page.mapping_names.get(st["id"]), j)
 
         def score(i: int, j: int) -> int:
             pid = self.parts[j]["id"]
@@ -911,6 +971,9 @@ class _Builder:
             self.staff_part[(page.k, st["id"])] = pid
         if certain:  # the only match the evidence allows, even on a doubtful system
             for st, j in zip(staves, match, strict=True):
+                pid = self.parts[j]["id"]
+                if not self.mapping_names.get(pid):
+                    self.mapping_names[pid] = page.mapping_names.get(st["id"])
                 if names.get(st["id"]) and not self.parts[j]["name"]:
                     self.parts[j]["name"] = names[st["id"]]
         if doubts or len(staves) < n:
@@ -943,14 +1006,14 @@ class _Builder:
         """Evidence from a printed name that a row is part i: +2 or -2, or 0 when a name is
         missing, or when it gives the family alone ("Violin") and two parts share that
         family."""
-        a, b = name_key(name), name_key(self.parts[i]["name"])
+        a, b = name_key(name), name_key(self.mapping_names.get(self.parts[i]["id"]))
         if not a or not b:
             return 0
         if a[0] != b[0]:
             return -2
         if a[1] is not None and b[1] is not None:
             return 2 if a[1] == b[1] else -2
-        family = [p for p in self.parts if (name_key(p["name"]) or (None,))[0] == a[0]]
+        family = [n for n in self.mapping_names.values() if (name_key(n) or (None,))[0] == a[0]]
         return 2 if len(family) == 1 else 0
 
     # ---- state changes and hidden staves ------------------------------------------------------
