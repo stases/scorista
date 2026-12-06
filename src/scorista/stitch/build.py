@@ -43,6 +43,7 @@ PRODUCER = {"kind": "rule", "name": "scorista.stitch", "version": "1"}
 # an ensemble of this many parts or more may hold transposing instruments (a quartet, a song
 # or a piano trio does not; a wind quintet does)
 TRANSPOSING_ENSEMBLE = 5
+FULL = "two full systems of the same staves"  # a reason not to join that needs no flag
 DIRECTION_ROLES = {"dynamic": "dynamic", "tempo": "tempo", "direction": "words"}
 
 
@@ -137,7 +138,7 @@ class _Builder:
     def __init__(self, pages: list, score_id: str):
         self.pages, self.score_id = pages, score_id
         self.systems: list = []  # (page, system) in reading order, split systems joined
-        self.joined: dict = {}  # id of a system -> ids of the layout's systems it was made of
+        self.joined: dict = {}  # (page k, system id) -> ids of the layout's systems it is made of
         self.flags: list = []
         self.parts: list = []  # {id, name}: one per staff row of the score
         self.staff_part: dict = {}  # (page k, staff id) -> part id
@@ -164,6 +165,7 @@ class _Builder:
         self.notes: dict = {}  # (page k, note id in events.json) -> Nt
         self.disagree: dict = {}  # page k -> notes whose given pitch the staff position contradicts
         self.carried: dict = {}  # (part, bar) -> signs printed at the end of the bar before
+        self.cross: dict = {}  # page k -> notes drawn on another staff than their cell's
 
     def flag(self, kind: str, detail: str, part: str | None = None, bar: int | None = None):
         self.flags.append({"kind": kind, "part": part, "bar": bar, "detail": detail})
@@ -220,6 +222,16 @@ class _Builder:
                 part,
                 bar,
             )
+        for k, found in self.cross.items():
+            part, bar, note = found[0]
+            self.flag(
+                "note",
+                f"page {k + 1}: {len(found)} notes drawn on another staff than their own (first: "
+                f"note {note}); their pitch is read in the clef that staff starts with, and the "
+                "score writes them on their own staff (it cannot show a cross-staff note)",
+                part,
+                bar,
+            )
         for k, n in self.given.items():
             self.flag(
                 "pitch from events",
@@ -230,19 +242,35 @@ class _Builder:
 
     # ---- systems and the score's rows ---------------------------------------------------------
     def _document_systems(self) -> None:
-        """The systems in reading order. Where no staff's part is known (a prediction), the
-        score's rows are the staves of its fullest system, and systems the layout split are
-        joined first (`parts.join_split`), each join flagged."""
+        """The systems in reading order. Where the staves' parts are not all known (a
+        prediction), the score's rows are the staves of its fullest system, and systems the
+        layout split are joined first (`parts.join_split`, `_against_join`), each join
+        flagged, and so is a neighbour that looks like part of the system above but is not
+        joined."""
         layouts = [s for p in self.pages for s in p.layout["systems"]]
         most = max((len(s["staves"]) for s in layouts), default=0)
-        known = any(st["part"] is not None for s in layouts for st in s["staves"])
+        known = bool(layouts) and all(st["part"] is not None for s in layouts for st in s["staves"])
+        gaps = pt.largest_gap(layouts)
         for page in self.pages:
             systems = page.layout["systems"]
+            reasons: dict = {}  # (upper id, lower id) -> why they were not joined, to flag
+
+            def allowed(prev, upper, lower, page=page, reasons=reasons):
+                why = self._against_join(page, prev, upper, lower, most)
+                if why:
+                    reasons[(upper["id"], lower["id"])] = why
+                return why is None
+
             if known:
                 joined = [(s, [s["id"]]) for s in systems]
             else:
-                gaps = pt.largest_gap(layouts)
-                joined = pt.join_split(systems, most, gaps, lambda st, p=page: self._onset_x(p, st))
+                joined = pt.join_split(
+                    systems,
+                    gaps,
+                    lambda st, p=page: self._onset_x(p, st),
+                    allowed,
+                    lambda s, p=page: self._resting(p, s),
+                )
             by_id = {s["id"]: s for s in systems}
             for k, (system, ids) in enumerate(joined):
                 if len(ids) > 1:
@@ -252,31 +280,111 @@ class _Builder:
                         "x and their barlines stand at the same x; read as one system",
                     )
                 below = joined[k + 1][0] if k + 1 < len(joined) else None
+                why = below is not None and reasons.get((ids[-1], below["id"]))
+                if why is None and below is not None and not known:
+                    why = "the gap or the notes do not make them one system"
                 if (
-                    not known
-                    and below is not None
-                    and (min(len(system["staves"]), len(below["staves"])) < most or most == 1)
-                    and pt.same_frame(by_id[ids[-1]], below)
+                    why
+                    and why != FULL
+                    and pt.same_frame(by_id[ids[-1]], below, self._resting(page, below))
                 ):
                     self.flag(
                         "layout",
                         f"page {page.k + 1}: systems {ids[-1]} and {below['id']} start and end "
-                        "at the same x and their barlines stand at the same x, but the gap or "
-                        "the notes do not make them one system; read one after the other",
+                        f"at the same x and their barlines stand at the same x, but {why}; read "
+                        "one after the other",
                     )
-                self.joined[system["id"]] = ids
+                self.joined[(page.k, system["id"])] = ids
                 self.systems.append((page, system))
         if known or not self.systems:
             return
         page, fullest = max(self.systems, key=lambda ps: len(ps[1]["staves"]))  # the first one
-        self.template_pairs = set(self._pairs(page, fullest))
+        pairs = set(self._pairs(page, fullest))
         names = self._names(page, fullest)
+        used = {st["part"] for s in layouts for st in s["staves"]} - {None}
         for j, st in enumerate(fullest["staves"]):
             name = names.get(st["id"])
-            if j - 1 in self.template_pairs and not name:  # a two-staff part's name
+            if j - 1 in pairs and not name:  # a two-staff part's name
                 name = self.parts[-1]["name"]
-            self.parts.append({"id": f"P{j + 1}", "name": name})
-            self.template_clefs[f"P{j + 1}"] = self._start_clef(page, st)
+            pid = st["part"] if st["part"] is not None else _new_part_id(sorted(used), j + 1)
+            used.add(pid)
+            self.parts.append({"id": pid, "name": name})
+            self.template_clefs[pid] = self._start_clef(page, st)
+        self.template_pairs = pairs
+        self._check_template(page, fullest)
+
+    def _check_template(self, page: Page, fullest: dict) -> None:
+        """Flag what makes the score's rows doubtful: a fullest system whose clefs (and names)
+        repeat one sequence (two systems in one, or two systems of one ensemble), and a brace
+        over other than two staves (an organ's three: read as three parts)."""
+        signs = self._sequence(page, fullest["staves"])
+        n = len(signs)
+        for period in range(2, n // 2 + 1):
+            if n % period == 0 and len(set(signs[:period])) > 1:
+                if signs == signs[:period] * (n // period):
+                    self.flag(
+                        "parts",
+                        f"page {page.k + 1} system {fullest['id']}: its {n} staves repeat the "
+                        f"clefs of {period} staves {n // period} times; it may be "
+                        f"{n // period} systems read as one, and its staves are read as {n} parts",
+                    )
+                    break
+        for g in fullest["groups"]:
+            if g["kind"] == "brace" and len(g["staves"]) != 2:
+                self.flag(
+                    "parts",
+                    f"page {page.k + 1} system {fullest['id']}: a brace over {len(g['staves'])} "
+                    "staves (an organ?) is read as one part per staff",
+                )
+
+    def _sequence(self, page: Page, staves: list) -> list:
+        """What tells staves apart without reading them: start clef and printed name."""
+        names = {}
+        for t, string, role in page.blocks:
+            if role == "instrument_name":
+                names[t["owner"]] = name_key(string)
+        out = []
+        for st in staves:
+            clef = self._start_clef(page, st)
+            out.append((clef and (clef["sign"], clef["line"]), names.get(st["id"])))
+        return out
+
+    def _against_join(self, page: Page, prev: dict, upper: dict, lower: dict, most: int):
+        """Why two neighbouring systems are not one, before their positions are compared, or
+        None. `prev` is what the upper one belongs to so far."""
+        n_prev, n_low = len(prev["staves"]), len(lower["staves"])
+        above, below = self._sequence(page, prev["staves"]), self._sequence(page, lower["staves"])
+        if n_low >= most > 1:  # (where every system has one staff, runs decide)
+            if n_prev < most:
+                return "a full system does not continue a smaller one above it"
+            if above == below:
+                return FULL  # two full systems of the same staves: two systems
+        if all(s.get("by") == "model" and not s.get("flags") for s in (upper, lower)):
+            return "the page reader found each as a system of its own"
+        if n_low >= 2 and below == above[:n_low]:
+            return "the lower one repeats the staves the upper one starts with"
+        named = {k for _, k in above if k} & {k for _, k in below if k}
+        if named:
+            return "an instrument name appears in both"
+        numbers = []
+        for x in (prev, lower):
+            owners = {s["id"] for s in page.layout["systems"] if s["staves"][0] in x["staves"]}
+            printed = [
+                string
+                for t, string, role in page.blocks
+                if role == "bar_number" and t["owner"] in owners and string.isdigit()
+            ]
+            numbers.append(printed[:1])
+        if numbers[0] and numbers[1] and numbers[0] != numbers[1]:
+            return f"their printed bar numbers {numbers[0][0]} and {numbers[1][0]} differ"
+        return None
+
+    def _resting(self, page: Page, system: dict) -> bool:
+        """Every event of the system's staves is a rest."""
+        cells = [c for st in system["staves"] for c in page.idx.staff_cells.get(st["id"], [])]
+        return bool(cells) and all(
+            e["kind"] == "rest" for c in cells for e in page.cell_events.get(c, [])
+        )
 
     def _onset_x(self, page: Page, staff: dict) -> list:
         """Per bar of a staff, {onset: left edge of its noteheads or rest} of its events, from
@@ -369,7 +477,7 @@ class _Builder:
                 )
             top = system["staves"][0]["id"]
             for t, string, role in p.blocks:
-                owned = t["owner"] in self.joined[system["id"]]
+                owned = t["owner"] in self.joined[(p.k, system["id"])]
                 if role == "bar_number" and owned and string.isdigit():
                     cid = self._column(p, top, (t["box"][0] + t["box"][2]) / 2)
                     anchors.setdefault(self.cell_bar[(p.k, cid)][0], int(string))
@@ -453,11 +561,11 @@ class _Builder:
         for st in system["staves"]:
             if not page.idx.staff_cells.get(st["id"]):
                 self.flag("layout", f"page {page.k + 1} staff {st['id']} has no cells; not read")
-        starts = {st["id"]: self._start_clef(page, st) for st in system["staves"]}
         if self.template_clefs:
+            starts = {st["id"]: self._start_clef(page, st) for st in system["staves"]}
             self._map_rows(page, system, starts)
         else:
-            self._map_parts(page, system, starts)
+            self._map_parts(page, system)
         for st in system["staves"]:
             for j, cid in enumerate(page.idx.staff_cells.get(st["id"], [])):
                 self._read_cell(page, st, cid, j == 0)
@@ -537,11 +645,17 @@ class _Builder:
             for nt in ev.notes:
                 if nt.position is None:
                     continue
-                if nt.head is not None and all(x is not None for _, x, _ in clefs):
-                    cx = [v for _, x, v in clefs if x < nt.head["box"][0]]
+                drawn = nt.head["staff"] if nt.head is not None else staff["id"]
+                if drawn not in (None, staff["id"]) and drawn in page.idx.staves:
+                    # a cross-staff note: its position counts on the staff it is drawn on
+                    clef = self._start_clef(page, page.idx.staves[drawn])
+                    self.cross.setdefault(page.k, []).append((part, bar, nt.src))
                 else:
-                    cx = [v for o, _, v in clefs if o <= ev.onset and o < _end_of(evs)]
-                clef = cx[-1] if cx else self.clef.get(part)
+                    if nt.head is not None and all(x is not None for _, x, _ in clefs):
+                        cx = [v for _, x, v in clefs if x < nt.head["box"][0]]
+                    else:
+                        cx = [v for o, _, v in clefs if o <= ev.onset and o < _end_of(evs)]
+                    clef = cx[-1] if cx else self.clef.get(part)
                 if clef is not None and clef["sign"] not in CLEF_PITCH:
                     clef = None  # a percussion clef gives no pitch
                 if nt.given_alter is not None:  # the events give the pitch: check it
@@ -729,86 +843,52 @@ class _Builder:
         return ev
 
     # ---- parts --------------------------------------------------------------------------------
-    def _map_parts(self, page: Page, system: dict, start_clefs: dict) -> None:
-        staves = system["staves"]
-        names = {
-            t["owner"]: string
-            for t, string, role in page.blocks
-            if role == "instrument_name" and t["owner"] in start_clefs
-        }
-        known = [st["part"] for st in staves]
-        if not self.parts:
-            ids = known if all(known) else [f"P{i + 1}" for i in range(len(staves))]
-            self.parts = [
-                {"id": i, "name": names.get(st["id"])} for i, st in zip(ids, staves, strict=True)
-            ]
+    def _map_parts(self, page: Page, system: dict) -> None:
+        """Every staff's part is given (ground truth): the parts in the order they first
+        appear."""
+        names = self._names(page, system)
         ids = [p["id"] for p in self.parts]
-        if all(known):
-            for st in staves:
-                if st["part"] not in ids:  # a part first shown after the first system
-                    self.parts.append({"id": st["part"], "name": names.get(st["id"])})
-                    ids.append(st["part"])
-                self.staff_part[(page.k, st["id"])] = st["part"]
-            if [ids.index(p) for p in known] != sorted(ids.index(p) for p in known):
-                self.flag("parts", f"page {page.k + 1} system {system['id']}: parts out of order")
-            return
-        if len(staves) > len(ids):
-            for _ in range(len(staves) - len(ids)):
-                self.parts.append({"id": _new_part_id(ids), "name": None})
-                ids.append(self.parts[-1]["id"])
-            self.flag(
-                "parts",
-                f"page {page.k + 1} system {system['id']} has more staves than "
-                f"the first system; parts added at the end of the score",
-            )
-        scored = []
-        for choice in itertools.combinations(range(len(ids)), len(staves)):
-            score = 0
-            for st, i in zip(staves, choice, strict=True):
-                if st["part"] is not None:
-                    score += 10 if st["part"] == ids[i] else -10
-                score += self._name_score(names.get(st["id"]), i)
-                clef, have = start_clefs[st["id"]], self.clef.get(ids[i])
-                if clef and have:
-                    score += 1 if clef == have else -1
-            scored.append((-score, choice))
-        scored.sort()
-        best = [c for s, c in scored if s == scored[0][0]]
-        if len(best) > 1:
-            self.flag(
-                "parts",
-                f"page {page.k + 1} system {system['id']}: rows could be parts "
-                + " or ".join(str([ids[i] for i in c]) for c in best)
-                + f"; took {[ids[i] for i in best[0]]}",
-            )
-        for st, i in zip(staves, best[0], strict=True):
-            self.staff_part[(page.k, st["id"])] = ids[i]
+        known = [st["part"] for st in system["staves"]]
+        for st in system["staves"]:
+            if st["part"] not in ids:  # a part first shown after the first system
+                self.parts.append({"id": st["part"], "name": names.get(st["id"])})
+                ids.append(st["part"])
+            self.staff_part[(page.k, st["id"])] = st["part"]
+        if [ids.index(p) for p in known] != sorted(ids.index(p) for p in known):
+            self.flag("parts", f"page {page.k + 1} system {system['id']}: parts out of order")
 
     def _map_rows(self, page: Page, system: dict, start_clefs: dict) -> None:
         """Staff rows of a system to the score's rows (the staves of its fullest system): in
-        order when it has as many, else by `parts.align` on printed names and clefs. The match
-        is flagged as uncertain (`"parts"`), with the system and its first bar, when the
-        evidence allows another match as good, contradicts it, or the system looks like a
+        order when it has as many, else by `parts.align` on printed names, known part ids and
+        clefs. The match is flagged as uncertain (`"parts"`), with the system and its first
+        bar, when the evidence allows another match as good, a printed name or known part id
+        contradicts it (also in order), a clef contradicts it, or the system looks like a
         misread layout (one staff in a score of three or more, or fewer staves on the score's
-        first system). A certain match whose staves are not all confirmed by a printed name
-        is flagged `"hidden staves"`: the rows it does not show are taken as resting, which a
-        layout that missed staves would also give."""
+        first system). Every other system with fewer staves is flagged `"hidden staves"`: the
+        rows it does not show are filled with rests, which is also what a layout that missed a
+        staff would give. Names printed on a system matched without doubt name their parts
+        when these have none yet, if the match is the only one the evidence allows."""
         staves, n = system["staves"], len(self.parts)
         names = self._names(page, system)
-        doubts, named = [], True
+        doubts = []
+
+        def told(i: int, j: int) -> int:  # what names and known part ids say
+            st, pid = staves[i], self.parts[j]["id"]
+            known = 0 if st["part"] is None else (10 if st["part"] == pid else -10)
+            return known + self._name_score(names.get(st["id"]), j)
+
+        def score(i: int, j: int) -> int:
+            pid = self.parts[j]["id"]
+            clef = start_clefs[staves[i]["id"]]
+            have = [c for c in (self.template_clefs[pid], self.clef.get(pid)) if c]
+            return told(i, j) + ((1 if clef in have else -1) if clef and have else 0)
+
         if len(staves) == n:
             match = list(range(n))
+            if any(told(i, i) < 0 for i in range(n)):
+                doubts.append("a printed name or part id contradicts the part in order")
+            certain = not doubts
         else:
-
-            def score(i: int, j: int) -> int:
-                st, pid = staves[i], self.parts[j]["id"]
-                total = self._name_score(names.get(st["id"]), j)
-                clef = start_clefs[st["id"]]
-                have = [c for c in (self.template_clefs[pid], self.clef.get(pid)) if c]
-                if clef and have:
-                    total += 1 if clef in have else -1
-                return total
-
             pairs = set(self._pairs(page, system))
             best, ways, match = pt.align(len(staves), n, score, pairs, self.template_pairs)
             if not match:  # its braces fit no part of two staves: matched without them
@@ -818,18 +898,19 @@ class _Builder:
                 doubts.append(f"names and clefs fit {ways} ways")
             if any(score(i, j) < 0 for i, j in enumerate(match)):
                 doubts.append("a clef or name contradicts the part")
+            certain = not doubts or (ways == 1 and min(map(score, range(len(match)), match)) >= 0)
             if len(staves) == 1 and n >= 3:
                 doubts.append("one staff in a score of many is more likely a misread layout")
             if system is self.systems[0][1]:
                 doubts.append("the score's first system shows fewer staves than a later one")
-            named = all(
-                self._name_score(names.get(st["id"]), j) > 0
-                for st, j in zip(staves, match, strict=True)
-            )
         ids = [self.parts[j]["id"] for j in match]
         for st, pid in zip(staves, ids, strict=True):
             self.staff_part[(page.k, st["id"])] = pid
-        if doubts or not named:
+        if certain:  # the only match the evidence allows, even on a doubtful system
+            for st, j in zip(staves, match, strict=True):
+                if names.get(st["id"]) and not self.parts[j]["name"]:
+                    self.parts[j]["name"] = names[st["id"]]
+        if doubts or len(staves) < n:
             first = min(
                 (
                     self.cell_bar[(page.k, c)][0]
@@ -844,9 +925,14 @@ class _Builder:
                 self.flag("parts", detail, bar=first)
             else:
                 resting = [p["id"] for p in self.parts if p["id"] not in ids]
+                by = (
+                    "names and clefs"
+                    if all(told(i, j) > 0 for i, j in enumerate(match))
+                    else "clefs"
+                )
                 detail = (
-                    f"{where}, read as {', '.join(ids)} by their clefs; {', '.join(resting)} "
-                    "taken as resting (no printed name read to confirm it)"
+                    f"{where}, read as {', '.join(ids)} by their {by}; {', '.join(resting)} "
+                    "filled with rests (resting, or a staff the page reader missed)"
                 )
                 self.flag("hidden staves", detail, bar=first)
 
@@ -1577,13 +1663,18 @@ class _Builder:
                         ev.e["staff"] = staff
                         ev.e["voice"] += offset.get(p["id"], 0)
                         events.append(ev.e)
-                    for o, k, v in m["changes"]:
-                        same = {"onset": str(o), "kind": k, "value": v}
-                        # a key or time on the second staff that the first states too is one
-                        if staff == 1 or k == "clef" or same | {"staff": 1} not in changes:
-                            changes.append(same | on)
+                    changes += [
+                        ({"onset": str(o), "kind": k, "value": v}, on) for o, k, v in m["changes"]
+                    ]
                     directions += [d | on for d in self.directions.get((p["id"], b), [])]
                     rests.add(m["multirest"])
+                # a key or time both staves state is the part's (no staff); a clef is a staff's
+                plain = [c for c, _ in changes]
+                changes = [
+                    c | ({} if c["kind"] != "clef" and plain.count(c) == 2 else on)
+                    for k, (c, on) in enumerate(changes)
+                    if c["kind"] == "clef" or plain.count(c) == 1 or plain.index(c) == k
+                ]
                 measures.append(
                     {
                         "part": g[0]["id"],
@@ -1685,8 +1776,8 @@ def _end_of(evs: list) -> Fraction:
 TREBLE = {"sign": "G", "line": 2, "octave": 0}
 
 
-def _new_part_id(ids: list) -> str:
-    k = len(ids) + 1
+def _new_part_id(ids: list, k: int | None = None) -> str:
+    k = k or len(ids) + 1
     while f"P{k}" in ids:
         k += 1
     return f"P{k}"

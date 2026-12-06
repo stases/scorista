@@ -486,12 +486,16 @@ DIRECTION_KINDS = ("dynamic", "tempo", "words")
 SCORE_NOTE = obj(
     NOTE_FIELDS, optional={"tie_to": nullable(ID), "accidental": nullable(enum(*ACCIDENTALS))}
 )
+# `beams` (M2) and `staff` (parts on two staves) may each be absent: score.json written before
+# `staff` existed has `beams` alone
 SCORE_EVENT = obj(
-    {**EVENT_FIELDS, "notes": list_of(SCORE_NOTE)},
-    optional={
+    {
+        **EVENT_FIELDS,
+        "notes": list_of(SCORE_NOTE),
         "beams": list_of(obj({"level": int_range(1, 8), "value": enum(*BEAM_VALUES)})),
         **STAFF,
     },
+    optional=("beams", "staff"),
 )
 DIRECTION = obj(
     {

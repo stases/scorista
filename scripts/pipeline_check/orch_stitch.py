@@ -10,7 +10,9 @@ pages with full truth (docs/stitch-parts.md).
    every rendered page; stage files to RUN/<score>/<variant>/pages/<page>/.
 3. `pages`: the pages task orch-pipeline rendered (`$SCORISTA_DATA/tmp/orch/rendered/<set>/`,
    a selection of pages per score) and its pipeline run on them, each page a document of its
-   own, against the same page through stitcher and writer from its truth.
+   own, against the same page through stitcher and writer from its truth (orchestra), or
+   against the source MusicXML where the page holds the whole song (songs: the source has the
+   piano as one part on two staves, the truth layout as two parts).
 4. `measure`: every variant in each mode, compared with the source MusicXML by
    `scorista.eval.compare_musicxml`; writes OUT/report-<label>.json and prints a table.
 
@@ -41,6 +43,7 @@ from __future__ import annotations
 
 import argparse
 import copy
+import itertools
 import json
 import multiprocessing
 import os
@@ -140,6 +143,8 @@ def split(layout: dict, short: bool) -> dict:
                     [max(a, top), min(z, bottom)] for a, z in b["ink"] if a <= bottom and z >= top
                 ]
                 renamed[b["id"]] = f"{b['id']}-{k}" if k else b["id"]
+                if not cross:  # a barline of a multi-bar rest's other staves
+                    continue
                 barlines.append(
                     {
                         **b,
@@ -271,7 +276,7 @@ def run_variant(job) -> dict:
             wrong = Counter()
             for pg, system in b.systems:
                 kind = flagged.get(f"page {pg.k + 1} system {system['id']}", "no flag")
-                ids = getattr(b, "joined", {}).get(system["id"], [system["id"]])
+                ids = getattr(b, "joined", {}).get((pg.k, system["id"]), [system["id"]])
                 named = [d for d in layout if d.startswith(f"page {pg.k + 1}:")]
                 if kind == "no flag" and any(
                     re.search(rf"(?<![\w-]){re.escape(x)}(?![\w-])", d) for x in ids for d in named
@@ -371,6 +376,16 @@ def run_page(job) -> dict:
     layout, symbols = formats.load(page / "layout.json"), formats.load(page / "symbols.json")
     events = linked(formats.load(page / "events.json"), symbols, formats.load(page / "truth.json"))
     ref = musicxml(build_score([(layout, events, None, symbols)]))
+    truth = formats.load(page.parents[1] / "score.json")
+    first = min(c["bar"]["index"] for c in layout["cells"])
+    last = max(c["bar"]["index"] + c["bar"]["count"] for c in layout["cells"])
+    whole = (first, last) == (0, len(truth["bars"]))
+    source = page.parents[2] / "source.musicxml"
+    if page.parts[-4].startswith("song"):
+        if not whole or not source.exists():
+            return {**row, "skipped": "a song page that is not the whole song"}
+        # the source has the piano as one part on two staves, as the stitcher makes it now
+        ref = etree.tostring(written(source))
     if mode == "blind":
         layout = blind(layout)
     else:
@@ -387,7 +402,8 @@ def run_page(job) -> dict:
         row["failed"] = f"{type(e).__name__}: {e}"
         xml = ""
     rep = compare_musicxml(ref, xml, single_page=True)
-    row["parts expected"] = sum(1 for _ in etree.fromstring(ref.encode()).iter("score-part"))
+    root = etree.fromstring(ref if isinstance(ref, bytes) else ref.encode())
+    row["parts expected"] = sum(1 for _ in root.iter("score-part"))
     row.update(
         {
             "staves": sum(len(s["staves"]) for s in layout["systems"]),
@@ -402,15 +418,15 @@ def run_page(job) -> dict:
 
 def pages(args) -> None:
     found = sorted(args.rendered.glob("*/*/*/pages/[0-9]*"))
-    # songs left out: their reference has the piano as two parts, the stitcher makes one
-    found = [p for p in found if p.parts[-5] in args.sets and not p.parts[-4].startswith("song")]
+    found = [p for p in found if p.parts[-5] in args.sets]
     jobs = [(p, args.run, m) for m in ("blind", "predicted") for p in found]
     with multiprocessing.Pool(args.workers) as pool:
         rows = [r for r in pool.map(run_page, jobs, chunksize=1) if "skipped" not in r]
     summary = {}
-    for m in ("blind", "predicted"):
+    for m, kind in itertools.product(("blind", "predicted"), ("orchestra", "songs")):
         t = Counter()
-        for r in (r for r in rows if r["mode"] == m):
+        song = kind == "songs"
+        for r in (r for r in rows if r["mode"] == m and ("/song" in r["page"]) == song):
             for k in ("notes expected", "notes got", "notes found"):
                 t[k] += r[k]
             t["part-bars expected"] += r["part-bars expected"]
@@ -418,7 +434,7 @@ def pages(args) -> None:
             t["pages"] += 1
             t["parts right"] += r.get("parts got") == r["parts expected"]
             t["failed"] += "failed" in r
-        summary[m] = {
+        summary[f"{m} {kind}"] = {
             **t,
             "notes F1": round(f1(t["notes found"], t["notes expected"], t["notes got"]), 4),
             "exact share": round(t["part-bars exact"] / max(t["part-bars expected"], 1), 4),

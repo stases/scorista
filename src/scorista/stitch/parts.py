@@ -51,15 +51,22 @@ def _edges(system: dict) -> tuple[float, float]:
 
 
 def _columns(system: dict) -> list[float]:
-    """x of the system's barlines left to right, without its start line and without a barline
-    at the right end of the staves (every justified system has one there)."""
+    """x of the system's barlines left to right, each position once (a barline drawn per group
+    may be several objects at one x), without its start line and without a barline at the
+    right end of the staves (every justified system has one there)."""
     right, tol = _edges(system)[1], EDGE_SPACES * _space(system)
     xs = []
     for b in system["barlines"]:
+        if not b["crossings"]:
+            continue
         x = sum(c["x"] for c in b["crossings"]) / len(b["crossings"])
         if b["kind"] != "start" and x < right - tol:
             xs.append(x)
-    return sorted(xs)
+    out: list = []
+    for x in sorted(xs):
+        if not out or x - out[-1] > COLUMN_SPACES * _space(system):
+            out.append(x)
+    return out
 
 
 def _middle(staff: dict) -> float:
@@ -85,25 +92,29 @@ def largest_gap(systems: list) -> float | None:
     return max(gaps, default=None)
 
 
-def same_frame(upper: dict, lower: dict) -> bool:
+def same_frame(upper: dict, lower: dict, resting: bool = False) -> bool:
     """Two systems whose staves start and end at the same x and whose barlines stand at the
-    same x: the first two tests of `one_system`."""
+    same x: the first two tests of `one_system`. A lower system that only rests (`resting`)
+    may show fewer barlines, each at one of the upper's (a multi-bar rest spans several)."""
     space = max(_space(upper), _space(lower))
     if any(
         abs(a - b) > EDGE_SPACES * space for a, b in zip(_edges(upper), _edges(lower), strict=True)
     ):
         return False
     a, b = _columns(upper), _columns(lower)
-    return len(a) == len(b) and all(
-        abs(x - y) <= COLUMN_SPACES * space for x, y in zip(a, b, strict=True)
-    )
+    near = COLUMN_SPACES * space
+    if resting and len(b) < len(a):
+        return all(any(abs(x - y) <= near for x in a) for y in b)
+    return len(a) == len(b) and all(abs(x - y) <= near for x, y in zip(a, b, strict=True))
 
 
-def one_system(upper: dict, lower: dict, joined: dict, gap_limit, onset_x) -> bool:
+def one_system(
+    upper: dict, lower: dict, joined: dict, gap_limit, onset_x, resting: bool = False
+) -> bool:
     """Two neighbouring systems are one (see the module's text). `joined` is what the upper
     one belongs to so far; `onset_x(staff)` gives, per bar of the staff, {onset: x} of its
-    notes and rests (empty when the page has no marks)."""
-    if not same_frame(upper, lower):
+    notes and rests (empty when the page has no marks); `resting` as for `same_frame`."""
+    if not same_frame(upper, lower, resting):
         return False
     space = max(_space(upper), _space(lower))
     a = _columns(upper)
@@ -134,9 +145,11 @@ def _joined(pieces: list) -> dict:
     }
 
 
-def join_split(systems: list, most: int, gap_limit, onset_x) -> list:
+def join_split(systems: list, gap_limit, onset_x, allowed, resting) -> list:
     """The systems of one page with split ones joined: a list of (system, ids of the systems
-    it was made of). `gap_limit` and `onset_x` as for `one_system`.
+    it was made of). `gap_limit` and `onset_x` as for `one_system`; `allowed(joined, upper,
+    lower)` is the caller's other evidence (sizes, names, clefs, printed bar numbers, the page
+    reader's own doubts), `resting(system)` whether a system only rests.
 
     Where every system of the document has one staff (`gap_limit` None: no gap inside a
     system to compare with), the document is a solo part or a layout that found no system at
@@ -144,7 +157,10 @@ def join_split(systems: list, most: int, gap_limit, onset_x) -> list:
     the gap are joined: in a solo part two neighbours share their barlines by chance (2.9% of
     neighbouring quartet systems do), three in a row less often (0.66%)."""
     if gap_limit is None:
-        links = [one_system(a, b, a, float("inf"), onset_x) for a, b in pairwise(systems)]
+        links = [
+            allowed(a, a, b) and one_system(a, b, a, float("inf"), onset_x, resting(b))
+            for a, b in pairwise(systems)
+        ]
         out, k = [], 0
         while k < len(systems):
             end = k
@@ -162,8 +178,8 @@ def join_split(systems: list, most: int, gap_limit, onset_x) -> list:
         if out:
             prev, ids = out[-1]
             above = systems[k - 1]  # the neighbour: the last piece of what is joined so far
-            if min(len(prev["staves"]), len(s["staves"])) < most and one_system(
-                above, s, prev, gap_limit, onset_x
+            if allowed(prev, above, s) and one_system(
+                above, s, prev, gap_limit, onset_x, resting(s)
             ):
                 out[-1] = (_joined([prev, s]), ids + [s["id"]])
                 continue
