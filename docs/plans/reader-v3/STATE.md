@@ -8,7 +8,7 @@
 | 1 generator, songs | gen-songs | Astra, detached | running |
 | 1 generator, orchestral | gen-orch | Astra, detached | running |
 | 1 vocabulary glyph-2, formats, integration into `v3/generator` | gen-lead | Opus medium | running |
-| 2 one box per beam line | beams | Opus medium | running |
+| 2 one box per beam line | beams | Opus medium | done on `v3/beams` (156252c): labels already have one box per beam line; two assembly rules changed (real pages F1 0.888 to 0.898); the next run needs slanted, fused beams in the training strips; the branch also changes the sealed-work guard: that part waits for the owner's word; review owed |
 | 3 articulations | artic | Astra, detached | running |
 | 4 damage refit | damage-refit | Astra, detached | running |
 | 6 trainer for mixed sets, chain script, runbook | trainer | Astra, detached | running |
