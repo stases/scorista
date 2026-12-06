@@ -38,6 +38,7 @@ ATTACHED = (
     "caesura",
 )
 KIND_ORDER = (
+    "layout",
     "bar_duration",
     "overlap",
     "no_stem",
@@ -56,9 +57,18 @@ def flags(layout: dict, symbols: dict, events: dict) -> list:
     """Flags of a page: dicts {cell, kind, marks, text}, `cell` null for a mark outside every
     cell. Kinds: bar_duration, overlap, no_stem, no_head (a stem whose notehead end has
     none), position (a notehead between line and space), unattached, ambiguous, repaired (a
-    reading chosen because it makes the bar add up), unknown, low_score, empty."""
+    reading chosen because it makes the bar add up), unknown, low_score, empty; and layout (a
+    system whose staves the page reader grouped against or without the layout model: system
+    `flags`, on the first cell of its top staff)."""
     page = read_page(layout, symbols)
     out = []
+    firsts = {}
+    for c in layout["cells"]:
+        firsts.setdefault(c["staff"], c["id"])
+    for s in layout["systems"]:
+        if s.get("flags"):
+            cell = firsts.get(s["staves"][0]["id"])
+            out.append(_flag(cell, "layout", [], "; ".join(s["flags"])))
     by_cell = {c["cell"]: c for c in events["cells"]}
     ends: dict = {}
     for c in layout["cells"]:

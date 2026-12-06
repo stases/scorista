@@ -198,7 +198,8 @@ SYSTEM = obj(
         "groups": list_of(GROUP),
         "by": BY,
         "score": CONFIDENCE,
-    }
+    },
+    optional={"flags": list_of(NONEMPTY, min_n=1)},
 )
 CELL = obj(
     {
