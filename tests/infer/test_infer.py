@@ -305,6 +305,15 @@ assert not {"torch", "ultralytics"} & set(sys.modules), sorted(sys.modules)
     assert result.returncode == 0, result.stderr
 
 
+def test_a_broken_label_recognizer_leaves_generic_part_names(tmp_path, stub_sessions):
+    folder = models_folder(tmp_path)
+    (folder / "latin-v5").mkdir()
+    assert not hasattr(infer.load(folder), "label_reader")  # files missing
+    (folder / "latin-v5" / "rec.onnx").write_bytes(b"other weights")
+    (folder / "latin-v5" / "dict.txt").write_text("a\n")
+    assert not hasattr(infer.load(folder), "label_reader")  # wrong checksums
+
+
 def test_load_models_picks_onnx_by_manifest_and_names_what_is_missing(tmp_path, stub_sessions):
     from scorista.pipeline import load_models
 

@@ -229,7 +229,10 @@ def load(folder: str | Path, threads: int | None = None, provider: str | None = 
     if (folder / "latin-v5").is_dir():
         from .part_names import LabelReader
 
-        models.label_reader = LabelReader(folder / "latin-v5")
+        try:
+            models.label_reader = LabelReader(folder / "latin-v5")
+        except ModelsError as e:  # the parts keep their generic names
+            print(f"instrument names are not read: {e}", file=sys.stderr)
     return models
 
 
