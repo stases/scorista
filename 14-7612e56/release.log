@@ -1,0 +1,25 @@
+Scorista reads printed sheet music on your Mac and exports it as MusicXML. Open or drop PDFs and page images; the pages are read one by one with a progress bar, each shown next to the engraved notes of its reading, and the whole document is exported as one MusicXML file. Everything runs on the Mac: the app carries its own reading engine and both models, and sends nothing anywhere.
+
+It needs a Mac with Apple silicon and macOS 15 or later. Download the .dmg below, open it and drag Scorista onto Applications. The app has no Apple developer signature, so the first open is refused with "“Scorista” Not Opened": click Done, then in System Settings > Privacy & Security click Open Anyway, or run `xattr -dr com.apple.quarantine /Applications/Scorista.app` in Terminal. The full steps are in docs/app/INSTALL.md of the repository.
+
+New in 0.1.2. The symbol reader is now the final one of its training (epoch 33). On the 70 real scanned pages of the two validation works (Haydn Op. 76 No. 2 and Dvořák Op. 51), notes F1 rose from 0.872 to 0.888, and the part-bars read exactly right from 72.1% to 72.7%.
+
+New in 0.1.1. Pages without music, such as a title page, a preface or a blank page, are kept in the document and skipped; a page that cannot be read is kept with the reason, and the other pages are read. The preview tints only the bars whose rhythm does not add up, per staff. Only one copy of the app runs at a time: a second start waits briefly, then says that Scorista is already open. A reading can be stopped at any point, a document survives a crash of the app, and the app's log holds no file names. The look was refined throughout (dark mode, error screens, About).
+
+Known limits of this version. What was read cannot be corrected in the app yet; correcting and reading again come in a later version. On good scans about 7 of 10 bars come out fully right, so check the result. Reading takes about 4 s for a small page and 9 s for a large one on GitHub's slowest Mac (3 cores of an M1, up to 1.4 GB of memory); a newer Mac is faster.
+
+Built from commit 7612e5677050af14a1f95b6effb47c6b1a0852a1, models of 2026-12-06:
+- layout model layout-pages-v1-inked-yolo26s-best, layout-pages-v1-inked-yolo26s after 59 epochs
+- symbol reader reader-v2-a-e033-best, reader-v2-a after 33 epochs
+
+SHA-256:
+```
+759be5662076537b41a62fa19d6b46e37adf7e59443e398e467d9c1dd7e24c3d  Scorista-0.1.2-arm64.dmg
+b7f59d0e26ad80478f259cf895210aaefaf29b5a667485e09cc7985f7790d184  Scorista-0.1.2-arm64-mac.zip
+```
+gh version 2.106.0 (2026-11-25)
+release not found
+https://github.com/stases/scorista/releases/tag/app-v0.1.2
+https://github.com/stases/scorista/releases/tag/app-v0.1.2
+Scorista-0.1.2-arm64-mac.zip 272479907
+Scorista-0.1.2-arm64.dmg 278236931
