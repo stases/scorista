@@ -430,3 +430,36 @@ def test_musicxml_through_the_real_stages(served):
     assert status == 200 and b"<score-partwise" in xml
     flags = c.json("GET", "/project")[1]["score_flags"]
     assert isinstance(flags, list) and (root / "score.json").exists()
+
+
+def test_moved_instrument_box_discards_previous_model_name(served, kit):
+    from scorista.stitch.instruments import LABEL_MODEL
+
+    c, root = served(kit.NoModels())
+    folder = root / "pages" / "0001"
+    lay = c.json("GET", "/pages/0001/layout")[1]
+    name = next(t for t in lay["text_blocks"] if t["role"] == "instrument_name")
+    text = formats.load(folder / "text.json")
+    text["producer"]["name"] = LABEL_MODEL
+    read = next(b for b in text["blocks"] if b["block"] == name["id"])
+    text["blocks"] = [read]
+    formats.dump(text, folder / "text.json")
+    name["box"][0] += 1
+    c.finish(c.json("PUT", "/pages/0001/layout", lay))
+    assert c.json("GET", "/pages/0001/text")[1]["blocks"] == []
+
+
+def test_export_names_an_older_project_without_a_text_stage(served, kit):
+    from xml.etree import ElementTree as ET
+
+    class LabelReader:
+        def read(self, crop):
+            return "Flûte", 0.999
+
+    models = kit.NoModels()
+    models.label_reader = LabelReader()
+    c, root = served(models)
+    (root / "pages" / "0001" / "text.json").unlink()
+    status, _, xml = c.call("GET", "/musicxml")
+    assert status == 200
+    assert "Flûte" in [n.text for n in ET.fromstring(xml).findall(".//part-name")]

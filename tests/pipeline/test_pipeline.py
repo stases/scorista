@@ -487,3 +487,44 @@ def test_a_staff_whose_lines_fade_before_the_end_keeps_the_systems_bars():
     idx = formats.LayoutIndex(layout)
     assert [len(idx.staff_cells[st["id"]]) for st in system["staves"]] == [3, 3, 3]
     assert all(geo.staff_x_range(st)[1] >= X1 - 2 for st in system["staves"])
+
+
+def test_read_page_names_only_the_confident_margin_label(tmp_path):
+    from scorista.pipeline.edit import reassemble, rescore
+
+    class Named(StubModels):
+        def detect_layout(self, gray, space=None):
+            boxes, space = super().detect_layout(gray, space)
+            for top in TOPS:
+                boxes.append(
+                    {"cls": "text_instrument", "box": [1, top + 8, X0 - 5, top + 25], "score": 0.99}
+                )
+            return boxes, space
+
+    class Reader:
+        def __init__(self):
+            self.strings = iter([("Violino II", 0.97), ("Cl. in A", 0.96), ("Allegro", 0.9999)])
+
+        def read(self, crop):
+            assert crop.width > 0 and crop.height > 0
+            return next(self.strings)
+
+    image = synthetic_page()
+    models = Named()
+    models.label_reader = Reader()
+    files = read_page(image, models, "synthetic/0001", 1)
+    image.save(tmp_path / "page.png")
+    for name, obj in files.items():
+        formats.dump(obj, tmp_path / name)
+    assert formats.validate_page_set(tmp_path) == []
+    layout, symbols, text = (files[name + ".json"] for name in ("layout", "symbols", "text"))
+    assert [b["string"] for b in text["blocks"]] == ["Violino II"]
+    events, _ = reassemble(layout, symbols, None, set())
+    _, xml = rescore([(layout, events, text, symbols)])
+    from xml.etree import ElementTree as ET
+
+    assert [p.text for p in ET.fromstring(xml).findall(".//part-name")] == [
+        "Violino II",
+        "Part 2",
+        "Part 3",
+    ]

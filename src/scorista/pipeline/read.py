@@ -385,8 +385,13 @@ def read_page(
     marks = read_staves(gray, ink, layout, staves, models, all_ids(layout), random.Random(seed))
     marks = open_system_repeats(layout, marks)
     report("reading staves", len(staves), len(staves))
-    return {
+    files = {
         "page.json": page_file(page_id, gray.size, page_number),
         "layout.json": layout,
         "symbols.json": symbols_file(page_id, marks, models.names),
     }
+    if reader := getattr(models, "label_reader", None):
+        from scorista.infer.part_names import transcribe
+
+        files["text.json"] = transcribe(gray, layout, reader)
+    return files

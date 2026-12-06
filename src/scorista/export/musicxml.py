@@ -8,11 +8,10 @@ falls inside one of its notes gets an offset, a clef change there is written aft
 voices). Notated type, dots and tuplet ratio are derived from each duration; a duration no
 single note value writes becomes tied notes (successive rests), each with its type. A note
 under an 8va line is written an octave above its written pitch, with the octave-shift
-direction that prints it back, as MusicXML wants. A transposing instrument is written as
-printed (written pitch) without a transposition, since the score model does not know the
-instrument: the notation comes back as printed, playback of such a part sounds at its written
-pitch, and the stitcher flags it (`"transposition"`). A part without a name is written as
-"Part 1", "Part 2", and so on.
+direction that prints it back, as MusicXML wants. An explicitly keyed clarinet can carry
+a written-to-sounding interval corroborated by the score's other key signatures. The
+stitcher flags unresolved transposing parts. An unnamed part is written as "Part 1",
+"Part 2", and so on.
 
 score.json written before M2 has no ties' targets, spans, barlines or directions; such a
 score is written with ties resolved to the next note of the same pitch in the same voice.
@@ -24,6 +23,8 @@ import math
 import re
 import xml.etree.ElementTree as ET
 from fractions import Fraction
+
+from scorista.stitch.instruments import confirmed_transpositions
 
 TYPES = [
     ("breve", Fraction(2)),
@@ -124,6 +125,7 @@ class _Writer:
         self.problems: list = []  # flags of what was written approximately
         self.bars = score["bars"]
         self.parts = score["parts"]
+        self.transpositions = confirmed_transpositions(score)
         self.staves = {p["id"]: p.get("staves", 1) for p in self.parts}
         self.measures = {(m["part"], m["bar"]): m for m in score["measures"]}
         self.divisions = self._divisions()
@@ -457,6 +459,11 @@ class _Measure:
             _sub(el, "line", v["line"])
             if v["octave"]:
                 _sub(el, "clef-octave-change", v["octave"])
+        if first and self.part in self.w.transpositions:
+            diatonic, chromatic = self.w.transpositions[self.part]
+            transpose = _sub(at, "transpose")
+            _sub(transpose, "diatonic", diatonic)
+            _sub(transpose, "chromatic", chromatic)
         if multirest:
             _sub(_sub(at, "measure-style"), "multiple-rest", multirest)
 

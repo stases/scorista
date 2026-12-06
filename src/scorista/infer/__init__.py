@@ -225,7 +225,12 @@ def load(folder: str | Path, threads: int | None = None, provider: str | None = 
             )
         check_graph(sess, kind, manifest[kind]["classes"])
         sessions[kind] = sess
-    return Models(manifest, sessions["layout"], sessions["reader"])
+    models = Models(manifest, sessions["layout"], sessions["reader"])
+    if (folder / "latin-v5").is_dir():
+        from .part_names import LabelReader
+
+        models.label_reader = LabelReader(folder / "latin-v5")
+    return models
 
 
 class Models:

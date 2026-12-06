@@ -28,6 +28,7 @@ from ..formats import LayoutIndex
 from ..formats.schema import family
 from . import marks as mk
 from . import parts as pt
+from .instruments import LABEL_MODEL, confirmed_transpositions, instrument
 from .names import is_transposing, name_key
 from .pitch import (
     CLEF_PITCH,
@@ -191,22 +192,6 @@ class _Builder:
         self._lines()
         self._directions()
         self._barlines()
-        for p in self.parts:
-            if p["name"] and is_transposing(p["name"]):
-                self.flag(
-                    "transposition",
-                    f"{p['name']!r} may be a transposing instrument; its notes are exported "
-                    "as printed (written pitch), so playback may sound at another pitch",
-                    p["id"],
-                )
-        unnamed = [p for p in self.parts if not p["name"]]
-        if unnamed and len(self.parts) - len(self.template_pairs) >= TRANSPOSING_ENSEMBLE:
-            self.flag(
-                "transposition",
-                f"{len(unnamed)} parts have no instrument name read; notes are exported as "
-                "printed (written pitch), so a transposing instrument (clarinet, horn, "
-                "trumpet) may sound at another pitch on playback",
-            )
         for page in self.pages:
             seen = list(page.problems)
             for sid, sm in page.staves.items():
@@ -238,7 +223,47 @@ class _Builder:
                 f"page {k + 1}: {n} notes have no notehead mark; "
                 "their pitch is taken from the events",
             )
-        return self._output()
+        score = self._output()
+        self._drop_conflicting_names(score["parts"])
+        unnamed = [p for p in score["parts"] if not p["name"]]
+        if unnamed and len(score["parts"]) >= TRANSPOSING_ENSEMBLE:
+            self.flag(
+                "transposition",
+                f"{len(unnamed)} parts have no instrument name read; notes are exported as "
+                "printed (written pitch), so a transposing instrument (clarinet, horn, "
+                "trumpet) may sound at another pitch on playback",
+            )
+        confirmed = confirmed_transpositions(score)
+        for p in score["parts"]:
+            if is_transposing(p["name"]) and p["id"] not in confirmed:
+                self.flag(
+                    "transposition",
+                    f"{p['name']!r} may be a transposing instrument; its notes are exported "
+                    "as printed (written pitch), so playback may sound at another pitch",
+                    p["id"],
+                )
+        return score
+
+    def _drop_conflicting_names(self, parts):
+        # A cropped number or a different keyed instrument on a later system can
+        # contradict an otherwise convincing label. Keep the generic part in that case.
+        seen = {}
+        for page in self.pages:
+            if not page.text or page.text.get("producer", {}).get("name") != LABEL_MODEL:
+                continue
+            for block, string, role in page.blocks:
+                pid = self.staff_part.get((page.k, block["owner"]))
+                label = instrument(string)
+                if pid and role == "instrument_name" and label:
+                    seen.setdefault(self.score_part[pid], []).append(label)
+        for part in parts:
+            readings = seen.get(part["id"], [])
+            if any(
+                len({v for v in column if v is not None}) > 1
+                for column in zip(*readings, strict=True)
+            ):
+                part["name"] = None
+                self.flag("parts", "Conflicting printed instrument names on this row.", part["id"])
 
     # ---- systems and the score's rows ---------------------------------------------------------
     def _document_systems(self) -> None:
