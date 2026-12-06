@@ -1,7 +1,7 @@
 {
  "models": {
   "layout": "layout-pages-v1-inked-yolo26s-best layout-pages-v1-inked-yolo26s after 59 epochs",
-  "reader": "reader-v2-a-e020-last reader-v2-a after 20 epochs"
+  "reader": "reader-v2-a-e033-best reader-v2-a after 33 epochs"
  },
  "page.png": {
   "parts": 3,
