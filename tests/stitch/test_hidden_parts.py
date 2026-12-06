@@ -231,6 +231,28 @@ def test_key_in_parentheses_identifies_the_correct_clarinet():
     assert played(score)["P2"][3:] == played(score)["P2"][:3]
 
 
+def test_a_full_system_after_a_modulation_updates_the_keys():
+    # Flute, B-flat clarinet, violin, cello; no names. The concert key moves from 0 to 2
+    # sharps; the clarinet's written key from 2 to 4. A full system in between shows it.
+    def system(tag, rows, keys):
+        out = [staff("GGGF", i, tag, first=True) for i in rows]
+        for st, k in zip(out, keys, strict=True):
+            st["cells"][0]["signs"][1] = key(k)
+        return out
+
+    systems = [
+        system("a", range(4), (0, 2, 0, 0)),
+        system("b", (0, 2, 3), (0, 0, 0)),
+        system("c", range(4), (2, 4, 2, 2)),
+        system("d", (0, 2, 3), (2, 2, 2)),
+    ]
+    score = build_score([other(systems)])
+    rests = ["-"] * 3
+    assert played(score)["P2"][3:6] == rests and played(score)["P2"][9:] == rests
+    assert "-" not in played(score)["P3"]
+    assert not any(f["kind"] == "parts" for f in score["flags"])
+
+
 def test_an_anonymous_larger_box_cannot_lend_its_key_to_the_opening():
     opening = [staff("GF", i, "a", first=True) for i in range(2)]
     opening[0]["cells"][0]["signs"][1] = key(2)

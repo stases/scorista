@@ -1086,9 +1086,11 @@ class _Builder:
             for i, j in enumerate(match):
                 st = staves[i]
                 pid = self.parts[j]["id"]
-                # Learn a later key only from an independently identified staff. A key
-                # inherited from our own guess would reinforce an error across pages.
-                if told(i, j) > 0 and (key := self._start_key(page, st)) is not None:
+                # Learn a later key only from an independently identified staff: a full
+                # system read in order, or a printed name. A key inherited from our own
+                # guess would reinforce an error across pages.
+                learn = len(staves) == n or told(i, j) > 0
+                if learn and (key := self._start_key(page, st)) is not None:
                     self.last_keys[pid] = key
                 if not self.mapping_names.get(pid):
                     self.mapping_names[pid] = page.mapping_names.get(st["id"])
