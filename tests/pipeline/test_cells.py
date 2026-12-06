@@ -101,3 +101,25 @@ def test_a_page_read_fresh_opens_the_repeat_after_clef_and_key():
     clef = next(m for m in marks if m["cls"] == "clef.g" and m["staff"] == "st1")
     assert clef["cell"] is None and idx.cell_at("st1", 600) is not None
     json.dumps(marks)
+
+
+def test_bar_boxes_open_the_sign_gap_and_a_read_pickup_restores_it():
+    from scorista.pipeline.layout import opening_from_boxes
+
+    layout, symbols = with_opening_repeat()
+    layout["cells"] = derive_cells(layout, tail_staves(layout))
+    idx = geo.LayoutIndex(layout)
+    bars = []
+    for st in layout["systems"][0]["staves"]:
+        y = geo.line_y(st["lines"][2], 500)
+        bars.append({"cls": "bar", "score": 0.99, "box": [500, y - 10, 760, y + 10]})
+    borders = opening_from_boxes(layout, bars, ink())
+    assert borders == {"opening"}
+    dropped = {c["id"] for c in layout["cells"] if c["right"] in borders}
+    assert len(dropped) == 3
+    layout["cells"] = [c for c in layout["cells"] if c["id"] not in dropped]
+    x = sum(idx.cell_x_range(next(iter(dropped)))) / 2
+    mark = next(m.copy() for m in symbols["marks"] if m["cls"].startswith("notehead"))
+    mark.update(box=[x - 2, 100, x + 2, 105], staff="st1", cell=None)
+    marks = open_system_repeats(layout, [mark])
+    assert len(layout["cells"]) == 21 and marks[0]["cell"] is not None

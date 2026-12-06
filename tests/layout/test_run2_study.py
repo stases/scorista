@@ -61,6 +61,9 @@ def test_refactored_detector_no_staff_and_second_pass():
         def detect_layout(self, image, space=None):
             return [{"cls": "staff", "box": [0, 0, 100, 40], "score": 0.99}], space or 8
 
+    pixels = np.full((200, 200), 255, np.uint8)
+    pixels[:41:10, :100] = 0
+    page = Image.fromarray(pixels)
     events = []
     _, space, flags = read.detect_layout_boxes(
         page, Rescale(), lambda stage, *_: events.append(stage)
@@ -260,3 +263,16 @@ def test_text_review_requires_actual_same_location_class_error(tmp_path):
     r["boxes"].append({"cls": "text_tempo", "box": box, "score": 0.85})
     with pytest.raises(ValueError, match="no longer reproduced"):
         pictures.text_picture(r, tmp_path, dest, case)
+
+
+def test_repair_report_names_a_row_loss_even_if_its_page_total_holds(tmp_path):
+    import repair_report
+
+    truth = [[2, 4]]
+
+    before = repair_report.exact_rows({"fitted": [[2, 3]]}, truth)
+    after = repair_report.exact_rows({"fitted": [[1, 4]]}, truth)
+    assert len(before) == len(after) and before - after == {(1, 1)}
+    assert repair_report.exact_rows({"fitted": [[2]]}, truth) == set()
+    with pytest.raises(ValueError, match="incomplete layout"):
+        repair_report.layouts(tmp_path)
