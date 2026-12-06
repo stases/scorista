@@ -155,7 +155,14 @@ def flags(layout: dict, symbols: dict, events: dict) -> list:
         why = loose.get(m["id"], f"a {m['cls']} mark that no note, rest or sign uses")
         out.append(_flag(m["cell"], "unattached", [m["id"]], why))
         if m["cell"] is not None and family(m["cls"]) in ("accidental", "stem"):
-            out.append(_flag(m["cell"], "unused_note_mark", [m["id"]], why))
+            out.append(
+                _flag(
+                    m["cell"],
+                    "unused_note_mark",
+                    [m["id"]],
+                    f"This {family(m['cls'])} belongs to no note: a note may be missing or wrong.",
+                )
+            )
     for cid, r in page.readings.items():
         for kind, marks, text in r.doubts + r.timing:
             out.append(_flag(cid, kind, list(marks), text))

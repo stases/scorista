@@ -1105,3 +1105,13 @@ def test_other_staves_read_the_same_printed_column_at_another_onset():
     assert [f["cell"] for f in _flags(c, events) if f["kind"] == reason] == ["c2"]
     edited["grace"] = True
     assert reason not in _kinds(c, events)
+
+
+def test_each_finding_of_a_cell_has_its_own_text():
+    # The editor steps through findings by (cell, text); two equal ones would trap it in a loop.
+    c = Cell()
+    c.note(200, 0)
+    c.stray("accidental", 350)
+    c.stray("stem", 500)
+    found = [(f["cell"], f["text"]) for f in _flags(c)]
+    assert len(found) == len(set(found))
