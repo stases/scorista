@@ -5,9 +5,9 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Command, FlowApi, ScoristaApi } from '../../shared/api';
-import { active, cellsToCheck, duration, engravedPages, hasReading, plainError, scanColumns, type Column, type DocumentInfo, type EngineState, type ExportFormat, type Reading } from '../../shared/flow';
+import { active, cellsToCheck, duration, engravedPages, hasReading, partsToCheck, plainError, scanColumns, type Column, type DocumentInfo, type EngineState, type ExportFormat, type Reading } from '../../shared/flow';
 import type { ServiceResponse } from '../../shared/service';
-import type { Box, Flag, Layout, Project, Symbols } from '../../shared/stage';
+import type { Box, Flag, Layout, Project, ScoreFlag, Symbols } from '../../shared/stage';
 import { icon, PageStepper, ThemeButton } from '../Toolbar';
 import { cellBox, indexLayout } from '../../shared/geometry';
 import { ScanView } from './ScanView';
@@ -67,6 +67,7 @@ export function DocumentView(p: Props) {
   const [view, setView] = useState<'notes' | 'boxes'>('notes');
   const [zoom, setZoom] = useState(1);
   const [xml, setXml] = useState<{ text: string | null; error: string | null }>({ text: null, error: null });
+  const [scoreFlags, setScoreFlags] = useState<ScoreFlag[] | null>(null);
   const [hover, setHover] = useState<[number, number] | null>(null);
   const [exporting, setExporting] = useState<{ busy: boolean; error: string | null } | null>(null);
   const reading = active(p.reading) ? p.reading : null;
@@ -123,12 +124,16 @@ export function DocumentView(p: Props) {
       setXml({ text: null, error: null });
       return;
     }
-    get('/musicxml').then((r) => current && setXml({ text: text(r), error: null }),
-      (e: unknown) => current && setXml({ text: null, error: message(e) }));
+    // The stitcher's doubts about the whole score come with the MusicXML just made.
+    get('/musicxml').then((r) => {
+      if (!current) return;
+      setXml({ text: text(r), error: null });
+      json<Project>('/project').then((next) => current && setScoreFlags(next.score_flags ?? null), () => undefined);
+    }, (e: unknown) => current && setXml({ text: null, error: message(e) }));
     return () => {
       current = false;
     };
-  }, [get, count]);
+  }, [get, json, count]);
 
   const engraving = useEngraving(xml.text);
   const summaries = project?.pages ?? [];
@@ -257,6 +262,7 @@ export function DocumentView(p: Props) {
   const k = summary ? display / summary.width : 1;
   const noStaves = data && data.layout.systems.length === 0;
   const skipped = summaries.filter((s) => !hasReading(s)).length;
+  const parts = useMemo(() => partsToCheck(scoreFlags, xml.text), [scoreFlags, xml.text]);
   const [hoverCell, setHoverCell] = useState<string | null>(null);
   const onScanHover = (cell: string | null) => {
     setHoverCell(cell);
@@ -342,6 +348,10 @@ export function DocumentView(p: Props) {
             </div>
           ))}
           {skipped > 0 && !reading && <div className="skipped">{skipped === 1 ? '1 page skipped' : `${skipped} pages skipped`}</div>}
+          {parts && !reading && (
+            <div className="parts-check" title={'Scorista could not tell for sure which instrument each staff is on some systems'
+              + (parts.bars.length ? `: check the parts in bars ${parts.bars.join(', ')}` : '')}>Check the parts</div>
+          )}
           {summaries.length > 0 && errors.map((e, i) => (
             <div key={i} className="file-error"><span>{e.file} cannot be read</span><span className="muted">{plainError(e.message)}</span></div>
           ))}

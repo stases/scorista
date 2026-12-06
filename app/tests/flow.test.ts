@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
-  cellsToCheck, duration, engravedPages, hasReading, groupFiles, plainError, imagesName, matchBars, pageOfJob, scanColumns, secondsLeft, shortDate, type Column,
+  cellsToCheck, duration, partsToCheck, engravedPages, hasReading, groupFiles, plainError, imagesName, matchBars, pageOfJob, scanColumns, secondsLeft, shortDate, type Column,
 } from '../src/shared/flow';
 import type { Job, Layout } from '../src/shared/stage';
 import { readingLabel } from '../src/renderer/flow/Start';
@@ -133,5 +133,25 @@ describe('bars of the scan and of the engraving', () => {
   it('gives each scan page with bars its engraved page, and none when the counts differ', () => {
     expect(engravedPages([10, 0, 12, 9], 3)).toEqual([1, null, 2, 3]);
     expect(engravedPages([10, 12], 1)).toEqual([null, null]);
+  });
+});
+
+describe('partsToCheck', () => {
+  const xml = '<score-partwise><part id="P1"><measure number="0"/><measure number="1"/><measure number="2"/><measure number="3"/></part>'
+    + '<part id="P2"><measure number="9"/></part></score-partwise>';
+  const flag = (kind: string, bar: number | null) => ({ kind, part: null, bar, detail: '' });
+
+  it('is null without a layout or parts flag', () => {
+    expect(partsToCheck(null, xml)).toBeNull();
+    expect(partsToCheck([flag('hidden staves', 1), flag('transposition', null)], xml)).toBeNull();
+  });
+
+  it('gives the printed numbers of the flagged bars of the first part, in order and each once', () => {
+    expect(partsToCheck([flag('parts', 3), flag('layout', 1), flag('parts', 1), flag('layout', null)], xml)).toEqual({ bars: ['1', '3'] });
+  });
+
+  it('keeps the note when a bar is not in the MusicXML or there is none', () => {
+    expect(partsToCheck([flag('parts', 7)], xml)).toEqual({ bars: [] });
+    expect(partsToCheck([flag('layout', 0)], null)).toEqual({ bars: [] });
   });
 });
