@@ -11,6 +11,8 @@ Bar crop with four staff spaces on each side | 28 | 13
 Whole staff, lower detection threshold | 6 | 3
 Highest-scoring extra mark from that threshold | 5 | 2
 
+My reading, joined design. The first version has no re-read. A cropped bar re-read comes later, only as a Before/After proposal with “Keep current” as the default, because it broke 13 right bars for 28 repaired. The same-settings staff pass runs only after a staff-line change. See `README.md`.
+
 Measured. A staff re-read took 228 ms at the median on the compute CPU. A saved change to one notehead took 673 ms. The current service exported 40 pages in 5.30 seconds. M3 figures below are targets awaiting measurement.
 
 ## What the engine timed
@@ -139,11 +141,11 @@ My reading. A selectable bar box is derived from fitted staff lines and boundary
 
 Gesture | Request to the previews route | Example result
 --- | --- | ---
-Redraw a bar box | `{"revision":"r14","op":"redrawBar","cell":"c12","box":[120,195,460,235],"scope":"staff"}` | `{"revision":"r14","preview":"v3","options":[{"id":"o1","borders":["b2","b3"]}],"affectedCells":["c11","c12","c13"],"rereadStaves":[]}`
+Redraw a bar box | `{"revision":"r14","op":"redrawBar","cell":"c12","box":[120,195,460,235],"scope":"system"}` | `{"revision":"r14","preview":"v3","options":[{"id":"o1","borders":["b2","b3"]}],"affectedCells":["c11","c12","c13","c21","c22","c23"],"rereadStaves":[]}`
 Move a shared barline | `{"revision":"r14","op":"moveBarline","barline":"b3","crossings":[{"staff":"st3","x":461},{"staff":"st4","x":462}]}` | `{"revision":"r14","preview":"v4","options":[{"id":"o1","barline":"b3"}],"affectedCells":["c12","c13","c22","c23"],"rereadStaves":[]}`
 Redraw staff lines | `{"revision":"r14","op":"setStaffLines","staff":"st3","mode":"exact","xs":[50,500],"ys":[[195,196],[205,206],[215,216],[225,226],[235,236]]}` | `{"revision":"r14","preview":"v5","options":[{"id":"o1","staff":"st3"}],"affectedCells":["c11","c12","c13"],"rereadStaves":["st3"]}`
 
-A horizontal box drag updates both crossings on the selected row. Its vertical range identifies the intended row. Show the resulting outline before accepting. A vertical resize changes staff geometry only through the explicit line tool. A boundary at an unprinted staff end requires an explicit endpoint or split operation. Never silently create a printed barline.
+A horizontal box drag moves the dragged boundary at every crossing of its system column (`"scope":"system"`, the joined default). Option-drag sends `"scope":"staff"` and moves only the crossing on the selected row. Its vertical range identifies that row. Show the resulting outline before accepting. A vertical resize changes staff geometry only through the explicit line tool. A boundary at an unprinted staff end requires an explicit endpoint or split operation. Never silently create a printed barline.
 
 After a box or barline redraw, “read this bar again” uses the accepted crossings at the new revision. For one combined gesture, generate the same crop against the preview layout and commit both changes together.
 
@@ -282,7 +284,7 @@ python -m pytest -q scripts/editor_v2/test_probes.py tests/service/test_service.
 
 Decision | Recommended default | Other option
 --- | --- | ---
-Extent of a dragged box edge | Selected staff. Use the barline tool for the system column. | Move the whole column from either tool.
+Extent of a dragged box edge | Joined decision: the whole system column; Option-drag for the selected staff. (This document first recommended the selected staff.) | Selected staff by default, column through the barline tool.
 Later notes after a duration edit | Reflow a contiguous voice. Keep explicit onset editing for polyphony. | Preserve every onset and show resulting gaps or overlaps.
 When to show weak marks | On request, under “show alternatives.” | Display weak marks during normal navigation.
 

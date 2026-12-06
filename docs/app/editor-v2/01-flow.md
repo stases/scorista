@@ -5,7 +5,7 @@ My reading. Put the scan beside the exported notes. Let the musician hear a bar,
 Measured. A quartet page had 18 differing part-bars, each one instrument in one measure. Five rhythm warnings found five of them. One key correction restored inherited B-flats in four bars.
 
 ```text
-Page 1 · Violin I · Bar 9                 Order [By system ▾]    [Export…]
+Page 1 · Violin I · Bar 9                 Order [By part ▾]      [Export…]
 Scan                 │ Exported notes                 │ [Play] [With previous]
 one flat · ♯ before C│ no flats · C natural           │ [Use previous key…]
                      │ Preview: Violin I, bars 9–13   │ [Cancel] [Apply]
@@ -16,7 +16,7 @@ Decisions for the owner
 
 - Start with a player correcting notes and timing, or require edition-quality signs and training labels at launch? I recommend the player, with separate review evidence for the owner.
 - Ship a plain bar audition and range edits with the first correction loop, or start with silent single-note edits? I recommend sound and range edits.
-- Start the walk by system, by part, or by doubt? I recommend by system, with one control to switch and Return to check and advance.
+- Start the walk by system, by part, or by doubt? The joined design (`README.md`) takes by part as the default, with one control to switch and Return to check and advance. This document first recommended by system.
 - Time the current editor against the prototype before fixing the interaction design. Use 30 seconds as the common-fix target. The break-even time depends on the score.
 
 ## One review pass
@@ -76,7 +76,7 @@ The quartet image and XML were opened inside `realguard.read_real` callbacks aft
 
 “Wrong” below enumerates every non-exact part-bar in the default aligned `compare_musicxml` report. No bar moved in alignment. Articulation, printed accidentals, ties, grace, pitch, voice, onset, duration, bar length and signatures enter that comparison. Slurs, dynamics, text, beam appearance, repeats, part names and layout do not. The separate direction inventory below identifies further editorial work. Agreement on notes cannot certify an edition. [Evaluator and ignored fields](../../../src/scorista/eval/musicxml.py)
 
-My reading. These are paper walks through the proposed controls. Start with the read page open, fresh review history and the default By system order. Click Review notes once. Compare both panes at every stop. Press Return once per staff-bar, including unaffected bars. On the final bar it checks and stays at the end. Finish with ⌘E, Return on Good enough, export, Return on the native Save panel. Use a fresh filename and the suggested location. These four common inputs include entering review and saving.
+My reading. These are paper walks through the proposed controls. Start with the read page open, fresh review history and the By system order. The joined default is By part; the input counts below do not depend on the order. Click Review notes once. Compare both panes at every stop. Press Return once per staff-bar, including unaffected bars. On the final bar it checks and stays at the end. Finish with ⌘E, Return on Good enough, export, Return on the native Save panel. Use a fresh filename and the suggested location. These four common inputs include entering review and saving.
 
 One input is one click, keypress, shortcut chord or completed drag. No free preselection, typed text, clipboard content, model suggestion or automatic check is assumed. The tables count extra inputs at the stated stops. A drag across the rhythm row selects a contiguous run in one voice. All changes remain in the selected bar until Return. P plays a solo, L plays it with the preceding bar, Shift+P plays the ensemble. Wait for each clip to finish. The time table prices inputs only. Examining the music, playback, rereading and saving take real time as well.
 
@@ -181,7 +181,7 @@ My reading. These are local bindings while the score surface owns focus. Every m
 |---|---|---|
 | Enter review, scope, order or goal | Tab to Review notes, Return. Tab to Order, Scope or Goal, choose with arrows and Return. | Click Review notes, then By system / By part / By doubt, part filter or review goal. |
 | Walk without checking or visit another cell or page | Left / Right. Tab to page strip or Go to bar, choose page, bar and staff. | Previous / Next, thumbnail then click a staff-bar in either pane, or Go to bar lists. |
-| Visit a doubt or resume the walk | D / Shift+D. Tab to Back to review. | Next doubt / Previous doubt, reasons list or Back to review. |
+| Visit a doubt or resume the walk | D / Shift+D. Tab to Back to review. | Next doubtful / Previous doubtful, reasons list or Back to review. |
 | Check and advance, check in place, reopen or verify ink labels | Return on score. C toggles this goal in place. Tab to Labels checked in Show marks. | Check and next or the current goal’s Checked box. Show marks → Labels checked. |
 | Show the estimate or inspect remaining work | Tab to Progress, Return, then choose details or Hide estimate. | Click the progress count, open remaining bars or Hide estimate. |
 | Select event, head, curve, mark or reason | J / K next / previous event in the voice. Tab to linked heads, marks or reasons, choose with arrows and Return. | Click the note, stem, curve, rhythm block or reason. Pick the chord member when needed. |
@@ -195,7 +195,7 @@ My reading. These are local bindings while the score surface owns focus. Every m
 | Draw, reclassify, resize or delete a mark | A opens Draw. Choose glyph, set corners on the grid, Return. Tab to class/geometry. Delete or Backspace removes the selected object. | Draw, glyph picker, drag the box or stroke. Select a mark and choose glyph or drag handles. Delete selection. |
 | Edit a signature, boundary, repeat, staff, part, instrument or sounding interval | Tab to header, Boundaries or Parts. Choose property/row, adjust value or grid point and activate preview. | Click signature or Parts, then the value, part name, row or interval. In Boundaries drag the bar box or line, Split here, Merge, Plain barline or Repeat. Staff lines have their own handles. Inspect neighbors and Apply. |
 | Range, parallel rhythm or similar marks | B opens Apply to… for the selected change. Arrows select scope. Tab to targets and Apply. | Apply to… → This staff from here, Parallel parts or Similar marks. Tick or untick targets, inspect and Apply. |
-| Re-read, compare, save conflict, retry or cancel | Tab to Bar actions → Re-read…, compare results and focus Apply or Keep current. Escape cancels the proposal. | Bar actions → Re-read…, compare, Apply, Keep current or Retry. On a conflict choose each displayed version. |
+| Re-read, compare, save conflict, retry or cancel | Tab to Bar actions → Re-read…, compare results and focus Use re-read or Keep current. Escape cancels the proposal. | Bar actions → Re-read…, compare, Use re-read, Keep current or Retry. On a conflict choose each displayed version. |
 | Undo and redo | ⌘Z / ⇧⌘Z with score focus. | Undo / Redo buttons or Edit menu. |
 | Export, stop early, shortcuts | ⌘E, Return on Good enough, export, Return to Save. ⌘/ for key help. | Export… → Good enough, export → Save. Choose Selected part in that sheet for a part-only export when available. Click Keyboard shortcuts. |
 
@@ -257,10 +257,10 @@ My reading. Offer duration and endpoint repair before suggesting another detecti
 | Change rhythm in context | For a single voice, shift following onsets in that voice by the duration difference, preserving existing gaps. Stop at the barline. Show any excess. For independent voices or tuplets, preview the selected voice, ratio and new onsets. Offer Keep following onsets. |
 | Set a tie or slur | Show the start and end at once, with a second crop across a break. Ties need compatible pitches and a continuation. A chord requires choosing the actual tied heads. Retain an unresolved endpoint when the continuation is missing. |
 | Set clef, key or time | Click the sign or its value in the bar header. Choose the new value and onset. Preview the part and affected range through its next explicit change. Offer all parts explicitly for a shared time or key. |
-| Repair the bar box or barline | Choose Edit boundaries. Drag an edge onto the printed line, or redraw the rectangle around the bar. Translate its sides to shared barline crossings. Its vertical extent identifies the staff. If the upper or lower staff bound is wrong, choose Adjust staff lines and preview a staff re-read. Preview both adjoining cells and all participating staves. |
+| Repair the bar box or barline | Choose Edit boundaries. Drag an edge onto the printed line, or redraw the rectangle around the bar. Translate its sides to shared barline crossings across the system column. Option-drag moves the crossing on this staff only. Its vertical extent identifies the staff. If the upper or lower staff bound is wrong, choose Adjust staff lines and preview a staff re-read. Preview both adjoining cells and all participating staves. |
 | Merge or split bars | Click a false boundary and choose Merge, or click the true division and choose Split here. Preview renumbering and both sides across the system. Keep ink fixed. Apply once, reassign marks and reassemble. |
 | Assign staves and name parts | Click the staff label. Map this row to an existing instrument for this system, with later systems as an explicit range option. Show neighboring systems before applying. Rename the persistent part once to update headers and export. |
-| Re-read this bar | From the bar menu request a proposed reading. Show the affected staff and the input change, then offer Compare, Apply or Keep current. |
+| Re-read this bar | From the bar menu request a proposed reading. Show the affected staff and the input change, then offer Compare, Use re-read or Keep current. Not in the first version. |
 
 The first five families have measured proxies. Evidence for the remaining order is weaker. The scan study attributed 19 bars to missing layout and 187 to meter alone, often missing across page boundaries. The M1 layout check got bar counts right on 99.5% of staff rows. It did not measure boundary position. Staff assignment on hidden rows, naming and re-read frequency lack comparable counts. Put structure repairs in the bar menu but surface them first when one repair fixes a whole passage. Check names once in the export summary. [Real-scan study](../../editor/real-rhythm.md) · [M1 layout scope](../../gates/M1.md)
 
@@ -280,14 +280,14 @@ Bar duration warning cleared        [Play bar]       [Check and next]
 
 If editing a mark leaves the music unchanged, say “Beam moved. Durations unchanged.” Let the musician inspect attachment or set the duration directly. For a shared edit show its reach, such as “Viola clef changed through bar 21”, with Jump to last affected bar. Undo and Redo restore the whole gesture, flags and review state. A save failure retains the proposed edit with Retry or Discard. If saving succeeds but engraving fails, say “Saved. Preview unavailable”, show the rhythm row and offer Retry preview. Only a rendering of the latest saved revision can clear “Updating”.
 
-Re-read uses the whole fitted staff strip. Propose merging only marks owned by the selected cell, using their staff and anchor. Show crossing curves and beams in context. Flag any effects on neighbors before applying. Keep edits and suppressed deletions by default. Flag ambiguous matches for review. If the same pixels, lines, model and settings yield the same reading, report “No differences”. Offer adjusting the staff lines or editing the note. A changed threshold would require an engine option. Budget one complete staff read, page reassembly, checks and document stitching for the proposal. A barline-only correction can reuse its marks. The existing job replaces model marks on the selected staff. A bar-scoped comparison and selective apply are new. [`read_staves`](../../../src/scorista/pipeline/read.py) · [`Service.reread`](../../../src/scorista/service/app.py)
+Re-read uses the whole fitted staff strip. Propose merging only marks owned by the selected cell, using their staff and anchor. Show crossing curves and beams in context. Flag any effects on neighbors before applying. Keep edits and suppressed deletions by default. Flag ambiguous matches for review. If the same pixels, lines, model and settings yield the same reading, report “No differences”. Offer adjusting the staff lines or editing the note. A changed threshold would require an engine option. The later bar alternative is the cropped read measured in `03-engine.md` (28 of 280 wrong bars repaired, 13 of 280 right bars broken), always as a proposal. Budget one complete staff read, page reassembly, checks and document stitching for the proposal. A barline-only correction can reuse its marks. The existing job replaces model marks on the selected staff. A bar-scoped comparison and selective apply are new. [`read_staves`](../../../src/scorista/pipeline/read.py) · [`Service.reread`](../../../src/scorista/service/app.py)
 
 ```text
 Viola   Bar 12   Re-read after adjusting staff lines
 Current                         Proposed
 | G4 eighth    A4 eighth |      | G4 sixteenth   A4 sixteenth |
 One secondary beam added        Two durations changed
-Earlier manual pitch retained   [Keep current]   [Apply to this bar]
+Earlier manual pitch retained   [Keep current]   [Use re-read]
 ```
 
 ## What holds up in the user-needs study

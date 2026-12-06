@@ -4,7 +4,7 @@ My reading. Keep the printed system on screen. Select a bar across the ensemble,
 
 | In the mockup | What to look for |
 |---|---|
-| Haydn, scan page 2, bar 2 | A dotted quarter in the current reading. The stricter re-read drops its dot. |
+| Haydn, scan page 2, bar 2 | A dotted quarter in the current reading. A stricter re-read drops its dot. Re-read is a later step, not in the first version. |
 | Mozart, render page 1, bar 14 | The second staff reads an eighth short in 3/4. The other three staves remain visible. |
 
 Open [the offline mockup](mockup/index.html). Switch excerpts at the top. Use the state selector at the foot of the window to visit all nine views.
@@ -13,7 +13,7 @@ Open [the offline mockup](mockup/index.html). Switch excerpts at the top. Use th
 
 My reading. The paper owns the centre. Above it sit the work, page, system and zoom. At its right sits one inspector. Its heading always names the bar and part. “Part 1” is the stitcher’s unnamed first part. The repertoire titles identify the examples.
 
-At rest, a neutral bracket picks out the active staff. Neighbouring bars retain 35% of their ink. Nothing covers the ink inside the active column. A doubtful staff gets a light amber wash and a reason beside it. Opening “Inspect marks” enlarges that staff and outlines one mark. Previous and Next step along the same part. “Next doubtful” skips checked cells. A cell is one staff in one bar.
+At rest, a neutral bracket picks out the active staff. Neighbouring bars retain 35% of their ink. Nothing covers the ink inside the active column. A doubtful staff gets a light amber wash and a reason beside it. Opening “Show marks” enlarges that staff and outlines one mark. Previous and Next step along the same part. “Next doubtful” skips checked cells. A cell is one staff in one bar.
 
 The preview already pairs the scan and engraving by system and bar. Its two page panes work for surveying an entire piece. For correction, an enlarged single-staff reading below the source leaves more horizontal space for the ensemble. Each pane names the same bar. The engraving repeats the active clef, key and meter for orientation. The crop keeps the original print intact. See `DocumentView` and `Score` in the renderer’s `flow` directory and `Engraving` in `edit/Engraving.tsx`.
 
@@ -44,7 +44,7 @@ The renderer defines these surfaces in `app/src/renderer/styles.css`, under `.t-
 
 ## What changes on the page
 
-My reading. The selection identifies a place. A check records a review. They can coincide with a doubtful machine reading. Reopening a checked bar reveals its reasons again. “Next doubtful” wraps once within the excerpt. Previous and Next stop at its ends. The production editor should continue into the next system of the same part. The existing `neighbourCell` in `app/src/renderer/edit/hit.ts` already defines that move.
+My reading. The selection identifies a place. A check records a review. They can coincide with a doubtful machine reading. Reopening a checked bar reveals its reasons again. In the mockup “Next doubtful” wraps once within the excerpt. The production editor does not wrap: at the end it shows the remaining count, as in `01-flow.md`. Previous and Next stop at the excerpt ends. The production editor should continue into the next system of the same part. The existing `neighbourCell` in `app/src/renderer/edit/hit.ts` already defines that move.
 
 | Action | Visible response |
 |---|---|
@@ -54,7 +54,7 @@ My reading. The selection identifies a place. A check records a review. They can
 | Redraw a boundary | Keep a dotted outline at the original crossings. Drag the proposed line by its handles, or nudge it. Both neighbouring bars share this boundary. |
 | Review doubt | Explain the discrepancy in note values. “The music runs a sixteenth note over the bar” identifies what to listen or count for. |
 | Check a reading | The inspector shows a check, preserves the location and offers “Reopen bar”. Checked cells leave the doubtful queue. |
-| Re-read | Keep the committed engraving visible during staff reading. Then show Before and After at a common staff size with the omitted marks and resulting checks. Keep before is the default choice. |
+| Re-read | Keep the committed engraving visible during staff reading. Then show Before and After at a common staff size with the omitted marks and resulting checks. “Keep current” is the default choice; “Use re-read” applies the proposal. |
 
 A mark is one printed item, such as a stem or an augmentation dot. An event is an assembled note, chord or rest. A filled head can belong to a quarter or a sixteenth. Offer separate controls for the mark’s identity and the event’s value. The event’s `marks` and the note’s `head` link the two. The stage stores one predicted class, box, owner, position and score per mark. It has no ranked alternatives. The picker offers vocabulary choices. Its order makes no probability claim. See [the symbol and event contracts](../../formats.md).
 
@@ -73,7 +73,7 @@ The scan was opened by `scripts/scan_look/realguard.py` through `manifest` and `
 
 Each engraving is a Verovio rendering of the selected part-measure from predicted MusicXML, including inherited attributes. No reference engraving supplies the result. For the proposed reading, the same ONNX reader processed one whole staff per excerpt at a detection threshold of 0.80. The baseline was 0.10. Only the candidate marks belonging to the selected cell replaced model marks before reassembly and stitching. Unchanged boxes kept their old IDs for this comparison.
 
-On Haydn bar 2 the omitted augmentation dot scored 0.777. The candidate lasts 7/8 of a whole note. On Mozart bar 14 the candidate omits two stems and the assembler assumes a triplet. Neither change establishes the correct reading. The comparison offers “Keep before” even when a check disappears. Other bars in the excerpt can return identical readings.
+On Haydn bar 2 the omitted augmentation dot scored 0.777. The candidate lasts 7/8 of a whole note. On Mozart bar 14 the candidate omits two stems and the assembler assumes a triplet. Neither change establishes the correct reading. The 0.80 threshold only illustrates the comparison view. The joined design proposes the bar crop of `03-engine.md` for a bar re-read; the stricter threshold was not measured on the 280-bar sample. The comparison offers “Keep before” even when a check disappears. Other bars in the excerpt can return identical readings.
 
 ## Visual checks
 
@@ -83,7 +83,7 @@ The browser checks exercised stepping, doubtful navigation, check/reopen, changi
 
 ## First release and decisions
 
-My reading. Ship selection, bar stepping, next doubtful, a named mark or note-value correction, bar engraving, check/reopen and Undo together. That is enough to find a wrong event and verify its repair without leaving the score. Follow with drawn marks, shared barline handles and cancellable, scoped re-read proposals. An exact boundary can move ownership on both sides. A candidate read needs protection for hand edits and a way to discard it before committing.
+My reading. Ship selection, bar stepping, next doubtful, a named mark or note-value correction, bar engraving, check/reopen and Undo together. That is enough to find a wrong event and verify its repair without leaving the score. The joined first version (`README.md`) also takes drawn marks and shared barline handles, because both reuse existing service calls without the reader. Follow with cancellable, scoped re-read proposals. An exact boundary can move ownership on both sides. A candidate read needs protection for hand edits and a way to discard it before committing.
 
 The service currently commits a whole-staff re-read. Its public call accepts staff IDs and a replacement policy. It lacks per-request sensitivity, preview and cell-only acceptance. `pipeline.edit.reread_staff` already preserves person marks and suppressions by default. Per-mark scores exist today. A probability-ranked picker would need additional model output. The static mockup exercises drafts, checks and precomputed comparisons in memory. It does not write an edit record. Its progress delay illustrates the pending state.
 
@@ -93,4 +93,4 @@ Not tested. Dense orchestral pages, native Mac window controls, Retina scaling, 
 |---|---|---|
 | What does Checked cover? | The named staff in this bar. Move to the next part explicitly. | A separate “Check all parts in bar” command after the whole column has been reviewed. |
 | Where should stepping go next? | Stay with one part across systems. This preserves melodic and rhythmic context. | Visit every part top to bottom before moving to the next bar. |
-| When should a re-read replace the current reading? | Require “Use after”. The stricter Haydn candidate loses a printed dot. | Apply immediately and rely on Undo. |
+| When should a re-read replace the current reading? | Require “Use re-read”. The stricter Haydn candidate loses a printed dot. | Apply immediately and rely on Undo. |

@@ -170,7 +170,7 @@ For a first matcher, use these deliberately conservative rules. Thresholds are p
 4. An edited note follows its unique head, even in a chord. An event follows the same set of mapped heads, or one rest mark. Shared beams alone cannot identify it. Require a compatible cell or unique declared descendant and matching event kind. If two unisons have no distinct heads, ask. For a manual event without ink, store its explicit cell, voice, onset and neighbours. After its parent changes, require confirmation before reattachment.
 5. Compose edits on distinct fields. A unique match with a different model value keeps the user's locked field. A tombstone consumes its matched detection, including the original family of a relabelled mark. A pure user addition has no original detection. Keep it if its parent survives. If new ink could duplicate it, present the two candidates before publishing. Missing evidence for a deleted mark leaves its tombstone dormant for a future read. A missing parent, incompatible kind, competing ownership or broken tie/tuplet opens a conflict.
 
-For “re-read this bar”, select a cell, or explicitly select all its staves for an ensemble bar. Run the existing whole-staff reader once per distinct affected staff. Keep new marks whose canonical anchors fall inside the requested cell's half-open interval. Replace only old model observations owned there. A curve anchored outside stays outside even if its tail crosses the border. Recompute relationships and flags on both sides. A staff-line change invalidates the whole staff strip and therefore needs a staff-wide re-read. See `pipeline/read.py:detect_staves`, `reader/predict.py:read_page` and `formats/geometry.py:anchor`.
+For “re-read this bar”, select a cell, or explicitly select all its staves for an ensemble bar. After a staff-line change, run the existing whole-staff reader once per distinct affected staff. On unchanged lines and settings that read returns the same marks (0 of 280 wrong bars changed, `03-engine.md`), so the bar alternative there is the cropped read of `03-engine.md`. Keep new marks whose canonical anchors fall inside the requested cell's half-open interval. Replace only old model observations owned there. A curve anchored outside stays outside even if its tail crosses the border. Recompute relationships and flags on both sides. A staff-line change invalidates the whole staff strip and therefore needs a staff-wide re-read. See `pipeline/read.py:detect_staves`, `reader/predict.py:read_page` and `formats/geometry.py:anchor`.
 
 If an out-of-scope correction depends on changed ink, include it in reconciliation even though its observation stays fixed.
 
@@ -178,7 +178,7 @@ The proposed bar cost is the strip reads plus reconciliation and downstream comp
 
 ### What the musician sees
 
-A re-read is a candidate snapshot against an exact revision. Publish immediately when all anchors resolve. Otherwise retain the current accepted reading and show the proposed changes together. For “Which note keeps C♯7?” highlight the old head and candidate heads, show both spellings, and allow audition or engraving comparison. Offer “Attach to this note”, “Keep as a manual note”, “Use new reading”, and “Cancel re-read” where applicable. A manual note needs a chosen cell and position in time. Keep that event separate from detector marks.
+A re-read is a candidate snapshot against an exact revision. Publish immediately when all anchors resolve. Otherwise retain the current accepted reading and show the proposed changes together. For “Which note keeps C♯7?” highlight the old head and candidate heads, show both spellings, and allow audition or engraving comparison. Offer “Attach to this note”, “Keep as a manual note”, “Use re-read”, and “Keep current” where applicable. A manual note needs a chosen cell and position in time. Keep that event separate from detector marks.
 
 ```json
 {"id":"F1","base_revision":42,"candidate":"S43","op_ref":["T42",0],
@@ -186,7 +186,7 @@ A re-read is a candidate snapshot against an exact revision. Publish immediately
  "state":"pending","region":{"page":"Pg1","cell":"C7"}}
 ```
 
-Resolution records name the conflict, choice and selected target. “Use new reading” explicitly releases the affected field or deletion. Resetting an entire bar lists how many corrections will be released. A failed re-read leaves the committed bytes and history head intact. Committing the re-read and its resolutions is one undo step. Cancelling leaves the current score intact. Pending previews survive reopen, tied to their base revision. A different published revision expires the preview. Export uses the last committed revision and identifies it when a preview is pending.
+Resolution records name the conflict, choice and selected target. “Use re-read” explicitly releases the affected field or deletion. Resetting an entire bar lists how many corrections will be released. A failed re-read leaves the committed bytes and history head intact. Committing the re-read and its resolutions is one undo step. Cancelling leaves the current score intact. Pending previews survive reopen, tied to their base revision. A different published revision expires the preview. Export uses the last committed revision and identifies it when a preview is pending.
 
 Keep conflicting proposals in the project layer. Passing unresolved alternative marks to assembly would count both as ink. Freezing the entire cell would protect its old pitch but also freeze unrelated bad rhythm. Both approaches fail on the measured example.
 
@@ -201,12 +201,12 @@ Use the same object index for every selectable or derived object. Include pages,
  "derived_from":["L1","C7"],"review":null}
 ```
 
-Store author (`model`, `rule`, `user`, `generator` or `unknown`) separately from cause (`initial`, `reread`, `edit` or `migration`). Each run names its parent snapshot, model manifest hashes or rule version, page, requested scope, settings and stage. Fields inherit their observation's author unless overridden. A rule-derived note records its head and event inputs. A user correction downstream never paints those inputs as human-drawn. Highlight user edits first, new re-read observations second, then initial readings. Expose field authorship and original model confidence on inspection. Use labels or outlines in both colour schemes. A separate checkmark means verified. Never assign a human edit a probability.
+Store author (`model`, `rule`, `user`, `generator` or `unknown`) separately from cause (`initial`, `reread`, `edit` or `migration`). Each run names its parent snapshot, model manifest hashes or rule version, page, requested scope, settings and stage. Fields inherit their observation's author unless overridden. A rule-derived note records its head and event inputs. A user correction downstream never paints those inputs as human-drawn. Show user edits in the user-edit colour and model marks in the model colour of `04-visual.md`. New re-read observations get no colour of their own: they appear only in the Before/After comparison, and once applied they are model marks. Expose field authorship and original model confidence on inspection. Use labels or outlines in both colour schemes. A separate checkmark means verified. Never assign a human edit a probability.
 
-Review is an explicit statement about a layer and region at a particular content digest. Here a musician checked the music of one cell. This verifies no layout or symbol labels.
+Review is an explicit statement about a layer and region at a particular content digest. Here a musician checked the notes layer of one cell (pitches, rhythm and sounding ties, the "Notes and timing" goal of `01-flow.md`). The other layers are `notation` (printed signs) and `labels` (mark boxes and classes). This verifies no layout or symbol labels.
 
 ```json
-{"op":"review.set","target":"C7","value":{"layer":"music","coverage":"whole_cell",
+{"op":"review.set","target":"C7","value":{"layer":"notes","coverage":"whole_cell",
  "digest":"b138069dbe383344b0a8522e93f1117f5c99cf6f5271e4114ee1fb1f22e88a99","verified":true}}
 ```
 
@@ -268,7 +268,7 @@ In 0.1.3, the app library stores document name, creation time, page count and so
 | Implementation order | Owner and contract |
 |---|---|
 | 1. Read and save an old project | Format owner specifies project/log v2, command, anchors, object index, revisions, reviews and per-file compatibility. Service owner implements migration, atomic snapshots, validation and history. App library owner handles document IDs, copies and reopen. Stage v1 stays usable. |
-| 2. First release worth shipping | App and engine owners ship bar navigation, add/delete/reclassify/move/resize marks, and dragging shared bar boundaries. Permit a limited bar re-read with preview, undo, autosave and export. Use existing whole-page assembly. Reader owner exposes scoped *output* and run identity. Preserve original evidence and surface ambiguous matches. Imported cell overrides require protection from the first release. |
+| 2. First release worth shipping | App and engine owners ship bar navigation, note and rest edits, add/delete/reclassify/move/resize marks, and dragging shared bar boundaries, with undo, autosave and export. No re-read runs in this release (joined decision, `README.md`), so mark IDs stay stable and an event correction can key on its head mark ID. Use existing whole-page assembly. Imported cell overrides require protection from the first release. The bar re-read with preview, the anchor matcher and scoped reader output come in the next step. |
 | 3. Complete layout and event correction | Layout owner defines authoritative lines, exact manual fits, split/merge lineage and unprinted boundaries. Format owner versions layout as needed. Symbols keep v1 geometry until extra evidence is required. Assembly and checks owners add ordered stable source links, scheduling constraints, grouped tuplets and note-to-note ties to events v2. Text owner implements transcription writes. App consumes review/conflict records for all levels. |
 | 4. Musical state through export | Stitch owner adds scoped state/part-map overrides and stable score-bar/part identities. Format owner specifies score v2 with written rhythm, explicit ties, tuplet groups, repeat counts and ending references. Writer owner carries these to MusicXML. Renderer reads the same effective score. Evaluation owner compares voice, tie endpoints, tuplet spelling and repeats in exported fixtures. |
 | 5. Consented data export | Dataset owner defines approved-work intake, layer completeness, masks, split and consent receipts in the separate export schema. Format owner reviews training conversions. Model owners test reader and layout loaders. Raw layout-box evidence also needs a detector-output sidecar if exact detector labels are wanted. Ranked alternatives require inference changes and an evidence format with top classes, scores and vocabulary identity. Defer them until available. |
@@ -291,7 +291,7 @@ In 0.1.3, the app library stores document name, creation time, page count and so
 
 ### Owner decisions
 
-My reading. Ship horizontal redraw across the system by default. The alternative is a one-staff default with an explicit “all staves” modifier. The former keeps ensemble bars aligned; the latter favours independent barlines.
+My reading. Ship horizontal redraw across the system by default, with Option-drag for one staff. This is the joined decision in `README.md`. The alternative is a one-staff default with an explicit “all staves” modifier. The former keeps ensemble bars aligned; the latter favours independent barlines.
 
 Ship bar re-read with the existing reader settings first. A “try a more sensitive reading” action would need recorded threshold settings and a comparison preview. Matching tolerances and the additional review burden still need measurement on eligible pages.
 
