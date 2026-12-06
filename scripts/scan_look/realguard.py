@@ -8,8 +8,8 @@ of another work, any image path outside that work's validation folder, and any L
 whose work in `works.tsv` is not the same allowed work stops it with `SealedAccess`. The page's
 MusicXML (`xml`) is the one its LEGATO index entry names, also inside `legato_quartets/pages`.
 
-`read_real(path, pages, reader)` rejects links and opens the path only if it
-is one of the manifest's files. `check_render(path, root)` admits only PNGs inside the
+`read_real(path, pages, reader)` rejects links and opens the path only if it is one of the
+manifest's files (images and MusicXML). `check_render(path, root)` admits only PNGs inside the
 derived render folder. `check_cache(keys, pages)` rejects a measurement cache that names any
 real file outside the manifest. None of these is an `assert`, so `python -O` keeps them.
 """
@@ -111,9 +111,10 @@ def allowed_images(pages: dict[tuple[str, int], RealPage]) -> set[Path]:
 
 
 def read_real(path, pages, reader):
-    """Open one full or low-resolution validation image."""
+    """Open one full or low-resolution validation image, or a validation page's MusicXML."""
     resolved = Path(path).absolute()
-    if resolved not in allowed_images(pages):
+    xmls = {p.xml for p in pages.values() if p.xml is not None}
+    if resolved not in allowed_images(pages) | xmls:
         raise SealedAccess(f"{path} is not a validation page in the manifest")
     return reader(str(pinned(resolved)))
 

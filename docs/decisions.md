@@ -89,3 +89,9 @@ The owner asked to write these down and to discuss them later ("this is a decisi
 - The tie-or-slur rule in the score step. Reason: 327 part-bars differ only in a tie; the stitcher decides tie against slur with its own thresholds and overrules assembly.
 - The sealed test works, opened once, for an honest number. Reason: all real-scan numbers so far come from the two validation works (Haydn Op. 76 No. 2, Dvořák Op. 51), which were also used to fit the damage and the assembly rules.
 - Smaller open points: the GitHub setting that lets the workflow create release pages (Settings > Actions > General > Workflow permissions); the PyMuPDF licence (AGPL) if the app is ever distributed; whether the correction mode comes back into the app.
+
+## 2026-12-06: sealed-work guard and the pilot folders
+
+The owner decided: the sealed-work guard (`scripts/scan_look/realguard.py`) may also open the MusicXML of the pages of the two validation works (the files the manifest names, nothing else). The sealed test works stay closed as before. This lets the end-to-end comparison on the real validation pages run.
+
+The owner decided: the two pilot folders `tmp/v3/gen-orch/pilot-01` and `pilot-02`, which hold six sealed orchestral movements, are not deleted. They stay out of training, evaluation and inspection.

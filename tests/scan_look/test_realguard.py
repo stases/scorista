@@ -50,7 +50,14 @@ def make_data(root: Path, extra_row=None, legato_work=None, image_override=None)
         (leg / f"pages/{i:06d}").mkdir(parents=True, exist_ok=True)
         if imslp in realguard.ALLOWED:
             Image.new("L", (10, 8), 255).save(leg / f"pages/{i:06d}/image_imslp.png")
-        entries.append({"filename": r[2], "image_imslp": f"pages/{i:06d}/image_imslp.png"})
+            (leg / f"pages/{i:06d}/score.musicxml").write_text("<score-partwise/>")
+        entries.append(
+            {
+                "filename": r[2],
+                "image_imslp": f"pages/{i:06d}/image_imslp.png",
+                "musicxml": f"pages/{i:06d}/score.musicxml",
+            }
+        )
     (leg / "works.tsv").write_text("\n".join(works) + "\n")
     (leg / "pages.jsonl").write_text("".join(json.dumps(e) + "\n" for e in entries))
     return root
@@ -63,6 +70,7 @@ def test_manifest_and_reads(tmp_path):
     p = pages[("Haydn_Op76No2", 1)]
     assert realguard.read_real(p.full, pages, lambda q: Path(q).name) == "page-001.png"
     assert realguard.read_real(p.low, pages, lambda q: Path(q).name) == "image_imslp.png"
+    assert realguard.read_real(p.xml, pages, lambda q: Path(q).name) == "score.musicxml"
 
 
 def test_sealed_row_in_pages_tsv_stops_the_manifest(tmp_path):
