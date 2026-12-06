@@ -95,3 +95,9 @@ The owner asked to write these down and to discuss them later ("this is a decisi
 The owner decided: the sealed-work guard (`scripts/scan_look/realguard.py`) may also open the MusicXML of the pages of the two validation works (the files the manifest names, nothing else). The sealed test works stay closed as before. This lets the end-to-end comparison on the real validation pages run.
 
 The owner decided: the two pilot folders `tmp/v3/gen-orch/pilot-01` and `pilot-02`, which hold six sealed orchestral movements, are not deleted. They stay out of training, evaluation and inspection.
+
+## 2026-12-06, evening: the night's work
+
+The owner decided: if the visual inspection of the training strips finds a label error with a clear cause, it is fixed with a test and reader run 3 starts without a further question. The run waits for him if an error has no clear cause, touches more than about one strip in twenty, or if a kind of score fails its audit after the full render.
+
+He asked for a study of a second layout run with more music, with the bars as the measure, and for an in-depth design of a correcting editor for the next app version (select a bar, go bar by bar, change or draw marks, redraw bar boxes, ask for a re-read of a bar). The design is a document and a mockup; nothing of it is built before he has seen it. Side work on its own branches: better automatic marks for doubtful bars, instrument names for the parts, a study of the tie-or-slur rule.
