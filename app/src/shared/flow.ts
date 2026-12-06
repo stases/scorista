@@ -215,14 +215,11 @@ export function scanColumns(layout: Layout): Column[][] {
   return out;
 }
 
-/**
- * The kinds of flags (scorista.checks) the preview tints and counts as "to check": those that say the bar's rhythm does
- * not work. A bar with too much or too little time, voices that overlap, or no notes and rests at all (`empty` is never
- * a whole-bar rest, which has its rest). The other kinds (low_score, unattached, repaired, ambiguous, position, no_stem,
- * no_head, unknown) depend on the models' scores and on how marks attach; they fire on many bars that are read right,
- * and stay for the editor.
- */
-export const CHECK_KINDS: ReadonlySet<string> = new Set(['bar_duration', 'overlap', 'empty']);
+/** Cell findings shown as “to check” in the preview. Calibrated on quartets (docs/editor/flags.md). */
+export const CHECK_KINDS: ReadonlySet<string> = new Set([
+  'bar_duration', 'overlap', 'empty', 'repaired', 'no_head', 'no_stem',
+  'staff_onset', 'unused_note_mark', 'weak_notehead', 'weak_beam',
+]);
 
 /**
  * The parts to check, when the stitcher could not tell which instrument each staff is on some systems (score flags of

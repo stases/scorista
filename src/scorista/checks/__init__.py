@@ -15,7 +15,11 @@ from scorista.assemble import read_page
 from scorista.assemble.page import bars
 from scorista.formats.schema import family
 
+from .rhythm import staff_onsets
+
 LOW_SCORE = 0.5
+# Preview operating point measured on quartet pages (docs/editor/flags.md).
+REVIEW_SCORES = {"notehead": 0.50, "beam": 0.35}
 # families whose marks must be part of an event, a sign or a span
 ATTACHED = (
     "notehead",
@@ -50,6 +54,10 @@ KIND_ORDER = (
     "unknown",
     "low_score",
     "empty",
+    "staff_onset",
+    "unused_note_mark",
+    "weak_notehead",
+    "weak_beam",
 )
 
 
@@ -59,7 +67,8 @@ def flags(layout: dict, symbols: dict, events: dict) -> list:
     none), position (a notehead between line and space), unattached, ambiguous, repaired (a
     reading chosen because it makes the bar add up), unknown, low_score, empty; and layout (a
     system the page reader doubts: its `flags`, on the first cell of its top staff; and the
-    page's `flags`, without a cell)."""
+    page's `flags`, without a cell). The preview also uses staff_onset, unused_note_mark,
+    weak_notehead and weak_beam (docs/editor/flags.md)."""
     page = read_page(layout, symbols)
     out = []
     firsts = {}
@@ -145,12 +154,30 @@ def flags(layout: dict, symbols: dict, events: dict) -> list:
             continue  # courtesy signs after the last barline
         why = loose.get(m["id"], f"a {m['cls']} mark that no note, rest or sign uses")
         out.append(_flag(m["cell"], "unattached", [m["id"]], why))
+        if m["cell"] is not None and family(m["cls"]) in ("accidental", "stem"):
+            out.append(_flag(m["cell"], "unused_note_mark", [m["id"]], why))
     for cid, r in page.readings.items():
         for kind, marks, text in r.doubts + r.timing:
             out.append(_flag(cid, kind, list(marks), text))
     copies = {i for r in page.readings.values() for i in r.copies}
     for m in symbols["marks"]:
         score = m.get("score")
+        fam = family(m["cls"])
+        if (
+            m["cell"] is not None
+            and score is not None
+            and fam in REVIEW_SCORES
+            and score <= REVIEW_SCORES[fam]
+            and m["id"] not in copies
+        ):
+            out.append(
+                _flag(
+                    m["cell"],
+                    "weak_" + fam,
+                    [m["id"]],
+                    f"The reader scored this {fam} {score:.2f}.",
+                )
+            )
         if (
             score is not None
             and score < LOW_SCORE
@@ -165,6 +192,7 @@ def flags(layout: dict, symbols: dict, events: dict) -> list:
                     f"the reader is unsure of this {m['cls']} ({score:.2f})",
                 )
             )
+    out.extend(staff_onsets(layout, events, {m["id"]: m for m in symbols["marks"]}))
     order = {c["id"]: k for k, c in enumerate(layout["cells"])}
     out.sort(key=lambda f: (order.get(f["cell"], -1), KIND_ORDER.index(f["kind"])))
     return out

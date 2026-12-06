@@ -1055,3 +1055,53 @@ def test_the_same_curve_over_portato_or_over_a_note_between_is_a_slur():
     b = c.note(300, 0, stem="down")
     _scan_tie(c, a, b)
     assert [r[6] for r in _events(c)] == [[False], [False], [False]]
+
+
+def test_review_score_boundaries_and_discarded_duplicate():
+    c = Cell()
+    c.note(200, 0, score=0.91)
+    duplicate = dict(c.marks[0], id="mCopy", score=0.2)
+    c.marks.append(duplicate)
+    c.note(400, 0, score=0.50)
+    c.note(600, 0, score=0.5001)
+    c.stray("beam", 700)
+    c.marks[-1].update(score=0.35, by="model")
+    c.stray("beam", 800)
+    c.marks[-1].update(score=0.3501, by="model")
+    fl = _flags(c)
+    assert [f["marks"] for f in fl if f["kind"] == "weak_notehead"] == [
+        [next(m["id"] for m in c.marks if m["score"] == 0.50)]
+    ]
+    assert [f["marks"] for f in fl if f["kind"] == "weak_beam"] == [[c.marks[-2]["id"]]]
+
+
+def test_unused_note_mark_keeps_legacy_reason_and_links_only_stems_and_accidentals():
+    c = Cell()
+    c.note(200, 0)
+    for k, x in (("accidental", 350), ("stem", 500), ("dot", 750)):
+        c.stray(k, x)
+    findings = _flags(c)
+    review = {f["marks"][0] for f in findings if f["kind"] == "unused_note_mark"}
+    old = {f["marks"][0] for f in findings if f["kind"] == "unattached"}
+    assert review == {c.marks[-3]["id"], c.marks[-2]["id"]}
+    assert review < old
+
+
+def test_other_staves_read_the_same_printed_column_at_another_onset():
+    c = Cell(staves=3)
+    for k in range(3):
+        c.on(k)
+        c.note(200, 0)
+        c.note(400, 0)
+    layout, symbols = c.layout(), c.symbols()
+    events = assemble_page(layout, symbols)
+    edited = events["cells"][0]["events"][1]
+    edited["onset"] = "1/8"
+    reason = "staff_onset"
+    fl = [f for f in _flags(c, events) if f["kind"] == reason]
+    assert [(f["cell"], f["marks"]) for f in fl] == [("c1", [edited["notes"][0]["head"]])]
+    # One agreeing peer suffices to make the attribution ambiguous.
+    events["cells"][2]["events"][1]["onset"] = "1/8"
+    assert [f["cell"] for f in _flags(c, events) if f["kind"] == reason] == ["c2"]
+    edited["grace"] = True
+    assert reason not in _kinds(c, events)

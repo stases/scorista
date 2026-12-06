@@ -6,7 +6,8 @@ import type { Flag } from '../../shared/stage';
 const KINDS: Record<string, string> = {
   bar_duration: 'Duration', empty: 'Empty bar', low_score: 'Low score', overlap: 'Overlap', no_stem: 'No stem',
   no_head: 'No notehead', position: 'Between line and space', unattached: 'Unused mark', ambiguous: 'Ambiguous',
-  repaired: 'Repaired', unknown: 'Unknown mark',
+  staff_onset: 'Beat across staves', unused_note_mark: 'Unused stem or accidental',
+  weak_notehead: 'Uncertain notehead', weak_beam: 'Uncertain beam', repaired: 'Repaired', unknown: 'Unknown mark',
 };
 
 export function flagLabel(f: Flag): string {

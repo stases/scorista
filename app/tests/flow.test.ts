@@ -117,10 +117,12 @@ describe('bars of the scan and of the engraving', () => {
     expect(plainError('no page could be read: RuntimeError: x')).toBe('No page of this file could be read.');
   });
 
-  it('marks to check only the kinds that say the rhythm does not work', () => {
+  it('counts each preview finding once per cell and leaves other findings in the editor', () => {
     const flag = (cell: string, kind: string) => ({ cell, kind, marks: [], text: '' });
     expect([...cellsToCheck([flag('c1', 'bar_duration'), flag('c2', 'overlap'), flag('c3', 'empty'), flag('c4', 'low_score'),
-      flag('c5', 'unattached'), flag('c6', 'no_stem'), flag('c7', 'position')])]).toEqual(['c1', 'c2', 'c3']);
+      flag('c5', 'unattached'), flag('c6', 'no_stem'), flag('c7', 'position'), flag('c6', 'no_head'),
+      flag('c8', 'repaired'), flag('c9', 'staff_onset'), flag('c10', 'unused_note_mark'),
+      flag('c11', 'weak_notehead'), flag('c12', 'weak_beam')])]).toEqual(['c1', 'c2', 'c3', 'c6', 'c8', 'c9', 'c10', 'c11', 'c12']);
   });
 
   it('lets a multi-bar rest stand for its bars', () => {
