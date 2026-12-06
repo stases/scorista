@@ -1,12 +1,13 @@
 """Rendering helpers: serif font probe, page size, .mxl input, pixel-check side effects."""
 
+import json
 import zipfile
 from pathlib import Path
 
 import numpy as np
 import pytest
 
-from scorista.generator import pixelcheck, render, svglabels
+from scorista.generator import pagesettings, pixelcheck, render, source, svglabels, write
 from scorista.generator.svglabels import Label
 
 DATA = Path(__file__).parents[1] / "data"
@@ -151,3 +152,63 @@ def test_unset_string_that_draws_on_the_page_raises(tmp_path):
     svg = svg.replace('class="dir">', 'class="dir" transform="translate(2147483000, 0)">', 1)
     with pytest.raises(ValueError, match="unset position .*tranquillo.* draw on the page"):
         svglabels.parse_page(svg, zoom)
+
+
+@pytest.fixture
+def tempo_score(tmp_path):
+    xml = MUSICXML.replace(
+        "<note>",
+        '<direction placement="above"><direction-type><metronome parentheses="yes">'
+        "<beat-unit>quarter</beat-unit><per-minute>108</per-minute>"
+        "</metronome></direction-type></direction>"
+        '<direction placement="below"><direction-type><dynamics>'
+        "<other-dynamics>sfz dolce</other-dynamics></dynamics></direction-type></direction><note>",
+    )
+    path = tmp_path / "tempo.musicxml"
+    path.write_text(xml)
+    return source.prepare(path, tmp_path / "source.mei")
+
+
+@pytest.mark.parametrize(
+    ("font", "face"),
+    [("Leipzig", None), ("Bravura", "C059"), ("Gootville", "P052"), ("Leland", "URW Bookman")],
+)
+def test_music_text_ink_and_box(tempo_score, font, face):
+    settings = {**pagesettings.DEFAULT, "font": font}
+    if face:
+        settings["engraving"] = {**pagesettings.sample(1)["engraving"], "text_face": face}
+    r = pagesettings.render_page(tempo_score, settings, 1)
+    page = svglabels.parse_page(r.svg, r.zoom)
+    ink = np.asarray(render.rasterise(page.svg(), r.zoom).convert("L")) < 128
+    # Colour only the music spans. Parentheses, digits and staff lines cannot pass this check.
+    for char, colour in [("\ueca5", "red"), ("\ue539", "blue")]:
+        (span,) = [e for e in page.tree.iter("{*}tspan") if e.text == char]
+        span.set("fill", colour)
+    rgb = np.asarray(render.rasterise(page.svg(), r.zoom))
+    for char, channel in [("\ueca5", 0), ("\ue539", 2)]:
+        ys, xs = np.nonzero((rgb[:, :, channel] == 255) & (rgb[:, :, 1] < 128))
+        assert len(xs) > 20, (font, face, char)
+        assert ink[ys, xs].all()
+        (box,) = [t.box for t in page.texts if char in t.text]
+        assert box[0] - 1 <= xs.min() <= xs.max() <= box[2]
+        assert box[1] - 1 <= ys.min() <= ys.max() <= box[3]
+
+
+def test_unmarked_music_text_has_ink(tmp_path):
+    # Some MusicXML words contain a literal SMuFL sign, with no music font on the tspan.
+    svg, zoom = _direction_page(tmp_path, "<words>\ue260</words>")
+    page = svglabels.parse_page(svg, zoom)
+    (span,) = [e for e in page.tree.iter("{*}tspan") if e.text == "\ue260"]
+    assert span.get("font-family") is None
+    (box,) = [t.box for t in page.texts if t.text == "\ue260"]
+    assert render.rasterise(page.svg(), zoom).crop(box).convert("L").getextrema()[0] < 128
+
+
+def test_music_text_transcription(tempo_score, tmp_path):
+    out = tmp_path / "render"
+    summary = write.write_score(tempo_score, out, {**pagesettings.DEFAULT, "seed": 1}, None)
+    blocks = json.loads((out / "pages/0001/text.json").read_text())["blocks"]
+    strings = {b["role"]: b["string"] for b in blocks}
+    assert strings["tempo"].replace(" ", "") == "(\ueca5=108)"
+    assert strings["dynamic"] == "sfz dolce"
+    assert "music-font character in a text, not drawn" not in summary["exceptions"]

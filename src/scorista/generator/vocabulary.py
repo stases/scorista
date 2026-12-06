@@ -141,10 +141,16 @@ def glyph_class(code: str, small: bool, where: str) -> str:
     return GLYPHS[code] + (".small" if small else "")
 
 
-def text(string: str) -> tuple[str, int]:
-    """A drawn string, whitespace normalised, without its music-font characters (Unicode
-    private use area), and how many it had. Verovio writes a dynamic inside a text ("p dolce")
-    or the note of a metronome mark as a character of the music font; the rasteriser has no
-    SMuFL text font, so those characters are not drawn and are not in the string either."""
-    kept = [ch for ch in string if not 0xE000 <= ord(ch) <= 0xF8FF]
-    return " ".join("".join(kept).split()), len(string) - len(kept)
+# SMuFL dynamics in code-point order, U+E520 (dynamicPiano) to U+E53D (dynamicRinforzando2).
+_DYNAMIC_LETTERS = dict(
+    enumerate(
+        "p m f r s z n pppppp ppppp pppp ppp pp mp mf pf ff fff ffff fffff ffffff "
+        "fp fz sf sfp sfpp sfz sfzp sffz rf rfz".split(),
+        start=0xE520,
+    )
+)
+
+
+def text(string: str) -> str:
+    """Transcribe dynamics as letters and keep other music signs in the printed text."""
+    return " ".join(string.translate(_DYNAMIC_LETTERS).split())

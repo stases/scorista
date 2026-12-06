@@ -43,12 +43,11 @@ import re
 from dataclasses import dataclass, field
 
 import numpy as np
-import resvg_py
 import svgelements
 from lxml import etree
 from PIL import Image
 
-from .render import pixel_size, resvg_fonts
+from .render import pixel_size, svg_to_bytes
 
 SVG_NS = "http://www.w3.org/2000/svg"
 XLINK = "{http://www.w3.org/1999/xlink}href"
@@ -182,7 +181,7 @@ class Page:
     tree: etree._ElementTree
     unlabelled: list = field(default_factory=list)  # drawn primitives no label owns
     texts: list = field(default_factory=list)  # TextPiece per line of text, in drawing order
-    undrawn: int = 0  # music-font characters of texts that draw nothing (no SMuFL text font)
+    undrawn: int = 0  # music characters in text elements with no measured ink
     unplaced: int = 0  # primitives Verovio left at its unset position, far off the page
 
     def svg(self) -> str:
@@ -314,9 +313,7 @@ def _alpha(mini, zoom: float, X0: int, Y0: int, Wc: int, Hc: int) -> np.ndarray:
     mini.set("width", f"{Wc}px")
     mini.set("height", f"{Hc}px")
     mini.set("viewBox", f"{X0 / zoom} {Y0 / zoom} {Wc / zoom} {Hc / zoom}")
-    png = resvg_py.svg_to_bytes(
-        svg_string=etree.tostring(mini, encoding="unicode"), **resvg_fonts()
-    )
+    png = svg_to_bytes(etree.tostring(mini, encoding="unicode"))
     return np.asarray(Image.open(io.BytesIO(bytes(png))).convert("RGBA"))[:, :, 3]
 
 
@@ -629,14 +626,12 @@ def parse_page(svg_text: str, zoom: float) -> Page:
             if local is not None:
                 box = _map_box(m, local)
         if box is None:
-            # a text of music-font characters only draws nothing: the rasteriser has no
-            # SMuFL text font (see vocabulary.text)
             string = "".join(_lines(el)).strip()
-            drawn = [c for c in string if not 0xE000 <= ord(c) <= 0xF8FF]
-            if text_only and "".join(drawn).strip():
+            ordinary = [c for c in string if not 0xE000 <= ord(c) <= 0xF8FF]
+            if text_only and "".join(ordinary).strip():
                 unlabelled.append(("text-not-measured", tag, None))
             elif text_only:
-                undrawn[0] += len(string) - len(drawn)
+                undrawn[0] += len(string) - len(ordinary)
             return
 
         parent_cls = _classes(el.getparent())
