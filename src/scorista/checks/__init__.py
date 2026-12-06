@@ -58,8 +58,8 @@ def flags(layout: dict, symbols: dict, events: dict) -> list:
     cell. Kinds: bar_duration, overlap, no_stem, no_head (a stem whose notehead end has
     none), position (a notehead between line and space), unattached, ambiguous, repaired (a
     reading chosen because it makes the bar add up), unknown, low_score, empty; and layout (a
-    system whose staves the page reader grouped against or without the layout model: system
-    `flags`, on the first cell of its top staff)."""
+    system the page reader doubts: its `flags`, on the first cell of its top staff; and the
+    page's `flags`, without a cell)."""
     page = read_page(layout, symbols)
     out = []
     firsts = {}
@@ -69,6 +69,8 @@ def flags(layout: dict, symbols: dict, events: dict) -> list:
         if s.get("flags"):
             cell = firsts.get(s["staves"][0]["id"])
             out.append(_flag(cell, "layout", [], "; ".join(s["flags"])))
+    for text in layout.get("flags", []):
+        out.append(_flag(None, "layout", [], text))
     by_cell = {c["cell"]: c for c in events["cells"]}
     ends: dict = {}
     for c in layout["cells"]:

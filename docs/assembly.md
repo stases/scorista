@@ -50,7 +50,7 @@ Each curve is attached at both ends. A tie starts at the right side of its head 
 
 | Kind | Fires when |
 |---|---|
-| `layout` | A system whose staves the page reader grouped against or without the layout model's system boxes (the system's `flags` in layout.json, docs/formats.md); on the first cell of its top staff. |
+| `layout` | What the page reader doubts about a system (the system's `flags` in layout.json, docs/formats.md: its staves, staves found or lost, its barlines and bars), on the first cell of its top staff; and about the page (the layout's `flags`), without a cell. |
 | `bar_duration` | The events of a voice end before or after the bar's length (as above, times the bars a cell stands for), a second voice runs past the bar, or a voice ends elsewhere than its marks make it end and not at the bar's end (an edit). Computed on the events given, so it also checks an edited bar. |
 | `overlap` | Two events of one voice sound at once. |
 | `no_stem` | A black or hollow notehead without a stem. |

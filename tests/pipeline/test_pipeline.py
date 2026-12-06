@@ -342,8 +342,12 @@ def test_two_systems_apart_and_one_box_over_both_is_split_with_a_flag():
     models.shift = {2: MOVE}
     layout = read_page(page, models, "synthetic/0001", 1)["layout.json"]
     assert systems_of(layout) == [2, 1]
-    assert [s["by"] for s in layout["systems"]] == ["model", "model"]
-    assert not any("flags" in s for s in layout["systems"])
+    # the only doubt: the stub's barline box on a stem of staff 0, voted out on 1 of 2 staves
+    assert [s.get("flags") for s in layout["systems"]] == [
+        [f"a barline at x {FALSE_STEM + 1} is seen on 1 of 2 staves only; not used"],
+        None,
+    ]
+    assert layout["systems"][1]["by"] == "model"
 
     models = SystemBoxes([(0, 2)], brackets=[(0, 1)])
     models.shift = {2: MOVE}

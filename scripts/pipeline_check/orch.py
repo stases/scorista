@@ -238,6 +238,72 @@ def write_variant(write, mei, out, settings, name, variant, pages, preset) -> di
                 return {"error": "every page left out", "left_out": left_out}
 
 
+def aligned(args) -> None:
+    """The owner's page with the bars of both systems aligned: page 2 of the clean A4 render of
+    `mozart_like11` with its first system copied over its second (the same music, so every
+    barline at the same x), with (`mozart_like11_aligned`) and without
+    (`mozart_like11_aligned_nodiv`) the two slanted divider strokes drawn into the image at both
+    margins of the gap. Only page.png, page.json and layout.json (truth: system 1 and its copy)
+    are written: a layout test, no notes."""
+    import copy
+
+    import numpy as np
+    from PIL import Image
+
+    from scorista import formats
+    from scorista.formats import geometry as geo
+
+    src = args.data / "a4" / "mozart_like11" / "clean"
+    page = src / "pages" / "0002"
+    truth = formats.load(page / "layout.json")
+    a = np.asarray(Image.open(page / "page.png").convert("L")).copy()
+    one, two = truth["systems"]
+    s = one["staves"][0]["staff_space"]
+
+    def span(system):
+        x = geo.staff_x_range(system["staves"][0])[0]
+        return (
+            round(geo.line_y(system["staves"][0]["lines"][0], x) - 5 * s),
+            round(geo.line_y(system["staves"][-1]["lines"][4], x) + 5 * s),
+        )
+
+    (a0, a1), (b0, _) = span(one), span(two)
+    dy = b0 - a0
+    a[b0:] = 255
+    a[b0 : b0 + (a1 - a0)] = a[a0:a1]
+    new = copy.deepcopy(one)
+    ids = {}
+    for st in new["staves"]:
+        ids[st["id"]] = st["id"] + "c"
+        st["id"] = ids[st["id"]]
+        st["lines"] = [[[x, y + dy] for x, y in line] for line in st["lines"]]
+    truth["systems"][1] = {**new, "id": two["id"], "barlines": [], "groups": []}
+    truth["cells"] = [c for c in truth["cells"] if c["staff"] in ids] + [
+        {**c, "id": c["id"] + "c", "staff": ids[c["staff"]]}
+        for c in truth["cells"]
+        if c["staff"] in ids
+    ]
+    xa, xb = geo.staff_x_range(one["staves"][0])
+    gap = (span(one)[1] - 5 * s + b0 + 5 * s) / 2  # middle of the gap between the systems
+    for name, strokes in (("mozart_like11_aligned", True), ("mozart_like11_aligned_nodiv", False)):
+        b = a.copy()
+        if strokes:  # two parallel strokes rising to the right, 2.5 spaces long, at both ends
+            for x0 in (xa - 1.5 * s, xb - 2.0 * s):
+                for d in (-0.5 * s, 0.5 * s):
+                    for t in np.linspace(0, 1, 200):
+                        x, y = x0 + 2.5 * s * t, gap + d + 0.6 * s - 1.2 * s * t
+                        b[round(y - 0.2 * s) : round(y + 0.2 * s) + 1, round(x)] = 0
+        out = args.data / "a4" / name / "clean"
+        folder = out / "pages" / "0002"
+        folder.mkdir(parents=True, exist_ok=True)
+        Image.fromarray(b).save(folder / "page.png")
+        page_json = formats.load(page / "page.json")
+        formats.dump({**page_json, "id": f"{name}/clean/0002"}, folder / "page.json")
+        (folder / "layout.json").write_text(json.dumps(truth) + "\n")
+        (out / "score.json").write_text((src / "score.json").read_text())
+        print(folder, flush=True)
+
+
 def page_folders(data: Path):
     """(set, score, variant, page folder) of every rendered page."""
     for set_dir in sorted(p for p in data.iterdir() if p.is_dir()):
@@ -277,9 +343,9 @@ def read(args) -> None:
         calls.append({"staff_space": space, "seconds": round(time.time() - t, 2)})
         return boxes, space
 
-    def building(ink, boxes, page_id, producer, space):
+    def building(ink, boxes, page_id, producer, space, *rest):
         used.update(staff_space=space, boxes=boxes)
-        return build(ink, boxes, page_id, producer, space)
+        return build(ink, boxes, page_id, producer, space, *rest)
 
     models.detect_layout = recording
     reader.build_layout = building
@@ -298,12 +364,13 @@ def read(args) -> None:
         for fname, obj in files.items():
             formats.dump(obj, out / fname)
         (out / "boxes.json").write_text(json.dumps({**used, "calls": calls}) + "\n")
-        truth = [formats.load(page / f) for f in ("layout.json", "symbols.json", "events.json")]
-        for label, args_ in (
-            ("page", (files["layout.json"], files["symbols.json"])),
-            ("truth", truth),
-        ):
+        for label in ("page", "truth"):
             try:
+                if label == "page":
+                    args_ = (files["layout.json"], files["symbols.json"])
+                else:  # a layout test page has no symbols and events: an error, recorded
+                    args_ = [formats.load(page / f) for f in ("layout.json", "symbols.json")]
+                    args_.append(formats.load(page / "events.json"))
                 score_json, xml = downstream(*args_)
                 (out / f"{label}.score.json").write_text(json.dumps(score_json) + "\n")
             except Exception as e:
@@ -325,15 +392,22 @@ def staff_mid(st) -> float:
 
 def compare_layouts(truth: dict, pred: dict) -> dict:
     """Systems and staves of a predicted layout against the truth: predicted staves matched to
-    true ones by their middle line (within 1.5 staff spaces)."""
+    true ones one to one, nearest middle lines first (within 1.5 staff spaces)."""
     t_staves = [(si, st) for si, s in enumerate(truth["systems"]) for st in s["staves"]]
     p_staves = [(si, st) for si, s in enumerate(pred["systems"]) for st in s["staves"]]
-    match = {}  # predicted staff id -> (true system index, true staff id)
-    for _, pst in p_staves:
-        y = staff_mid(pst)
-        best = min(t_staves, key=lambda t: abs(staff_mid(t[1]) - y), default=None)
-        if best and abs(staff_mid(best[1]) - y) < 1.5 * best[1]["staff_space"]:
-            match[pst["id"]] = (best[0], best[1]["id"])
+    match = {}  # predicted staff id -> (true system index, true staff id), one to one
+    pairs = sorted(
+        (abs(staff_mid(t[1]) - staff_mid(p[1])), j, k)
+        for j, t in enumerate(t_staves)
+        for k, p in enumerate(p_staves)
+        if abs(staff_mid(t[1]) - staff_mid(p[1])) < 1.5 * t[1]["staff_space"]
+    )
+    used_t, used_p = set(), set()
+    for _, j, k in pairs:
+        if j not in used_t and k not in used_p:
+            used_t.add(j)
+            used_p.add(k)
+            match[p_staves[k][1]["id"]] = (t_staves[j][0], t_staves[j][1]["id"])
     t_parts = sorted(tuple(st["id"] for st in s["staves"]) for s in truth["systems"])
     p_parts = sorted(
         tuple(match.get(st["id"], (None, "?"))[1] for st in s["staves"]) for s in pred["systems"]
@@ -367,7 +441,7 @@ def compare_layouts(truth: dict, pred: dict) -> dict:
         "groups_found": [
             (g["kind"], len(g["staves"])) for s in pred["systems"] for g in s["groups"]
         ],
-        "flags": [f for s in pred["systems"] for f in s.get("flags", [])],
+        "flags": [f for s in pred["systems"] for f in s.get("flags", [])] + pred.get("flags", []),
     }
 
 
@@ -585,6 +659,8 @@ def main(argv=None) -> int:
     m = sub.add_parser("measure")
     m.add_argument("--data", required=True, type=Path)
     m.add_argument("--run", required=True, type=Path)
+    g = sub.add_parser("aligned")
+    g.add_argument("--data", required=True, type=Path)
     o = sub.add_parser("overlay")
     o.add_argument("--data", required=True, type=Path)
     o.add_argument("--run", required=True, type=Path)
@@ -593,7 +669,9 @@ def main(argv=None) -> int:
     o.add_argument("--tag", default="")
     o.add_argument("--max-side", type=int, default=3000)
     args = ap.parse_args(argv)
-    {"render": render, "read": read, "measure": measure, "overlay": overlay}[args.step](args)
+    {"render": render, "read": read, "measure": measure, "overlay": overlay, "aligned": aligned}[
+        args.step
+    ](args)
     return 0
 
 

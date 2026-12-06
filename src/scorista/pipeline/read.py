@@ -27,19 +27,24 @@ import numpy as np
 from PIL import Image
 
 from scorista import __version__
+from scorista.formats import geometry as geo
 from scorista.formats.schema import PAGE, SYMBOLS, VERSION, family
 from scorista.formats.validate import sort_marks
 from scorista.layout import predict as lp
 from scorista.layout.predict import NoStaffLines
 
-from .layout import STRUCTURE_SCORE, all_ids, build_layout, nms, producer
+from .layout import PIPELINE, STRUCTURE_SCORE, all_ids, build_layout, nms, producer
 from .marks import marks_from_detections, relink
 from .staves import ink_mask
 
 SECOND_PASS = 0.15  # relative staff-space error of the first pass that calls for a second
 TILE_BELOW = 8.5  # px per staff space: a page the layout model saw smaller is read in tiles
 TILE_OVERLAP = 12.0  # staff spaces shared by neighbouring tiles (a staff and its margins)
-FROM_WHOLE = ("system", "bracket", "brace")  # classes kept from the whole-page pass
+FROM_WHOLE = ("system", "bracket", "brace")  # classes kept from the whole-page pass, and text
+ROW_OVERLAP = 0.6  # two staff boxes whose heights overlap this much lie on one row
+SIGNS_SPACES = 10.0  # a stretch of signs before a repeat inside a system is at most this long
+MAX_TILES = 24  # more tiles than this are not read (a page of tiny staves); flagged instead
+SPACE_RANGE = (0.5, 2.0)  # a second pass only at a staff space within this factor of the first
 VOCABULARY = json.loads((Path(__file__).parents[1] / "reader" / "classes_v2.json").read_text())[
     "vocabulary"
 ]
@@ -92,28 +97,32 @@ def tiled_boxes(models, gray: Image.Image, space: float, whole: list[dict]) -> l
     staff space in one pass (the long-side cap of `layout.predict` on a tall page of small
     staves, such as an orchestral score on A4: whole staves are then missed). The page is cut
     into tiles that the model sees at `layout.predict.STAFF_SPACE` px per staff space within
-    its long-side cap, overlapping by TILE_OVERLAP staff spaces. Systems, brackets and braces,
-    taller than a tile, come from the whole-page pass `whole`; from the tiles come the rest. A
-    staff, bar or text box that touches an inner tile edge above or below is dropped (it lies
-    whole in the neighbouring tile), as is a bar or text box cut at the left or right; the
-    staff boxes of one staff are joined into one: pieces cut at a tile's left or right edge,
-    and the two overlapping pieces the model gives for a staff wider than any it was trained
-    on (the staves of an orchestral A4 page at 9 px per staff space are 1,700 to 2,000 px
-    wide). Barline boxes are kept whole or cut (they only propose candidates that the strokes
-    confirm). Duplicates in the overlaps are removed by NMS."""
+    its long-side cap, overlapping by TILE_OVERLAP staff spaces.
+
+    Systems, brackets, braces and text, which a tile can cut or hold only in part, come from
+    the whole-page pass `whole`; staves, bars and barlines from the tiles. A staff or bar box
+    that touches an inner tile edge above or below is dropped (it lies whole in the
+    neighbouring tile), as is a bar box cut at the left or right. The staff boxes of one staff
+    are joined into one (`joined_staves`): pieces cut at a tile's left or right edge, the two
+    overlapping pieces the model gives for a staff wider than any it was trained on (the
+    staves of an orchestral A4 page at 9 px per staff space are 1,700 to 2,000 px wide), and
+    the whole-page staff box of the same staff, which reaches its ends when only one tile saw
+    it. A whole-page staff box that no tile matches is kept: no staff the whole page shows is
+    lost between the passes. Barline boxes are kept whole or cut (they only propose candidates
+    that the strokes confirm). Duplicates in the overlaps are removed by NMS."""
     k = lp.STAFF_SPACE / space
     size = math.floor(lp.MAX_SIDE / k)  # tile side in page pixels
     overlap = math.ceil(TILE_OVERLAP * space)
     w, h = gray.size
-    out = [b for b in whole if b["cls"] in FROM_WHOLE]
+    out = [b for b in whole if b["cls"] in FROM_WHOLE or b["cls"].startswith("text_")]
     staves = []
-    for y0 in _starts(h, size, overlap):
-        for x0 in _starts(w, size, overlap):
+    for y0 in tile_starts(h, size, overlap):
+        for x0 in tile_starts(w, size, overlap):
             x1, y1 = min(w, x0 + size), min(h, y0 + size)
             tile, _ = models.detect_layout(gray.crop((x0, y0, x1, y1)), space=space)
             inner = (x0 > 0, y0 > 0, x1 < w, y1 < h)  # left, top, right, bottom are cuts
             for b in tile:
-                if b["cls"] in FROM_WHOLE:
+                if b["cls"] in FROM_WHOLE or b["cls"].startswith("text_"):
                     continue
                 box = [b["box"][0] + x0, b["box"][1] + y0, b["box"][2] + x0, b["box"][3] + y0]
                 near = (
@@ -129,14 +138,14 @@ def tiled_boxes(models, gray: Image.Image, space: float, whole: list[dict]) -> l
                     staves.append(d)
                 elif b["cls"] == "barline" or not (near[0] or near[2]):
                     out.append(d)
-    out += _joined_pieces(staves, space)
+    out += joined_staves(staves, [b for b in whole if b["cls"] == "staff"], overlap)
     kept = []
     for cls in dict.fromkeys(b["cls"] for b in out):
         kept += nms([b for b in out if b["cls"] == cls])
     return sorted(kept, key=lambda b: -b["score"])
 
 
-def _starts(n: int, size: int, overlap: int) -> list[int]:
+def tile_starts(n: int, size: int, overlap: int) -> list[int]:
     """Tile starts along a side of n pixels: tiles of `size` that overlap by `overlap`."""
     if n <= size:
         return [0]
@@ -145,30 +154,38 @@ def _starts(n: int, size: int, overlap: int) -> list[int]:
     return [round(i * step) for i in range(count)]
 
 
-def _joined_pieces(pieces: list[dict], space: float) -> list[dict]:
-    """Staff boxes of one staff joined: boxes of at least STRUCTURE_SCORE at the same height
-    (tops and bottoms within half a staff space) whose x ranges overlap become one box, with
-    the lower score; boxes below STRUCTURE_SCORE are kept as they are."""
+def _same_row(a: list, b: list) -> bool:
+    """Two staff boxes on one row: their heights overlap by at least `ROW_OVERLAP` of the
+    smaller one (a tile seam or a slant moves a piece by a few pixels)."""
+    common = min(a[3], b[3]) - max(a[1], b[1])
+    return common >= ROW_OVERLAP * min(a[3] - a[1], b[3] - b[1])
+
+
+def joined_staves(pieces: list[dict], whole: list[dict], reach: float) -> list[dict]:
+    """The tiles' staff boxes of one staff joined into one, with the lower score: boxes of at
+    least STRUCTURE_SCORE on one row (`_same_row`) whose x ranges overlap or lie at most
+    `reach` apart; then each joined box takes the x range of the whole-page staff boxes on its
+    row as well, and a whole-page box on no row of the tiles is added. Boxes below
+    STRUCTURE_SCORE are kept as they are."""
     out = [b for b in pieces if b["score"] < STRUCTURE_SCORE]
     joined: list[dict] = []
-    for b in sorted(
-        (b for b in pieces if b["score"] >= STRUCTURE_SCORE), key=lambda b: b["box"][0]
-    ):
+    strong = sorted((b for b in pieces if b["score"] >= STRUCTURE_SCORE), key=lambda b: b["box"][0])
+    for b in strong:
         for o in joined:
-            ob = o["box"]
-            same_row = abs(ob[1] - b["box"][1]) <= 0.5 * space
-            same_row &= abs(ob[3] - b["box"][3]) <= 0.5 * space
-            if same_row and b["box"][0] <= ob[2]:
-                o["box"] = [
-                    min(ob[0], b["box"][0]),
-                    min(ob[1], b["box"][1]),
-                    max(ob[2], b["box"][2]),
-                    max(ob[3], b["box"][3]),
+            if _same_row(o["box"], b["box"]) and b["box"][0] <= o["box"][2] + reach:
+                o["box"] = [min(u, v) for u, v in zip(o["box"][:2], b["box"][:2], strict=True)] + [
+                    max(u, v) for u, v in zip(o["box"][2:], b["box"][2:], strict=True)
                 ]
                 o["score"] = min(o["score"], b["score"])
                 break
         else:
             joined.append({**b, "box": list(b["box"])})
+    for d in whole:
+        rows = [o for o in joined if _same_row(o["box"], d["box"])]
+        if d["score"] >= STRUCTURE_SCORE and not rows:
+            joined.append({**d, "box": list(d["box"])})
+        for o in rows:
+            o["box"][0], o["box"][2] = min(o["box"][0], d["box"][0]), max(o["box"][2], d["box"][2])
     return out + joined
 
 
@@ -218,25 +235,58 @@ def detect_staves(gray: Image.Image, layout: dict, staff_ids, models) -> list[di
     return dets
 
 
+def doubt(system: dict, text: str) -> None:
+    """Add a flag to a system of a predicted layout (docs/formats.md, System `flags`)."""
+    flags = system.setdefault("flags", [])
+    if text not in flags:
+        flags.append(text)
+    keys = ("id", "staves", "barlines", "groups", "by", "score", "flags", "left_line")
+    ordered = {k: system[k] for k in keys if k in system}
+    system.clear()
+    system.update(ordered, by="rule", score=None)
+
+
 def open_system_repeats(layout: dict, marks: list[dict]) -> list[dict]:
-    """Apply the format's exception for a repeat sign printed after the clef and key at a
-    system's start (docs/formats.md, Cell): when the first barline of a system after its start
-    is a `repeat_start` and the stretch before it holds no notehead or rest on any staff, that
-    stretch is no cell's; the repeat sign opens the first bar. Returns the marks relinked."""
+    """Apply the format's exception for a repeat sign printed after a stretch of clef, key or
+    time signature (docs/formats.md, Cell): that stretch is no cell's and the repeat sign
+    opens the next bar. At a system's start: the first barline after the start is a
+    `repeat_start` and the stretch before it holds no notehead or rest on any staff. Inside a
+    system (a double bar, a key change, a forward repeat): the stretch between a barline and a
+    `repeat_start` holds no notehead or rest on any staff, a clef, key or time signature on
+    some staff, and is at most `SIGNS_SPACES` staff spaces long; such a stretch without the
+    signs stays a cell, and its system is flagged. Returns the marks relinked."""
+    idx = geo.LayoutIndex(layout)
     heads = {m["cell"] for m in marks if family(m["cls"]) in ("notehead", "rest")}
+    signs = {m["cell"] for m in marks if family(m["cls"]) in ("clef", "accidental", "timesig")}
+    space = {st["id"]: st["staff_space"] for s in layout["systems"] for st in s["staves"]}
     drop = set()
     for system in layout["systems"]:
         inner = [b for b in system["barlines"] if b["kind"] != "start"]
-        if not inner or inner[0]["kind"] != "repeat_start":
-            continue
-        first = [c for c in layout["cells"] if c["right"] == inner[0]["id"]]
-        after = {c["staff"] for c in layout["cells"] if c["left"] == inner[0]["id"]}
-        if (
-            first
-            and all(c["staff"] in after for c in first)
-            and not any(c["id"] in heads for c in first)
-        ):
-            drop |= {c["id"] for c in first}
+        for k, b in enumerate(inner):
+            if b["kind"] != "repeat_start":
+                continue
+            before = [c for c in layout["cells"] if c["right"] == b["id"]]
+            after = {c["staff"] for c in layout["cells"] if c["left"] == b["id"]}
+            if (
+                not before
+                or not all(c["staff"] in after for c in before)
+                or any(c["id"] in heads for c in before)
+            ):
+                continue
+            short = all(
+                np.diff(idx.cell_x_range(c["id"]))[0] <= SIGNS_SPACES * space[c["staff"]]
+                for c in before
+            )
+            if k and not (short and any(c["id"] in signs for c in before)):
+                if short:  # no notes and no signs read: a bar or a stretch of signs?
+                    doubt(
+                        system,
+                        "a short stretch without notes before a repeat sign is read as a bar",
+                    )
+                continue
+            drop |= {c["id"] for c in before}
+    if any(s["by"] == "rule" for s in layout["systems"]) and not layout["edited_by"]:
+        layout["edited_by"] = [{"kind": "rule", "name": PIPELINE}]
     if not drop:
         return marks
     layout["cells"] = [c for c in layout["cells"] if c["id"] not in drop]
@@ -305,15 +355,31 @@ def read_page(
         for b in boxes
         if b["cls"] == "staff" and b["score"] >= STRUCTURE_SCORE
     ]
+    flags = []
     if heights:
         found = statistics.median(heights)
-        if abs(found / space - 1) > SECOND_PASS:
+        if (
+            SPACE_RANGE[0] <= found / space <= SPACE_RANGE[1]
+            and abs(found / space - 1) > SECOND_PASS
+        ):
             report("layout, second pass", 0, 1)
             boxes, space = models.detect_layout(gray, space=found)
-    if space and lp.scale_for(*gray.size, space) * space < TILE_BELOW:
-        report("layout, tiles", 0, 1)
-        boxes = tiled_boxes(models, gray, space, boxes)
-    layout = build_layout(ink, boxes, page_id, producer(models.names["layout"]), space)
+    seen = space and lp.scale_for(*gray.size, space) * space
+    if seen and seen < TILE_BELOW:
+        size = math.floor(lp.MAX_SIDE * space / lp.STAFF_SPACE)
+        overlap = math.ceil(TILE_OVERLAP * space)
+        n = len(tile_starts(gray.width, size, overlap)) * len(
+            tile_starts(gray.height, size, overlap)
+        )
+        if n <= MAX_TILES:
+            report("layout, tiles", 0, 1)
+            boxes = tiled_boxes(models, gray, space, boxes)
+        else:
+            flags.append(
+                f"the layout model saw this page at {seen:.1f} px per staff space and it is too "
+                f"large to read in tiles ({n}); staves may be missing"
+            )
+    layout = build_layout(ink, boxes, page_id, producer(models.names["layout"]), space, flags)
     staves = [st["id"] for s in layout["systems"] for st in s["staves"]]
     report("reading staves", 0, len(staves))
     marks = read_staves(gray, ink, layout, staves, models, all_ids(layout), random.Random(seed))

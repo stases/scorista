@@ -361,6 +361,9 @@ class _Builder:
                 return FULL  # two full systems of the same staves: two systems
         if all(s.get("by") == "model" and not s.get("flags") for s in (upper, lower)):
             return "the page reader found each as a system of its own"
+        up, low = (s.get("left_line") or {} for s in (upper, lower))
+        if up.get("staves") and low.get("staves") and not (up["below"] or low["above"]):
+            return "each has its own left line, and neither line reaches the other"
         if n_low >= 2 and below == above[:n_low]:
             return "the lower one repeats the staves the upper one starts with"
         named = {k for _, k in above if k} & {k for _, k in below if k}

@@ -458,3 +458,17 @@ def test_system_ids_repeated_on_another_page_keep_their_joins():
         s["id"] = f"p0sy{k}"
     score = build_score([one, two])
     assert [b["number"] for b in score["bars"]][:4] == ["20", "21", "22", "23"]
+
+
+def test_systems_each_with_its_own_left_line_are_not_joined():
+    """The same two reduced systems, doubted by the page reader (`by` "rule"), but each with
+    a line joining its staves at the left that does not reach the other: two systems."""
+    clefs = "GGCF"
+    full = [[staff(clefs, r, "a", first=True) for r in range(4)]]
+    reduced = [[staff(clefs, r, "b") for r in (0, 1)], [staff(clefs, r, "c") for r in (2, 3)]]
+    layout, events, text = page(full + reduced, widths={0: 180})
+    for s in layout["systems"]:
+        s["by"], s["left_line"] = "rule", {"staves": True, "above": False, "below": False}
+    assert len(build_score([(layout, events, text)])["bars"]) == 9
+    layout["systems"][1]["left_line"]["below"] = True  # the line runs on into the next one
+    assert len(build_score([(layout, events, text)])["bars"]) == 6

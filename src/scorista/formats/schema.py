@@ -198,8 +198,10 @@ SYSTEM = obj(
         "groups": list_of(GROUP),
         "by": BY,
         "score": CONFIDENCE,
+        "flags": list_of(NONEMPTY, min_n=1),
+        "left_line": obj({"staves": BOOL, "above": BOOL, "below": BOOL}),
     },
-    optional={"flags": list_of(NONEMPTY, min_n=1)},
+    optional=("flags", "left_line"),
 )
 CELL = obj(
     {
@@ -228,7 +230,9 @@ LAYOUT_FILE = obj(
         "systems": list_of(SYSTEM),
         "cells": list_of(CELL),
         "text_blocks": list_of(TEXT_BLOCK),
-    }
+        "flags": list_of(NONEMPTY, min_n=1),
+    },
+    optional=("flags",),
 )
 
 # ---- cells.json (cuts) --------------------------------------------------------------------
