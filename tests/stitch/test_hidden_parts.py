@@ -261,3 +261,49 @@ def test_an_anonymous_larger_box_cannot_lend_its_key_to_the_opening():
     score = build_score([other([opening, larger])])
     assert played(score)["P2"][:3] == ["-"] * 3
     assert any("first system" in f["detail"] for f in score["flags"] if f["kind"] == "parts")
+
+
+def test_without_names_keys_and_the_string_bracket_place_a_reduction():
+    # No name reader: B-flat clarinet (2 sharps), horn, two violins, viola, cello.
+    # The horn rests; the clarinet's key and the strings' bracket place the five staves.
+    def system(tag, rows):
+        out = [staff("GGGGCF", i, tag, first=True) for i in rows]
+        if rows[0] == 0:
+            out[0]["cells"][0]["signs"][1] = key(2)
+        return out
+
+    data = page(
+        [system("a", range(6)), system("b", (0, 2, 3, 4, 5))],
+        widths={1: 170},
+        groups={0: [("bracket", [2, 3, 4, 5])], 1: [("bracket", [1, 2, 3, 4])]},
+    )
+    score = build_score([data])
+    assert [p["name"] for p in score["parts"]] == [None] * 6
+    assert played(score)["P2"][3:] == ["-"] * 3
+    assert all("-" not in played(score)[p] for p in ("P1", "P3", "P4", "P5", "P6"))
+    assert not any(f["kind"] == "parts" for f in score["flags"])
+
+
+def test_an_opening_with_a_resting_part_is_placed_and_flagged():
+    names = ("Flute", "Oboe", "Viola", "Cello")
+    opening = [staff("GGCF", i, "a", first=True, name=names[i]) for i in (1, 2, 3)]
+    full = [staff("GGCF", i, "b", first=True, name=names[i]) for i in range(4)]
+    score = build_score([page([opening]), page([full], k=1)])
+    assert played(score)["P1"][:3] == ["-"] * 3
+    assert "-" not in played(score)["P2"]
+    assert any("first system" in f["detail"] for f in score["flags"] if f["kind"] == "parts")
+
+
+def test_a_braced_harp_inside_the_orchestra_stays_one_part():
+    # Flute, harp (treble and bass staff under a brace), cello; the flute rests later.
+    opening = [staff("GGFF", i, "a", first=True) for i in range(4)]
+    short = [staff("GGFF", i, "b", first=True) for i in (1, 2, 3)]
+    data = page(
+        [opening, short],
+        widths={1: 170},
+        groups={0: [("brace", [1, 2])], 1: [("brace", [0, 1])]},
+    )
+    score = build_score([data])
+    assert [p.get("staves", 1) for p in score["parts"]] == [1, 2, 1]
+    assert played(score)["P1"][3:] == ["-"] * 3
+    assert "-" not in played(score)["P2"]
