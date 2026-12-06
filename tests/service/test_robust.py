@@ -194,7 +194,9 @@ def test_large_uploads_are_received_one_at_a_time(served, monkeypatch):
         server_module.LARGE.release()
     status, obj = c.json("POST", "/pages", raw=b"x" * 2000, ctype="image/png")
     assert status == 501  # received; the fake mode reads no pages
-    assert server_module.LARGE.acquire(blocking=False)  # and given back
+    # and given back: the server thread releases it after the reply has been sent, so the
+    # client may see the reply first (a race that failed this test under load)
+    assert server_module.LARGE.acquire(timeout=5)
     server_module.LARGE.release()
 
 
