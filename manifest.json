@@ -4,7 +4,7 @@
   "file": "layout.onnx",
   "name": "layout-pages-v1-inked-yolo26s-best",
   "version": "layout-pages-v1-inked-yolo26s after 59 epochs",
-  "sha256": "5d0c635d6923152d80856b577e715eed84c80996020d31b5d40c174dea30bb31",
+  "sha256": "5173b58f57f8db48d166ff5b0788830c232e8e07336de3a9018b4374cb96fcb8",
   "input": {
    "shape": [
     1,
@@ -42,7 +42,7 @@
    "checkpoint_sha256": "fb194b1ab72f2270ec14430e3efde3ef17783718c5cf41fb4a13eaa9c169e909",
    "run": "layout-pages-v1-inked-yolo26s",
    "epochs": 59,
-   "commit": "049abd3d516cf1cf769b86248199c613478d6cb0",
+   "commit": "31b279b1d96de3471d6b27f3c0583c98f142fbbd",
    "ultralytics": "8.4.226",
    "torch": "2.15.0",
    "onnx_opset": 18
@@ -50,9 +50,9 @@
  },
  "reader": {
   "file": "reader.onnx",
-  "name": "reader-v2-a-e020-last",
-  "version": "reader-v2-a after 20 epochs",
-  "sha256": "1f0f3a74f1924003489598d6a9a42c2b2907869589e2fddc7799e88dc762f12e",
+  "name": "reader-v2-a-e033-best",
+  "version": "reader-v2-a after 33 epochs",
+  "sha256": "0af754abc97091e5bea126886ca0cb4bc1d5fa08045051bd333a37751a927523",
   "input": {
    "shape": [
     "batch",
@@ -301,17 +301,16 @@
    "notehead.half.small_p-06"
   ],
   "source": {
-   "checkpoint": "weights/reader-v2/snapshots/reader-v2-a-e020-last.pt",
-   "checkpoint_sha256": "afde5a67349cd015050b77538bc1a24d4ed7a7d1a7e35c3fcd0a171bb384cd99",
+   "checkpoint": "weights/reader-v2/snapshots/reader-v2-a-e033-best.pt",
+   "checkpoint_sha256": "6cbb1b864de6a6369597c423681b471f1d9f8a484d4889ba67be450c909300fc",
    "run": "reader-v2-a",
-   "epochs": 20,
-   "commit": "049abd3d516cf1cf769b86248199c613478d6cb0",
+   "epochs": 33,
+   "commit": "31b279b1d96de3471d6b27f3c0583c98f142fbbd",
    "ultralytics": "8.4.226",
    "torch": "2.15.0",
-   "onnx_opset": 18,
-   "chosen": "both are the same epoch"
+   "onnx_opset": 18
   }
  },
- "built": "2026-12-05",
+ "built": "2026-12-06",
  "onnxruntime": "1.32.0"
 }
