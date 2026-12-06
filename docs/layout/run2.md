@@ -1,5 +1,27 @@
 # Layout run 2 decision
 
+## Review of the page-side repairs
+
+Measured. An independent rerun reproduced all three result tables byte for byte. Straightened geometry lands on the ink of the page the user sees. The app's smoke reference still matches byte for byte.
+
+| Check | Items | Result |
+|---|---:|---|
+| Layout counts rerun (jobs `layout_repair_counts` cache and fit) | 1,270 views | `run2-repair-counts.tsv` identical |
+| MusicXML rerun (job `layout_repairs` before and after; every page reread, where the author's last refresh reread 14) | 966 + 70 pages | `run2-repair-musicxml.tsv` and `run2-repair-real.tsv` identical |
+| Straightening on clean renders (all of `layout_pages_v1` train and val) | 3,284 pages | 0 triggered |
+| Pages rotated by known angles and read with the e033 models | 5 pages, 43 straightened readings | lines within 1.0 px (one reading 4.0 px), crossings within 0.6 px |
+| Smoke reference of the Mac app (engine built from the branch) | 4 inputs | MusicXML identical bytes, all marks matched |
+
+Measured, geometry. Five pages (two smoke inputs, one validation song, quartet and orchestral page) were rotated by PIL with known angles and read through `fit_page_layout`. Where straightening triggered, the angle was found to within 0.03° with the right sign. Staff lines and barline crossings matched the upright reading, mapped forward, within 1.0 px and 0.6 px. The one exception was the orchestral smoke page at −4°: one crossing of 110 missing and one staff 4 px off its upright position. Every sampled staff-line point and crossing lay on ink in all 43 readings. Overlays: `$SCORISTA_LOGS/night/l2-layout-review/rotation/`.
+
+Measured, limits found. At ±4° the angle was not found on 2 of 5 pages (smoke page, song). The page was then read unstraightened and lost its barlines, as on main. At ±0.1° and ±0.2° (below the trigger) three of four pages lost one barline column, on main and on the branch alike. At ±0.3° the branch straightened and kept them where main lost them. No page read worse than main at any small angle.
+
+Measured, triggers. On the 1,200 study views straightening triggered on 183 of 300 generic scans and on 37 of 600 inked views. The inked prints carry a fan warp of up to 0.5° and a skew of up to 0.15° (`scorista.damage.ENGRAVED`), so these are real tilts. Clean views and the 70 real pages: 0.
+
+My reading, in-sample share. Every threshold of the five repairs was set while looking at failures of the same 1,200 views and 70 real pages on which the gains are reported. The gains are in-sample. Only the trigger test on 2,984 training renders and the rotation test above are outside that set.
+
+Fixed. `tests/service/test_robust.py::test_large_uploads_are_received_one_at_a_time` failed under load on main too (1 of 4 runs of `tests/service`). The server gives the semaphore back in the request's `finally`, after the reply is sent; the test checked before that. It now waits up to 5 s. A slowed release reproduced the failure every time before the change. Full CPU suite after the change: 1,308 passed, 6 skipped.
+
 ## Second round · page-side repairs
 
 Measured. The five repairs raised exact bar counts from 13,916 to 16,005 of 17,140 rendered staff rows (81.2% to 93.4%). Generic simulated scans rose from 51.7% to 93.4%. On 70 guarded real quartet pages, exact rows rose from 1,094 to 1,114 of 1,120. No real page lost a previously correct row at any step.
@@ -18,6 +40,39 @@ Notes F1 pools matches on sounding pitch, onset, duration and grace status. An e
 My reading. Continue to defer a second layout training. Pixel-based straightening recovered the most rows. Voice–piano grouping added 469 correct song rows. The strict metric charges the entire system when its unreadable percussion row is omitted. All 40 such rows were flagged. Their five-line peers retained 827 of 828 correct bar counts.
 
 Not tested. The end-to-end renders are clean. Neither these 966 pages nor the 70 real scans triggered straightening. MusicXML under rotation, real songs and real orchestras remain open. Both real quartet works were previously tuned. Perspective needs a projective fit across the page. Bends need local warping along staff tracks. Both need an inverse map to the original pixels.
+
+## Why orchestral notes F1 is 0.593 here and 0.93 in orchestra.md
+
+Measured. The two numbers measure different things. On the same 315 orchestral pages, the orchestra.md measure gives 0.917. The page reading is not the main loss.
+
+| Measure on the 315 pages of the 7 orchestral validation scores | Notes F1 |
+|---|---:|
+| Each predicted page alone against its true page through the same downstream (orchestra.md measure), mean over pages | 0.917 |
+| The same, pooled over all notes | 0.885 |
+| True pages (true layout, symbols, events) assembled into the score, against the OpenScore MusicXML | 0.804 |
+| Predicted pages assembled into the score, against the OpenScore MusicXML (this file's measure) | 0.593 |
+
+Definitions. Downstream = assembly, stitcher and MusicXML writer. Notes F1 = 2 × matched notes / (expected notes + found notes).
+
+Three causes, in order of size. The numbers are measured; that each causes the loss is my reading of them, not an ablation:
+
+1. Part identity across pages. The true layouts carry each staff's part id (`P3`, `P7`, ...); the predicted ones carry none. On pages that hide resting staves the stitcher must guess which parts a page shows. Beethoven Op. 21/3 pages read at 0.998 alone, but the assembled score scores 0.664 (true pages: 0.845). Brahms Op. 98/2: 0.576 alone, 0.126 assembled (true pages: 0.780).
+2. The reference. Against the OpenScore file, even the true pages lose 20% (0.804). The differences are keys, octaves, pitches and transpositions of the transposing parts (clarinets, horns, trumpets: 3 to 8 parts per score). orchestra.md compares with the same downstream on the true page, so these cancel out there.
+3. Pages with many staves. Pages with 21 or more staves (41 pages, Brahms Op. 98/2 and 98/4, up to 31 staves) score 0.723 alone; pages with 13 to 20 staves (269 pages) score 0.945. The 52 pages of orchestra.md have at most 25 staves.
+
+| Score | Pages | Staves per page | Alone vs true page | Assembled, true pages vs source | Assembled, predicted vs source |
+|---|---:|---|---:|---:|---:|
+| Beethoven Op. 21/1 | 65 | 18 | 0.982 | 0.866 | 0.848 |
+| Beethoven Op. 21/2 | 22 | 18 | 0.967 | 0.853 | 0.824 |
+| Beethoven Op. 21/3 | 17 | 7–20 | 0.998 | 0.845 | 0.664 |
+| Beethoven Op. 21/4 | 33 | 9–23 | 0.911 | 0.858 | 0.736 |
+| Brahms Op. 98/1 | 105 | 20 | 0.938 | 0.743 | 0.684 |
+| Brahms Op. 98/2 | 17 | 15–31 | 0.576 | 0.780 | 0.126 |
+| Brahms Op. 98/4 | 56 | 9–29 | 0.864 | 0.787 | 0.302 |
+
+Damage is not a cause: both sets are clean renders here (orchestra.md also had damaged px30 pages). The page predictions are those of the repaired branch (the orchestral totals are the same before and after the repairs).
+
+My reading. A second layout training would not move the 0.593 much. The cross-page part identity of pages with hidden staves and the transposing parts in the writer are where the orchestral loss is. Code: `orch_puzzle.py` in the review's log folder (`$SCORISTA_LOGS/night/l2-layout-review/`), CPU, evaluator of `1e59dff5`.
 
 ## First-round study
 
