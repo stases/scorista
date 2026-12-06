@@ -20,3 +20,15 @@
 Astra workers cannot commit: the orchestrating session (or gen-lead for the two generator tasks) commits their worktrees.
 
 Related work outside this plan: the orchestral layout problem the owner saw in the app (systems split, staves lost): worktrees `orch-pipeline` and `orch-stitch`, report `docs/inspection/orchestra-layout.md`.
+
+## Later on 2026-12-06
+
+All tasks of part one have a first result. The reader-side branches and the generator branch (`v3/generator` 581110a: songs, orchestral scores, vocabulary glyph-2) are joined on `v3/reader` (worktree `v3-reader`, 1c4d26d at the time of writing; 1,334 tests and 170 torch tests pass). The dry chain ran end to end on three scores per kind and ended COMPLETE, including a requeue after a node failure and the time-limit path. Findings of the first review are in `docs/plans/reader-v3/reviews.md` on that branch.
+
+Decisions taken by the orchestrating session: a score that fails the audit is left out and counted, and the chain stops only when a kind has fewer than 40 clean training scores or the kept set still has errors; the staccato loss weight is dropped (its own measurement did not support it) and replaced by a renderer option that draws staccato dots at 0.5 to 1.0 of their size, since real missed dots are half as large as rendered ones; old `_v1` preset names are not added to the trainer.
+
+Running: follow-ups on `v3/reader` (the dot option, a check set of 16 quartet, 24 song and 12 orchestral scores with 96 training strips for the visual inspection in `$HOME/scorista-logs/v3/reader/sheets2/`, the class list); a second cross-review of the joined branch (`~/.cache/scorista-agents/v3-reader/review.run`).
+
+Before the gate: that review and its fixes; the visual inspection of `sheets2`; then `GATE.md` naming the commit, and `jobs/reader_v3_chain.sh` started from a checkout at that commit (see `RUNBOOK.md` on the branch).
+
+Waits for the owner: whether the sealed-work guard may also open the MusicXML of the two validation works (the chain's last stage, the end-to-end comparison on the real pages, does not run without it; the rest of the chain does); what to do with two pilot folders that hold six sealed orchestral movements (`tmp/v3/gen-orch/pilot-01`, `pilot-02`: never used for training; not deleted).
