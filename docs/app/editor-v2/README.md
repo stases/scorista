@@ -105,7 +105,7 @@ Most important first. Each has my recommendation.
 | [03-engine.md](03-engine.md) | What the engine must offer and how fast | Re-read measurements, service routes, latency targets, code changes |
 | [04-visual.md](04-visual.md) | How the editing view looks | Colours, layout, states, the [offline mockup](mockup/index.html) |
 
-The mockup shows stepping, doubt, check, Show marks, drawing, barline redraw and a re-read comparison. It does not show the note edit controls or Play of the first version. Its re-read example uses a stricter threshold (0.80) only to illustrate the comparison view.
+The [second mockup](mockup/README.md) now includes the notes pass, playback, range edits, the export sheet and an 18-staff orchestral page. Its later-step comparison preserves the first mockup’s recorded re-read at threshold 0.80.
 
 ### Decisions taken while joining
 

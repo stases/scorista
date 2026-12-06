@@ -1,21 +1,24 @@
 # Correcting a score, one staff and bar at a time
 
-My reading. Keep the printed system on screen. Select a bar across the ensemble, then bracket the staff being corrected. Engrave that staff’s reading directly below.
+My reading. Keep the ensemble visible while enlarging one printed staff-bar. Directly below it, the musician can edit and hear the same notes.
 
-| In the mockup | What to look for |
+| Excerpt | A correction to try |
 |---|---|
-| Haydn, scan page 2, bar 2 | A dotted quarter in the current reading. A stricter re-read drops its dot. Re-read is a later step, not in the first version. |
-| Mozart, render page 1, bar 14 | The second staff reads an eighth short in 3/4. The other three staves remain visible. |
+| Mozart K. 158, render page 1 | Violin II, bar 14 is an eighth short. Insert the missing C4 before the first F4. The rhythm row gains an event and the bar fills. |
+| Haydn Op. 76 No. 2, scan page 2 | Change the dotted F5 in page bar 2. Compare its new duration with the unchanged print. Play it with the preceding bar. |
+| Beethoven Op. 21, render page 1 | Select a tone of the violin chord. Open Other parts and hear the flutes in the same bar. All 18 staves stay in view. |
 
-Open [the offline mockup](mockup/index.html). Switch excerpts at the top. Use the state selector at the foot of the window to visit all nine views.
+Open [the offline editor](mockup/index.html). Its footer switches excerpts and demonstration states. The [opening guide](mockup/README.md) lists keys, real edits and staged operations.
 
 ## On the desk
 
-My reading. The paper owns the centre. Above it sit the work, page, system and zoom. At its right sits one inspector. Its heading always names the bar and part. “Part 1” is the stitcher’s unnamed first part. The repertoire titles identify the examples.
+My reading. The upper paper shows the system at left and the selected staff at right. A neutral outline relates the two scales. The full orchestral page takes the system’s place for Beethoven. Other parts offers a named list at normal control size. Choosing a row keeps the bar fixed.
 
-At rest, a neutral bracket picks out the active staff. Neighbouring bars retain 35% of their ink. Nothing covers the ink inside the active column. A doubtful staff gets a light amber wash and a reason beside it. Opening “Show marks” enlarges that staff and outlines one mark. Previous and Next step along the same part. “Next doubtful” skips checked cells. A cell is one staff in one bar.
+The lower paper shows the effective clef, key and meter with the current notes. A head’s source box, engraved outline and rhythm button select the same event. Each voice has its own rhythm row. The inspector keeps pitch, written value, augmentation dot, staccato and tie within one click. More note tools replaces that palette for insertion, deletion, triplets and voice changes.
 
-The preview already pairs the scan and engraving by system and bar. Its two page panes work for surveying an entire piece. For correction, an enlarged single-staff reading below the source leaves more horizontal space for the ensemble. Each pane names the same bar. The engraving repeats the active clef, key and meter for orientation. The crop keeps the original print intact. See `DocumentView` and `Score` in the renderer’s `flow` directory and `Engraving` in `edit/Engraving.tsx`.
+Play sits beside the reading. Stop names the playing scope during a lead-in or ensemble audition. Edits and bar changes stop playback. Check and next stays at the inspector’s foot. Score and part counts stay visible during correction. Export is available from the document toolbar throughout the pass.
+
+The original preview pairs full pages for surveying a piece. The editor uses a magnified staff for decisions about a single head. See `DocumentView` and `Score` in the renderer’s `flow` directory and `Engraving` in `edit/Engraving.tsx`.
 
 ## Decisions
 
@@ -24,7 +27,7 @@ My reading. Each colour has one meaning. Focus and navigation use ink, outlines 
 | Meaning | On light / on dark chrome | Cue independent of colour |
 |---|---|---|
 | Model mark | Blue `#275DB3` / `#96BCFF` | One continuous outline and “Model mark” |
-| User edit | Plum `#883475` / `#F0A8D7` | Dashed mark outline or solid boundary with square handles, plus a draft label |
+| User edit | Plum `#883475` / `#F0A8D7` | Dashed mark outline or solid boundary with square handles, plus the musical class name |
 | Doubtful | Ochre `#885600` / `#F0C271` | Warning triangle, “Doubtful” and the musical reason |
 | Checked | Green `#176447` / `#86D3AD` | Check and the word “Checked”, set by the musician |
 
@@ -35,26 +38,30 @@ My reading. Reject a hue for every symbol family. A blue stem and orange head ma
 | Decision | Recommended behaviour | Rejected and why |
 |---|---|---|
 | Amount at rest | One system excerpt, one bracket, one part-bar engraving. Reveal an individual box only during inspection. | All mark boxes hide dots and beam joins precisely where the musician needs to look. |
-| Dense targets | Step buttons are 32 CSS pixels. Give a mark 14 screen pixels of pick tolerance beyond its ink. Resolve direct hits before near misses, then smaller boxes. | Enlarging visible boxes until they touch obscures the difference between a head, its stem and an adjacent dot. |
+| Dense targets | Step buttons are 32 CSS pixels. Use the rhythm row for tightly spaced heads. Give a mark 14 screen pixels of pick tolerance beyond its ink. Resolve direct hits before near misses, then smaller boxes. | Enlarging visible boxes until they touch obscures the difference between a head, its stem and an adjacent dot. |
 | Zoom and pan | Fit the context first. Inspect and Draw fit the active staff-bar. Zoom in half steps to 300% of fit. Scroll or space-drag the enlarged source. | Two independently zoomed full pages lose the shared location. Moving the tool with each note also defeats repeated corrections. |
-| Control placement | A 48-pixel document toolbar, a fixed inspector on the right, and navigation at its top. Keep the draft and its controls together. | Floating palettes cover neighbouring notes. A permanent page strip costs score width during bar review. Return to the app’s preview for page overview. |
+| Control placement | A 50-pixel document toolbar, a fixed inspector on the right, and navigation at its top. Keep the draft and its controls together. | Floating palettes cover neighbouring notes. A permanent page strip costs score width during bar review. Return to the app’s preview for page overview. |
 | Light and dark | Keep the renderer’s system font, cool desk, hairlines and six-pixel control corners. Multiply scan white onto the same paper as the engraving. | Inverting print changes the appearance of weak ink. Bright white scan paper beside cream engraving makes comparison tiring. |
 
 The renderer defines these surfaces in `app/src/renderer/styles.css`, under `.t-light`, `.t-dark`, `.toolbar` and `.page.scan img`. The prototype uses its system font stack and monospace counters. The app’s Mac title bar reserves 84 pixels for window controls. The browser mockup has no native title bar.
 
 ## What changes on the page
 
-My reading. The selection identifies a place. A check records a review. They can coincide with a doubtful machine reading. Reopening a checked bar reveals its reasons again. In the mockup “Next doubtful” wraps once within the excerpt. The production editor does not wrap: at the end it shows the remaining count, as in `01-flow.md`. Previous and Next stop at the excerpt ends. The production editor should continue into the next system of the same part. The existing `neighbourCell` in `app/src/renderer/edit/hit.ts` already defines that move.
+My reading. Selection identifies a place. A check records a review of its notes. The musician may check an intentional pickup while keeping its rhythm warning visible. Next doubtful skips checked bars and stops at the end. Ordinary stepping follows one part. By system visits the staves in each column before advancing.
+
+The inspector states the beat total and the discrepancy in note values. Reasons use the preview codes in the side-flags study. These include uncertain heads and beams, missing attachments, a guessed tuplet and a beat that disagrees with other staves. The export sheet retains reasons on checked and unchecked bars. It counts every readable part-bar in the excerpt.
 
 | Action | Visible response |
 |---|---|
 | Select or step | The other columns fade, the bracket moves, and the reading and part-bar heading change together. |
+| Correct a note | Re-engrave the selected pitch or value. Preserve later notes and reflow their onsets within this voice. Reflect the result in playback and export. |
+| Apply a signature | Show the old and new signatures, part, first and last bar, and checks to reopen. One Undo restores the whole range. |
 | Inspect a mark | Show the selected ink in context. A notehead gets its written pitch and assembled note value. Class choices use names such as “Open notehead”, “Natural” and “Staccato”. |
 | Draw a mark | Select a musical name and drag over the source. A dashed box and square endpoints show the proposed extent. Mozart’s example places a head at the end of the orphan stem. Haydn’s restores the omitted dot. |
 | Redraw a boundary | Keep a dotted outline at the original crossings. Drag the proposed line by its handles, or nudge it. Both neighbouring bars share this boundary. |
 | Review doubt | Explain the discrepancy in note values. “The music runs a sixteenth note over the bar” identifies what to listen or count for. |
 | Check a reading | The inspector shows a check, preserves the location and offers “Reopen bar”. Checked cells leave the doubtful queue. |
-| Re-read | Keep the committed engraving visible during staff reading. Then show Before and After at a common staff size with the omitted marks and resulting checks. “Keep current” is the default choice; “Use re-read” applies the proposal. |
+| Re-read, later step | Open a recorded pair of readings from Show marks. Keep current returns to the notes pass. |
 
 A mark is one printed item, such as a stem or an augmentation dot. An event is an assembled note, chord or rest. A filled head can belong to a quarter or a sixteenth. Offer separate controls for the mark’s identity and the event’s value. The event’s `marks` and the note’s `head` link the two. The stage stores one predicted class, box, owner, position and score per mark. It has no ranked alternatives. The picker offers vocabulary choices. Its order makes no probability claim. See [the symbol and event contracts](../../formats.md).
 
@@ -62,32 +69,37 @@ During a boundary correction, reassign affected marks and reassemble. Moving a s
 
 ## Where the examples come from
 
-Measured. Two full pages passed through `pipeline.read.read_page` on CPU with layout `layout-pages-v1-inked-yolo26s-best` and reader `reader-v2-a-e033-best`. The first run returned 1,555 marks on Haydn and 789 on Mozart. `pipeline.edit.reassemble` produced events and flags. `rescore` stitched those events and wrote MusicXML. Only small source crops and engravings accompany the mockup.
+Measured. The quartet source crops retain the first mockup’s page coordinates. Each orchestral row uses the saved predictions from the 18-staff walkthrough. The paper and the source overlays share a coordinate transform in each pane.
 
-| Source | Cropped page rectangle, original pixels (left, top, width, height) | Embedded evidence |
+| Source | Rectangle in original pixels (left, top, width, height) | Notes pass |
 |---|---|---|
-| Haydn Op. 76 No. 2, IMSLP28078, validation page 2 | 469, 511, 3241, 1389 | System 1, first staff, cells c1–c3, 81 marks. Bar numbers count from the start of this page. The stitcher assumed 4/4. |
-| Mozart K. 158, validation render page 1 | 529, 1698, 1149, 787 | System 3, second staff, cells c56–c58, 45 marks. The pickup counts as bar 0, giving bars 13–15 here. |
+| Haydn, IMSLP28078, validation page 2 | 469, 511, 3241, 1389 | Four parts × page bars 1–3. The stitcher assumed 4/4. The example uses its saved page-2 prediction. |
+| Mozart, validation render page 1 | 529, 1698, 1149, 787 | Four parts × bars 13–15 of system 3. The pickup counts as bar 0. |
+| Beethoven, validation render page 1 | 0, 0, 2480, 3435 | Eighteen parts × bars 1–4. The opening system of Op. 21, movement 1, shows the resting staves. |
 
-The scan was opened by `scripts/scan_look/realguard.py` through `manifest` and `read_real`. The render was the first page identified by `app/sample/rendered-val/bundle.json`. Both examples use fresh predictions. The crop transform, staff space, barline crossings, selected cell boxes and mark boxes retain page coordinates. The two source PNGs use 32 grey levels. The Haydn crop is also downsampled to 1,600 pixels wide. SVG applies one transform to the raster and its overlays. “Page bar” distinguishes Haydn’s page-local count from the printed bar numbers.
+The Haydn source passed through `realguard.manifest` and `read_real`. Mozart uses the first page in the rendered validation bundle. The page reader returned 1,555 marks on Haydn and 789 on Mozart. The three excerpts retain 936 source marks. The quartet runs used the published layout model and epoch-33 reader.
 
-Each engraving is a Verovio rendering of the selected part-measure from predicted MusicXML, including inherited attributes. No reference engraving supplies the result. For the proposed reading, the same ONNX reader processed one whole staff per excerpt at a detection threshold of 0.80. The baseline was 0.10. Only the candidate marks belonging to the selected cell replaced model marks before reassembly and stitching. Unchanged boxes kept their old IDs for this comparison.
+Beethoven uses the documented validation render `a4/beethoven21_1/clean`. The paper is a reduced 32-grey PNG of its first page. Job 319496 supplies the predicted layout, events and score. The source and its validation status are documented in the [orchestral walk](01-flow.md) and [render recipe](../../../scripts/pipeline_check/orch.py).
 
-On Haydn bar 2 the omitted augmentation dot scored 0.777. The candidate lasts 7/8 of a whole note. On Mozart bar 14 the candidate omits two stems and the assembler assumes a triplet. Neither change establishes the correct reading. The 0.80 threshold only illustrates the comparison view. The joined design proposes the bar crop of `03-engine.md` for a bar re-read; the stricter threshold was not measured on the 280-bar sample. The comparison offers “Keep before” even when a check disappears. Other bars in the excerpt can return identical readings.
+Verovio rendered one-measure MusicXML specimens on a CPU Slurm job. The HTML embeds 92 distinct engraved measures, including examples of all five frequent corrections. The noteheads retain event addresses for selection and playback. The offline layout draws other combinations from note values and the same glyph outlines. The two PNG comparisons record the first design’s higher-threshold staff reads.
+
+On Haydn bar 2 the omitted augmentation dot scored 0.777. The candidate lasts 7/8 of a whole note. On Mozart bar 14 the candidate omits two stems and the assembler assumes a triplet. Neither change establishes the correct reading. The 0.80 threshold only illustrates the comparison view. The joined design proposes the bar crop of `03-engine.md` for a bar re-read; the stricter threshold was not measured on the 280-bar sample. The later-step sheet labels these as recorded examples.
 
 ## Visual checks
 
-Measured. Headless Chromium opened the local HTML with networking disabled. Playwright captured nine states on both excerpts, in both themes, at 1250 × 840. A separate capture checked the app’s minimum window of 900 × 560. Inspection revealed a white patch on dark paper and a clipped engraving at minimum height. Compositing the complete scan overlay onto the paper fixed the patch. Reserving vertical space for the engraving kept the staff visible.
+Measured. Chromium opened the local file offline. Forty views were captured in light and dark at 1440 × 900 and 1100 × 700. All 160 screenshots were inspected. The smallest measured text contrast for enabled controls and labels across the four runs was 5.41:1. Every visible button, input and selector measured at least 24 × 24 CSS pixels.
 
-The browser checks exercised stepping, doubtful navigation, check/reopen, changing mark class and note value, drawing, nudging a boundary, accepting a re-read and zoom. A separate data check matched all 126 embedded mark IDs, classes and boxes to their source stage files. These checks cover six part-bars. They measure interface behaviour and data provenance.
+Inspection led to a larger selected scan beside the system, a separate palette for secondary note actions and more room for the second voice. The empty-bar hint now uses the paper’s text colour in both themes. The reasons demonstration opens a bar with actual reported findings.
+
+The [browser check](../../../scripts/editor_v2/check_mockup.cjs) exercises linked selection, musical edits, audio scheduling, range undo, checks, names, mark drafts and download. Eleven sample exports passed the MusicXML 4.0 schema. The initial exports match the pitches and durations of all 360 events in the three excerpts.
 
 ## First release and decisions
 
 My reading. Ship selection, bar stepping, next doubtful, a named mark or note-value correction, bar engraving, check/reopen and Undo together. That is enough to find a wrong event and verify its repair without leaving the score. The joined first version (`README.md`) also takes drawn marks and shared barline handles, because both reuse existing service calls without the reader. Follow with cancellable, scoped re-read proposals. An exact boundary can move ownership on both sides. A candidate read needs protection for hand edits and a way to discard it before committing.
 
-The service currently commits a whole-staff re-read. Its public call accepts staff IDs and a replacement policy. It lacks per-request sensitivity, preview and cell-only acceptance. `pipeline.edit.reread_staff` already preserves person marks and suppressions by default. Per-mark scores exist today. A probability-ranked picker would need additional model output. The static mockup exercises drafts, checks and precomputed comparisons in memory. It does not write an edit record. Its progress delay illustrates the pending state.
+The service currently commits a whole-staff re-read. Its public call accepts staff IDs and a replacement policy. It lacks per-request sensitivity, preview and cell-only acceptance. `pipeline.edit.reread_staff` already preserves person marks and suppressions by default. Per-mark scores exist today. A probability-ranked picker would need additional model output. The static mockup exercises drafts, checks and precomputed comparisons in memory. It does not write an edit record. A downloaded MusicXML excerpt carries the review summary.
 
-Not tested. Dense orchestral pages, native Mac window controls, Retina scaling, actual edit-to-engraving latency and recognition accuracy after hand correction need separate checks. The packaged benchmark timed full pages on a virtual M1. It cannot supply a latency estimate for this proposed bar interaction. See [the Mac measurements](../mac-numbers.md).
+Not tested. Native Mac controls, Retina rendering, listening quality, musician review speed and production edit latency still need a user session. The packaged benchmark timed full pages on a virtual M1. It cannot supply a latency estimate for this proposed bar interaction. See [the Mac measurements](../mac-numbers.md).
 
 | Owner decision | Recommendation | Other option |
 |---|---|---|
