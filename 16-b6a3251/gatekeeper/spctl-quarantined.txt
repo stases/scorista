@@ -1,0 +1,2 @@
+/Users/runner/work/scorista/scorista/build/mac/Quarantine/Applications/Scorista.app: rejected
+exit 3

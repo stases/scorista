@@ -1,0 +1,27 @@
+Scorista reads printed sheet music on your Mac and exports it as MusicXML. Open or drop PDFs and page images; the pages are read one by one with a progress bar, each shown next to the engraved notes of its reading, and the whole document is exported as one MusicXML file. Everything runs on the Mac: the app carries its own reading engine and both models, and sends nothing anywhere.
+
+It needs a Mac with Apple silicon and macOS 15 or later. Download the .dmg below, open it and drag Scorista onto Applications. The app has no Apple developer signature, so the first open is refused with "“Scorista” Not Opened": click Done, then in System Settings > Privacy & Security click Open Anyway, or run `xattr -dr com.apple.quarantine /Applications/Scorista.app` in Terminal. The full steps are in docs/app/INSTALL.md of the repository.
+
+New in 0.1.3. Orchestral and song scores: tall pages are read in overlapping tiles so that no staff is lost, the staves are grouped into systems and checked against the left line, brackets and barlines, the parts are taken from the fullest system, a piano's two braced staves become one part, and transposing instruments are exported at written pitch. Part names are now "Part 1", "Part 2" and so on when no name is known. When Scorista cannot tell for sure which instrument each staff is on some systems, the document says "Check the parts" and names the bars. A tall page takes longer to read than a quartet page. The models are those of 0.1.2. Not yet proven: no real orchestral scan was tested; every orchestral test so far is a page rendered from a score.
+
+New in 0.1.2. The symbol reader is now the final one of its training (epoch 33). On the 70 real scanned pages of the two validation works (Haydn Op. 76 No. 2 and Dvořák Op. 51), notes F1 rose from 0.872 to 0.888, and the part-bars read exactly right from 72.1% to 72.7%.
+
+New in 0.1.1. Pages without music, such as a title page, a preface or a blank page, are kept in the document and skipped; a page that cannot be read is kept with the reason, and the other pages are read. The preview tints only the bars whose rhythm does not add up, per staff. Only one copy of the app runs at a time: a second start waits briefly, then says that Scorista is already open. A reading can be stopped at any point, a document survives a crash of the app, and the app's log holds no file names. The look was refined throughout (dark mode, error screens, About).
+
+Known limits of this version. What was read cannot be corrected in the app yet; correcting and reading again come in a later version. On good scans about 7 of 10 bars come out fully right, so check the result. Reading takes about 4 s for a small page and 9 s for a large one on GitHub's slowest Mac (3 cores of an M1, up to 1.4 GB of memory); a newer Mac is faster.
+
+Built from commit b6a3251ce63741bc9224e085afc43d2e962e45aa, models of 2026-12-06:
+- layout model layout-pages-v1-inked-yolo26s-best, layout-pages-v1-inked-yolo26s after 59 epochs
+- symbol reader reader-v2-a-e033-best, reader-v2-a after 33 epochs
+
+SHA-256:
+```
+6e6c8a5c107230654acb46f4ed97acb7101decc54435b8a5c06c854ee9a0c009  Scorista-0.1.3-arm64.dmg
+7f782e970dd60393d7fd68131c75dd8d9b59e408780a79c322436e649e558378  Scorista-0.1.3-arm64-mac.zip
+```
+gh version 2.106.0 (2026-11-25)
+release not found
+https://github.com/stases/scorista/releases/tag/app-v0.1.3
+https://github.com/stases/scorista/releases/tag/app-v0.1.3
+Scorista-0.1.3-arm64-mac.zip 272538968
+Scorista-0.1.3-arm64.dmg 278276661

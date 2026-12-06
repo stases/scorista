@@ -1,0 +1,4 @@
+open still waiting after 15 s: yes
+engine processes: none
+processes of the app:
+63174 /private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/AppTranslocation/B0F160CA-2BAE-445B-9B53-0DA14A666E26/d/Scorista.app/Contents/MacOS/Scorista
