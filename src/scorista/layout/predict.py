@@ -5,7 +5,9 @@ The detector was trained on pages with a staff space of 7 to 12 px and a long si
 the image (`estimate_staff_space`, no labels), becomes `STAFF_SPACE`, and further down if its
 long side would exceed `MAX_SIDE`; it is padded at the bottom and right to the stride and run
 as `scorista.layout.train` runs the real validation scans: the model's own head (one-to-one,
-no NMS, for YOLO26), at most `MAX_DET` boxes. Boxes are scaled back to the page.
+no NMS, when the checkpoint's head says end-to-end; the layout checkpoints of 2026-12-05 do
+not, and get class-aware NMS at IoU `NMS_IOU`), at most `MAX_DET` boxes. Boxes are scaled back
+to the page.
 
     python -m scorista.layout.predict --weights W.pt --image PAGE.png --out OUT.json
 """
@@ -26,7 +28,12 @@ STAFF_SPACE = 9.0  # px; as the real scans in training (scorista.layout.real)
 MAX_SIDE = 1920
 MAX_DET = 800
 SCORE_MIN = 0.1
+NMS_IOU = 0.7  # when the checkpoint's head is not end-to-end (both checkpoints of 2026-12-05)
 PAD_VALUE = 114
+
+
+class NoStaffLines(ValueError):
+    """A page without staff lines (a title page, a preface, a blank page)."""
 
 
 def estimate_staff_space(gray: np.ndarray, columns: int = 400) -> float:
@@ -45,7 +52,7 @@ def estimate_staff_space(gray: np.ndarray, columns: int = 400) -> float:
         pitch = starts[1:] - starts[:-1]  # ink run plus the paper after it
         counts.update(p for p in pitch.tolist() if 3 <= p <= h // 20)
     if not counts:
-        raise ValueError("no staff lines found")
+        raise NoStaffLines("no staff lines found")
     best = max(counts, key=lambda p: (counts[p - 1] + counts[p] + counts[p + 1], counts[p]))
     near = {p: counts[p] for p in (best - 1, best, best + 1)}
     return sum(p * n for p, n in near.items()) / sum(near.values())
@@ -71,37 +78,53 @@ class LayoutModel:
         self.names = {int(k): v for k, v in dict(model.names).items()}
         self.weights = str(weights)
 
-    def detect(self, page: Image.Image, score_min: float = SCORE_MIN) -> tuple[list[dict], float]:
-        """([{cls, box, score}] in page pixels, the staff space measured on the page)."""
+    def detect(
+        self, page: Image.Image, score_min: float = SCORE_MIN, space: float | None = None
+    ) -> tuple[list[dict], float]:
+        """([{cls, box, score}] in page pixels, the staff space used). The staff space is
+        measured on the page unless `space` gives it (a second pass with a better value)."""
         import torch
         from ultralytics.utils.nms import non_max_suppression
 
         gray = page.convert("L")
-        space = estimate_staff_space(np.asarray(gray))
-        k = scale_for(gray.width, gray.height, space)
-        size = (max(1, round(gray.width * k)), max(1, round(gray.height * k)))
-        small = np.asarray(gray.resize(size, Image.Resampling.LANCZOS))
-        stride = max(int(self.model.stride.max()), 32)
-        h, w = (math.ceil(v / stride) * stride for v in small.shape)
-        batch = np.full((1, h, w, 3), PAD_VALUE, dtype=np.uint8)
-        batch[0, : small.shape[0], : small.shape[1]] = small[:, :, None]
+        batch, size, space = prepare(gray, space, max(int(self.model.stride.max()), 32))
         x = torch.from_numpy(batch).to(self.device).permute(0, 3, 1, 2).float() / 255
         with torch.no_grad(), torch.autocast(self.device.type, enabled=self.device.type == "cuda"):
             preds = self.model(x)
-        rows = non_max_suppression(preds, score_min, 0.7, max_det=MAX_DET, end2end=self.end2end)
-        sx, sy = gray.width / size[0], gray.height / size[1]
-        out = []
-        for x0, y0, x1, y1, score, c in rows[0][:, :6].float().cpu().numpy().tolist():
-            box = [
-                max(0.0, x0 * sx),
-                max(0.0, y0 * sy),
-                min(float(gray.width), x1 * sx),
-                min(float(gray.height), y1 * sy),
-            ]
-            if box[2] > box[0] and box[3] > box[1]:
-                out.append({"cls": self.names[int(c)], "box": box, "score": round(score, 4)})
-        out.sort(key=lambda d: -d["score"])
-        return out, space
+        rows = non_max_suppression(preds, score_min, NMS_IOU, max_det=MAX_DET, end2end=self.end2end)
+        return to_page(rows[0][:, :6].float().cpu().numpy(), self.names, gray.size, size), space
+
+
+def prepare(gray: Image.Image, space: float | None, stride: int = 32):
+    """(the model's input as one uint8 image (1, h, w, 3), the scaled page size, the staff space
+    used): the page scaled to STAFF_SPACE px per staff space (`scale_for`), padded with
+    PAD_VALUE at the bottom and right to a multiple of `stride`."""
+    space = space or estimate_staff_space(np.asarray(gray))
+    k = scale_for(gray.width, gray.height, space)
+    size = (max(1, round(gray.width * k)), max(1, round(gray.height * k)))
+    small = np.asarray(gray.resize(size, Image.Resampling.LANCZOS))
+    h, w = (math.ceil(v / stride) * stride for v in small.shape)
+    batch = np.full((1, h, w, 3), PAD_VALUE, dtype=np.uint8)
+    batch[0, : small.shape[0], : small.shape[1]] = small[:, :, None]
+    return batch, size, space
+
+
+def to_page(rows: np.ndarray, names: dict[int, str], page_size, size) -> list[dict]:
+    """Rows x0 y0 x1 y1 score class in the scaled page (`prepare`) to boxes in page pixels,
+    clipped to the page, best first."""
+    sx, sy = page_size[0] / size[0], page_size[1] / size[1]
+    out = []
+    for x0, y0, x1, y1, score, c in rows.tolist():
+        box = [
+            max(0.0, x0 * sx),
+            max(0.0, y0 * sy),
+            min(float(page_size[0]), x1 * sx),
+            min(float(page_size[1]), y1 * sy),
+        ]
+        if box[2] > box[0] and box[3] > box[1]:
+            out.append({"cls": names[int(c)], "box": box, "score": round(score, 4)})
+    out.sort(key=lambda d: -d["score"])
+    return out
 
 
 def main(argv=None) -> int:

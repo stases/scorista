@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import type { Command, ScoristaApi } from '../shared/api';
+import type { Command, Mode, ScoristaApi } from '../shared/api';
 import type { Bundle, LoadResult } from '../shared/bundle';
 import { Inspector, StatusCounts } from './Inspector';
 import type { Layers } from './Marks';
@@ -8,17 +8,56 @@ import {
   type Selection, type Show,
 } from './model';
 import { PageView } from './PageView';
+import { EditApp } from './edit/EditApp';
+import { Flow } from './flow/Flow';
+import { DEFAULT_SERVICE } from '../shared/service';
 import { Toolbar } from './Toolbar';
+import { DEFAULT_WIDTH, nextZoom } from './useDesk';
 
-/** Page widths in CSS pixels that the zoom buttons and Cmd +/- step through; 900 is where a page opens. */
-const ZOOM_STEPS = [560, 720, 900, 1200, 1600, 2200, 3000, 4000, 5500, 8000];
-const DEFAULT_WIDTH = 900;
+
 const THEME_KEY = 'scorista.theme';
 const ARROWS: Record<string, Direction> = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' };
 
 const message = (error: unknown) => (error instanceof Error ? error.message : 'The bundle cannot be opened.');
 
+const SERVICE_KEY = 'scorista.service';
+
+/**
+ * The simple flow (files in, preview, export) by default; the viewer of bundles and the editor of a project of the
+ * service from the menu. All in the same theme.
+ */
 export function App({ api }: { api: ScoristaApi }) {
+  const query = new URLSearchParams(location.search);
+  const [mode, setMode] = useState<Mode>(() => (query.has('service') ? 'edit' : api.flow ? 'flow' : 'view'));
+  const [service, setService] = useState(() => query.get('service') ?? localStorage.getItem(SERVICE_KEY) ?? DEFAULT_SERVICE);
+  const [dark, setDark] = useState(() => localStorage.getItem(THEME_KEY) === 'dark');
+  // Every request to connect counts, also one to the same address.
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    localStorage.setItem(THEME_KEY, dark ? 'dark' : 'light');
+  }, [dark]);
+  useEffect(() => api.setMode?.(mode), [api, mode]);
+  useEffect(() => api.onCommand((command) => {
+    if (command === 'edit-mode') setMode('edit');
+    else if (command === 'bundle-viewer') setMode('view');
+    else if (command === 'documents' && api.flow) setMode('flow');
+  }), [api]);
+  const theme = { dark, onTheme: () => setDark((d) => !d) };
+  if (mode === 'flow' && api.flow) return <Flow api={api} flow={api.flow} {...theme} />;
+  if (mode === 'edit') {
+    return (
+      <EditApp api={api} {...theme} onView={() => setMode('view')} service={service} attempt={attempt} onService={(address) => {
+        localStorage.setItem(SERVICE_KEY, address);
+        setService(address);
+        setAttempt((n) => n + 1);
+      }} />
+    );
+  }
+  return <Viewer api={api} {...theme} />;
+}
+
+function Viewer({ api, dark, onTheme }: { api: ScoristaApi; dark: boolean; onTheme(): void }) {
   const [bundle, setBundle] = useState<Bundle | null>(null);
   // Before the first bundle: still loading (undefined), nothing to show (null), or why it failed.
   const [error, setError] = useState<string | null | undefined>(undefined);
@@ -29,7 +68,6 @@ export function App({ api }: { api: ScoristaApi }) {
     { systems: false, staves: false, bars: true, barlines: false, text: false, symbols: true, positions: false },
   );
   const [width, setWidth] = useState(DEFAULT_WIDTH);
-  const [dark, setDark] = useState(() => localStorage.getItem(THEME_KEY) === 'dark');
   // While Space is held, the page shows ink only.
   const [peek, setPeek] = useState(false);
   const [switches, setSwitches] = useState<Show>({ truth: true, prediction: false, compare: false });
@@ -86,22 +124,13 @@ export function App({ api }: { api: ScoristaApi }) {
     setSelection(firstCell(modelOf(bundle.pages[index])));
   };
 
-  const zoomStep = useCallback((step: 1 | -1) => {
-    setWidth((w) => {
-      const next = step > 0 ? ZOOM_STEPS.find((z) => z > w * 1.01) : [...ZOOM_STEPS].reverse().find((z) => z < w * 0.99);
-      return next ?? w;
-    });
-  }, []);
+  const zoomStep = useCallback((step: 1 | -1) => setWidth((w) => nextZoom(w, step)), []);
 
   useEffect(() => api.onCommand((command: Command) => {
     if (command === 'zoom-in') zoomStep(1);
     else if (command === 'zoom-out') zoomStep(-1);
-    else if (page) setWidth(page.width);
+    else if (command === 'zoom-actual' && page) setWidth(page.width);
   }), [api, zoomStep, page]);
-
-  useEffect(() => {
-    localStorage.setItem(THEME_KEY, dark ? 'dark' : 'light');
-  }, [dark]);
 
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
@@ -183,7 +212,7 @@ export function App({ api }: { api: ScoristaApi }) {
         zoomLabel={`${Math.round((100 * width) / page.width)}%`}
         onZoom={zoomStep}
         dark={dark}
-        onTheme={() => setDark((d) => !d)}
+        onTheme={onTheme}
         bundleLayers={bundle.layers}
         show={switches}
         onShow={(key) => setSwitches((v) => ({ ...v, [key]: !v[key] }))}

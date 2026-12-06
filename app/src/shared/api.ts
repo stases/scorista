@@ -1,10 +1,55 @@
 // What the renderer may ask of its host: the Electron preload script or, in the browser entry, plain HTTP.
 
 import type { LoadResult } from './bundle';
+import type { AboutInfo, DocumentInfo, EngineState, ExportFormat, Reading } from './flow';
+import type { ServiceResponse, Transport } from './service';
 
-export type Command = 'zoom-in' | 'zoom-out' | 'zoom-actual';
+/** Menu commands. The editor's carry their shortcut in the menu, but the window reads the keys itself. */
+export const EDIT_COMMANDS = [
+  'edit-mode', 'undo', 'redo', 'delete', 'next-flag', 'previous-flag', 'mark-right', 'accept-page', 'export', 'keys',
+] as const;
+export type Command = 'zoom-in' | 'zoom-out' | 'zoom-actual' | 'documents' | 'bundle-viewer' | 'about' | 'show-notes' | 'show-boxes'
+  | (typeof EDIT_COMMANDS)[number];
+
+/** What the window starts from: the documents, the readings, the engine, and a document to show. */
+export interface FlowState {
+  documents: DocumentInfo[];
+  readings: Reading[];
+  engine: EngineState;
+  show: string | null;
+}
+
+/** The simple flow's host: documents, their readings and the engine, all in the main process. */
+export interface FlowApi {
+  state(): Promise<FlowState>;
+  /** Shows the open dialog; new documents arrive through onDocuments and onShow. */
+  open(): void;
+  /** Files dropped on the window. */
+  drop(files: File[]): void;
+  /** A GET of the calls of docs/editor/service.md on a document's project. */
+  get(document: string, route: string): Promise<ServiceResponse>;
+  stop(document: string): Promise<void>;
+  rename(document: string, name: string): Promise<void>;
+  remove(document: string): Promise<void>;
+  /** Asks where to save and writes the export; MIDI comes as base64, the PDF as engraved SVG pages. */
+  export(document: string, format: ExportFormat, data?: string | string[]): Promise<{ ok: boolean; error?: string }>;
+  about(): Promise<AboutInfo>;
+  showLog(): Promise<void>;
+  restartEngine(): Promise<void>;
+  onDocuments(listener: (list: DocumentInfo[]) => void): () => void;
+  onReading(listener: (reading: Reading) => void): () => void;
+  onEngine(listener: (state: EngineState) => void): () => void;
+  /** A document to show (opened from the menu, the Dock, or just made). */
+  onShow(listener: (document: string) => void): () => void;
+  /** Files of kinds the app does not read. */
+  onRefused(listener: (files: string[]) => void): () => void;
+}
+
+export type Mode = 'flow' | 'view' | 'edit';
 
 export interface ScoristaApi {
+  /** Tells the host what the window shows, so that the menu holds its commands; absent in the browser entry. */
+  setMode?: (mode: Mode) => void;
   /** `darwin`, `linux`, `win32`, or `web` for the browser entry. */
   platform: string;
   /**
@@ -20,6 +65,16 @@ export interface ScoristaApi {
   onBundle(listener: (result: LoadResult) => void): () => void;
   /** Menu commands. Returns the function that unsubscribes. */
   onCommand(listener: (command: Command) => void): () => void;
+  /**
+   * The editor's service in the Electron app: `useService` sets its address, which the main process accepts only on
+   * this computer; `request` sends a route to it. Absent in the browser entry, which uses fetch.
+   */
+  useService?: (address: string) => Promise<void>;
+  request?: Transport;
+  /** Asks where to save a file and writes it there; false when the person cancels. */
+  saveFile(name: string, text: string): Promise<boolean>;
+  /** The simple flow; absent in the browser entry without a host. */
+  flow?: FlowApi;
 }
 
 export const CHANNELS = {
@@ -28,4 +83,24 @@ export const CHANNELS = {
   drop: 'bundle:drop',
   opened: 'bundle:opened',
   command: 'command',
+  request: 'service:request',
+  service: 'service:address',
+  save: 'file:save',
+  mode: 'app:mode',
+  flowState: 'flow:state',
+  flowOpen: 'flow:open',
+  flowDrop: 'flow:drop',
+  flowGet: 'flow:get',
+  flowStop: 'flow:stop',
+  flowRename: 'flow:rename',
+  flowRemove: 'flow:remove',
+  flowExport: 'flow:export',
+  flowAbout: 'flow:about',
+  flowLog: 'flow:log',
+  flowRestart: 'flow:restart',
+  flowDocuments: 'flow:documents',
+  flowReading: 'flow:reading',
+  flowEngine: 'flow:engine',
+  flowShow: 'flow:show',
+  flowRefused: 'flow:refused',
 } as const;

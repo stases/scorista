@@ -328,16 +328,67 @@ TRUTH_FILE = obj(
 )
 
 # ---- events.json and score.json -----------------------------------------------------------
-NOTE = obj(
+CLEF_VALUE = obj(
     {
-        "id": ID,
-        "step": enum(*STEPS),
-        "alter": int_range(-3, 3),
-        "octave": int_range(-1, 10),
-        "tie": BOOL,
+        "sign": enum("G", "F", "C", "percussion"),
+        "line": int_range(1, 5),
+        "octave": int_range(-2, 2),
     }
 )
-EVENT = obj(
+KEY_VALUE = obj({"fifths": int_range(-7, 7)})
+TIME_VALUE = obj({"beats": int_range(1), "beat_type": int_range(1)})
+NOTE_TYPES = ("breve", "whole", "half", "quarter", "eighth", "16th", "32nd", "64th", "128th")
+BEAM_VALUES = ("begin", "continue", "end", "forward hook", "backward hook")
+ACCIDENTAL_NAMES = ("sharp", "flat", "natural", "double-sharp", "flat-flat")
+NOTE_FIELDS = {
+    "id": ID,
+    "step": enum(*STEPS),
+    "alter": int_range(-3, 3),
+    "octave": int_range(-1, 10),
+    "tie": BOOL,
+}
+NOTE = obj(NOTE_FIELDS)
+EVENT_FIELDS = {
+    "id": ID,
+    "kind": enum("note", "rest"),
+    "onset": FRACTION,
+    "duration": FRACTION,
+    "voice": int_range(1),
+    "grace": BOOL,
+    "visible": BOOL,
+    "notes": list_of(NOTE),
+    "articulations": list_of(NONEMPTY),
+}
+EVENT = obj(EVENT_FIELDS)
+# events.json: the events of score.json, read from the marks of one cell. Before the score
+# stage a note has its staff position and printed accidental but no pitch (step, alter and
+# octave null); the fields after `articulations` and `tie` were added in milestone M2 and are
+# absent from ground truth written before it (docs/formats.md, section 10).
+READ_NOTE = obj(
+    {
+        "id": ID,
+        "step": nullable(enum(*STEPS)),
+        "alter": nullable(int_range(-3, 3)),
+        "octave": nullable(int_range(-1, 10)),
+        "tie": BOOL,
+        "position": nullable(INT),
+        "accidental": nullable(enum(*ACCIDENTAL_NAMES)),
+        "head": nullable(ID),
+    },
+    optional=("position", "accidental", "head"),
+)
+READ_FIELDS = (
+    "type",
+    "dots",
+    "tuplet",
+    "whole_bars",
+    "stem",
+    "beams",
+    "tremolo",
+    "notations",
+    "marks",
+)
+READ_EVENT = obj(
     {
         "id": ID,
         "kind": enum("note", "rest"),
@@ -346,57 +397,164 @@ EVENT = obj(
         "voice": int_range(1),
         "grace": BOOL,
         "visible": BOOL,
-        "notes": list_of(NOTE),
+        "notes": list_of(READ_NOTE),
         "articulations": list_of(NONEMPTY),
+        "type": nullable(enum(*NOTE_TYPES)),
+        "dots": int_range(0),
+        "tuplet": nullable(obj({"actual": int_range(1), "normal": int_range(1)})),
+        "whole_bars": nullable(int_range(1)),
+        "stem": nullable(enum("up", "down")),
+        "beams": list_of(obj({"level": int_range(1), "value": enum(*BEAM_VALUES)})),
+        "tremolo": nullable(
+            obj({"type": enum("single", "start", "stop"), "strokes": int_range(1)})
+        ),
+        "notations": list_of(NONEMPTY),
+        "marks": list_of(ID),
+    },
+    optional=READ_FIELDS,
+)
+SIGN = tagged(
+    "kind",
+    {
+        "clef": obj(
+            {"kind": const("clef"), "onset": FRACTION, "value": CLEF_VALUE, "marks": list_of(ID)}
+        ),
+        "key": obj(
+            {"kind": const("key"), "onset": FRACTION, "value": KEY_VALUE, "marks": list_of(ID)}
+        ),
+        "time": obj(
+            {"kind": const("time"), "onset": FRACTION, "value": TIME_VALUE, "marks": list_of(ID)}
+        ),
+    },
+)
+SPAN = obj(
+    {
+        "mark": ID,
+        "kind": enum("tie", "slur"),
+        "start": nullable(ID),
+        "end": nullable(ID),
+        "open": list_of(enum(*SIDES), max_n=2),
     }
 )
 EVENTS_FILE = obj(
-    {**stage_header(EVENTS), "cells": list_of(obj({"cell": ID, "events": list_of(EVENT)}))}
+    {
+        **stage_header(EVENTS),
+        "cells": list_of(
+            obj(
+                {
+                    "cell": ID,
+                    "length": nullable(FRACTION),
+                    "events": list_of(READ_EVENT),
+                    "signs": list_of(SIGN),
+                    "spans": list_of(SPAN),
+                },
+                optional=("length", "signs", "spans"),
+            )
+        ),
+    }
 )
 CHANGE = tagged(
     "kind",
     {
-        "clef": obj(
-            {
-                "onset": FRACTION,
-                "kind": const("clef"),
-                "value": obj(
-                    {
-                        "sign": enum("G", "F", "C", "percussion"),
-                        "line": int_range(1, 5),
-                        "octave": int_range(-2, 2),
-                    }
-                ),
-            }
-        ),
-        "key": obj(
-            {"onset": FRACTION, "kind": const("key"), "value": obj({"fifths": int_range(-7, 7)})}
-        ),
+        "clef": obj({"onset": FRACTION, "kind": const("clef"), "value": CLEF_VALUE}),
+        "key": obj({"onset": FRACTION, "kind": const("key"), "value": KEY_VALUE}),
         "time": obj(
             {
                 "onset": FRACTION,
                 "kind": const("time"),
-                "value": obj({"beats": int_range(1), "beat_type": int_range(1)}),
+                "value": obj(
+                    {"beats": int_range(1), "beat_type": int_range(1)},
+                    optional={"symbol": enum("common", "cut")},
+                ),
             }
         ),
     },
 )
+# Fields added to score.json in milestone M2 (docs/formats.md, section 11). They are optional
+# keys, all of an object's or none: the stitcher writes them, ground truth written before M2
+# has none.
+ACCIDENTALS = ACCIDENTAL_NAMES  # MusicXML names
+SPAN_KINDS = ("slur", "cresc", "dim", "8va", "8vb")
+RIGHT_BARLINES = ("single", "double", "final", "repeat_end", "dashed", "dotted", "invisible")
+DIRECTION_KINDS = ("dynamic", "tempo", "words")
+SCORE_NOTE = obj(
+    NOTE_FIELDS, optional={"tie_to": nullable(ID), "accidental": nullable(enum(*ACCIDENTALS))}
+)
+SCORE_EVENT = obj(
+    {**EVENT_FIELDS, "notes": list_of(SCORE_NOTE)},
+    optional={
+        "beams": list_of(obj({"level": int_range(1, 8), "value": enum(*BEAM_VALUES)})),
+    },
+)
+DIRECTION = obj(
+    {
+        "onset": FRACTION,
+        "kind": enum(*DIRECTION_KINDS),
+        "text": NONEMPTY,
+        "placement": enum("above", "below"),
+        "block": nullable(ID),
+    }
+)
+SPAN_END = obj({"bar": int_range(0), "onset": FRACTION, "note": nullable(ID)})
 SCORE_FILE = obj(
     {
         **stage_header(SCORE, id_key="score"),
         "parts": list_of(obj({"id": ID, "name": nullable(STR)}), min_n=1),
-        "bars": list_of(obj({"index": int_range(0), "number": nullable(STR)})),
+        "bars": list_of(
+            obj(
+                {"index": int_range(0), "number": nullable(STR)},
+                optional={
+                    "repeat_start": BOOL,
+                    "right": nullable(enum(*RIGHT_BARLINES)),
+                    "break": nullable(enum("system", "page")),
+                },
+            )
+        ),
         "measures": list_of(
             obj(
                 {
                     "part": ID,
                     "bar": int_range(0),
                     "changes": list_of(CHANGE),
-                    "events": list_of(EVENT),
+                    "events": list_of(SCORE_EVENT),
+                },
+                optional={"multirest": nullable(int_range(2)), "directions": list_of(DIRECTION)},
+            )
+        ),
+    },
+    optional={
+        "spans": list_of(
+            obj(
+                {
+                    "id": ID,
+                    "kind": enum(*SPAN_KINDS),
+                    "part": ID,
+                    "start": SPAN_END,
+                    "end": nullable(SPAN_END),
                 }
             )
         ),
-    }
+        "endings": list_of(
+            obj(
+                {
+                    "numbers": list_of(int_range(1)),
+                    "text": STR,
+                    "first": int_range(0),
+                    "last": int_range(0),
+                }
+            )
+        ),
+        "flags": list_of(
+            obj(
+                {
+                    "kind": NONEMPTY,
+                    "part": nullable(ID),
+                    "bar": nullable(int_range(0)),
+                    "detail": STR,
+                }
+            )
+        ),
+    },
 )
 
 SCHEMAS = {

@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron';
 import { CHANNELS, type Command, type ScoristaApi } from '../shared/api';
 import type { LoadResult } from '../shared/bundle';
+import type { DocumentInfo, EngineState, Reading } from '../shared/flow';
 
 function subscribe<T>(channel: string, listener: (value: T) => void): () => void {
   const handler = (_event: IpcRendererEvent, value: T) => listener(value);
@@ -21,6 +22,34 @@ const api: ScoristaApi = {
   },
   onBundle: (listener) => subscribe<LoadResult>(CHANNELS.opened, listener),
   onCommand: (listener) => subscribe<Command>(CHANNELS.command, listener),
+  // The window has no network access of its own; the main process makes the service's requests.
+  useService: (address) => ipcRenderer.invoke(CHANNELS.service, address),
+  request: (request) => ipcRenderer.invoke(CHANNELS.request, request),
+  saveFile: (name, text) => ipcRenderer.invoke(CHANNELS.save, name, text),
+  setMode: (mode) => ipcRenderer.send(CHANNELS.mode, mode),
+  flow: {
+    state: () => ipcRenderer.invoke(CHANNELS.flowState),
+    open: () => ipcRenderer.send(CHANNELS.flowOpen),
+    // The paths come from the dropped files themselves, so page code cannot name files of its own choosing.
+    drop: (files) => {
+      if (!Array.isArray(files)) return;
+      const paths = files.filter((f) => f instanceof File).map((f) => webUtils.getPathForFile(f)).filter(Boolean);
+      if (paths.length) ipcRenderer.send(CHANNELS.flowDrop, paths);
+    },
+    get: (document, route) => ipcRenderer.invoke(CHANNELS.flowGet, document, route),
+    stop: (document) => ipcRenderer.invoke(CHANNELS.flowStop, document),
+    rename: (document, name) => ipcRenderer.invoke(CHANNELS.flowRename, document, name),
+    remove: (document) => ipcRenderer.invoke(CHANNELS.flowRemove, document),
+    export: (document, format, data) => ipcRenderer.invoke(CHANNELS.flowExport, document, format, data),
+    about: () => ipcRenderer.invoke(CHANNELS.flowAbout),
+    showLog: () => ipcRenderer.invoke(CHANNELS.flowLog),
+    restartEngine: () => ipcRenderer.invoke(CHANNELS.flowRestart),
+    onDocuments: (listener) => subscribe<DocumentInfo[]>(CHANNELS.flowDocuments, listener),
+    onReading: (listener) => subscribe<Reading>(CHANNELS.flowReading, listener),
+    onEngine: (listener) => subscribe<EngineState>(CHANNELS.flowEngine, listener),
+    onShow: (listener) => subscribe<string>(CHANNELS.flowShow, listener),
+    onRefused: (listener) => subscribe<string[]>(CHANNELS.flowRefused, listener),
+  },
 };
 
 contextBridge.exposeInMainWorld('scorista', api);

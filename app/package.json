@@ -1,8 +1,8 @@
 {
   "name": "scorista",
   "productName": "Scorista",
-  "version": "0.1.0",
-  "description": "Viewer for sheet-music pages and their labels.",
+  "version": "0.1.1",
+  "description": "Reads sheet music from scans and PDFs and exports MusicXML.",
   "author": "Scorista",
   "private": true,
   "type": "module",
@@ -12,7 +12,10 @@
     "web": "vite",
     "build": "tsc --noEmit && vite build && vite build -c vite.electron.config.ts --mode main && vite build -c vite.electron.config.ts --mode preload",
     "test": "vitest run",
-    "app": "node scripts/install-app.mjs"
+    "e2e": "vitest run -c vitest.e2e.config.ts",
+    "app": "node scripts/install-app.mjs",
+    "standin": "node --experimental-strip-types --no-warnings standin/main.ts",
+    "dist": "node scripts/build-app.mjs"
   },
   "devDependencies": {
     "@types/node": "24.19.2",
@@ -21,9 +24,11 @@
     "@vitejs/plugin-react": "6.3.0",
     "electron": "45.3.1",
     "electron-builder": "26.18.0",
+    "playwright": "1.65.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "typescript": "7.0.2",
+    "verovio": "6.4.1",
     "vite": "8.3.8",
     "vitest": "5.1.0"
   }

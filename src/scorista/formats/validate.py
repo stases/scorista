@@ -265,6 +265,8 @@ def _unique(ids, name: str, p: list) -> None:
 
 
 def _note_key(n: dict) -> tuple:
+    if n["step"] is None:  # read, before the score stage gives it a pitch: its staff position
+        return (n.get("position") or 0, 0)  # a missing position is reported on its own
     return (n["octave"] * 7 + STEPS.index(n["step"]), n["alter"])
 
 
@@ -625,8 +627,24 @@ def _check_events(o: dict, name: str, p: list) -> None:
     ids += [n["id"] for c in o["cells"] for e in c["events"] for n in e["notes"]]
     _unique(ids, name, p)
     _unique([c["cell"] for c in o["cells"]], f"{name} cells", p)
+    notes = set(ids[len([e for c in o["cells"] for e in c["events"]]) :])
     for c in o["cells"]:
-        _check_event_list(c["events"], f"{name} cell {c['cell']}", o["kind"], p)
+        where = f"{name} cell {c['cell']}"
+        _check_event_list(c["events"], where, o["kind"], p)
+        for e in c["events"]:
+            for n in e["notes"]:
+                pitch = [n["step"], n["alter"], n["octave"]]
+                if None in pitch and pitch != [None, None, None]:
+                    p.append(f"{where} note {n['id']}: step, alter and octave all set or all null")
+                elif None in pitch and (o["kind"] == "ground-truth" or n.get("position") is None):
+                    p.append(
+                        f"{where} note {n['id']}: no pitch; only a prediction may leave it to the "
+                        "score stage, and then the note has a staff position"
+                    )
+        for sp in c.get("spans", []):
+            bad = [x for x in (sp["start"], sp["end"]) if x is not None and x not in notes]
+            if bad:
+                p.append(f"{where} span of mark {sp['mark']}: {bad} are not notes of this file")
 
 
 def _check_event_list(events: list, where: str, kind: str, p: list) -> None:
@@ -668,6 +686,7 @@ def _check_score(o: dict, name: str, p: list) -> None:
         _check_event_list(m["events"], w, o["kind"], p)
     if seen != sorted(set(seen)):
         p.append(f"{name}: measures not ordered by bar, then part, each once")
+    _check_score_links(o, name, set(parts), p)
     if o["kind"] != "ground-truth" or p:
         return
     if len(set(seen)) != len(parts) * len(o["bars"]):
@@ -681,6 +700,46 @@ def _check_score(o: dict, name: str, p: list) -> None:
                     f"{name} part {m['part']}: the first bar states {sorted(stated)} at "
                     f"onset 0; a complete score states clef, key and time"
                 )
+
+
+def _check_score_links(o: dict, name: str, parts: set, p: list) -> None:
+    """The fields added in M2: tie targets in the same part and later, spans over notes of
+    their own part, endings within the bars; and no measure without events."""
+    where = {}  # note id -> (part, bar, onset)
+    for m in o["measures"]:
+        if not m["events"]:
+            p.append(f"{name} measure (part {m['part']}, bar {m['bar']}): no events")
+        for e in m["events"]:
+            for n in e["notes"]:
+                where[n["id"]] = (m["part"], m["bar"], parse_fraction(e["onset"]))
+    for m in o["measures"]:
+        for e in m["events"]:
+            for n in e["notes"]:
+                if "tie_to" not in n:
+                    continue
+                target = n["tie_to"]
+                ok = (target is not None) == n["tie"] and (
+                    target in (None, "unresolved")
+                    or (
+                        target in where
+                        and where[target][0] == m["part"]
+                        and where[target][1:] > where[n["id"]][1:]
+                    )
+                )
+                if not ok:
+                    p.append(f"{name} note {n['id']}: tie_to {target!r} with tie {n['tie']}")
+    n_bars = len(o["bars"])
+    for s in o.get("spans", []):
+        ends = [s["start"]] + ([s["end"]] if s["end"] is not None else [])
+        if s["part"] not in parts or any(
+            x["bar"] >= n_bars
+            or (x["note"] is not None and where.get(x["note"], (None,))[0] != s["part"])
+            for x in ends
+        ):
+            p.append(f"{name} span {s['id']}: unknown part, bar or note, or a note of another part")
+    for k, e in enumerate(o.get("endings", [])):
+        if not e["first"] <= e["last"] < n_bars:
+            p.append(f"{name} endings[{k}]: bars {e['first']} to {e['last']} out of order or range")
 
 
 def _check_cuts(o: dict, name: str, p: list) -> None:
@@ -797,6 +856,8 @@ def _validate_page_set(folder) -> list[str]:
         ids += [e["id"] for c in ev["cells"] for e in c["events"]]
         ids += [n["id"] for c in ev["cells"] for e in c["events"] for n in e["notes"]]
         _cross_events(ev, layout, idx, p)
+        if SYMBOLS in files:
+            _event_marks(ev, files[SYMBOLS], p)
     if CELLS in files:
         ids += [c["id"] for c in files[CELLS]["cuts"]]
         _cross_cuts(files[CELLS], layout, idx, folder, p)
@@ -864,6 +925,20 @@ def _cross_symbols(sym: dict, layout: dict, idx: geo.LayoutIndex, size, p: list)
                     f"{w}: position {m['position']}, but the staff lines of {st} give "
                     f"{got} at the mark's centre"
                 )
+
+
+def _event_marks(ev: dict, symbols: dict, p: list) -> None:
+    """Every mark an event, note, sign or span names is a mark of symbols.json."""
+    marks = {m["id"] for m in symbols["marks"]}
+    name = FILE_NAMES[EVENTS]
+    for c in ev["cells"]:
+        named = [x for e in c["events"] for x in e.get("marks", [])]
+        named += [n["head"] for e in c["events"] for n in e["notes"] if n.get("head")]
+        named += [x for sg in c.get("signs", []) for x in sg["marks"]]
+        named += [sp["mark"] for sp in c.get("spans", [])]
+        bad = sorted({x for x in named if x not in marks})
+        if bad:
+            p.append(f"{name} cell {c['cell']}: marks {bad[:5]} are not marks of symbols.json")
 
 
 def _cross_events(ev: dict, layout: dict, idx: geo.LayoutIndex, p: list) -> None:

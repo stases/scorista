@@ -2,9 +2,12 @@
 __pycache__/
 *.py[cod]
 .venv/
+.venv-eval/
 venv/
 *.egg-info/
 build/
+# the app's icon source (the rendered icons stay ignored, app/.gitignore)
+!/app/build/
 dist/
 .pytest_cache/
 .ruff_cache/

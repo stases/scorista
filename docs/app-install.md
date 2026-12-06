@@ -1,5 +1,7 @@
 # Installing the viewer app on a Mac
 
+Since 2026-12-05 the app is the standalone Scorista: it opens on its start screen, reads PDFs and images with its own engine and models, and exports MusicXML (`app/README.md`); it is installed from the `.dmg` of the release (`docs/app/INSTALL.md`). Building it from the repository as below needs the engine bundle and the models folder (step 3). The bundle viewer this guide describes is under View > Bundle Viewer, and edit mode under View > Editor.
+
 The viewer is a desktop app, `Scorista.app`, that shows score pages with their labels: the correct labels where they exist, the models' predictions, or both compared. It reads bundles: folders of page images and label files made on the cluster (format in [bundle-format.md](bundle-format.md)). The app needs no cluster, GPU or Python on the Mac.
 
 The app is on the main branch, in the folder `app/`.
@@ -27,10 +29,10 @@ git clone 'https://github.com/stases/scorista.git' scorista
 ```
 cd ~/scorista/app
 npm install
-npm run app
+SCORISTA_ENGINE_DIR=<engine bundle> SCORISTA_MODELS_DIR=<models folder> npm run app
 ```
 
-`npm install` downloads the app's dependencies into `app/node_modules` (the first time takes a few minutes). `npm run app` builds the app and installs `Scorista.app` into `/Applications`, or into `Applications` in your home folder when it cannot write to `/Applications`; its last line says where.
+The two folders are the engine bundle made by `packaging/engine/build.sh` and a models folder with its `manifest.json`; `npm run app` stops with a message naming what is missing. `npm install` downloads the app's dependencies into `app/node_modules` (the first time takes a few minutes). `npm run app` builds the app and installs `Scorista.app` into `/Applications`, or into `Applications` in your home folder when it cannot write to `/Applications`; its last line says where.
 
 To run the app from the repository without installing it, use `npm start` in the same folder instead of `npm run app`.
 
@@ -88,7 +90,30 @@ The repository carries three bundles in which the two models, the layout detecto
 
 Truth and Prediction switch the two layers on and off, together or apart; with both on, the truth is drawn in thin grey outlines and the predictions in the layer colours, lightly filled. Compare, available while both are on, colours every predicted item, and every true item that no prediction found, by its match status: correct, missed (dashed), extra, wrong class, wrong position, and not comparable (dotted grey) for classes that the truth does not cover or that have no counterpart in the other vocabulary. The status bar counts the symbols per status on the page, the inspector those of the selected cell. Score sets the lowest score of the predictions shown; a true item whose prediction falls below it counts as missed. Systems, Staves, Bars, Barlines, Text, Symbols and Positions switch the layers of labels as before. The matching rule is in [bundle-format.md](bundle-format.md), "Match status".
 
-## 8. Update
+## 8. Edit a project
+
+Edit mode shows a project of the local service (`docs/editor/service.md` on the service's branch): the models' reading of each page, which you accept or correct, and then export as MusicXML. Open it with File > Open Project (Shift-Command-O); the View and Edit switch in the toolbar goes back to the bundles. The app talks to the service at `http://127.0.0.1:8765` unless you set another address: it is shown at the bottom left of the edit window, and a click on it lets you type a new one (Enter keeps it). When no service answers, the window says so and offers the same field.
+
+The real service runs on the cluster as a job (`docs/editor/running.md` on the service's branch). The Mac reaches it through a tunnel, with how you reach the login node in place of `<login>`; leave it open while you edit:
+
+```
+ssh -N -L 8765:127.0.0.1:8765 -J <login> ivi-cn033
+```
+
+Without the service, the app's stand-in serves one test page (the trio fixture of the repository) with two errors put in on purpose, in a second Terminal window:
+
+```
+cd ~/scorista/app
+npm run standin
+```
+
+What edit mode does: the left column lists the pages with their state (read, edited, accepted) and their number of flags, adds pages from an image or a PDF (Add pages…), lists the flags of the page, and holds Accept page and Export…. The right column shows the bar in focus as it would be exported, engraved small and as a list of notes and rests, its flags with Mark right (a bar marked right shows no flags), and what is selected: a symbol's class (type to search) and staff (or none), a notehead's position, a barline's kind, a text block's role, or for a staff Read again and the option to read a moved staff again automatically. Without that option a staff whose lines you move gets a Read again button on the page. Every change is saved through the service at once; the status bar says Saving or Saved, or what went wrong, and a change the service did not take is never shown as saved: the page is loaded again from the service and the error stays. While the models read, the status bar shows how far they are, with Stop waiting. Undo (Command-Z) and Redo (Shift-Command-Z) are the service's. Help > Keyboard Shortcuts lists the keys.
+
+The app reaches only a service on this computer (`127.0.0.1` or `localhost`); its requests carry no `Origin` header, which the service requires of the app. A browser page that should reach the service (the development page of `npm run web`) needs the service started with `--allow-origin 'http://127.0.0.1:*'`.
+
+Not yet tried on the Mac: everything in this section. On the cluster it was checked in Chromium through Playwright against the stand-in and against the real service in fake mode, and in the built Electron app under a virtual display against both (2026-12-05).
+
+## 9. Update
 
 ```
 cd ~/scorista

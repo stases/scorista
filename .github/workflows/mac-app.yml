@@ -1,0 +1,112 @@
+# Builds Scorista.app on a macOS arm64 runner with packaging/build-mac.sh, tests the packaged app
+# (packaging/smoke/), uploads the .dmg, and on a tag app-v* or a manual request publishes it as a
+# GitHub release. The outcome of every run is pushed to the branch ci-results as
+# <run number>-<short sha>/, so that it can be read with git alone.
+name: Mac app
+
+on:
+  push:
+    branches: [app/standalone, 'sa/**']
+    tags: ['app-v*']
+    paths:
+      - app/**
+      - packaging/**
+      - src/scorista/**
+      - pyproject.toml
+      - uv.lock
+      - .github/workflows/mac-app.yml
+  workflow_dispatch:
+    inputs:
+      release:
+        description: Tag of the GitHub release to create or update with this build (for example app-v0.1.0); empty for none
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+concurrency:
+  group: mac-app-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  mac:
+    runs-on: macos-26
+    timeout-minutes: 45
+    env:
+      RESULTS: ${{ github.workspace }}/build/results
+    steps:
+      - id: checkout
+        uses: actions/checkout@v7
+
+      - id: node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - id: uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+          cache-dependency-glob: packaging/engine/requirements.txt
+
+      - id: electron-cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/Library/Caches/electron
+            ~/Library/Caches/electron-builder
+          key: electron-${{ runner.os }}-${{ hashFiles('app/package-lock.json') }}
+
+      - id: python-cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/scorista-engine-build
+          key: engine-python-${{ hashFiles('packaging/engine/build.sh') }}
+
+      - id: build
+        timeout-minutes: 25
+        run: packaging/ci/step.sh build packaging/build-mac.sh --dmg
+
+      - id: engine
+        timeout-minutes: 12
+        run: packaging/ci/step.sh engine packaging/smoke/mac.sh engine "$RESULTS"
+
+      - id: app
+        timeout-minutes: 10
+        run: packaging/ci/step.sh app packaging/smoke/mac.sh app "$RESULTS"
+
+      - id: gatekeeper
+        timeout-minutes: 8
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        continue-on-error: true
+        run: packaging/ci/step.sh gatekeeper packaging/smoke/mac.sh gatekeeper "$RESULTS"
+
+      - id: artifact
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: Scorista-mac-${{ github.run_number }}-${{ github.sha }}
+          path: build/mac/*.dmg
+          retention-days: 30
+
+      - id: release
+        if: ${{ steps.engine.outcome == 'success' && steps.app.outcome == 'success' && (startsWith(github.ref, 'refs/tags/app-v') || (github.event_name == 'workflow_dispatch' && inputs.release != '')) }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.release || github.ref_name }}
+        run: packaging/ci/step.sh release packaging/ci/release.sh
+
+      - id: results
+        if: always()
+        env:
+          STEPS: ${{ toJSON(steps) }}
+          JOB_STATUS: ${{ job.status }}
+        run: packaging/ci/results.sh

@@ -40,7 +40,80 @@ interface Props {
   onReference(reference: boolean): void;
 }
 
-const icon = { 'aria-hidden': true, fill: 'none', stroke: 'currentColor', strokeLinecap: 'round', strokeLinejoin: 'round' } as const;
+export const icon = { 'aria-hidden': true, fill: 'none', stroke: 'currentColor', strokeLinecap: 'round', strokeLinejoin: 'round' } as const;
+
+/** Page k of n; `last` is the last page that can be shown, when pages are still to come. */
+export function PageStepper({ page, pages, last = pages - 1, onPage }: { page: number; pages: number; last?: number; onPage(index: number): void }) {
+  return (
+    <div className="group">
+      <button className="tb" aria-label="Previous page" disabled={page === 0} onClick={() => onPage(page - 1)}>
+        <svg {...icon} width="14" height="14" viewBox="0 0 14 14" strokeWidth="1.6"><path d="M9 2.5 4.5 7 9 11.5" /></svg>
+      </button>
+      <span className="counter">{page + 1} <span className="of">/ {pages}</span></span>
+      <button className="tb" aria-label="Next page" disabled={page >= last} onClick={() => onPage(page + 1)}>
+        <svg {...icon} width="14" height="14" viewBox="0 0 14 14" strokeWidth="1.6"><path d="M5 2.5 9.5 7 5 11.5" /></svg>
+      </button>
+    </div>
+  );
+}
+
+/** View (bundles) or Edit (a project of the service); the editor's toolbar has it, the viewer is left by File > Open Project. */
+export function ModeSwitch({ edit, onMode }: { edit: boolean; onMode(edit: boolean): void }) {
+  return (
+    <div className="segmented" role="group" aria-label="Mode">
+      <button className="seg" aria-pressed={!edit} onClick={() => onMode(false)}>View</button>
+      <button className="seg" aria-pressed={edit} onClick={() => onMode(true)}>Edit</button>
+    </div>
+  );
+}
+
+export function LayerButtons<K extends string>({ layers, on, onLayer }: {
+  layers: { key: K; label: string; colour: string }[];
+  on: Record<K, boolean>;
+  onLayer(key: K): void;
+}) {
+  return (
+    <div className="group">
+      {layers.map((l) => (
+        <button key={l.key} className="tb layer" aria-pressed={on[l.key]} onClick={() => onLayer(l.key)}>
+          <span className="swatch" aria-hidden="true" style={{ '--c': l.colour } as CSSProperties} />
+          <span>{l.label}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export function ZoomGroup({ label, onZoom }: { label: string; onZoom(step: 1 | -1): void }) {
+  return (
+    <div className="group">
+      <button className="tb" aria-label="Zoom out" onClick={() => onZoom(-1)}>
+        <svg {...icon} width="14" height="14" viewBox="0 0 14 14" strokeWidth="1.6"><path d="M3 7h8" /></svg>
+      </button>
+      <span className="zoom-label">{label}</span>
+      <button className="tb" aria-label="Zoom in" onClick={() => onZoom(1)}>
+        <svg {...icon} width="14" height="14" viewBox="0 0 14 14" strokeWidth="1.6"><path d="M3 7h8M7 3v8" /></svg>
+      </button>
+    </div>
+  );
+}
+
+export function ThemeButton({ dark, onTheme }: { dark: boolean; onTheme(): void }) {
+  return (
+    <button className="tb" aria-label="Switch between light and dark" onClick={onTheme}>
+      {dark ? (
+        <svg {...icon} width="16" height="16" viewBox="0 0 16 16" strokeWidth="1.5">
+          <circle cx="8" cy="8" r="3" />
+          <path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M3.4 12.6l1.1-1.1M11.5 4.5l1.1-1.1" />
+        </svg>
+      ) : (
+        <svg {...icon} width="16" height="16" viewBox="0 0 16 16" strokeWidth="1.5">
+          <path d="M13.5 9.6A5.8 5.8 0 0 1 6.4 2.5a5.8 5.8 0 1 0 7.1 7.1Z" />
+        </svg>
+      )}
+    </button>
+  );
+}
 
 export function Toolbar(p: Props) {
   return (
@@ -49,15 +122,7 @@ export function Toolbar(p: Props) {
         <span className="name" title={p.title}>{p.title}</span>
         <span className="file" title={p.source}>{p.source}</span>
       </div>
-      <div className="group">
-        <button className="tb" aria-label="Previous page" disabled={p.page === 0} onClick={() => p.onPage(p.page - 1)}>
-          <svg {...icon} width="14" height="14" viewBox="0 0 14 14" strokeWidth="1.6"><path d="M9 2.5 4.5 7 9 11.5" /></svg>
-        </button>
-        <span className="counter">{p.page + 1} <span className="of">/ {p.pages}</span></span>
-        <button className="tb" aria-label="Next page" disabled={p.page === p.pages - 1} onClick={() => p.onPage(p.page + 1)}>
-          <svg {...icon} width="14" height="14" viewBox="0 0 14 14" strokeWidth="1.6"><path d="M5 2.5 9.5 7 5 11.5" /></svg>
-        </button>
-      </div>
+      <PageStepper page={p.page} pages={p.pages} onPage={p.onPage} />
       <div className="spacer" />
       {p.hasReference && (
         <div className="segmented" role="group" aria-label="Picture">
@@ -81,35 +146,9 @@ export function Toolbar(p: Props) {
           <span className="value">{p.threshold.value.toFixed(2)}</span>
         </label>
       )}
-      <div className="group">
-        {LAYERS.map((l) => (
-          <button key={l.key} className="tb layer" aria-pressed={p.layers[l.key]} onClick={() => p.onLayer(l.key)}>
-            <span className="swatch" aria-hidden="true" style={{ '--c': l.colour } as CSSProperties} />
-            <span>{l.label}</span>
-          </button>
-        ))}
-      </div>
-      <div className="group">
-        <button className="tb" aria-label="Zoom out" onClick={() => p.onZoom(-1)}>
-          <svg {...icon} width="14" height="14" viewBox="0 0 14 14" strokeWidth="1.6"><path d="M3 7h8" /></svg>
-        </button>
-        <span className="zoom-label">{p.zoomLabel}</span>
-        <button className="tb" aria-label="Zoom in" onClick={() => p.onZoom(1)}>
-          <svg {...icon} width="14" height="14" viewBox="0 0 14 14" strokeWidth="1.6"><path d="M3 7h8M7 3v8" /></svg>
-        </button>
-      </div>
-      <button className="tb" aria-label="Switch between light and dark" onClick={p.onTheme}>
-        {p.dark ? (
-          <svg {...icon} width="16" height="16" viewBox="0 0 16 16" strokeWidth="1.5">
-            <circle cx="8" cy="8" r="3" />
-            <path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M3.4 12.6l1.1-1.1M11.5 4.5l1.1-1.1" />
-          </svg>
-        ) : (
-          <svg {...icon} width="16" height="16" viewBox="0 0 16 16" strokeWidth="1.5">
-            <path d="M13.5 9.6A5.8 5.8 0 0 1 6.4 2.5a5.8 5.8 0 1 0 7.1 7.1Z" />
-          </svg>
-        )}
-      </button>
+      <LayerButtons layers={LAYERS} on={p.layers} onLayer={p.onLayer} />
+      <ZoomGroup label={p.zoomLabel} onZoom={p.onZoom} />
+      <ThemeButton dark={p.dark} onTheme={p.onTheme} />
     </div>
   );
 }
