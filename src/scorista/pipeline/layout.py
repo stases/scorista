@@ -744,23 +744,24 @@ def note_lost_staves(systems: list[dict], found: list[dict], unread: list, page:
 
 
 def same_ends(ink: np.ndarray, staves: list[dict]) -> None:
-    """Give the staves of one system the same ends: a staff whose lines were fitted more than a
-    staff space short of the system's (the outermost ends of its staves: the staves of a
-    system begin and end together, and the lines of a scan can fade or break near the
-    margin) is fitted again over the system's x range, so that every barline of the system
-    crosses it and all its staves share one grid of bars."""
+    """Give the staves of one system the same right end: a staff whose lines were fitted more
+    than a staff space short of the system's (the rightmost end of its staves: the staves of
+    a system end together, and the lines of a scan can fade or break near the margin) is
+    fitted again up to it, so that every barline of the system crosses it and all its staves
+    share one grid of bars. The left ends stay as fitted: there the start line, not the
+    lines' ink, begins the first bar, and a fit that ran into the instrument names on some
+    staves must not carry the others with it."""
     if len(staves) < 2:
         return
-    xa = min(x_range(st)[0] for st in staves)
     xb = max(x_range(st)[1] for st in staves)
     for st in staves:
         a, b = x_range(st)
         s = st["staff_space"]
-        if a <= xa + s and b >= xb - s:
+        if b >= xb - s:
             continue
         box = (a, top(st, a), b, bottom(st, b))
         try:
-            st["lines"] = fit_staff(ink, box, s, x_range=(min(a, xa), max(b, xb)))
+            st["lines"] = fit_staff(ink, box, s, x_range=(a, xb))
         except StaffFitError:
             continue
         st["staff_space"] = r2(staff_space_of(st["lines"]))
