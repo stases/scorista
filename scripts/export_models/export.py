@@ -394,13 +394,18 @@ def publish(folder: Path) -> None:
         if (folder / f).stat().st_size >= 100 * 10**6:
             raise ValueError(f"{f}: GitHub refuses files of 100 MB or more")
     git = ["git", "-C", str(ROOT)]
-    have = subprocess.run([*git, "fetch", "origin", "models"], capture_output=True).returncode == 0
+    have = (
+        subprocess.run(
+            [*git, "fetch", "origin", "models:refs/remotes/origin/models"], capture_output=True
+        ).returncode
+        == 0
+    )  # FETCH_HEAD belongs to this worktree, not to the one made below
     work = Path(tempfile.mkdtemp(prefix="models-branch-"))
     subprocess.run([*git, "worktree", "add", "--detach", str(work)], check=True)
     try:
         g = ["git", "-C", str(work)]
         if have:
-            subprocess.run([*g, "checkout", "-q", "-B", "models", "FETCH_HEAD"], check=True)
+            subprocess.run([*g, "checkout", "-q", "-B", "models", "origin/models"], check=True)
         else:
             subprocess.run([*g, "checkout", "-q", "--orphan", "models"], check=True)
             subprocess.run([*g, "rm", "-rf", "-q", "."], check=True)

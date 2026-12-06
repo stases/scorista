@@ -104,3 +104,15 @@ python -m scorista.infer.compare --models <models folder> \
 ```
 
 It first runs each model once on CoreML with ONNX Runtime's profiler and prints how many of the graph's kernels each provider ran and for how long; when CoreML ran none, the check fails, since the session would then have run on the CPU and agreed trivially. Then it loads the folder twice, on the CPU provider and on CoreML, reads every page with both (the reader on the staves of the CPU run's layout, so that both read the same strips), prints one JSON line per page (boxes and marks paired, unpaired classes, largest box and score differences) and exits with status 1 when they differ by more than 0.5 px or 0.01 in score. CoreML runs in half precision on the Neural Engine and GPU unless told otherwise, so differences of the size of the GPU column above are likely; until the check passes, the CPU provider stays the default.
+
+## The final reader (2026-12-06)
+
+The run `reader-v2-a` ended after 40 epochs. Its `best.pt` is epoch 33 (validation mAP50-95 0.93292, mAP50 0.97819) and its `last.pt` epoch 40 (0.93157, 0.9752); both were snapshotted once, exported (export code at 31b279b; the raw check on the fixture page within 0.00013 px and 0.00001 in score), and read on the 70 real pages through the ONNX path with the current code, next to the epoch-20 folder read again with the same code.
+
+| Reader | Notes F1 | Part-bars exact | Exact, single-page option | Haydn F1, exact | Dvořák F1, exact |
+|---|---|---|---|---|---|
+| Epoch 20 (released 0.1.x) | 0.872 | 4,569 (72.1%) | 4,746 (74.9%) | 0.829, 72.8% | 0.895, 71.7% |
+| Epoch 33 (`best.pt`) | 0.888 | 4,604 (72.7%) | 4,787 (75.6%) | 0.836, 72.9% | 0.916, 72.5% |
+| Epoch 40 (`last.pt`) | 0.886 | 4,576 (72.2%) | 4,757 (75.1%) | 0.839, 72.9% | 0.912, 71.8% |
+
+Epoch 33 against epoch 20, differences by kind: onset 179 fewer, extra notes 100 fewer, durations 64, bar lengths 63, missing notes 61, pitch 58 and accidentals 29 fewer; articulations 27 more. Epoch 40 is close to epoch 33 and slightly below it on the whole set (more articulation and pitch differences). Epoch 33 is published: `$SCORISTA_DATA/models/layout-v1-reader-v2-a-e033/` and commit 08ce192 on the branch `models`. Its parity on the 40-page set against torch FP32 on the CPU: all 6,918 layout boxes and 47,280 marks paired (largest differences 0.67 px and 4.0 px, scores 0.0001 and 0.061; on the same strips 0.44 px and 0.0001), MusicXML identical on 40 of 40 pages, no page failed.

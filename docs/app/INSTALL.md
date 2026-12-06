@@ -4,7 +4,7 @@ Scorista runs on Macs with Apple silicon (M1 or later) and macOS 15 Sequoia or l
 
 ## Download
 
-The app comes as a disk image, `Scorista-0.1.1-arm64.dmg` for version 0.1.1 (about 280 MB). Take it from the Releases page of the scorista repository on GitHub: open the newest `app-v…` release and click the `.dmg` under Assets. The release text lists its SHA-256 and the model versions inside. Between releases, every build of the workflow "Mac app" keeps its disk image for 30 days: open the repository's Actions tab, click the newest green run of "Mac app", and download the file under Artifacts at the bottom of the page (it arrives as a zip holding the dmg; double-click it).
+The app comes as a disk image, `Scorista-0.1.2-arm64.dmg` for version 0.1.2 (about 280 MB). Take it from the Releases page of the scorista repository on GitHub: open the newest `app-v…` release and click the `.dmg` under Assets. The release text lists its SHA-256 and the model versions inside. Between releases, every build of the workflow "Mac app" keeps its disk image for 30 days: open the repository's Actions tab, click the newest green run of "Mac app", and download the file under Artifacts at the bottom of the page (it arrives as a zip holding the dmg; double-click it).
 
 When GitHub cannot build it, build it on the Mac itself, as described at the end.
 
@@ -60,7 +60,7 @@ open ~/Library/Application\ Support/Scorista/projects/logs
 
 ## Known limits
 
-Reading takes a few seconds a page: on GitHub's slowest Mac (3 cores of an M1) 4 s for a small page and 11 s for a large one, with up to 1.7 GB of memory (docs/app/mac-numbers.md); a newer Mac is faster. The app reads printed scores; handwritten music is not supported. It is tested on GitHub's macOS 26 machines, not on macOS 15 itself.
+Reading takes a few seconds a page: on GitHub's slowest Mac (3 cores of an M1) 4 s for a small page and 9 s for a large one, with up to 1.4 GB of memory (docs/app/mac-numbers.md); a newer Mac is faster. The app reads printed scores; handwritten music is not supported. It is tested on GitHub's macOS 26 machines, not on macOS 15 itself.
 
 ## Building it on your Mac
 

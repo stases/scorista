@@ -88,7 +88,7 @@ def compare(args) -> None:
             xml = ""
         (folder / "page.musicxml").write_text(xml)
         xml_path = realguard.read_real(p.xml, manifest(), Path)
-        rep = compare_musicxml(xml_path, xml)
+        rep = compare_musicxml(xml_path, xml, single_page=args.single_page)
         row.update(
             notes=rep["notes"],
             bars=rep["bars"],
@@ -124,7 +124,8 @@ def compare(args) -> None:
         "best": [r["page"] for r in sorted(rows, key=lambda r: -r["notes"]["f1"])[:5]],
         "failed": [r["page"] for r in rows if "failed" in r],
     }
-    (args.out / "report.json").write_text(json.dumps({"summary": summary, "pages": rows}, indent=1))
+    name = "report-single-page.json" if args.single_page else "report.json"
+    (args.out / name).write_text(json.dumps({"summary": summary, "pages": rows}, indent=1))
     print(json.dumps(summary, indent=1))
 
 
@@ -138,6 +139,12 @@ def main(argv=None) -> int:
     r.add_argument("--out", required=True, type=Path)
     c = sub.add_parser("compare")
     c.add_argument("--out", required=True, type=Path)
+    c.add_argument(
+        "--single-page",
+        action="store_true",
+        help="compare_musicxml's single_page option (a first-bar meter on one side only is not "
+        "counted); writes report-single-page.json",
+    )
     args = ap.parse_args(argv)
     weights = args.step == "read" and args.layout_weights and args.reader_weights
     if args.step == "read" and not args.models and not weights:

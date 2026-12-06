@@ -83,7 +83,6 @@
     <beam number="1">continue</beam>
     <beam number="2">continue</beam>
     <beam number="3">continue</beam>
-    <beam number="4">begin</beam>
    </note>
    <note>
     <pitch>
@@ -96,7 +95,6 @@
     <beam number="1">continue</beam>
     <beam number="2">continue</beam>
     <beam number="3">continue</beam>
-    <beam number="4">end</beam>
    </note>
    <note>
     <pitch>
@@ -1031,7 +1029,6 @@
     <beam number="1">continue</beam>
     <beam number="2">continue</beam>
     <beam number="3">continue</beam>
-    <beam number="4">begin</beam>
    </note>
    <note>
     <pitch>
@@ -1044,7 +1041,6 @@
     <beam number="1">continue</beam>
     <beam number="2">continue</beam>
     <beam number="3">continue</beam>
-    <beam number="4">end</beam>
    </note>
    <note>
     <pitch>
@@ -2833,7 +2829,6 @@
     <beam number="1">end</beam>
     <beam number="2">backward hook</beam>
     <beam number="3">backward hook</beam>
-    <beam number="4">backward hook</beam>
    </note>
    <note>
     <pitch>
@@ -3304,7 +3299,6 @@
     <beam number="1">end</beam>
     <beam number="2">backward hook</beam>
     <beam number="3">backward hook</beam>
-    <beam number="4">backward hook</beam>
    </note>
   </measure>
   <measure number="16">
@@ -7085,7 +7079,6 @@
     <beam number="1">end</beam>
     <beam number="2">backward hook</beam>
     <beam number="3">backward hook</beam>
-    <beam number="4">backward hook</beam>
    </note>
   </measure>
   <measure number="12">
@@ -7977,9 +7970,6 @@
     <duration>12</duration>
     <voice>1</voice>
     <type>eighth</type>
-    <notations>
-     <slur type="start" number="1" />
-    </notations>
    </note>
   </measure>
   <measure number="42">
@@ -7994,7 +7984,6 @@
     <type>eighth</type>
     <beam number="1">begin</beam>
     <notations>
-     <slur type="stop" number="1" />
      <articulations>
       <staccato />
      </articulations>
