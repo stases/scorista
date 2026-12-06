@@ -29,6 +29,7 @@ from .cell import (
     CellReading,
     Item,
     centre,
+    mark_name,
     shape,
     type_name,
 )
@@ -81,7 +82,7 @@ def read_page(layout: dict, symbols: dict) -> PageReading:
         readings[c["id"]] = reader.read()
     for cell, m in shapeless:
         if cell in readings:
-            why = f"a {m['cls']} without its stroke or curve: where it ends is unknown"
+            why = f"Check the ends of this {mark_name(m['cls'])}."
             readings[cell].loose.append((m, why))
     _after_barline(idx, readings)
     lengths = _bar_lengths(layout, idx, readings)
@@ -96,8 +97,7 @@ def read_page(layout: dict, symbols: dict) -> PageReading:
                 (
                     "unknown",
                     [],
-                    f"a cell standing for {c['bar']['count']} bars without marks: "
-                    "read as a multi-bar rest",
+                    f"Check the multibar rest. This empty stretch was read as {bars(c)} bars.",
                 )
             )
     spans = _curves(layout, idx, readings, staff_marks)
@@ -229,7 +229,7 @@ def _repair(r, idx, cell, whole, target) -> None:
             (
                 "unknown",
                 [m for _, items in digits for it in items for m in it.marks[:1]][:8],
-                f"{tries} ways to read the bar's tuplets: too many to try, read as printed",
+                "Check the tuplets. The printed numbers allow too many rhythms to compare.",
             )
         )
         return
@@ -247,9 +247,10 @@ def _repair(r, idx, cell, whole, target) -> None:
             if _end(r) == target:
                 what = []
                 if triplets:
-                    what.append(f"{len(plain)} beamed groups without a number as triplets")
+                    groups = "group" if len(plain) == 1 else "groups"
+                    what.append(f"{len(plain)} unnumbered beamed {groups} as triplets")
                 what += [
-                    f"a {n} as {n} in the time of {v}"
+                    f"the tuplet marked {n} as {n} notes in the time of {v}"
                     for (n, _), v in zip(digits, normals, strict=True)
                     if v != TUPLET_NORMAL[n][0]
                 ]
@@ -257,7 +258,7 @@ def _repair(r, idx, cell, whole, target) -> None:
                     (
                         "repaired",
                         [it.marks[0] for g in plain for it in g][:8],
-                        "read " + " and ".join(what) + " so that the bar adds up",
+                        "To fill the bar, the reading treats " + " and ".join(what) + ".",
                     )
                 )
                 return
@@ -358,11 +359,21 @@ def schedule(r: CellReading, idx, cell: dict, whole: Fraction | None) -> None:
             if later:
                 on = min(later)
             else:
-                r.timing.append(("ambiguous", col[0].marks[:1], "two columns at one time"))
+                r.timing.append(
+                    (
+                        "ambiguous",
+                        col[0].marks[:1],
+                        "Notes printed in different places start together. Check the rhythm.",
+                    )
+                )
         for it in col:
             if clock.get(it.voice, Fraction(0)) > on:
                 r.timing.append(
-                    ("ambiguous", it.marks[:1], f"voice {it.voice} overlaps itself in time")
+                    (
+                        "ambiguous",
+                        it.marks[:1],
+                        f"Two notes in voice {it.voice} overlap. Check their timing.",
+                    )
                 )
             it.onset = max(on, clock.get(it.voice, Fraction(0)))
             clock[it.voice] = it.onset + (it.value or 0)
@@ -613,7 +624,13 @@ def _write(layout, symbols, idx, readings, spans, lengths) -> dict:
                 }
             )
             if not value:
-                r.doubts.append(("unknown", it.marks[:1], "an event without a readable value"))
+                r.doubts.append(
+                    (
+                        "unknown",
+                        it.marks[:1],
+                        "Check the duration here. The note or rest was given a quarter-note value.",
+                    )
+                )
         if not r.items and bars(c) > 1:
             rows.append(_multirest(new_id("e"), c, lengths[c["id"]][1]))
         length = lengths[c["id"]][0]

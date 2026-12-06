@@ -157,9 +157,9 @@ def stats(groups, flags):
     )
 
 
-def write_csv(dest, rows):
+def write_csv(dest, rows, fields=None):
     with dest.open("w") as f:
-        writer = csv.DictWriter(f, fieldnames=list(rows[0]))
+        writer = csv.DictWriter(f, fieldnames=fields or list(rows[0]))
         writer.writeheader()
         writer.writerows(rows)
 
@@ -252,10 +252,15 @@ def run(folder):
         if not r["cells"]:
             cues.insert(0, "no_cell")
         silent.append(
-            {k: r[k] for k in ("work", "page", "part", "bar", "got_bar", "sheet", "tile", "crop")}
+            {k: r[k] for k in ("work", "page", "part", "bar", "got_bar")}
+            | {k: r.get(k) for k in ("sheet", "tile", "crop")}
             | {"differences": ",".join(r["kinds"]), "cues": ",".join(cues) or "none"}
         )
-    write_csv(folder / "silent.csv", silent)
+    write_csv(
+        folder / "silent.csv",
+        silent,
+        ("work", "page", "part", "bar", "got_bar", "sheet", "tile", "crop", "differences", "cues"),
+    )
     # An absent signal still has a zero-hit curve. Rejected candidates were run on scans only.
     signals.update("flag_" + k for k in BASE)
     signals.update(AUDIT)

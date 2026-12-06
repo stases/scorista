@@ -86,7 +86,7 @@ describe.runIf(service)('the editor against the service in fake mode', () => {
       await open(theme);
       const flags = await page.locator('.sidebar .row.flag').count();
       expect(flags).toBeGreaterThan(0);
-      expect(await page.locator('.sidebar .row.flag .what').first().textContent()).toMatch(/^(Low score|Duration|Unused mark|Empty bar)/);
+      expect(await page.locator('.sidebar .row.flag .what').first().textContent()).toMatch(/^(Low score|Uncertain notehead|This bar lasts|Voice |Unused mark|Empty bar)/);
       // Assembled events carry staff positions; the panel gives them pitches.
       expect(await page.locator('.list.notes .row').allTextContents()).toEqual(['D5 quarter', 'G5 eighth', 'A5 16th', 'B5 16th', 'C6 quarter']);
       await shot(`main_${theme}`);
@@ -94,7 +94,7 @@ describe.runIf(service)('the editor against the service in fake mode', () => {
     }
     // A flagged bar, zoomed in.
     for (let i = 0; i < 2; i++) await page.getByRole('button', { name: 'Zoom in' }).click();
-    const flagged = page.locator('.sidebar .row.flag', { hasText: 'Low score' }).first();
+    const flagged = page.locator('.sidebar .row.flag', { hasText: /Low score|Uncertain notehead/ }).first();
     await flagged.click();
     await page.waitForTimeout(800);
     await shot('flagged_bar_light');
@@ -153,9 +153,9 @@ describe.runIf(service)('the editor against the service in fake mode', () => {
     expect(stems).toHaveLength(1);
     expect(stems[0].geometry?.kind).toBe('segments');
 
-    // Until the score code is merged the service answers 501, and says why.
+    const download = page.waitForEvent('download');
     await page.getByRole('button', { name: 'Export…' }).click();
-    await page.waitForSelector('.status .spacer + .flagged');
+    expect((await download).suggestedFilename()).toMatch(/\.musicxml$/);
 
     // Undo one, redo it, then undo every edit of the editor's.
     await page.keyboard.press('Control+z');

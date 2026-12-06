@@ -277,21 +277,22 @@ function assemble(fx: Fixture, layout: Layout, symbols: Symbols): Events {
 function flags(fx: Fixture, page: Snapshot): Flag[] {
   const out: Flag[] = [];
   const events = new Map(page.events.cells.map((c) => [c.cell, c.events]));
-  const bar = `${fx.barLength.n}/${fx.barLength.d}`;
+  // The trio fixture is in 3/4.
+  const beats = (v: Fraction) => formatFraction(mul(v, fraction(4)));
   for (const cell of page.layout.cells) {
     const list = events.get(cell.id) ?? [];
     if (list.length === 0) {
-      out.push({ cell: cell.id, kind: 'empty', marks: [], text: 'no notes or rests read in this bar' });
+      out.push({ cell: cell.id, kind: 'empty', marks: [], text: 'No notes or rests were found in this bar.' });
       continue;
     }
     const ends = [...new Set(list.map((e) => e.voice))].map((v) =>
       list.filter((e) => e.voice === v && !e.grace).reduce((s, e) => add(s, parseFraction(e.duration)), fraction(0)));
     const end = ends.reduce((a, b) => (a.n * b.d >= b.n * a.d ? a : b));
-    if (!same(end, fx.barLength)) out.push({ cell: cell.id, kind: 'bar_duration', marks: [], text: `the bar lasts ${formatFraction(end)}, its time signature ${bar}` });
+    if (!same(end, fx.barLength)) out.push({ cell: cell.id, kind: 'bar_duration', marks: [], text: `This bar lasts ${beats(end)} beats. Expected ${beats(fx.barLength)} beats.` });
   }
   for (const m of page.symbols.marks) {
     if (m.by !== 'model' || m.score === null || m.score >= 0.6) continue;
-    out.push({ cell: m.cell, kind: 'low_score', marks: [m.id], text: `low score ${m.score.toFixed(2)}` });
+    out.push({ cell: m.cell, kind: 'low_score', marks: [m.id], score: m.score, text: `Check this ${m.cls.split('.')[0]} against the scan.` });
   }
   const order = new Map(page.layout.cells.map((c, i) => [c.id, i]));
   return out.sort((a, b) => (order.get(a.cell ?? '') ?? -1) - (order.get(b.cell ?? '') ?? -1));

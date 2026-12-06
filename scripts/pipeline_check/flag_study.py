@@ -284,8 +284,9 @@ def measure(folder, expected, work, image, dest):
     signals = features(page, layout, symbols)
     mark_map = {m["id"]: m for m in symbols["marks"]}
     for f in flags(layout, symbols, page.events):
-        reasons[f["cell"]].add(f["kind"])
-        if f["kind"] == "unattached" and f["cell"] is not None:
+        kinds = {f["kind"], *f.get("also", [])}
+        reasons[f["cell"]].update(kinds)
+        if "unattached" in kinds and f["cell"] is not None:
             for mid in f["marks"]:
                 signals[f["cell"]]["orphan_" + family(mark_map[mid]["cls"])] = 1
     idx = formats.LayoutIndex(layout)

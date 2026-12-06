@@ -12,10 +12,12 @@ from __future__ import annotations
 from fractions import Fraction
 
 from scorista.assemble import read_page
+from scorista.assemble.cell import mark_name
 from scorista.assemble.page import bars
+from scorista.formats.geometry import LayoutIndex
 from scorista.formats.schema import family
 
-from .rhythm import staff_onsets
+from .rhythm import beat_count, beat_units, staff_onsets
 
 LOW_SCORE = 0.5
 # Preview operating point measured on quartet pages (docs/editor/flags.md).
@@ -68,7 +70,8 @@ def flags(layout: dict, symbols: dict, events: dict) -> list:
     reading chosen because it makes the bar add up), unknown, low_score, empty; and layout (a
     system the page reader doubts: its `flags`, on the first cell of its top staff; and the
     page's `flags`, without a cell). The preview also uses staff_onset, unused_note_mark,
-    weak_notehead and weak_beam (docs/editor/flags.md)."""
+    weak_notehead and weak_beam. A specific finding carries a subsumed general reason in
+    `also`, and confidence findings carry the numeric `score` (docs/editor/flags.md)."""
     page = read_page(layout, symbols)
     out = []
     firsts = {}
@@ -77,16 +80,17 @@ def flags(layout: dict, symbols: dict, events: dict) -> list:
     for s in layout["systems"]:
         if s.get("flags"):
             cell = firsts.get(s["staves"][0]["id"])
-            out.append(_flag(cell, "layout", [], "; ".join(s["flags"])))
+            out.append(_flag(cell, "layout", [], " ".join(s["flags"])))
     for text in layout.get("flags", []):
         out.append(_flag(None, "layout", [], text))
     by_cell = {c["cell"]: c for c in events["cells"]}
+    units = beat_units(LayoutIndex(layout), by_cell)
     ends: dict = {}
     for c in layout["cells"]:
         entry = by_cell.get(c["id"])
         evs = entry["events"] if entry else []
         if not evs:
-            out.append(_flag(c["id"], "empty", [], "no notes or rests read in this bar"))
+            out.append(_flag(c["id"], "empty", [], "No notes or rests were found in this bar."))
             continue
         ends[c["id"]] = _voice_ends(evs, c["id"], out)
     # bar lengths: the time signature, or what the other staves of the column agree on
@@ -97,6 +101,7 @@ def flags(layout: dict, symbols: dict, events: dict) -> list:
         target = page.lengths[c["id"]][0]
         if target is not None:
             target *= bars(c)
+        unit = units[c["id"]]
         end = max(ends[c["id"]].values())
         # a voice that ends elsewhere than the marks make it end (an edit) and not at the bar
         read = _voice_ends(marked.get(c["id"], []), c["id"], [])
@@ -107,7 +112,8 @@ def flags(layout: dict, symbols: dict, events: dict) -> list:
                         c["id"],
                         "bar_duration",
                         [],
-                        f"voice {v} ends at {e} of a whole note; its marks end it at {read[v]}",
+                        f"Voice {v} lasts {beat_count(e, unit)}. "
+                        f"The printed rhythm gives {beat_count(read[v], unit)}.",
                     )
                 )
         if target is not None and end != target:
@@ -116,13 +122,14 @@ def flags(layout: dict, symbols: dict, events: dict) -> list:
                     c["id"],
                     "bar_duration",
                     [],
-                    f"the bar lasts {end} of a whole note, its time signature or the other "
-                    f"staves {target}",
+                    f"This bar lasts {beat_count(end, unit)}. Expected {beat_count(target, unit)}.",
                 )
             )
         for v, e in ends[c["id"]].items():
             if target is not None and e > target and e != end:
-                out.append(_flag(c["id"], "bar_duration", [], f"voice {v} runs past the bar"))
+                out.append(
+                    _flag(c["id"], "bar_duration", [], f"Voice {v} continues past the barline.")
+                )
     used = set()
     for entry in events["cells"]:
         for e in entry["events"]:
@@ -142,7 +149,8 @@ def flags(layout: dict, symbols: dict, events: dict) -> list:
                         entry["cell"],
                         "unattached",
                         [sp["mark"]],
-                        f"a {sp['kind']} whose {' and '.join(lost)} touches no note",
+                        f"Check the {' and '.join(lost)} of this {sp['kind']}. "
+                        "It does not meet a note.",
                     )
                 )
     used |= {i for r in page.readings.values() for i in r.copies}  # read with their twin
@@ -152,17 +160,20 @@ def flags(layout: dict, symbols: dict, events: dict) -> list:
             continue
         if m["cell"] is None and family(m["cls"]) in ("clef", "timesig", "accidental"):
             continue  # courtesy signs after the last barline
-        why = loose.get(m["id"], f"a {m['cls']} mark that no note, rest or sign uses")
-        out.append(_flag(m["cell"], "unattached", [m["id"]], why))
-        if m["cell"] is not None and family(m["cls"]) in ("accidental", "stem"):
+        fam = family(m["cls"])
+        if m["cell"] is not None and fam in ("accidental", "stem"):
             out.append(
                 _flag(
                     m["cell"],
                     "unused_note_mark",
                     [m["id"]],
-                    f"This {family(m['cls'])} belongs to no note: a note may be missing or wrong.",
+                    loose.get(m["id"], f"Check which note this {fam} belongs to."),
                 )
+                | {"also": ["unattached"]}
             )
+        else:
+            why = loose.get(m["id"], f"Check where this {mark_name(m['cls'])} belongs.")
+            out.append(_flag(m["cell"], "unattached", [m["id"]], why))
     for cid, r in page.readings.items():
         for kind, marks, text in r.doubts + r.timing:
             out.append(_flag(cid, kind, list(marks), text))
@@ -170,35 +181,25 @@ def flags(layout: dict, symbols: dict, events: dict) -> list:
     for m in symbols["marks"]:
         score = m.get("score")
         fam = family(m["cls"])
-        if (
-            m["cell"] is not None
-            and score is not None
-            and fam in REVIEW_SCORES
-            and score <= REVIEW_SCORES[fam]
-            and m["id"] not in copies
-        ):
-            out.append(
-                _flag(
-                    m["cell"],
-                    "weak_" + fam,
-                    [m["id"]],
-                    f"The reader scored this {fam} {score:.2f}.",
-                )
-            )
-        if (
-            score is not None
-            and score < LOW_SCORE
-            and family(m["cls"]) in ATTACHED  # marks assembly reads
-            and m["id"] not in copies  # a second find of a mark already read
-        ):
-            out.append(
-                _flag(
-                    m["cell"],
-                    "low_score",
-                    [m["id"]],
-                    f"the reader is unsure of this {m['cls']} ({score:.2f})",
-                )
-            )
+        if score is None or fam not in ATTACHED or m["id"] in copies:
+            continue
+        low = score < LOW_SCORE
+        if m["cell"] is not None and fam in REVIEW_SCORES and score <= REVIEW_SCORES[fam]:
+            kind = "weak_" + fam
+            text = {
+                "beam": "Check the number of beams here.",
+                "notehead": "Check this notehead against the scan.",
+            }[fam]
+        elif low:
+            kind = "low_score"
+            text = f"Check this {mark_name(m['cls'])} against the scan."
+        else:
+            continue
+        finding = _flag(m["cell"], kind, [m["id"]], text)
+        finding["score"] = score
+        if low and kind != "low_score":
+            finding["also"] = ["low_score"]
+        out.append(finding)
     out.extend(staff_onsets(layout, events, {m["id"]: m for m in symbols["marks"]}))
     order = {c["id"]: k for k, c in enumerate(layout["cells"])}
     out.sort(key=lambda f: (order.get(f["cell"], -1), KIND_ORDER.index(f["kind"])))
@@ -219,7 +220,7 @@ def _voice_ends(evs, cid, out) -> dict:
                     cid,
                     "overlap",
                     e.get("marks", [])[:1],
-                    f"voice {v} has two notes sounding at once",
+                    f"Two notes in voice {v} overlap.",
                 )
             )
         last[v] = max(last.get(v, Fraction(0)), on + d)

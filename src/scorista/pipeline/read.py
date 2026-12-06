@@ -281,7 +281,7 @@ def open_system_repeats(layout: dict, marks: list[dict]) -> list[dict]:
                 if short:  # no notes and no signs read: a bar or a stretch of signs?
                     doubt(
                         system,
-                        "a short stretch without notes before a repeat sign is read as a bar",
+                        "Check the short empty bar before a repeat sign.",
                     )
                 continue
             drop |= {c["id"] for c in before}
@@ -375,10 +375,7 @@ def read_page(
             report("layout, tiles", 0, 1)
             boxes = tiled_boxes(models, gray, space, boxes)
         else:
-            flags.append(
-                f"the layout model saw this page at {seen:.1f} px per staff space and it is too "
-                f"large to read in tiles ({n}); staves may be missing"
-            )
+            flags.append("The staves are small on this page. Check for missing parts.")
     layout = build_layout(ink, boxes, page_id, producer(models.names["layout"]), space, flags)
     staves = [st["id"] for s in layout["systems"] for st in s["staves"]]
     report("reading staves", 0, len(staves))

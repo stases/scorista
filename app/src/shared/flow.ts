@@ -4,7 +4,7 @@
 // of the scan are which bars of the engraving.
 
 import { cellBox, indexLayout } from './geometry';
-import type { Box, Flag, Job, Layout, ScoreFlag } from './stage';
+import { flagSentence, type Box, type Flag, type Job, type Layout, type ScoreFlag } from './stage';
 
 /** A document: the pages read from one PDF, or from images opened together. */
 export interface DocumentInfo {
@@ -236,8 +236,16 @@ export function partsToCheck(flags: ScoreFlag[] | null | undefined, musicxml: st
   return { bars };
 }
 
-/** The cells the preview marks to check: those with a flag of a kind in CHECK_KINDS. */
-export const cellsToCheck = (flags: Flag[]) => new Set(flags.flatMap((f) => (f.cell && CHECK_KINDS.has(f.kind) ? [f.cell] : [])));
+/** Each tinted cell and its tooltip, in the order findings were stored on the page. */
+export function cellsToCheck(flags: Flag[]): Map<string, string> {
+  const tips = new Map<string, string>();
+  for (const f of flags) {
+    if (f.cell && CHECK_KINDS.has(f.kind) && !tips.has(f.cell)) {
+      tips.set(f.cell, f.text ? `Check this bar. ${flagSentence(f)}` : 'Check this bar');
+    }
+  }
+  return tips;
+}
 
 /**
  * Which engraved bar is which bar of the scan, on one page: `measures[s]` is the number of bars Verovio drew in system

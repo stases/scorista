@@ -125,6 +125,24 @@ TUPLET_CENTRE = 0.75  # a tuplet number over the middle of the notes it governs
 TIE_START = 1.2  # a tie starts at the right side of its head, at most this far above or below
 
 
+def mark_name(cls: str) -> str:
+    """A printed sign's name for a musician reading a finding."""
+    fam = family(cls)
+    name = ARTICULATIONS.get(cls) or NOTATIONS.get(cls) or AFTER_NOTE.get(cls)
+    if name:
+        return name.replace("-", " ")
+    if fam == "accidental":
+        return {"doublesharp": "double sharp", "doubleflat": "double flat"}.get(
+            shape(cls), shape(cls)
+        )
+    return {
+        "timesig": "time signature",
+        "curve": "tie or slur",
+        "slash": "grace slash",
+        "artic": "articulation",
+    }.get(fam, fam)
+
+
 def shape(cls: str) -> str:
     """The shape part of a class name: `notehead.black.small` -> `black`."""
     parts = cls.split(".")
@@ -298,7 +316,8 @@ class CellReader:
                     (
                         "ambiguous",
                         [twin["id"], m["id"]],
-                        f"one glyph read as {twin['cls']} and as {m['cls']}",
+                        f"Check this {mark_name(m['cls'])}. "
+                        "The same sign has two possible readings.",
                     )
                 )
         return kept
@@ -318,7 +337,7 @@ class CellReader:
         for m in self.fam("slash"):  # the slash of a grace note: kept with its item
             it = self._nearest(items, centre(m), lambda it: it.grace)
             if it is None:
-                self.loose.append((m, "a grace slash near no grace note"))
+                self.loose.append((m, "This slash has no grace note beside it."))
             else:
                 it.other_marks.append(m)
         copies = [m["id"] for st in stems for m in st.copies]
@@ -362,7 +381,11 @@ class CellReader:
             else:
                 kept.append(h)
                 self.doubts.append(
-                    ("ambiguous", [twin["id"], h["id"]], "two noteheads drawn over each other")
+                    (
+                        "ambiguous",
+                        [twin["id"], h["id"]],
+                        "Two noteheads appear in the same spot. Check the pitch.",
+                    )
                 )
         return kept
 
@@ -376,8 +399,7 @@ class CellReader:
                     (
                         "position",
                         [h["id"]],
-                        f"a notehead between line and space (read {h['position']}, "
-                        f"drawn at {raw:.1f})",
+                        "This notehead lies between a line and a space. Check the pitch.",
                     )
                 )
         free = list(heads)
@@ -403,14 +425,20 @@ class CellReader:
                 scored.sort(key=lambda t: (t[0], t[1]))
                 if len(scored) > 1 and scored[0][:2] == scored[1][:2]:
                     self.doubts.append(
-                        ("ambiguous", [h["id"]], "a notehead touches two stems equally")
+                        (
+                            "ambiguous",
+                            [h["id"]],
+                            "Check which of these two stems belongs to the notehead.",
+                        )
                     )
                 scored[0][2].heads.append(h)
             free = left
         items = []
         for st in stems:
             if not st.heads:
-                self.loose.append((st.mark, "a stem with no notehead at its end"))
+                self.loose.append(
+                    (st.mark, "Check for a missing notehead at the end of this stem.")
+                )
                 continue
             hs = sorted(st.heads, key=lambda h: -centre(h)[1])
             grace = all(small(h["cls"]) for h in hs)
@@ -441,7 +469,9 @@ class CellReader:
             if it.kind == "rest":
                 it.base = REST_VALUE.get(shape(it.rest["cls"]))
                 if it.base is None:
-                    self.doubts.append(("unknown", [it.rest["id"]], "a rest of unknown value"))
+                    self.doubts.append(
+                        ("unknown", [it.rest["id"]], "Check the length of this rest.")
+                    )
                 continue
             shapes = {shape(h["cls"]) for h in it.heads}
             if "black" in shapes:
@@ -454,7 +484,11 @@ class CellReader:
                 head = "doublewhole"
             if len(shapes - {"diamond"}) > 1:
                 self.doubts.append(
-                    ("ambiguous", [h["id"] for h in it.heads], "noteheads of two kinds on one stem")
+                    (
+                        "ambiguous",
+                        [h["id"] for h in it.heads],
+                        "These noteheads share a stem but have different shapes. Check the chord.",
+                    )
                 )
             base = HEAD_VALUE[head]
             st = it.stem
@@ -464,7 +498,7 @@ class CellReader:
                         (
                             "no_stem",
                             [h["id"] for h in it.heads],
-                            f"a {head} notehead without a stem",
+                            "This notehead needs a stem. Check the note value.",
                         )
                     )
                 it.base = base
@@ -498,7 +532,11 @@ class CellReader:
             counts = {FLAG_COUNT.get(shape(f["cls"]), 1) for f in mine}
             if len(counts) > 1:
                 self.doubts.append(
-                    ("ambiguous", [f["id"] for f in mine], "two different flags on one stem")
+                    (
+                        "ambiguous",
+                        [f["id"] for f in mine],
+                        "This stem has two different flags. Check the note value.",
+                    )
                 )
             n = level + max(counts, default=0)
             if shapes == {"diamond"}:  # a hollow diamond (harmonic) at any value
@@ -509,7 +547,7 @@ class CellReader:
                         (
                             "ambiguous",
                             [h["id"] for h in it.heads],
-                            "a diamond notehead on a stem: a half or a quarter",
+                            "Is this diamond notehead a half note or a quarter note?",
                         )
                     )
             if head != "black" and n:
@@ -517,16 +555,22 @@ class CellReader:
                     (
                         "ambiguous",
                         [h["id"] for h in it.heads],
-                        f"a {head} notehead with {n} beams or flags",
+                        "The notehead shape and the beams or flags suggest different note values.",
                     )
                 )
                 n = 0
             it.base = base / 2**n
             near = st.bottom if up else st.top  # the stem starts at its outer notehead
             if min(abs(centre(h)[1] - near) for h in it.heads) > STEM_END * s:
-                self.doubts.append(("no_head", [st.mark["id"]], "a stem whose end has no notehead"))
+                self.doubts.append(
+                    (
+                        "no_head",
+                        [st.mark["id"]],
+                        "Check for a missing notehead at the end of this stem.",
+                    )
+                )
         for f in flags:
-            self.loose.append((f, "a flag on no stem"))
+            self.loose.append((f, "This flag has no stem."))
 
     def _levels(self, it, touching) -> int:
         """Beam levels at a stem. Strokes whose centres lie within `LEVEL_GAP` of each other
@@ -572,7 +616,7 @@ class CellReader:
                 if vy <= DOT_Y * s and (best is None or (vy, dx - x1) < best[0]):
                     best = ((vy, dx - x1), it)
             if best is None:
-                self.loose.append((d, "a dot next to no note or rest"))
+                self.loose.append((d, "This dot has no note or rest beside it."))
                 continue
             owner[d["id"]] = (best[1], round(dy / (0.25 * s)))
         rows = {}
@@ -596,7 +640,9 @@ class CellReader:
             line = (c["position"] + 4) // 2 + 1 if c["position"] is not None else None
             octave = {"8vb": -1, "8va": 1}.get(parts[2] if len(parts) > 2 else "", 0)
             if line is None or not 1 <= line <= 5 or c["position"] % 2:
-                self.doubts.append(("unknown", [c["id"]], "a clef on no staff line"))
+                self.doubts.append(
+                    ("unknown", [c["id"]], "Check which staff line this clef marks.")
+                )
                 continue
             value = {"sign": sign, "line": line, "octave": octave}
             signs.append(Sign("clef", value, [c["id"]], c["box"][0]))
@@ -611,7 +657,9 @@ class CellReader:
                 if it is not None:
                     it.other_marks.append(a)
                 else:
-                    self.loose.append((a, "an accidental over an ornament, near no note"))
+                    self.loose.append(
+                        (a, "Check which note carries the ornament under this accidental.")
+                    )
         right = self._parentheses(accs)  # cautionary accidentals: never a key signature
         zone = sorted(
             (a for a in accs if a["box"][2] <= start and a["id"] not in right),
@@ -627,11 +675,11 @@ class CellReader:
                     (
                         "unknown",
                         [a["id"] for a in key],
-                        "accidentals before the first note that form no key signature",
+                        "Check the opening accidentals. They do not form a standard key signature.",
                     )
                 )
                 for a in key:
-                    self.loose.append((a, "an accidental attached to no note"))
+                    self.loose.append((a, "Check which note this accidental belongs to."))
             else:
                 signs.append(
                     Sign("key", {"fifths": value}, [a["id"] for a in key], key[0]["box"][0])
@@ -657,7 +705,7 @@ class CellReader:
             it.other_marks += self.paren_marks.get(a["id"], [])
         for a in accs:
             if a["id"] not in taken and a["id"] not in used_a:
-                self.loose.append((a, "an accidental attached to no note"))
+                self.loose.append((a, "Check which note this accidental belongs to."))
         signs.sort(key=lambda sg: sg.x)
         return signs
 
@@ -730,7 +778,11 @@ class CellReader:
         ids = [a["id"] for a in zone]
         if 0 < k < len(zone) and gap(k) <= ACC_SPLIT * s:
             self.doubts.append(
-                ("ambiguous", ids, "where the key signature ends and the note's accidentals begin")
+                (
+                    "ambiguous",
+                    ids,
+                    "Check where the key signature ends and the first note’s accidentals begin.",
+                )
             )
         elif (
             k == len(zone)
@@ -741,7 +793,7 @@ class CellReader:
                 (
                     "ambiguous",
                     ids,
-                    "an accidental before the first note: key signature or the note's",
+                    "Does this accidental belong to the key signature or to the first note?",
                 )
             )
         return zone[:k]
@@ -781,15 +833,27 @@ class CellReader:
             bottom = sorted((m for m in g if pos[m["id"]] <= 0), key=lambda m: m["box"][0])
             if not top or not bottom:
                 self.doubts.append(
-                    ("unknown", [m["id"] for m in g], "time signature digits in one row only")
+                    (
+                        "unknown",
+                        [m["id"] for m in g],
+                        "Only one row of the time signature is visible. Check the meter.",
+                    )
                 )
                 for m in g:
-                    self.loose.append((m, "a digit that is not half of a time signature"))
+                    self.loose.append(
+                        (m, "Check whether this digit belongs to the time signature.")
+                    )
                 continue
             beats = int("".join(shape(m["cls"]) for m in top))
             beat_type = int("".join(shape(m["cls"]) for m in bottom))
             if beats < 1 or beat_type < 1:
-                self.doubts.append(("unknown", [m["id"] for m in g], "a time signature of 0"))
+                self.doubts.append(
+                    (
+                        "unknown",
+                        [m["id"] for m in g],
+                        "The time signature appears to contain a zero. Check the meter.",
+                    )
+                )
                 continue
             out.append(
                 Sign(
@@ -827,7 +891,9 @@ class CellReader:
                 left = [it for it in items if it.box[2] <= cx and not it.grace]
                 it = max(left, key=lambda it: it.box[2], default=None)
                 if it is None:
-                    self.loose.append((m, f"a {name} after no note"))
+                    self.loose.append(
+                        (m, f"Check which note comes before this {name.replace('-', ' ')}.")
+                    )
                 else:
                     it.articulations.append((name, m))
                 continue
@@ -846,7 +912,9 @@ class CellReader:
                     hx = (x0 + x1) / 2
                     cands.append((dy + abs(cx - hx) * 0.5, it))
             if not cands:
-                self.loose.append((m, f"a {name} over or under no note"))
+                self.loose.append(
+                    (m, f"Check which note this {name.replace('-', ' ')} belongs to.")
+                )
                 continue
             it = min(cands, key=lambda t: t[0])[1]
             (it.articulations if cls in ARTICULATIONS else it.notations).append((name, m))
@@ -865,7 +933,7 @@ class CellReader:
             ]
             it = hit[0] if hit else self._nearest(items, centre(m), lambda it: it.kind == "note")
             if it is None:
-                self.loose.append((m, "a tremolo stroke on no note"))
+                self.loose.append((m, "Check which note carries this tremolo stroke."))
                 continue
             it.tremolo = {"type": "single", "strokes": n}
             it.tremolo_marks.append(m)
@@ -880,7 +948,7 @@ class CellReader:
             left = self._nearest([it for it in notes if it.box[2] <= mid], (p[0], p[1]))
             right = self._nearest([it for it in notes if it.box[0] >= mid], (q[0], q[1]))
             if left is None or right is None or left is right:
-                self.loose.append((b, "a tremolo beam between no two notes"))
+                self.loose.append((b, "Check which two notes this tremolo beam connects."))
                 continue
             groups.setdefault((id(left), id(right)), (left, right, []))[2].append(b)
         for left, right, bs in groups.values():
@@ -962,10 +1030,7 @@ class CellReader:
             pool = sorted((it for it in items if not it.grace), key=lambda it: it.x)
             if not br and not group and n in TUPLET_NORMAL:  # no bracket or beam drawn
                 group = pool
-                guess = (
-                    f"a tuplet number {n} without bracket or beam: read over the {n} notes "
-                    "nearest it"
-                )
+                guess = f"This tuplet has no bracket or beam. Check the group of {n} nearest notes."
             if n not in TUPLET_NORMAL:
                 group = []  # no tuplet has this number
             elif (
@@ -984,10 +1049,7 @@ class CellReader:
                     range(len(group) - n + 1),
                     key=lambda k: abs((mid[k] + mid[k + n - 1]) / 2 - cx),
                 )
-                guess = guess or (
-                    f"a tuplet number {n} over a beam of {len(group)} notes: read over the {n} "
-                    "it is centred on"
-                )
+                guess = guess or (f"Check which {n} notes under this beam belong to the tuplet.")
                 group = group[k : k + n]
                 if (
                     abs((mid[k] + mid[k + n - 1]) / 2 - cx) <= TUPLET_CENTRE * s
@@ -997,15 +1059,15 @@ class CellReader:
             elif not br and 0 < len(group) < n:
                 group = self._with_rests(group, pool, n)  # rests beside the beam
                 if len(group) < n:
-                    guess = f"a tuplet number {n} over a beam of only {len(group)} notes"
+                    guess = f"The tuplet says {n}, but the beamed group looks too short."
             if guess and group:
                 self.doubts.append(("ambiguous", marks, guess))
             if not group:
                 self.doubts.append(
-                    ("unknown", marks, f"a tuplet number {n} over no group of notes")
+                    ("unknown", marks, f"Check which notes belong to the tuplet marked {n}.")
                 )
                 for m in ms:
-                    self.loose.append((m, f"a tuplet number {n} over no group of notes"))
+                    self.loose.append((m, f"Check which notes belong to the tuplet marked {n}."))
                 continue
             group.sort(key=lambda it: it.x)
             if group and all(it.tuplet == (n, TUPLET_NORMAL[n][0]) for it in group):
@@ -1014,10 +1076,16 @@ class CellReader:
                 continue
             if any(it.tuplet is not None for it in group):  # a second number over the same notes
                 self.doubts.append(
-                    ("ambiguous", marks, f"a tuplet number {n} over notes another number governs")
+                    (
+                        "ambiguous",
+                        marks,
+                        "Two tuplet numbers cover these notes. Check the grouping.",
+                    )
                 )
                 for m in ms:
-                    self.loose.append((m, f"a tuplet number {n} over notes another number governs"))
+                    self.loose.append(
+                        (m, "Two tuplet numbers cover these notes. Check the grouping.")
+                    )
                 continue
             for it in group:
                 it.tuplet = (n, TUPLET_NORMAL[n][0])

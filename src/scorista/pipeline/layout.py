@@ -346,7 +346,8 @@ def find_barlines(
     if vetoed is not None:
         used = [c["x"] for b in out for c in b["crossings"]]
         vetoed += [
-            f"a barline at x {round(x)} is seen on {n} of {len(staves)} staves only; not used"
+            f"Check for a missing barline {round(100 * x / ink.shape[1])}% across the page. "
+            f"It was seen on {n} of {len(staves)} staves."
             for x, n in lost
             if all(abs(x - u) > MIN_BAR_SPACES * s for u in used)
         ]
@@ -680,8 +681,8 @@ def _missed_once(
             out.append(st)
         else:
             text = (
-                f"five lines at y {round(top(st, xm))}-{round(bottom(st, xm))} without a staff "
-                "box and joined to no staff; not read"
+                f"Check for an omitted staff {round(100 * middle(st, xm) / h)}% down the page. "
+                "A set of five lines appears on its own."
             )
             if text not in doubts:
                 doubts.append(text)
@@ -708,7 +709,9 @@ def _music_around(ink: np.ndarray, st: dict, staves: list[dict], boxes: list[dic
     )
 
 
-def note_lost_staves(systems: list[dict], found: list[dict], unread: list, page: list) -> None:
+def note_lost_staves(
+    systems: list[dict], found: list[dict], unread: list, page: list, height: int
+) -> None:
     """Flag, on their systems, the staves found without a staff box (`missed_staves`) and the
     staff boxes in which no five-line staff was found (a one-line percussion staff, a staff
     too faint to fit): those are not read, and must not be lost without a word. A box goes
@@ -718,8 +721,9 @@ def note_lost_staves(systems: list[dict], found: list[dict], unread: list, page:
     for sy in systems:
         n = sum(id(st) in new for st in sy["staves"])
         if n:
+            noun = "staff was" if n == 1 else "staves were"
             sy["flags"].append(
-                f"{n} staff(s) found from their lines; the layout model gave them no staff box"
+                f"Check the staff count. {n} {noun} identified from the staff lines alone."
             )
             sy["by"], sy["score"] = "rule", None
     for box in unread:
@@ -732,8 +736,8 @@ def note_lost_staves(systems: list[dict], found: list[dict], unread: list, page:
             return max(t - y, y - b, 0.0)
 
         text = (
-            f"a staff box at y {round(box[1])}-{round(box[3])} holds no five-line staff "
-            "(a one-line staff?); it is not read"
+            f"Check for an omitted part {round(100 * y / height)}% down the page. "
+            "There is no five-line staff pattern there."
         )
         if systems:
             sy = min(systems, key=far)
@@ -893,32 +897,32 @@ def same_system(ev: dict) -> tuple[bool, str]:
     every gap the left line joins on the page."""
     if ev["line"] or ev["group"]:
         if ev["box"] == -1:
-            return True, "the layout model split a system that a line or bracket joins"
+            return (
+                True,
+                "Check the system grouping. A line or bracket joins these staves.",
+            )
         return True, ""
     if ev["divider"]:
-        doubt = "the layout model joined two systems; a system divider stands between them"
+        doubt = "A divider suggests these staves belong to separate systems."
         return False, doubt if ev["box"] == 1 else ""
     if ev["box"] == 1:
         if ev["aligned"] is False:
             return False, (
-                "the layout model joined staves that no line joins and whose barlines do not "
-                "align; split"
+                "Check the system break. These staves have barlines that do not line up."
             )
         if ev["elsewhere"]:
             if ev["wide"]:
                 return False, (
-                    "the left line stops between these staves and the gap is wider than inside "
-                    "the system; the layout model joined two systems; split"
+                    "Check the system break. The left line stops here and the gap widens."
                 )
             return True, (
-                "unresolved: the left line stops between two staves of this system, but neither "
-                "the barlines, a divider nor the gap tell two systems apart"
+                "Check whether a new system begins where the line joining the staves stops."
             )
         return True, ""
     if ev["box"] == -1:  # barlines of two systems can align by chance (a justified page)
         return False, ""
     if ev["aligned"]:
-        return True, "staves joined only by their barlines, which align"
+        return True, "Only the aligned barlines suggest these staves belong to one system."
     return False, ""
 
 
@@ -980,7 +984,7 @@ def form_systems(ink: np.ndarray, staves: list[dict], boxes: list[dict]) -> list
         others = set().union(*(held[j] for j in range(len(order)) if j not in run))
         exact = sorted(inside - others)
         if not inside:
-            why.append("no system box of the layout model holds these staves")
+            why.append("Check which staves belong together in this system.")
         members = [order[i] for i in run]
         if exact and not why:
             score = round(system_boxes[exact[0]]["score"], 4)
@@ -1027,7 +1031,7 @@ def build_layout(
     found, doubts = missed_staves(ink, staves, boxes, space)
     page += doubts
     systems = form_systems(ink, staves + found, boxes)
-    note_lost_staves(systems, found, unread, page)
+    note_lost_staves(systems, found, unread, page, height)
     for s in systems:
         same_ends(ink, s["staves"])
 
@@ -1081,13 +1085,16 @@ def build_layout(
     for s in out_systems:
         counts = [len(idx.staff_cells.get(st["id"], [])) for st in s["staves"]]
         if len(set(counts)) > 1:
-            s["flags"].append(f"the staves of this system have different numbers of bars: {counts}")
+            totals = ", ".join(map(str, counts))
+            s["flags"].append(
+                f"Check the barlines. Bar counts from the top staff down are {totals}."
+            )
         if s["flags"]:
             s["by"], s["score"] = "rule", None
         else:
             del s["flags"]
     if not out_systems and not unread and any(b["cls"] == "staff" for b in boxes):
-        page.append("the layout model saw staves it was unsure of; none could be read")
+        page.append("Check the staff lines. No staff on this page could be read.")
     if page:
         layout["flags"] = page
     rule_made = any(

@@ -84,12 +84,30 @@ const thumbs = () => page.locator('.strip .thumb:not(.waiting)').count();
 describe('the simple flow in a browser', () => {
   it('reads a dropped PDF of two pages, switches views, and exports the engine\'s MusicXML', async () => {
     await open();
+    // A project saved before preview tinting already contains these reasons.
+    await page.route(host.address + '/get', async (route) => {
+      if (route.request().method() !== 'POST' || route.request().postDataJSON()[1] !== '/pages/0001/flags') {
+        return route.continue();
+      }
+      const flags = ['repaired', 'no_head'].map((kind, i) => ({
+        cell: 'c1', kind, marks: [], text: i ? 'Missing notehead.' : 'Read as triplets.',
+      }));
+      return route.fulfill({ json: { status: 200, type: 'application/json',
+        body: Buffer.from(JSON.stringify({ flags })).toString('base64') } });
+    });
     await drop([{ name: 'Trio.pdf', bytes: pdf, type: 'application/pdf' }]);
     await page.waitForSelector('.progress');
     await until(async () => (await thumbs()) === 2 && (await page.locator('.progress').count()) === 0);
     await page.waitForSelector('.page.score svg');
     expect(await page.locator('.page.score g.measure').count()).toBe(6);
     const scan = (await page.locator('.page.scan').first().boundingBox())!;
+    const hoverFirstBar = async (side: number) => {
+      const view = page.locator('.pane .page.scan').nth(side);
+      const box = (await view.boundingBox())!;
+      await page.mouse.move(box.x + box.width * 600 / 2480, box.y + box.height * 260 / 3507);
+      await until(async () => (await view.getAttribute('title')) === 'Check this bar. Read as triplets.');
+    };
+    await hoverFirstBar(0);
     await page.mouse.move(scan.x + scan.width * 0.5, scan.y + scan.height * 0.12);
     await until(async () => (await page.locator('.page.score g.measure.hover').count()) === 1);
     // The engraved bar under the pointer lights the same bar on the scan.
@@ -98,6 +116,7 @@ describe('the simple flow in a browser', () => {
     await until(async () => (await page.locator('.page.score g.measure.hover').count()) === 1);
     await page.getByRole('button', { name: 'Boxes' }).click();
     await until(async () => (await page.locator('.pane .page.scan').count()) === 2);
+    await hoverFirstBar(1);
     await page.getByRole('button', { name: 'Notes' }).click();
     await page.getByRole('button', { name: 'Page 2' }).click();
     await page.waitForSelector('.page.score svg');

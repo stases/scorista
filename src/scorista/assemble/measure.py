@@ -223,7 +223,7 @@ def measure_page(args) -> dict:
     flagged = Counter(f["cell"] for f in fl)
     kinds = {}
     for f in fl:
-        kinds.setdefault(f["cell"], set()).add(f["kind"])
+        kinds.setdefault(f["cell"], set()).update((f["kind"], *f.get("also", [])))
     got = {c["cell"]: c["events"] for c in got_ev["cells"]}
     rows = []
     idx = geo.LayoutIndex(layout)

@@ -1,11 +1,13 @@
 """A missing bar column affects every part, and an insertion shifts later flags."""
 
+import csv
+import json
 import sys
 from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parents[2] / "scripts" / "pipeline_check"
 sys.path.insert(0, str(SCRIPTS))
-from flag_curve import masks, path  # noqa: E402
+from flag_curve import WORKS, masks, path, run  # noqa: E402
 from flag_study import aligned  # noqa: E402
 
 
@@ -57,3 +59,37 @@ def test_thresholds_add_unique_hits_on_the_tuning_work():
     found = path(groups, choices)
     assert [k for k, _ in found] == [None, ("weak_notehead", 0.5)]
     assert found[-1][1] == set(range(8))
+
+
+def test_curve_indexes_silent_bars_without_pictures(tmp_path):
+    def row(work):
+        return dict(
+            work=work,
+            page=work,
+            part=1,
+            bar=0,
+            got_bar=0,
+            cells=["c1"],
+            wrong=True,
+            kinds=["pitch"],
+            flags=[],
+            signals={"orphan_stem": 1},
+        )
+
+    real = [row(work) for work in WORKS]
+    # Preserve the picture links on pictured rows, leaving the same columns blank otherwise.
+    real[1].update(sheet="sheet.jpg", tile=1, crop="bar.jpg")
+    for name, rows in (
+        ("real", real),
+        ("render", [row("render")]),
+        ("near", [dict(page=w, signals={}) for w in WORKS]),
+    ):
+        (tmp_path / f"{name}.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    run(tmp_path)
+    with (tmp_path / "silent.csv").open() as f:
+        rows = list(csv.DictReader(f))
+    assert [(r["page"], r["sheet"], r["tile"], r["crop"]) for r in rows] == [
+        (WORKS[0], "", "", ""),
+        (WORKS[1], "sheet.jpg", "1", "bar.jpg"),
+    ]
+    assert [r["cues"] for r in rows] == ["orphan_stem"] * 2
