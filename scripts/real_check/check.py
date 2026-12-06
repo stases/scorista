@@ -3,9 +3,9 @@ validation pages (`fixed_set.py`), compared with each page's MusicXML (`match.py
 
 The checkpoint is copied before it is read (a live run overwrites its files). The class names
 come from the checkpoint; their vocabulary is chosen from them (`classes.py`) and names no
-pattern knows are listed in the result. The result is a small JSON (default
-`$SCORISTA_DATA/derived/real_check/results/<checkpoint folder>/<checkpoint name>.json`); with
-a W&B run id its numbers (`real/...`, with `real/epoch`) are also written to
+pattern knows are listed in the result. The default result path is
+`$SCORISTA_DATA/derived/real_check/results/<run or ->/<checkpoint name>-<epoch or digest>.json`.
+With a W&B run id its numbers (`real/...`, with `real/epoch`) are also written to
 `derived/real_check/to_log/<run id>/epoch_<E>.json`, which that run's trainer logs itself
 (`scorista.reader.real_results`). A second process does not write to the run: tested on forge
 (W&B 0.31.3, shared mode, not primary), it replaced the run's metric definitions and emptied
@@ -20,9 +20,9 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import os
 import shutil
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -35,36 +35,33 @@ import match  # noqa: E402
 from classes import UNKNOWN, class_map  # noqa: E402
 
 
-def file_sha256(path: Path) -> str:
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
-
-
-def read_checkpoint(path: Path, data: Path):
+def read_checkpoint(path: Path):
     """A Reader on a private copy of the checkpoint, and the copy's SHA-256."""
     from scorista.reader.predict import Reader
 
-    tmp = data / "tmp" / f"real_check-{os.environ.get('SLURM_JOB_ID', os.getpid())}.pt"
-    tmp.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(path, tmp)
-    try:
-        return Reader(tmp), file_sha256(tmp)
-    finally:
-        tmp.unlink()
+    scratch = HERE.parents[1] / "logs"
+    scratch.mkdir(exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=scratch, suffix=".pt") as tmp:
+        copy = Path(tmp.name)
+        shutil.copyfile(path, copy)
+        with copy.open("rb") as f:
+            return Reader(copy), hashlib.file_digest(f, "sha256").hexdigest()
 
 
-def run_check(checkpoint: Path, data: Path, predictions_out: Path | None = None) -> dict:
+def run_check(
+    checkpoint: Path, data: Path, predictions_out: Path | None = None, epoch=None
+) -> dict:
     t0 = time.time()
+    reader, digest = read_checkpoint(checkpoint)
+    # Ultralytics saves zero-based epochs and uses -1 for stripped checkpoints.
+    embedded = reader.epoch
+    if embedded is not None and embedded >= 0 and epoch is not None and embedded + 1 != epoch:
+        raise ValueError(f"checkpoint is from epoch {embedded + 1}, requested epoch {epoch}")
     pages = fixed_set.validation_pages(data)
     layouts = fixed_set.load_layout(data, pages)
-    reader, digest = read_checkpoint(checkpoint, data)
     vocabulary, groups, unknown = class_map(reader.names.values())
     if unknown:
         print(f"unknown class names, not compared: {unknown}", flush=True)
-    guarded = fixed_set.realguard_pages(pages)
     rows, bars, saved = [], [], {}
     from scorista.reader.predict import Staff
 
@@ -72,9 +69,7 @@ def run_check(checkpoint: Path, data: Path, predictions_out: Path | None = None)
         if not lay["rows"]:
             continue
         expect = fixed_set.expected_for(data, pages, name)
-        gray = fixed_set.realguard.read_real(
-            pages[name].full, guarded, lambda f: Image.open(f).convert("L")
-        )
+        gray = Image.open(fixed_set.realguard.pinned(pages[name].full)).convert("L")
         staves = [Staff.from_dict(s) for s in lay["read_staves"]]
         symbols = reader.read_page(gray, staves)
         for s in symbols:
@@ -118,11 +113,17 @@ def flat(d: dict, prefix: str) -> dict:
 
 def write_for_trainer(result: dict, data: Path, run_id: str, epoch: int) -> Path:
     """The numbers, for the training run to log itself (`scorista.reader.real_results`)."""
-    from scorista.reader.real_results import pending_file
+    from scorista.reader.real_results import handoff_lock, pending_file, receipt
 
     numbers = {k: v for k, v in flat(result, "real").items() if not k.startswith("real/checkpoint")}
     path = pending_file(data, run_id, epoch)
-    fixed_set.write_json(path, {"epoch": epoch, "metrics": {"real/epoch": epoch, **numbers}})
+    with handoff_lock(path):
+        # Older trainers rename pending to logged without taking this lock.
+        if path.exists():
+            return path
+        if receipt(path).exists():
+            return receipt(path)
+        fixed_set.write_json(path, {"epoch": epoch, "metrics": {"real/epoch": epoch, **numbers}})
     return path
 
 
@@ -139,8 +140,19 @@ def main(argv=None) -> int:
         ap.error("--epoch is needed with --run-id")
     data = fixed_set.data_root()
     ckpt = args.checkpoint.resolve()
-    out = args.out or (data / fixed_set.FOLDER / "results" / ckpt.parent.name / f"{ckpt.stem}.json")
-    result = run_check(ckpt, data, args.predictions)
+    if run_id:
+        from scorista.reader.train import check_run_name
+
+        check_run_name(run_id)
+    result = run_check(ckpt, data, args.predictions, args.epoch)
+    parts = [ckpt.stem]
+    if args.epoch is not None:
+        parts.append(f"epoch_{args.epoch:03d}")
+    if not run_id:
+        parts.append(result["checkpoint"]["sha256"])
+    out = args.out or data / fixed_set.FOLDER / "results" / (run_id or "-") / (
+        "-".join(parts) + ".json"
+    )
     result["epoch"] = args.epoch
     fixed_set.write_json(out, result)
     print(json.dumps(result, indent=1))

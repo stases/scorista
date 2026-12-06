@@ -23,7 +23,8 @@ nvidia-smi --query-gpu=name,memory.total --format=csv
 echo "host $(hostname), job $SLURM_JOB_ID, commit $(git rev-parse --short HEAD), $*"
 
 unset VIRTUAL_ENV
-export UV_PROJECT_ENVIRONMENT="$SCORISTA_DATA/envs/train-$(basename "$PWD")"
+export UV_PROJECT_ENVIRONMENT="$SCORISTA_DATA/envs/train-scorista"
+export PYTHONPATH="$PWD/src${PYTHONPATH:+:$PYTHONPATH}"
 export UV_CACHE_DIR="$SCORISTA_DATA/cache/uv"
 export PYTHONDONTWRITEBYTECODE=1
 export YOLO_CONFIG_DIR="$SCORISTA_DATA/weights/ultralytics/settings"
@@ -34,7 +35,12 @@ if [[ $target == build ]]; then
   # this set follows ran it in the layout-baseline environment (same torch and Ultralytics).
   PYTHONPATH="$PWD/src" "$SCORISTA_DATA/envs/layout-baseline/bin/python" scripts/real_check/fixed_set.py &
 else
-  "$HOME/.local/bin/uv" sync --locked --group train
+  uv="$HOME/.local/bin/uv"
+  # Use the shared environment when its dependencies match this checkout.
+  if ! "$uv" sync --locked --group train --no-install-project --inexact --check; then
+    export UV_PROJECT_ENVIRONMENT="$SCORISTA_DATA/envs/train-$(basename "$PWD")"
+    "$uv" sync --locked --group train
+  fi
   python="$UV_PROJECT_ENVIRONMENT/bin/python"
   args=("$target")
   [[ ${2:--} != - ]] && args+=(--run-id "$2")

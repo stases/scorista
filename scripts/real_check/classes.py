@@ -20,7 +20,9 @@ import re
 
 NOTEHEAD = {
     "deepscores": re.compile(r"notehead(Black|Half|Whole|DoubleWhole)_(p[+-]\d+|above|below)"),
-    "glyph-1": re.compile(r"notehead\.(black|half|whole|doublewhole)_(p[+-]\d+|above|below)"),
+    "glyph-1": re.compile(
+        r"notehead\.(black|half|whole|doublewhole|diamond\.half)_(p[+-]\d+|above|below)"
+    ),
 }
 
 PATTERNS = {
@@ -52,7 +54,6 @@ PATTERNS = {
         (r"ledger", "ledger"),
         (r"artic\.(staccato|wedge\.above|wedge\.below)", "staccato"),
         (r"[a-z]+(\.[a-z0-9]+)*\.small(_\S+)?", None),  # cue and grace glyphs
-        (r"notehead\.diamond\.half_\S+", None),
         (r"stem|slash|caesura|beam\.tremolo|breath\.comma|artic\.[a-z.]+", None),
         (r"(barline|bracket|ending|extender|fermata|gliss|hairpin|octave)\.[a-z0-9.]+", None),
         (r"(ornament|paren|repeat|timesig|tremolo|tuplet|wiggle)\.[a-z0-9.]+", None),

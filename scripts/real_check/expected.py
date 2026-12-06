@@ -78,7 +78,7 @@ def systems_of(measures) -> list[tuple[int, int]]:
 
 def read_clef(el) -> tuple[str, int, int]:
     sign = el.findtext("sign")
-    line = int(el.findtext("line", "3" if sign == "C" else "2"))
+    line = int(el.findtext("line", {"G": "2", "C": "3", "F": "4"}[sign]))
     return sign, line, int(el.findtext("clef-octave-change", "0"))
 
 
@@ -107,6 +107,7 @@ def read_bar(m, part: Part, system: int, sys_start: bool) -> dict:
             c["ledger"] += ledger_count(chord)
             chords.append((chord_onset, sorted(chord)))
 
+    entry_fifths = part.fifths
     if sys_start:
         c["clef"] += 1
     for el in m:
@@ -120,6 +121,8 @@ def read_bar(m, part: Part, system: int, sys_start: bool) -> dict:
                     elif abs(new) < abs(part.fifths):
                         c["accidental"] += abs(part.fifths) - abs(new)
                     c["accidental"] += abs(new)
+                if sys_start and not seen_note:
+                    entry_fifths = new
                 part.fifths = new
             cl = el.find("clef")
             if cl is not None:
@@ -132,6 +135,7 @@ def read_bar(m, part: Part, system: int, sys_start: bool) -> dict:
             flags[el.tag] += 1
             onset += (-1 if el.tag == "backup" else 1) * int(el.findtext("duration", "0"))
         elif el.tag == "note":
+            seen_note = True
             grace = el.find("grace") is not None
             is_chord = el.find("chord") is not None
             rest = el.find("rest") is not None
@@ -151,7 +155,7 @@ def read_bar(m, part: Part, system: int, sys_start: bool) -> dict:
                     onset += duration
                 continue
             voices.add(el.findtext("voice", "1"))
-            seen_note = True
+            c["dot"] += len(el.findall("dot"))
             if rest:
                 c["rest"] += 1
                 onset += duration
@@ -163,7 +167,6 @@ def read_bar(m, part: Part, system: int, sys_start: bool) -> dict:
             c["notehead"] += 1
             chord.append(pos)
             c["accidental"] += el.find("accidental") is not None
-            c["dot"] += len(el.findall("dot"))
             if not is_chord:
                 beams = el.findall("beam")
                 c["flag"] += el.findtext("type", "") in SHORT and not beams
@@ -192,6 +195,8 @@ def read_bar(m, part: Part, system: int, sys_start: bool) -> dict:
             if not is_chord:
                 onset += duration
     close_chord()
+    if sys_start:
+        c["accidental"] += abs(entry_fifths)
     if len(voices) > 1:
         flags["voices"] += 1
     return {
@@ -213,11 +218,7 @@ def page_expect(xml: bytes | str) -> dict:
     for pi, part_el in enumerate(parts):
         part = Part()
         for (si, bi), m in zip(where, part_el.findall("measure"), strict=True):
-            key = m.find("attributes/key/fifths")
-            start_fifths = int(key.text) if key is not None else part.fifths
             bar = read_bar(m, part, si, bi == 0)
-            if bi == 0 and start_fifths:  # the key signature printed at every system start
-                bar["counts"]["accidental"] = bar["counts"].get("accidental", 0) + abs(start_fifths)
             bars.append({"system": si, "part": pi, "bar": bi, **bar})
     # MuseScore's default-y is measured from the system's first staff: constant offset per row
     rows: dict = {}

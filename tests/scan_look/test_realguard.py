@@ -18,8 +18,7 @@ COLUMNS = ["work", "imslp_file", "legato_file", "pdf_page", "image", "scale_x"]
 
 
 def make_data(root: Path, extra_row=None, legato_work=None, image_override=None):
-    """A small SCORISTA_DATA: one validation page per work, a sealed page on disk next to
-    them, and the LEGATO index."""
+    """A small SCORISTA_DATA: one validation page per work, and the LEGATO index."""
     val = root / "real_pages/validation"
     rows = []
     for work, imslp in (("Haydn_Op76No2", "IMSLP28078"), ("Dvorak_Op51", "IMSLP407265")):
@@ -35,9 +34,6 @@ def make_data(root: Path, extra_row=None, legato_work=None, image_override=None)
                 "4.7",
             ]
         )
-    sealed = root / "real_pages/sealed_test/Elgar_Op83"
-    sealed.mkdir(parents=True, exist_ok=True)
-    Image.new("L", (40, 30), 0).save(sealed / "page-001.png")
     if image_override:
         rows[0][4] = image_override
     if extra_row:
@@ -48,11 +44,12 @@ def make_data(root: Path, extra_row=None, legato_work=None, image_override=None)
     leg = root / "legato_quartets"
     works = ["filename\timslp_file_id\twork"]
     entries = []
-    for i, r in enumerate(rows):
+    for i, r in enumerate(rows[:2]):
         imslp = legato_work if (legato_work and i == 0) else r[1]
         works.append(f"{r[2]}\t{imslp}\tx")
         (leg / f"pages/{i:06d}").mkdir(parents=True, exist_ok=True)
-        Image.new("L", (10, 8), 255).save(leg / f"pages/{i:06d}/image_imslp.png")
+        if imslp in realguard.ALLOWED:
+            Image.new("L", (10, 8), 255).save(leg / f"pages/{i:06d}/image_imslp.png")
         entries.append({"filename": r[2], "image_imslp": f"pages/{i:06d}/image_imslp.png"})
     (leg / "works.tsv").write_text("\n".join(works) + "\n")
     (leg / "pages.jsonl").write_text("".join(json.dumps(e) + "\n" for e in entries))
@@ -104,6 +101,17 @@ def test_reads_outside_the_manifest_are_refused(tmp_path):
     with pytest.raises(realguard.SealedAccess):
         realguard.read_real(link, pages, opened.append)
     assert not opened
+
+
+def test_changed_image_is_refused_after_manifest(tmp_path):
+    pages = realguard.manifest(make_data(tmp_path))
+    a, b = [p.full for p in pages.values()]
+    a.rename(a.with_suffix(".original"))
+    a.symlink_to(b)
+    with pytest.raises(realguard.SealedAccess):
+        realguard.check_cache([a], pages)
+    with pytest.raises(realguard.SealedAccess):
+        realguard.read_real(a, pages, lambda _: pytest.fail("opened the wrong page"))
 
 
 def test_render_inputs_and_stale_caches(tmp_path):
