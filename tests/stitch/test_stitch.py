@@ -295,7 +295,7 @@ def test_predicted_layout_without_text():
     f = files()
     page = truth_input.prepare(*(f[k] for k in truth_input.FILES), blind_layout=True)
     score = build_score([(page[0], page[1], None, page[3])], "trio")
-    assert score["parts"] == [{"id": f"P{k}", "name": None} for k in (1, 2, 3)]
+    assert score["parts"] == [{"id": f"P{k}", "name": None, "staves": 1} for k in (1, 2, 3)]
     assert [b["number"] for b in score["bars"]] == ["1", "2", "3", "4", "5", "6"]
     assert [b["break"] for b in score["bars"]] == [None, None, None, "system", None, None]
     assert [x["kind"] for x in score["flags"]] == ["bar numbers"]

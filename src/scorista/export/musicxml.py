@@ -1,13 +1,18 @@
 """score.json to partwise MusicXML 4.0.
 
-Every part is one staff. A bar's voices are written one after the other, with a backup to
+A part has one staff or two (`staves` of the part; events, changes, directions and lines
+then name their `staff`). A bar's voices are written one after the other, with a backup to
 the bar's start between them and forwards over gaps; clef, key and time changes, directions,
 hairpins and octave lines are placed at their onset in the first voice (a direction that
 falls inside one of its notes gets an offset, a clef change there is written after the
 voices). Notated type, dots and tuplet ratio are derived from each duration; a duration no
-single note value writes becomes tied notes (successive rests), each with its type. Pitches
-are sounding pitches, as MusicXML wants: a note under an 8va line is written an octave above
-its written pitch, with the octave-shift direction that prints it back.
+single note value writes becomes tied notes (successive rests), each with its type. A note
+under an 8va line is written an octave above its written pitch, with the octave-shift
+direction that prints it back, as MusicXML wants. A transposing instrument is written as
+printed (written pitch) without a transposition, since the score model does not know the
+instrument: the notation comes back as printed, playback of such a part sounds at its written
+pitch, and the stitcher flags it (`"transposition"`). A part without a name is written as
+"Part 1", "Part 2", and so on.
 
 score.json written before M2 has no ties' targets, spans, barlines or directions; such a
 score is written with ties resolved to the next note of the same pitch in the same voice.
@@ -19,8 +24,6 @@ import math
 import re
 import xml.etree.ElementTree as ET
 from fractions import Fraction
-
-from ..stitch.names import is_transposing
 
 TYPES = [
     ("breve", Fraction(2)),
@@ -57,10 +60,6 @@ HEADER = (
     '<!DOCTYPE score-partwise PUBLIC "-//Recordare//DTD MusicXML 4.0 Partwise//EN" '
     '"http://www.musicxml.org/dtds/partwise.dtd">\n'
 )
-
-
-class ExportError(ValueError):
-    """The score holds something the writer cannot express."""
 
 
 def notated(duration: Fraction) -> tuple | None:
@@ -108,8 +107,7 @@ def musicxml(score: dict) -> str:
     """Partwise MusicXML 4.0 of a score model (score.json). What the writer can only write
     approximately (a duration no note values write, a bar without events, an articulation
     MusicXML has no element for, more overlapping slurs or lines than MusicXML numbers) is
-    written as near as it can and added to the score's `flags` (kind `"export"`); it raises
-    only to refuse a transposing part, whose written pitches it cannot sound."""
+    written as near as it can and added to the score's `flags` (kind `"export"`)."""
     return _Writer(score).write()
 
 
@@ -122,17 +120,11 @@ def _sub(parent, tag, text=None, **attrib):
 
 class _Writer:
     def __init__(self, score: dict):
-        transposing = [f["detail"] for f in score.get("flags", []) if f["kind"] == "transposition"]
-        transposing += [repr(p["name"]) for p in score["parts"] if is_transposing(p["name"])]
-        if transposing:
-            raise ExportError(
-                "the score model holds written pitches and no transposition: "
-                + "; ".join(transposing)
-            )
         self.score = score
         self.problems: list = []  # flags of what was written approximately
         self.bars = score["bars"]
         self.parts = score["parts"]
+        self.staves = {p["id"]: p.get("staves", 1) for p in self.parts}
         self.measures = {(m["part"], m["bar"]): m for m in score["measures"]}
         self.divisions = self._divisions()
         self.time_at = {}  # (part, bar) -> time signature in force
@@ -232,7 +224,7 @@ class _Writer:
         """(part, bar) -> [(onset, kind, element maker)] for hairpins and octave lines, and the
         set of notes under octave lines with their shift."""
         items: dict = {}
-        self.shift = {}  # (part, bar) -> [(start, end, octaves)] in that part
+        self.shift = {}  # part -> [(start, end, octaves, staff or None for all)]
         numbers: dict = {}
         for s in self.score.get("spans", []):
             if s["kind"] == "slur":
@@ -260,15 +252,16 @@ class _Writer:
             busy.append((end, number))
             if s["kind"] in OCTAVE_SHIFT:
                 kind, octaves = OCTAVE_SHIFT[s["kind"]]
-                self.shift.setdefault(part, []).append((start, end, octaves))
+                self.shift.setdefault(part, []).append((start, end, octaves, s.get("staff")))
                 start_el = ("octave-shift", {"type": kind, "size": 8, "number": number})
                 stop_el = ("octave-shift", {"type": "stop", "size": 8, "number": number})
             else:
                 wedge = "crescendo" if s["kind"] == "cresc" else "diminuendo"
                 start_el = ("wedge", {"type": wedge, "number": number})
                 stop_el = ("wedge", {"type": "stop", "number": number})
-            items.setdefault((part, start[0]), []).append((start[1], "line", start_el))
-            items.setdefault((part, end[0]), []).append((end[1], "line", stop_el))
+            staff = s.get("staff")
+            items.setdefault((part, start[0]), []).append((start[1], "line", (*start_el, staff)))
+            items.setdefault((part, end[0]), []).append((end[1], "line", (*stop_el, staff)))
         return items
 
     def flag(self, detail: str, part=None, bar=None) -> None:
@@ -287,7 +280,7 @@ class _Writer:
                 pid = f"{pid}_{k + 1}"
             self.ids[p["id"]] = pid
             sp = _sub(plist, "score-part", id=pid)
-            _sub(sp, "part-name", p["name"] or "")
+            _sub(sp, "part-name", p["name"] or f"Part {k + 1}")
         endings = self._endings()
         for p in self.parts:
             part = _sub(root, "part", id=self.ids[p["id"]])
@@ -313,7 +306,7 @@ class _Writer:
             self.flag(f"part {part} has no events in bar {b}; written as a whole-bar rest", part, b)
             m = {
                 **(m or {"part": part, "bar": b, "changes": []}),
-                "events": [_bar_rest(self, part, b)],
+                "events": _bar_rests(self, part, b),
             }
         attrib = (
             {"number": bar["number"]}
@@ -345,22 +338,26 @@ class _Writer:
                 _sub(bl, "repeat", direction="backward")
 
 
-def _bar_rest(w: _Writer, part: str, bar: int) -> dict:
-    """A whole-bar rest for a bar the score model leaves empty: as long as the time signature
-    in force, else a whole note."""
+def _bar_rests(w: _Writer, part: str, bar: int) -> list:
+    """Whole-bar rests for a bar the score model leaves empty, one per staff: as long as the
+    time signature in force, else a whole note."""
     t = w.time_at.get((part, bar))
     length = Fraction(t["beats"], t["beat_type"]) if t else Fraction(1)
-    return {
-        "id": f"empty-{part}-{bar}",
-        "kind": "rest",
-        "onset": "0",
-        "duration": str(length),
-        "voice": 1,
-        "grace": False,
-        "visible": True,
-        "notes": [],
-        "articulations": [],
-    }
+    return [
+        {
+            "id": f"empty-{part}-{bar}-{staff}",
+            "kind": "rest",
+            "onset": "0",
+            "duration": str(length),
+            "voice": 1 + 4 * (staff - 1),
+            "grace": False,
+            "visible": True,
+            "notes": [],
+            "articulations": [],
+            "staff": staff,
+        }
+        for staff in range(1, w.staves[part] + 1)
+    ]
 
 
 class _Measure:
@@ -372,6 +369,7 @@ class _Measure:
         self.bar = m["bar"]
         self.time = w.time_at[(part, m["bar"])]
         self.time_length = Fraction(self.time["beats"], self.time["beat_type"]) if self.time else 0
+        self.two = w.staves[part] == 2  # a part on two staves: notes and the rest name theirs
 
     def write(self) -> None:
         m = self.m
@@ -396,7 +394,7 @@ class _Measure:
                     while items and self._ticks(items[0][0]) <= onset:
                         late += self._item(items.pop(0))
                 if onset != self.pos:
-                    self._move(onset, voice=v)
+                    self._move(onset, voice=v, staff=e.get("staff", 1))
                 self._event(e)
         for it in items + late:
             t = self._ticks(it[0])
@@ -409,12 +407,14 @@ class _Measure:
     def _ticks(self, f) -> int:
         return self.w._ticks(f)
 
-    def _move(self, t: int, voice=None) -> None:
+    def _move(self, t: int, voice=None, staff=None) -> None:
         if t > self.pos:
             fw = _sub(self.el, "forward")
             _sub(fw, "duration", t - self.pos)
             if voice is not None:
                 _sub(fw, "voice", voice)
+            if staff is not None and self.two:
+                _sub(fw, "staff", staff)
         elif t < self.pos:
             _sub(_sub(self.el, "backup"), "duration", self.pos - t)
         self.pos = t
@@ -439,31 +439,35 @@ class _Measure:
         at = _sub(self.el, "attributes")
         if first:
             _sub(at, "divisions", self.w.divisions)
-        by = {c["kind"]: c["value"] for c in changes}
-        if "key" in by:
-            _sub(_sub(at, "key"), "fifths", by["key"]["fifths"])
-        if "time" in by:
-            t = _sub(
-                at, "time", **({"symbol": by["time"]["symbol"]} if "symbol" in by["time"] else {})
-            )
-            _sub(t, "beats", by["time"]["beats"])
-            _sub(t, "beat-type", by["time"]["beat_type"])
-        if "clef" in by:
-            c = _sub(at, "clef")
-            _sub(c, "sign", by["clef"]["sign"])
-            _sub(c, "line", by["clef"]["line"])
-            if by["clef"]["octave"]:
-                _sub(c, "clef-octave-change", by["clef"]["octave"])
+        changes = list({(c["kind"], c.get("staff")): c for c in changes}.values())  # the last
+        for c in (c for c in changes if c["kind"] == "key"):
+            number = {"number": c["staff"]} if "staff" in c else {}
+            _sub(_sub(at, "key", **number), "fifths", c["value"]["fifths"])
+        for c in [c for c in changes if c["kind"] == "time"][:1]:
+            v = c["value"]
+            t = _sub(at, "time", **({"symbol": v["symbol"]} if "symbol" in v else {}))
+            _sub(t, "beats", v["beats"])
+            _sub(t, "beat-type", v["beat_type"])
+        if first and self.two:
+            _sub(at, "staves", 2)
+        for c in (c for c in changes if c["kind"] == "clef"):
+            v = c["value"]
+            el = _sub(at, "clef", **({"number": c["staff"]} if "staff" in c else {}))
+            _sub(el, "sign", v["sign"])
+            _sub(el, "line", v["line"])
+            if v["octave"]:
+                _sub(el, "clef-octave-change", v["octave"])
         if multirest:
             _sub(_sub(at, "measure-style"), "multiple-rest", multirest)
 
     def _direction(self, it, offset: int) -> None:
         _, kind, x = it
         if kind == "line":
-            tag, attrib = x
+            tag, attrib, staff = x
             d = _sub(self.el, "direction")
             _sub(_sub(d, "direction-type"), tag, **attrib)
         else:
+            staff = x.get("staff")
             d = _sub(self.el, "direction", placement=x["placement"])
             dt = _sub(d, "direction-type")
             if x["kind"] == "dynamic":
@@ -481,6 +485,8 @@ class _Measure:
                 )
         if offset:
             _sub(d, "offset", offset)
+        if staff is not None and self.two:
+            _sub(d, "staff", staff)
 
     def _event(self, e: dict) -> None:
         """One event; a duration no single note value writes is written as tied notes (rests
@@ -544,6 +550,8 @@ class _Measure:
                     tm = _sub(el, "time-modification")
                     _sub(tm, "actual-notes", form[2][0])
                     _sub(tm, "normal-notes", form[2][1])
+                if self.two:
+                    _sub(el, "staff", e.get("staff", 1))
                 if first and k == 0:
                     for b in e.get("beams", []):
                         _sub(el, "beam", b["value"], number=b["level"])
@@ -554,8 +562,8 @@ class _Measure:
     def _pitch(self, el, e, n) -> None:
         octave = n["octave"]
         place = (self.bar, Fraction(e["onset"]))
-        for start, end, octaves in self.w.shift.get(self.part, []):
-            if start <= place < end:
+        for start, end, octaves, staff in self.w.shift.get(self.part, []):
+            if start <= place < end and staff in (None, e.get("staff", 1)):
                 octave += octaves
         p = _sub(el, "pitch")
         _sub(p, "step", n["step"])

@@ -453,11 +453,15 @@ EVENTS_FILE = obj(
         ),
     }
 )
+# the staff of a part on two staves that a change, direction, event or line belongs to
+STAFF = {"staff": int_range(1, 2)}
 CHANGE = tagged(
     "kind",
     {
-        "clef": obj({"onset": FRACTION, "kind": const("clef"), "value": CLEF_VALUE}),
-        "key": obj({"onset": FRACTION, "kind": const("key"), "value": KEY_VALUE}),
+        "clef": obj(
+            {"onset": FRACTION, "kind": const("clef"), "value": CLEF_VALUE}, optional=STAFF
+        ),
+        "key": obj({"onset": FRACTION, "kind": const("key"), "value": KEY_VALUE}, optional=STAFF),
         "time": obj(
             {
                 "onset": FRACTION,
@@ -466,7 +470,8 @@ CHANGE = tagged(
                     {"beats": int_range(1), "beat_type": int_range(1)},
                     optional={"symbol": enum("common", "cut")},
                 ),
-            }
+            },
+            optional=STAFF,
         ),
     },
 )
@@ -484,6 +489,7 @@ SCORE_EVENT = obj(
     {**EVENT_FIELDS, "notes": list_of(SCORE_NOTE)},
     optional={
         "beams": list_of(obj({"level": int_range(1, 8), "value": enum(*BEAM_VALUES)})),
+        **STAFF,
     },
 )
 DIRECTION = obj(
@@ -493,13 +499,17 @@ DIRECTION = obj(
         "text": NONEMPTY,
         "placement": enum("above", "below"),
         "block": nullable(ID),
-    }
+    },
+    optional=STAFF,
 )
 SPAN_END = obj({"bar": int_range(0), "onset": FRACTION, "note": nullable(ID)})
 SCORE_FILE = obj(
     {
         **stage_header(SCORE, id_key="score"),
-        "parts": list_of(obj({"id": ID, "name": nullable(STR)}), min_n=1),
+        "parts": list_of(
+            obj({"id": ID, "name": nullable(STR)}, optional={"staves": int_range(1, 2)}),
+            min_n=1,
+        ),
         "bars": list_of(
             obj(
                 {"index": int_range(0), "number": nullable(STR)},
@@ -531,7 +541,8 @@ SCORE_FILE = obj(
                     "part": ID,
                     "start": SPAN_END,
                     "end": nullable(SPAN_END),
-                }
+                },
+                optional=STAFF,
             )
         ),
         "endings": list_of(

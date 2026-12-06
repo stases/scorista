@@ -18,7 +18,7 @@ from edits import FIXTURE, files, notes, truth_input  # noqa: E402
 from mini import TREBLE, key, note, page, rest, span, time  # noqa: E402
 
 from scorista import formats  # noqa: E402
-from scorista.export import ExportError, musicxml  # noqa: E402
+from scorista.export import musicxml  # noqa: E402
 from scorista.export.musicxml import pieces  # noqa: E402
 from scorista.stitch import build_score  # noqa: E402
 from scorista.stitch.build import _ending_numbers  # noqa: E402
@@ -288,7 +288,9 @@ def test_misread_bar_number_between_two_others_is_left_out():
                   "signs": (START if s == 0 else [TREBLE]) if i == 0 else []}
                  for i in range(3)]  # fmt: skip
         systems.append([one_staff(*cells)])
-    doc = page(systems, bar_numbers={1: ("4", 0), 2: ("70", 0), 3: ("10", 0)})
+    # bars of other widths on each system, as a solo part has them
+    widths = {s: 200 - 10 * s for s in range(4)}
+    doc = page(systems, bar_numbers={1: ("4", 0), 2: ("70", 0), 3: ("10", 0)}, widths=widths)
     score = build_score([doc])
     assert [b["number"] for b in score["bars"]] == [str(i) for i in range(1, 13)]
     assert "bar numbers" in kinds(score)
@@ -326,12 +328,24 @@ def test_transposing_names():
         assert not is_transposing(name), name
 
 
-def test_writer_refuses_a_transposing_name_without_a_flag():
+def test_writer_writes_a_transposing_name_at_written_pitch():
     doc = page([[one_staff({"events": [note("a", 0, 1, 0)], "signs": START})]])
     score = build_score([doc])
     score["parts"][0]["name"] = "Cl. in B♭"
-    with pytest.raises(ExportError, match="transposition"):
-        musicxml(score)
+    root = etree.fromstring(musicxml(score).encode())
+    assert root.find(".//transpose") is None
+    assert [root.findtext(".//pitch/step"), root.findtext(".//pitch/octave")] == ["B", "4"]
+
+
+def test_unnamed_parts_of_a_large_ensemble_are_flagged_as_written_pitch():
+    """Five parts or more and no name read: a transposing instrument may be among them."""
+    for n, flagged in ((4, False), (5, True)):
+        doc = page([[one_staff({"events": [note(f"a{k}", 0, 1, 0)], "signs": START})
+                     for k in range(n)]])  # fmt: skip
+        score = build_score([doc])
+        assert ("transposition" in kinds(score)) is flagged, n
+        names = etree.fromstring(musicxml(score).encode()).iter("part-name")
+        assert [x.text for x in names] == [f"Part {k + 1}" for k in range(n)]
 
 
 # ---- the writer and the score checks --------------------------------------------------------

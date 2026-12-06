@@ -28,7 +28,7 @@ from lxml import etree  # noqa: E402
 
 from scorista import formats  # noqa: E402
 from scorista.eval.musicxml_events import compare, source_events, stage_events  # noqa: E402
-from scorista.export import ExportError, musicxml  # noqa: E402
+from scorista.export import musicxml  # noqa: E402
 from scorista.export.musicxml import notated  # noqa: E402
 
 
@@ -151,12 +151,20 @@ def test_hidden_staff_export():
     assert_sound(score, musicxml(score))
 
 
-def test_transposing_part_is_refused():
+def test_transposing_part_is_written_as_printed_with_a_flag():
+    """A part named as a transposing instrument: its notes are exported at written pitch,
+    as printed, without a transposition, and the score says so."""
     f = files()
     block = next(t for t in f["layout"]["text_blocks"] if t["role"] == "instrument_name")
     next(b for b in f["text"]["blocks"] if b["block"] == block["id"])["string"] = "Horn in F"
-    with pytest.raises(ExportError, match="transposition"):
-        musicxml(build(f))
+    plain = build(files())
+    score = build(f)
+    xml = musicxml(score)
+    assert etree.fromstring(xml.encode()).find(".//transpose") is None
+    assert xml.replace("Horn in F", "x") == musicxml(plain).replace(plain["parts"][0]["name"], "x")
+    assert any(
+        x["kind"] == "transposition" and "written pitch" in x["detail"] for x in score["flags"]
+    )
 
 
 def test_unknown_articulation_is_left_out_and_flagged():
