@@ -32,3 +32,11 @@ Running: follow-ups on `v3/reader` (the dot option, a check set of 16 quartet, 2
 Before the gate: that review and its fixes; the visual inspection of `sheets2`; then `GATE.md` naming the commit, and `jobs/reader_v3_chain.sh` started from a checkout at that commit (see `RUNBOOK.md` on the branch).
 
 Waits for the owner: whether the sealed-work guard may also open the MusicXML of the two validation works (the chain's last stage, the end-to-end comparison on the real pages, does not run without it; the rest of the chain does); what to do with two pilot folders that hold six sealed orchestral movements (`tmp/v3/gen-orch/pilot-01`, `pilot-02`: never used for training; not deleted).
+
+## 2026-12-06, midday
+
+The generator is done: `v3/generator` 8734d6f writes audited stage files for all three kinds (check sets: 15 of 16 quartets, 38 of 40 songs, 10 of 10 orchestral movements pass; full runs: 368 of 400 songs, 82 of 86 orchestral movements; 181 of 188 quartets write). Every kind clears the rule of 40 clean training scores. Summary per kind: `docs/generator-kinds.md` on that branch.
+
+The second cross-review of `v3/reader` (at 48b5660) says not ready for the gate. Four high findings: accidentals and dots of cross-staff piano notes land on the wrong staff; a staccato dot drawn smaller changes its class; the event check accepts swapped piano hands; the gate file parser accepts a line that rejects the commit. Text: `~/.cache/scorista-agents/v3-reader/review.out.md`. The joining agent merges 8734d6f and fixes all findings, then reruns the check set, the inspection strips and the dry chain.
+
+App 0.1.3 (orchestral fix): branch `sa/release-013` b6a3251 pushed, Mac build running; no tag yet.
