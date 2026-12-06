@@ -1,0 +1,28 @@
+2026-12-06 10:27:01.048 Df syspolicyd[205:3004a] [com.apple.securityd:SecError] Error checking with notarization daemon: 3
+2026-12-06 10:27:01.103 Df syspolicyd[205:3004b] [com.apple.securityd:SecError] Error checking with notarization daemon: 3
+2026-12-06 10:27:01.273 Df syspolicyd[205:2fb5e] [com.apple.securityd:SecError] Error checking with notarization daemon: 3
+2026-12-06 10:27:01.425 Df CoreServicesUIAgent[327:2c40] [com.apple.xpc:connection] [0x8f70c1500] activating connection: mach=false listener=false peer=true name=com.apple.coreservices.quarantine-resolver.peer[62882].0x8f70c1500
+2026-12-06 10:27:01.565 Df CoreServicesUIAgent[327:2c40] [com.apple.xpc:connection] [0x8f6ca1540] activating connection: mach=true listener=false peer=false name=com.apple.security.translocation
+2026-12-06 10:27:01.850 Df CoreServicesUIAgent[327:2c40] [com.apple.xpc:connection] [0x8f6ca1900] activating connection: mach=true listener=false peer=false name=com.apple.coreservices.quarantine-resolver
+2026-12-06 10:27:01.850 Df CoreServicesUIAgent[327:300b0] [com.apple.xpc:connection] [0x8f70c1c80] activating connection: mach=false listener=false peer=true name=com.apple.coreservices.quarantine-resolver.peer[327].0x8f70c1c80
+2026-12-06 10:27:01.852 Df CoreServicesUIAgent[327:300b9] [com.apple.launchservices:uiagent] GKQuarantineResolver initWithProperties: <private>
+2026-12-06 10:27:02.016 Df syspolicyd[205:2fb30] [com.apple.securityd:SecError] Error checking with notarization daemon: 3
+2026-12-06 10:27:04.025 Df syspolicyd[205:3004a] [com.apple.securityd:SecError] Error checking with notarization daemon: 3
+2026-12-06 10:27:04.056 Df syspolicyd[205:2fb30] [com.apple.securityd:SecError] Error checking with notarization daemon: 3
+2026-12-06 10:27:04.083 Df syspolicyd[205:2fb30] [com.apple.securityd:SecError] Error checking with notarization daemon: 3
+2026-12-06 10:27:04.213 Df syspolicyd[205:2fb30] [com.apple.securityd:SecError] Error checking with notarization daemon: 3
+2026-12-06 10:27:04.234 Df syspolicyd[205:3004b] [com.apple.securityd:SecError] Error checking with notarization daemon: 3
+2026-12-06 10:27:04.254 Df syspolicyd[205:3004a] [com.apple.securityd:SecError] Error checking with notarization daemon: 3
+2026-12-06 10:27:04.275 Df syspolicyd[205:2fb30] [com.apple.securityd:SecError] Error checking with notarization daemon: 3
+2026-12-06 10:27:04.301 Df syspolicyd[205:2fb30] [com.apple.securityd:SecError] Error checking with notarization daemon: 3
+2026-12-06 10:27:04.322 Df syspolicyd[205:3004b] [com.apple.securityd:SecError] Error checking with notarization daemon: 3
+2026-12-06 10:27:04.344 Df syspolicyd[205:3004a] [com.apple.securityd:SecError] Error checking with notarization daemon: 3
+2026-12-06 10:27:04.369 Df syspolicyd[205:2fb30] [com.apple.securityd:SecError] Error checking with notarization daemon: 3
+2026-12-06 10:27:09.820 Df syspolicyd[205:2fb30] [com.apple.syspolicy.exec:default] Fast Gatekeeper overrides are: inactive
+2026-12-06 10:27:17.476 Df CoreServicesUIAgent[327:300b9] [com.apple.xpc.transaction:all] os_transaction: 'CSUIQuarantineMessageHandler', created 15 sec ago
+2026-12-06 10:27:18.146 Df CoreServicesUIAgent[327:3054b] [com.apple.xpc.transaction:all] os_transaction: 'CSUIQuarantineMessageHandler', created 16 sec ago
+2026-12-06 10:27:18.646 Df CoreServicesUIAgent[327:3054b] [com.apple.xpc.transaction:all] os_transaction: 'CSUIQuarantineMessageHandler', created 16 sec ago
+2026-12-06 10:27:19.146 Df CoreServicesUIAgent[327:300b9] [com.apple.xpc.transaction:all] os_transaction: 'CSUIQuarantineMessageHandler', created 17 sec ago
+2026-12-06 10:27:19.646 Df CoreServicesUIAgent[327:300b9] [com.apple.xpc.transaction:all] os_transaction: 'CSUIQuarantineMessageHandler', created 17 sec ago
+2026-12-06 10:27:20.146 Df CoreServicesUIAgent[327:300b9] [com.apple.xpc.transaction:all] os_transaction: 'CSUIQuarantineMessageHandler', created 18 sec ago
+2026-12-06 10:27:20.590 Df CoreServicesUIAgent[327:300b9] [com.apple.xpc.transaction:all] os_transaction: 'CSUIQuarantineMessageHandler', created 18 sec ago

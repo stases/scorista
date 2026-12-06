@@ -1,0 +1,1 @@
+scorista service on iad20-fj920-17f0d274-994a-475d-a730-cd7e9555c581-F2BB4486D5E2.local, http://127.0.0.1:49245
