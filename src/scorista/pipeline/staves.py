@@ -56,7 +56,7 @@ class StaffFitError(ValueError):
     """No five-line staff found where one was expected."""
 
 
-def _comb(profile: np.ndarray, tops: np.ndarray, spaces: np.ndarray) -> np.ndarray:
+def comb(profile: np.ndarray, tops: np.ndarray, spaces: np.ndarray) -> np.ndarray:
     """Comb score for every (top, space) pair: darkness on the five lines minus darkness
     between them, with linear interpolation of the profile."""
     rows = np.arange(len(profile), dtype=float)
@@ -141,7 +141,7 @@ def fit_staff(
     tops = np.arange(max(0.0, y0 - oy - guess), y0 - oy + guess, 0.5)
     pts_x, pts_k, pts_y = [], [], []
     for xc, prof in zip(centres, profiles, strict=True):
-        score = _comb(prof, tops, spaces)
+        score = comb(prof, tops, spaces)
         i, j = np.unravel_index(int(np.argmax(score)), score.shape)
         if score[i, j] < COMB_MIN:
             continue
