@@ -1,6 +1,6 @@
 """Small hand-built documents for the stitcher's rules: pages as (layout, events, text) with
 events in the assembly task's fields (staff positions, signs, spans), no symbols. Geometry is
-schematic: staves 100 px apart, bars 200 px wide."""
+schematic: staves 100 px apart, bars 200 px wide unless `page` is told otherwise."""
 
 from fractions import Fraction
 
@@ -57,20 +57,25 @@ def span(mark, kind, start=None, end=None, open_=()):
     return {"mark": mark, "kind": kind, "start": start, "end": end, "open": list(open_)}
 
 
-def page(systems, k=0, bar_numbers=None, spans=True):
+def page(systems, k=0, bar_numbers=None, spans=True, groups=None, widths=None, gaps=None):
     """systems: a list of systems, each a list of staves {part, name, cells}; a cell is
     {events, signs, spans, count (bars it stands for)}. Bar indices are left unknown, as in a
     prediction. `bar_numbers`: {system index: (printed number, column)}; `spans` false
-    leaves the cells without spans (events that only flag tie starts)."""
+    leaves the cells without spans (events that only flag tie starts); `groups`: {system
+    index: [(kind, [staff rows])]}, braces and brackets; `widths`: {system index: bar width}
+    (the barlines of systems of other music stand elsewhere); `gaps`: {system index: px} of
+    extra space above a system."""
     layout = {"systems": [], "cells": [], "text_blocks": []}
     cells, blocks = [], []
     y = 0
     for si, system in enumerate(systems):
+        y += (gaps or {}).get(si, 0)
         n = len(system[0]["cells"])
+        w = (widths or {}).get(si, 200)
         sys_out = {"id": f"p{k}sy{si}", "staves": [], "barlines": [], "groups": []}
         for ri, staff in enumerate(system):
             sid = f"p{k}st{si}.{ri}"
-            lines = [[[0, y + 10 * i], [200 * n, y + 10 * i]] for i in range(5)]
+            lines = [[[0, y + 10 * i], [w * n, y + 10 * i]] for i in range(5)]
             sys_out["staves"].append(
                 {"id": sid, "part": staff.get("part"), "lines": lines, "staff_space": 10.0}
             )
@@ -103,15 +108,22 @@ def page(systems, k=0, bar_numbers=None, spans=True):
                 {
                     "id": f"p{k}b{si}.{b}",
                     "kind": "start" if b == 0 else "single",
-                    "crossings": [{"staff": s, "x": 200 * b} for s in staff_ids],
+                    "crossings": [{"staff": s, "x": w * b} for s in staff_ids],
                 }
             )
+        for gk, (kind, rows) in enumerate((groups or {}).get(si, [])):
+            box_top = sys_out["staves"][rows[0]]["lines"][0][0][1]
+            box_bottom = sys_out["staves"][rows[-1]]["lines"][4][0][1]
+            sys_out["groups"].append(
+                {"id": f"p{k}g{si}.{gk}", "kind": kind, "box": [-20, box_top, -5, box_bottom],
+                 "staves": [sys_out["staves"][r]["id"] for r in rows]}
+            )  # fmt: skip
         if bar_numbers and si in bar_numbers:
             number, column = bar_numbers[si]
             tid = f"p{k}n{si}"
             top = sys_out["staves"][0]["lines"][0][0][1]
             layout["text_blocks"].append(
-                {"id": tid, "box": [200 * column + 5, top - 30, 200 * column + 25, top - 15],
+                {"id": tid, "box": [w * column + 5, top - 30, w * column + 25, top - 15],
                  "role": "bar_number", "owner": sys_out["id"]}
             )  # fmt: skip
             blocks.append({"block": tid, "string": number, "role": "bar_number"})

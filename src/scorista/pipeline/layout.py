@@ -4,9 +4,13 @@ The layout model (`scorista.layout.predict`) gives boxes of systems, staves, bar
 strokes, brackets, braces and text by role. This module turns them into the page's grid:
 
 - staves: every staff box (score >= STRUCTURE_SCORE, overlaps removed) gets its five lines
-  fitted on the page's ink (`staves.fit_staff`); a box without a staff in it is dropped;
-- systems: a staff belongs to the system box that holds its middle line; a staff in no system
-  box is a system of its own;
+  fitted on the page's ink (`staves.fit_staff`); a box without a staff in it is not read and
+  is flagged on its system; five-line staves without a box are found from their lines
+  (`missed_staves`) and flagged;
+- systems: neighbouring staves are of one system by the model's system boxes, checked
+  against the line that joins a system's staves at its left edge, brackets and braces, and
+  the barline positions (`form_systems`); what contradicts the model goes into the system's
+  `flags`;
 - barlines: candidates are the barline boxes and the edges of the bar boxes on each staff; a
   candidate is confirmed on a staff when a vertical stroke at most a staff space away covers
   the staff from its top to its bottom line (`strokes_at`); a column of the system is a
@@ -32,7 +36,7 @@ from scorista import __version__
 from scorista.formats import geometry as geo
 from scorista.formats.schema import LAYOUT, VERSION
 
-from .staves import StaffFitError, fit_staff, staff_space_of
+from .staves import STRIP_SPACES, StaffFitError, comb, fit_staff, staff_space_of
 
 STRUCTURE_SCORE = 0.5  # staves, systems, bars, groups, text
 BARLINE_SCORE = 0.25  # barline strokes (confirmed on the pixels afterwards)
@@ -45,6 +49,14 @@ GROUP_GAP_SPACES = 0.8  # strokes of one barline (double, final, repeat) are thi
 FIRST_BAR_SPACES = 3.0  # the first bar (clef and more) is at least this long
 MIN_BAR_SPACES = 1.5  # two barlines closer than this are one
 TAIL_SPACES = 1.5  # a stretch after the last barline shorter than this is no bar
+LEFT_SPACES = 2.0  # a line joining two staves is looked for this far left of their start
+ALIGN_SPACES = 0.5  # barlines of two staves this close stand in one column
+WIDE_GAP = 1.25  # a gap this many times the widest one the left line joins is between systems
+DIVIDER_SHARE = 0.35  # share of the ink near a gap's end in one slanted band: a divider
+MISSED_STRIPS = 12  # strips across the page searched for a staff without a box
+MISSED_COMB = 2.5  # comb score (of at most 5) of a strip that shows five lines
+MISSED_SHARE = 0.6  # share of the strips that must show them at one height
+MISSED_LINE = 0.5  # ink share at each of the five lines in such a strip
 DYNAMIC_MAX_SPACES = 3.0  # an expression text this wide or narrower is a dynamic
 ROLE = {
     "text_title": "title",
@@ -263,13 +275,19 @@ def _joined(ink: np.ndarray, upper: dict, lower: dict, cols: list[int]) -> bool:
     return False
 
 
-def find_barlines(ink: np.ndarray, staves: list[dict], boxes: list[dict]) -> list[dict]:
-    """Barlines of one system, left to right, without ids."""
+def find_barlines(
+    ink: np.ndarray, staves: list[dict], boxes: list[dict], vetoed: list[str] | None = None
+) -> list[dict]:
+    """Barlines of one system, left to right, without ids. A column that the layout model
+    boxes as a barline (score >= STRUCTURE_SCORE) and that strokes confirm on some staves but
+    too few for the vote is described in `vetoed`: a bar border seen only where an instrument
+    plays, or a stem the vote rightly drops; either way not silent."""
     s = statistics.median(st["staff_space"] for st in staves)
     out = []
     start = _start_line(ink, staves)
     if start is not None:
         out.append(start)
+    lost: list[tuple[float, int]] = []  # (x, staves) of boxed barlines the vote dropped
     # confirmed on at least half of the staves; on both of a two-staff system
     need = len(staves) if len(staves) <= 2 else math.ceil(len(staves) / 2)
     for cluster in _clusters(_candidates(staves, boxes), CLUSTER_SPACES * s):
@@ -282,6 +300,8 @@ def find_barlines(ink: np.ndarray, staves: list[dict], boxes: list[dict]) -> lis
                 if g is not None:
                     groups[st["id"]] = g
         if len(groups) < need:
+            if groups and any(c[2] and c[1] >= STRUCTURE_SCORE for c in cluster):
+                lost.append((cx, len(groups)))
             continue
         mids = {sid: (g[0][0] + g[-1][1]) / 2 for sid, g in groups.items()}
         ys = {st["id"]: middle(st, mids.get(st["id"], cx)) for st in staves}
@@ -323,6 +343,13 @@ def find_barlines(ink: np.ndarray, staves: list[dict], boxes: list[dict]) -> lis
     # left to right on every staff, a bar at least MIN_BAR_SPACES long and the first one at
     # least FIRST_BAR_SPACES (a bracket or brace beside the start line is no barline)
     kept: list[dict] = []
+    if vetoed is not None:
+        used = [c["x"] for b in out for c in b["crossings"]]
+        vetoed += [
+            f"a barline at x {round(x)} is seen on {n} of {len(staves)} staves only; not used"
+            for x, n in lost
+            if all(abs(x - u) > MIN_BAR_SPACES * s for u in used)
+        ]
     space = {st["id"]: st["staff_space"] for st in staves}
     for b in out:
         last = {c["staff"]: c["x"] for k in kept for c in k["crossings"]}
@@ -570,19 +597,426 @@ def groups_of(boxes: list[dict], systems: list[dict], width: int, height: int) -
         )
 
 
+# ---------------------------------------------------------------- staves into systems
+
+
+def missed_staves(ink: np.ndarray, staves: list[dict], boxes: list[dict], space: float):
+    """(found, doubts): five-line staves the layout model gave no staff box (`by` "rule"),
+    searched in the gaps between the staves found, and above and below them (on a page where
+    none was found, over the whole page at its measured staff space `space`), where at least
+    `MISSED_SHARE` of the strips across the staves' width show all five lines at one height,
+    evenly spaced (a comb, as `staves.fit_staff` fits them); each is then fitted like a
+    model's staff. It is kept when a line at the left edge joins it to a neighbouring staff;
+    on a page without other staves, when one of the model's system boxes holds it or the model
+    gave a staff box there below the score it uses. Five lines without that (a ruled table,
+    a staff whose left line is broken) are not read and are described in `doubts`. A gap is
+    searched again after a staff is found in it (two neighbouring staves may be missing)."""
+    found: list[dict] = []
+    doubts: list[str] = []
+    while new := _missed_once(ink, staves + found, boxes, space, doubts):
+        found += new
+    return found, doubts
+
+
+def _missed_once(
+    ink: np.ndarray, staves: list[dict], boxes: list[dict], space: float, doubts: list[str]
+) -> list[dict]:
+    """At most one missed staff per gap (`missed_staves`)."""
+    h, w_page = ink.shape
+    if staves:
+        s = statistics.median(st["staff_space"] for st in staves)
+        xa = statistics.median(x_range(st)[0] for st in staves)
+        xb = statistics.median(x_range(st)[1] for st in staves)
+    elif space:
+        s, xa, xb = space, 0.05 * w_page, 0.95 * w_page
+    else:
+        return []
+    w = max(4, round(STRIP_SPACES * s))
+    cols = np.linspace(xa + FIRST_BAR_SPACES * s, xb - w - s, MISSED_STRIPS).round().astype(int)
+    order = sorted(staves, key=lambda st: middle(st, (xa + xb) / 2))
+    edges = [0.0]
+    for st in order:
+        edges += [top(st, (xa + xb) / 2) - s, bottom(st, (xa + xb) / 2) + s]
+    edges.append(float(h))
+    rows_all = np.arange(h, dtype=float)
+    out = []
+    for a, b in zip(edges[0::2], edges[1::2], strict=True):
+        a, b = max(0, math.floor(a)), min(h, math.ceil(b))
+        if b - a < 6 * s or xb - xa < 16 * s:
+            continue
+        rows = ink[a:b].astype(np.float32)
+        tops_ = np.arange(0.0, b - a - 4.4 * s, 0.5)
+        spaces = s * np.linspace(0.9, 1.1, 9)
+        # per top, the strips that show all five lines there (within half a staff space)
+        reach = max(1, round(s))  # half a staff space in steps of 0.5 px
+        votes = np.zeros(len(tops_))
+        for c in cols:
+            prof = rows[:, c : c + w].mean(1)
+            on = np.min(
+                [
+                    np.interp(tops_[:, None] + k * spaces[None, :], rows_all[: b - a], prof)
+                    for k in range(5)
+                ],
+                axis=0,
+            )
+            good = ((comb(prof, tops_, spaces) >= MISSED_COMB) & (on >= MISSED_LINE)).any(1)
+            votes += np.convolve(good, np.ones(2 * reach + 1), "same") > 0
+        if not len(votes) or votes.max() < MISSED_SHARE * len(cols):
+            continue
+        best = np.flatnonzero(votes == votes.max())
+        run = best[: 1 + int(np.argmax(np.diff(best, append=best[-1] + 2) > 1))]  # the first
+        y0 = a + float(tops_[run[len(run) // 2]])
+        try:
+            lines = fit_staff(ink, (xa, y0, xb, y0 + 4 * s), s)
+        except StaffFitError:
+            continue
+        st = staff_dict("", lines, "rule", None)
+        xm = (xa + xb) / 2
+        if x_range(st)[1] - x_range(st)[0] < 0.5 * (xb - xa) or any(
+            abs(middle(o, xm) - middle(st, xm)) < 2 * s for o in staves
+        ):
+            continue
+        if _music_around(ink, st, order, boxes):
+            out.append(st)
+        else:
+            text = (
+                f"five lines at y {round(top(st, xm))}-{round(bottom(st, xm))} without a staff "
+                "box and joined to no staff; not read"
+            )
+            if text not in doubts:
+                doubts.append(text)
+    return out
+
+
+def _music_around(ink: np.ndarray, st: dict, staves: list[dict], boxes: list[dict]) -> bool:
+    """Whether a staff found from its lines alone stands with music (`missed_staves`)."""
+    xa, xb = x_range(st)
+    y = middle(st, (xa + xb) / 2)
+    above = [o for o in staves if middle(o, (xa + xb) / 2) < y]
+    below = [o for o in staves if middle(o, (xa + xb) / 2) > y]
+    if staves:
+        return bool(
+            (above and _joined_at_left(ink, above[-1], st))
+            or (below and _joined_at_left(ink, st, below[0]))
+        )
+    s = st["staff_space"]
+    return any(
+        d["cls"] in ("system", "staff")
+        and min(d["box"][2], xb) - max(d["box"][0], xa) > 0.5 * (xb - xa)
+        and d["box"][1] - s <= y <= d["box"][3] + s
+        for d in boxes
+    )
+
+
+def note_lost_staves(systems: list[dict], found: list[dict], unread: list, page: list) -> None:
+    """Flag, on their systems, the staves found without a staff box (`missed_staves`) and the
+    staff boxes in which no five-line staff was found (a one-line percussion staff, a staff
+    too faint to fit): those are not read, and must not be lost without a word. A box goes
+    to the system whose staves' vertical span holds its centre, else to the nearest; on a page
+    without systems, to the page's flags `page`."""
+    new = {id(st) for st in found}
+    for sy in systems:
+        n = sum(id(st) in new for st in sy["staves"])
+        if n:
+            sy["flags"].append(
+                f"{n} staff(s) found from their lines; the layout model gave them no staff box"
+            )
+            sy["by"], sy["score"] = "rule", None
+    for box in unread:
+        y = (box[1] + box[3]) / 2
+
+        def far(sy, y=y):
+            xs = [sum(x_range(st)) / 2 for st in sy["staves"]]
+            t = min(top(st, x) for st, x in zip(sy["staves"], xs, strict=True))
+            b = max(bottom(st, x) for st, x in zip(sy["staves"], xs, strict=True))
+            return max(t - y, y - b, 0.0)
+
+        text = (
+            f"a staff box at y {round(box[1])}-{round(box[3])} holds no five-line staff "
+            "(a one-line staff?); it is not read"
+        )
+        if systems:
+            sy = min(systems, key=far)
+            sy["flags"].append(text)
+            sy["by"], sy["score"] = "rule", None
+        else:
+            page.append(text)
+
+
+def same_ends(ink: np.ndarray, staves: list[dict]) -> None:
+    """Give the staves of one system the same right end: a staff whose lines were fitted more
+    than a staff space short of the system's (the rightmost end of its staves: the staves of
+    a system end together, and the lines of a scan can fade or break near the margin) is
+    fitted again up to it, so that every barline of the system crosses it and all its staves
+    share one grid of bars. The left ends stay as fitted: there the start line, not the
+    lines' ink, begins the first bar, and a fit that ran into the instrument names on some
+    staves must not carry the others with it."""
+    if len(staves) < 2:
+        return
+    xb = max(x_range(st)[1] for st in staves)
+    for st in staves:
+        a, b = x_range(st)
+        s = st["staff_space"]
+        if b >= xb - s:
+            continue
+        box = (a, top(st, a), b, bottom(st, b))
+        try:
+            st["lines"] = fit_staff(ink, box, s, x_range=(a, xb))
+        except StaffFitError:
+            continue
+        st["staff_space"] = r2(staff_space_of(st["lines"]))
+
+
+def _system_boxes_of(st: dict, system_boxes: list[dict]) -> set[int]:
+    """The system boxes that hold a staff: its middle line within a staff space of the box,
+    and more than half its width inside."""
+    xa, xb = x_range(st)
+    y, s = middle(st, (xa + xb) / 2), st["staff_space"]
+    return {
+        k
+        for k, b in enumerate(system_boxes)
+        if b["box"][1] - s <= y <= b["box"][3] + s
+        and min(b["box"][2], xb) - max(b["box"][0], xa) > 0.5 * (xb - xa)
+    }
+
+
+def _joined_at_left(ink: np.ndarray, upper: dict, lower: dict) -> bool:
+    """Whether a vertical line at the two staves' common left edge inks the gap between them:
+    the system's start line, or a bracket just left of it. Staves whose lines begin more than
+    a staff space apart are not of one system."""
+    s = (upper["staff_space"] + lower["staff_space"]) / 2
+    xu, xl = x_range(upper)[0], x_range(lower)[0]
+    if abs(xu - xl) > s:
+        return False
+    x0 = (xu + xl) / 2
+    a, b = bottom(upper, x0), top(lower, x0)
+    if b <= a:
+        return False
+    cols = np.arange(math.floor(x0 - LEFT_SPACES * s), math.ceil(x0 + 0.5 * s) + 1)
+    return bool((_coverage(ink, cols, a + 0 * cols, b + 0 * cols) >= STROKE_COVER).any())
+
+
+def _in_group(boxes: list[dict], upper: dict, lower: dict) -> bool:
+    """Whether a bracket or brace box spans the middle lines of both staves."""
+    ya, yb = middle(upper, x_range(upper)[0]), middle(lower, x_range(lower)[0])
+    s = min(upper["staff_space"], lower["staff_space"])
+    return any(
+        d["cls"] in ("bracket", "brace")
+        and d["score"] >= STRUCTURE_SCORE
+        and d["box"][1] - 0.5 * s <= ya
+        and yb <= d["box"][3] + 0.5 * s
+        for d in boxes
+    )
+
+
+def bar_xs(ink: np.ndarray, st: dict, boxes: list[dict]) -> list[float]:
+    """x of the barlines confirmed on one staff alone, after its first bar and before its
+    end (a system's last barline is at the same x on every system of a justified page)."""
+    s = st["staff_space"]
+    xa, xb = x_range(st)
+    out = []
+    for cluster in _clusters(_candidates([st], boxes), CLUSTER_SPACES * s):
+        cx = statistics.median(c[0] for c in cluster)
+        if xa + FIRST_BAR_SPACES * s < cx < xb - TAIL_SPACES * s:
+            g = stroke_group(ink, st, cx)
+            if g is not None:
+                out.append((g[0][0] + g[-1][1]) / 2)
+    return out
+
+
+def bars_aligned(xs_a: list[float], xs_b: list[float], space: float) -> bool | None:
+    """Whether two staves' barlines stand at the same x (staves of one system), do not (staves
+    of two systems), or None when either has fewer than two or the share is in between."""
+    if min(len(xs_a), len(xs_b)) < 2:
+        return None
+    hits = sum(any(abs(a - b) <= ALIGN_SPACES * space for b in xs_b) for a in xs_a)
+    share = hits / max(len(xs_a), len(xs_b))
+    if share >= 0.6:
+        return True
+    if share <= 0.3:
+        return False
+    return None
+
+
+def _divider(ink: np.ndarray, upper: dict, lower: dict) -> bool:
+    """Whether the pair of slanted strokes that orchestral scores print between two systems of
+    a page stands in the gap between two staves, at the left or the right end of their lines:
+    a short stroke rising to the right (a band across the ink, at a slant between 10 and 45
+    degrees, holding at least `DIVIDER_SHARE` of the ink near that end of the gap and reaching
+    over 1.5 staff spaces, more than any horizontal band holds)."""
+    s = (upper["staff_space"] + lower["staff_space"]) / 2
+    xa = (x_range(upper)[0] + x_range(lower)[0]) / 2
+    xb = (x_range(upper)[1] + x_range(lower)[1]) / 2
+    for x in (xa, xb):
+        a, b = round(bottom(upper, x) + 0.3 * s), round(top(lower, x) - 0.3 * s)
+        c0, c1 = max(0, round(x - 3 * s)), min(ink.shape[1], round(x + 3 * s))
+        ys, xs = np.nonzero(ink[max(0, a) : b, c0:c1])
+        if b - a < 1.5 * s or len(ys) < s * s:
+            continue
+
+        flat = _band(ys, xs, 0.0, s)[0]
+        for slope in np.tan(np.radians([10, 15, 20, 25, 30, 35, 40, 45])):
+            share, reach = _band(ys, xs, float(slope), s)
+            if share >= DIVIDER_SHARE and reach >= 1.5 * s and share > flat:
+                return True
+    return False
+
+
+def _band(ys: np.ndarray, xs: np.ndarray, slope: float, s: float) -> tuple[float, float]:
+    """The share of ink pixels (ys, xs) in the fullest band half a staff space wide along
+    y = -slope * x + c, and the x reach of that band's pixels."""
+    v = np.floor((ys + slope * xs) / (0.5 * s)).astype(int)
+    sel = v == np.bincount(v - v.min()).argmax() + v.min()
+    return float(sel.mean()), float(np.ptp(xs[sel]))
+
+
+def _line_beyond(ink: np.ndarray, st: dict, up: bool) -> bool:
+    """Whether a vertical line at a staff's left end continues beyond it, upward or downward,
+    from one to two and a half staff spaces past its outer line (past a bracket's hook)."""
+    s = st["staff_space"]
+    x0 = x_range(st)[0]
+    y = top(st, x0) if up else bottom(st, x0)
+    a, b = (y - 2.5 * s, y - 1.0 * s) if up else (y + 1.0 * s, y + 2.5 * s)
+    cols = np.arange(math.floor(x0 - LEFT_SPACES * s), math.ceil(x0 + 0.5 * s) + 1)
+    return bool((_coverage(ink, cols, a + 0 * cols, b + 0 * cols) >= STROKE_COVER).any())
+
+
+def same_system(ev: dict) -> tuple[bool, str]:
+    """Whether two neighbouring staves are of one system, and what was doubtful ("" when
+    nothing was). The evidence `ev`: `box` 1 when one of the layout model's system boxes holds
+    both, -1 when each is in a box but none holds both, 0 when one is in none; `line` a line
+    joins them at their left edge; `group` a bracket or brace spans both; `aligned` as
+    `bars_aligned`; `elsewhere` the left line joins the staff above these two to the upper one
+    and the lower one to the staff below (so here it stops and starts again; a song's voice,
+    above the piano's joined staves and not joined to them, is no such case); `divider` the
+    slanted strokes between two systems stand between them; `wide` their gap is wider than
+    every gap the left line joins on the page."""
+    if ev["line"] or ev["group"]:
+        if ev["box"] == -1:
+            return True, "the layout model split a system that a line or bracket joins"
+        return True, ""
+    if ev["divider"]:
+        doubt = "the layout model joined two systems; a system divider stands between them"
+        return False, doubt if ev["box"] == 1 else ""
+    if ev["box"] == 1:
+        if ev["aligned"] is False:
+            return False, (
+                "the layout model joined staves that no line joins and whose barlines do not "
+                "align; split"
+            )
+        if ev["elsewhere"]:
+            if ev["wide"]:
+                return False, (
+                    "the left line stops between these staves and the gap is wider than inside "
+                    "the system; the layout model joined two systems; split"
+                )
+            return True, (
+                "unresolved: the left line stops between two staves of this system, but neither "
+                "the barlines, a divider nor the gap tell two systems apart"
+            )
+        return True, ""
+    if ev["box"] == -1:  # barlines of two systems can align by chance (a justified page)
+        return False, ""
+    if ev["aligned"]:
+        return True, "staves joined only by their barlines, which align"
+    return False, ""
+
+
+def form_systems(ink: np.ndarray, staves: list[dict], boxes: list[dict]) -> list[dict]:
+    """The page's staves (with lines) grouped into systems, top to bottom: {staves, by, score,
+    flags, left_line}. Neighbouring staves are of one system by `same_system`: the layout
+    model's system boxes first, checked against the line that joins a system's staves at its
+    left edge (or a bracket or brace), the slanted strokes printed between two systems, the
+    gaps, and the barlines, which stand at the same x on every staff of a system. A system is
+    the model's (`by` "model", its box's score) when one of its boxes holds exactly its staves
+    and nothing contradicts it; otherwise it is the rules' (`by` "rule", score None), and
+    `flags` says what was doubtful. `left_line` says whether a line joins all its staves at
+    the left edge and whether a line there continues above or below it."""
+    system_boxes = nms([b for b in boxes if b["cls"] == "system" and b["score"] >= STRUCTURE_SCORE])
+    order = sorted(staves, key=lambda st: middle(st, sum(x_range(st)) / 2))
+    held = [_system_boxes_of(st, system_boxes) for st in order]
+    xs = [bar_xs(ink, st, boxes) for st in order]
+    ev = [None]
+    for i in range(1, len(order)):
+        up, st = order[i - 1], order[i]
+        xm = (sum(x_range(up)) + sum(x_range(st))) / 4
+        common = held[i - 1] & held[i]
+        ev.append(
+            {
+                "box": 0 if not (held[i - 1] and held[i]) else (1 if common else -1),
+                "common": common,
+                "line": _joined_at_left(ink, up, st),
+                "group": _in_group(boxes, up, st),
+                "aligned": bars_aligned(
+                    xs[i - 1], xs[i], (up["staff_space"] + st["staff_space"]) / 2
+                ),
+                "gap": top(st, xm) - bottom(up, xm),
+            }
+        )
+    joined = [f["gap"] for f in ev[1:] if f["line"]]
+    for i in range(1, len(order)):
+        e = ev[i]
+        # the line joins the pairs just above and below: here it stops and starts again
+        e["elsewhere"] = ev[i - 1] is not None and ev[i - 1]["line"]
+        e["elsewhere"] &= i + 1 < len(order) and ev[i + 1]["line"]
+        e["wide"] = e["elsewhere"] and e["gap"] > WIDE_GAP * max(joined)
+        e["divider"] = not (e["line"] or e["group"]) and _divider(ink, order[i - 1], order[i])
+    runs: list[list[int]] = []
+    flags: list[list[str]] = []
+    for i in range(len(order)):
+        same, doubt = same_system(ev[i]) if i else (False, "")
+        if same:
+            runs[-1].append(i)
+        else:
+            runs.append([i])
+            flags.append([])
+        if doubt:  # on both systems when it is a break
+            flags[-1].append(doubt)
+            if not same:
+                flags[-2].append(doubt)
+    out = []
+    for run, why in zip(runs, flags, strict=True):
+        inside = set.intersection(*(held[i] for i in run))
+        others = set().union(*(held[j] for j in range(len(order)) if j not in run))
+        exact = sorted(inside - others)
+        if not inside:
+            why.append("no system box of the layout model holds these staves")
+        members = [order[i] for i in run]
+        if exact and not why:
+            score = round(system_boxes[exact[0]]["score"], 4)
+            out.append({"staves": members, "by": "model", "score": score})
+        else:
+            out.append({"staves": members, "by": "rule", "score": None})
+        out[-1]["flags"] = why
+        out[-1]["left_line"] = {
+            "staves": len(run) > 1 and all(ev[i]["line"] for i in run[1:]),
+            "above": _line_beyond(ink, members[0], up=True),
+            "below": _line_beyond(ink, members[-1], up=False),
+        }
+    return out
+
+
 # ---------------------------------------------------------------- the whole layout
 
 
 def build_layout(
-    ink: np.ndarray, boxes: list[dict], page_id: str, producer: dict, space: float
+    ink: np.ndarray,
+    boxes: list[dict],
+    page_id: str,
+    producer: dict,
+    space: float,
+    page_flags: list[str] | None = None,
 ) -> dict:
-    """layout.json of a page from the layout model's boxes and the page's ink mask."""
+    """layout.json of a page from the layout model's boxes and the page's ink mask.
+    `page_flags`: what the reader doubts about the whole page (layout.json `flags`)."""
     height, width = ink.shape
-    staves = []
+    page = list(page_flags or [])
+    staves, unread = [], []
     for d in nms([b for b in boxes if b["cls"] == "staff" and b["score"] >= STRUCTURE_SCORE]):
         try:
             lines = fit_staff(ink, d["box"], space)
         except StaffFitError:
+            unread.append(d["box"])
             continue
         st = staff_dict("", lines, "model", round(d["score"], 4))
         # two boxes on one staff: keep the better one
@@ -590,39 +1024,12 @@ def build_layout(
         if any(abs(middle(o, xm) - middle(st, xm)) < 2 * st["staff_space"] for o in staves):
             continue
         staves.append(st)
-
-    system_boxes = sorted(
-        (
-            b
-            for b in nms(
-                [b for b in boxes if b["cls"] == "system" and b["score"] >= STRUCTURE_SCORE]
-            )
-        ),
-        key=lambda b: b["box"][1],
-    )
-    members: list[list[dict]] = [[] for _ in system_boxes]
-    alone = []
-    for st in staves:
-        xa, xb = x_range(st)
-        y, s = middle(st, (xa + xb) / 2), st["staff_space"]
-        k = next(
-            (
-                k
-                for k, b in enumerate(system_boxes)
-                if b["box"][1] - s <= y <= b["box"][3] + s
-                and min(b["box"][2], xb) - max(b["box"][0], xa) > 0.5 * (xb - xa)
-            ),
-            None,
-        )
-        (alone if k is None else members[k]).append(st)
-    systems = []
-    for b, sts in zip(system_boxes, members, strict=True):
-        if sts:
-            systems.append({"staves": sts, "by": "model", "score": round(b["score"], 4)})
-    systems += [{"staves": [st], "by": "rule", "score": None} for st in alone]
+    found, doubts = missed_staves(ink, staves, boxes, space)
+    page += doubts
+    systems = form_systems(ink, staves + found, boxes)
+    note_lost_staves(systems, found, unread, page)
     for s in systems:
-        s["staves"].sort(key=lambda st: middle(st, sum(x_range(st)) / 2))
-    systems.sort(key=lambda s: top(s["staves"][0], sum(x_range(s["staves"][0])) / 2))
+        same_ends(ink, s["staves"])
 
     counters = {"sy": 0, "st": 0, "b": 0, "g": 0}
 
@@ -634,10 +1041,12 @@ def build_layout(
     for s in systems:
         for st in s["staves"]:
             st["id"] = new("st")
-        barlines = find_barlines(ink, s["staves"], boxes)
+        vetoed: list[str] = []
+        barlines = find_barlines(ink, s["staves"], boxes, vetoed)
         for b in barlines:
             b["id"] = new("b")
         tail |= tails(s["staves"], barlines, boxes)
+        s["flags"] += vetoed
         out_systems.append(
             {
                 "id": new("sy"),
@@ -648,27 +1057,43 @@ def build_layout(
                 "groups": [],
                 "by": s["by"],
                 "score": s["score"],
+                "flags": s["flags"],
+                "left_line": s["left_line"],
             }
         )
     groups_of(boxes, out_systems, width, height)
     for s in out_systems:
         for g in s["groups"]:
             g["id"] = new("g")
-    rule_made = any(
-        o["by"] == "rule" for s in out_systems for o in [s, *s["staves"], *s["barlines"]]
-    )
     layout = {
         "format": LAYOUT,
         "version": VERSION,
         "page": page_id,
         "kind": "prediction",
         "producer": producer,
-        "edited_by": [{"kind": "rule", "name": PIPELINE}] if rule_made else [],
+        "edited_by": [],
         "systems": out_systems,
         "cells": [],
         "text_blocks": text_blocks(boxes, space, width, height),
     }
     layout["cells"] = derive_cells(layout, tail)
+    idx = geo.LayoutIndex(layout)
+    for s in out_systems:
+        counts = [len(idx.staff_cells.get(st["id"], [])) for st in s["staves"]]
+        if len(set(counts)) > 1:
+            s["flags"].append(f"the staves of this system have different numbers of bars: {counts}")
+        if s["flags"]:
+            s["by"], s["score"] = "rule", None
+        else:
+            del s["flags"]
+    if not out_systems and not unread and any(b["cls"] == "staff" for b in boxes):
+        page.append("the layout model saw staves it was unsure of; none could be read")
+    if page:
+        layout["flags"] = page
+    rule_made = any(
+        o["by"] == "rule" for s in out_systems for o in [s, *s["staves"], *s["barlines"]]
+    )
+    layout["edited_by"] = [{"kind": "rule", "name": PIPELINE}] if rule_made else []
     assign_text_owners(layout)
     return layout
 

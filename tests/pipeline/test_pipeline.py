@@ -4,6 +4,7 @@ marks; and page images from uploads."""
 from __future__ import annotations
 
 import io
+import itertools
 import math
 
 import numpy as np
@@ -12,6 +13,7 @@ from PIL import Image
 
 from scorista import formats
 from scorista.formats import geometry as geo
+from scorista.layout import predict as lp
 from scorista.pipeline.read import read_page
 from scorista.pipeline.source import page_images
 from scorista.pipeline.staves import fit_staff, ink_mask
@@ -68,6 +70,7 @@ class StubModels:
     """Layout boxes as a good layout model gives them, noteheads as the reader would."""
 
     names = {"layout": "stub-layout", "reader": "stub-reader"}
+    shift: dict = {}  # staff -> dx of its inner barlines
 
     def __init__(self):
         self.read_calls = 0
@@ -77,7 +80,7 @@ class StubModels:
         for st in range(3):
             t, b = TOPS[st] + 1, TOPS[st] + 4 * S + 2  # off by a pixel or two
             boxes.append({"cls": "staff", "box": [X0 + 2, t, X1 - 1, b], "score": 0.95})
-            edges = [X0, *BARS, X1 - 6]
+            edges = [X0, *(x + self.shift.get(st, 0) for x in BARS), X1 - 6]
             for x in edges[1:]:
                 boxes.append({"cls": "barline", "box": [x - 7, t, x + 7, b], "score": 0.8})
             for a, z in zip(edges, edges[1:], strict=False):
@@ -271,3 +274,216 @@ def test_slanted_beam_and_open_curve_from_the_pixels():
     marks = marks_from_detections(dets, ["st1"], layout, None, set(), random.Random(0))
     curve = next(m for m in marks if m["cls"] == "curve")
     assert curve["open"] == ["right"] and geo.derived_box(curve["geometry"])
+
+
+# ---------------------------------------------------------------- staves into systems
+
+
+class SystemBoxes(StubModels):
+    """The stub's boxes with other system boxes, (top staff, bottom staff) per box, and
+    brackets (the same spans unless given) where they span more than one staff."""
+
+    def __init__(self, spans, brackets=None):
+        super().__init__()
+        self.spans = spans
+        self.brackets = spans if brackets is None else brackets
+
+    def detect_layout(self, gray, space=None):
+        boxes, s = super().detect_layout(gray, space)
+        boxes = [b for b in boxes if b["cls"] not in ("system", "bracket")]
+        for a, z in self.spans:
+            box = [X0, TOPS[a], X1, TOPS[z] + 4 * S]
+            boxes.append({"cls": "system", "box": box, "score": 0.9})
+        for a, z in self.brackets:
+            if z > a:
+                box = [X0 - 14, TOPS[a] - 5, X0 - 4, TOPS[z] + 4 * S + 5]
+                boxes.append({"cls": "bracket", "box": box, "score": 0.9})
+        return boxes, s
+
+
+MOVE = 120  # staff 2's inner barlines in `two_systems_page(aligned=False)`
+
+
+def two_systems_page(aligned: bool) -> Image.Image:
+    """The synthetic page as two systems: the start line joins staves 0 and 1 only, and
+    staff 2's inner barlines stand elsewhere unless `aligned`."""
+    a = np.asarray(synthetic_page()).copy()
+    gap = slice(round(float(line_y(1, 4, X0))) + 2, round(float(line_y(2, 0, X0))) - 1)
+    a[gap, X0 : X0 + 2] = 255
+    if not aligned:
+        for x in BARS:
+            for k in range(5):  # the barline goes, the staff lines stay
+                a[round(line_y(2, 0, x)) + 1 : round(line_y(2, 4, x)), x - 1 : x + 1] = 255
+                y = round(float(line_y(2, k, x)) - 1)
+                a[y : y + 2, x - 1 : x + 1] = 0
+            x2 = x + MOVE
+            a[round(line_y(2, 0, x2)) : round(line_y(2, 4, x2)) + 1, x2 - 1 : x2 + 1] = 0
+    return Image.fromarray(a)
+
+
+def systems_of(layout) -> list[int]:
+    return [len(s["staves"]) for s in layout["systems"]]
+
+
+def test_a_staff_outside_the_system_box_joined_by_the_start_line_stays_in_its_system():
+    # the model's system box ends above the last staff (tall orchestral systems)
+    files = read_page(synthetic_page(), SystemBoxes([(0, 1)]), "synthetic/0001", 1)
+    layout = files["layout.json"]
+    assert systems_of(layout) == [3]
+    (system,) = layout["systems"]
+    assert system["by"] == "rule" and system["flags"]
+    idx = formats.LayoutIndex(layout)
+    assert all(len(idx.staff_cells[st["id"]]) == 3 for st in system["staves"])
+
+
+def test_two_systems_apart_and_one_box_over_both_is_split_with_a_flag():
+    page = two_systems_page(aligned=False)
+    models = SystemBoxes([(0, 1), (2, 2)])
+    models.shift = {2: MOVE}
+    layout = read_page(page, models, "synthetic/0001", 1)["layout.json"]
+    assert systems_of(layout) == [2, 1]
+    # the only doubt: the stub's barline box on a stem of staff 0, voted out on 1 of 2 staves
+    assert [s.get("flags") for s in layout["systems"]] == [
+        [f"a barline at x {FALSE_STEM + 1} is seen on 1 of 2 staves only; not used"],
+        None,
+    ]
+    assert layout["systems"][1]["by"] == "model"
+
+    models = SystemBoxes([(0, 2)], brackets=[(0, 1)])
+    models.shift = {2: MOVE}
+    layout = read_page(page, models, "synthetic/0001", 1)["layout.json"]
+    assert systems_of(layout) == [2, 1]
+    assert layout["systems"][0]["flags"]
+
+
+def test_a_system_split_by_the_model_is_joined_by_its_start_line_with_a_flag():
+    layout = read_page(synthetic_page(), SystemBoxes([(0, 0), (1, 2)]), "synthetic/0001", 1)[
+        "layout.json"
+    ]
+    assert systems_of(layout) == [3]
+    assert "split a system" in layout["systems"][0]["flags"][0]
+
+
+def test_staves_in_no_system_box_are_joined_by_aligned_barlines_and_flagged():
+    page = two_systems_page(aligned=True)  # no start line between staves 1 and 2
+    layout = read_page(page, SystemBoxes([]), "synthetic/0001", 1)["layout.json"]
+    assert systems_of(layout) == [3]
+    assert layout["systems"][0]["by"] == "rule" and layout["systems"][0]["flags"]
+
+
+def test_a_flagged_system_gives_a_layout_flag():
+    from scorista.assemble import assemble_page
+    from scorista.checks import flags
+
+    files = read_page(synthetic_page(), SystemBoxes([(0, 1)]), "synthetic/0001", 1)
+    layout, symbols = files["layout.json"], files["symbols.json"]
+    found = [
+        f for f in flags(layout, symbols, assemble_page(layout, symbols)) if f["kind"] == "layout"
+    ]
+    first = formats.LayoutIndex(layout).staff_cells[layout["systems"][0]["staves"][0]["id"]][0]
+    assert [f["cell"] for f in found] == [first]
+
+
+class Dropped(StubModels):
+    """The stub's boxes without the staff box of staff 1, and with a staff box on a single
+    line (a one-line percussion staff) below the page's staves."""
+
+    def detect_layout(self, gray, space=None):
+        boxes, s = super().detect_layout(gray, space)
+        y1 = TOPS[1] + 2 * S
+        boxes = [b for b in boxes if not (b["cls"] == "staff" and b["box"][1] < y1 < b["box"][3])]
+        boxes.append({"cls": "staff", "box": [X0, 560, X1, 616], "score": 0.9})
+        return boxes, s
+
+
+def test_a_staff_without_a_box_is_found_from_its_lines_and_an_unread_box_is_flagged():
+    a = np.asarray(synthetic_page()).copy()
+    a[588:590, X0:X1] = 0  # the one line of a percussion staff
+    layout = read_page(Image.fromarray(a), Dropped(), "synthetic/0001", 1)["layout.json"]
+    assert systems_of(layout) == [3]
+    (system,) = layout["systems"]
+    assert [st["by"] for st in system["staves"]] == ["model", "rule", "model"]
+    assert any("found from their lines" in f for f in system["flags"])
+    assert any("no five-line staff" in f for f in system["flags"])
+    idx = formats.LayoutIndex(layout)
+    assert all(len(idx.staff_cells[st["id"]]) == 3 for st in system["staves"])
+
+
+SMALL = 10.0  # staff space of the tall page below: the whole page runs at 1920 / 2600 * 10
+
+
+class ScaleSensitive:
+    """A layout model that finds staves (from the pixels) only when it sees at least 8.5 px
+    per staff space, as the real one loses them below; the whole page also gets one system
+    box."""
+
+    names = {"layout": "stub-layout", "reader": "stub-reader"}
+
+    def __init__(self, pieces: bool = False):
+        self.calls = []
+        self.pieces = pieces  # each staff as two overlapping boxes (a staff wider than trained)
+
+    def detect_layout(self, gray, space=None):
+        space = space or SMALL
+        k = lp.scale_for(gray.width, gray.height, space)
+        self.calls.append((gray.size, k * space))
+        a = np.asarray(gray) < 128
+        boxes = []
+        if gray.size == (2600, 2600):
+            boxes.append({"cls": "system", "box": [100, 100, 2500, 2400], "score": 0.9})
+        if k * space < 8.5:
+            return boxes, space
+        rows = np.flatnonzero(a.mean(1) > 0.3)
+        groups: list[list[int]] = []
+        for r in rows:
+            if groups and r - groups[-1][-1] <= 1.5 * space:
+                groups[-1].append(r)
+            else:
+                groups.append([r])
+        for g in groups:
+            lines = 1 + sum(b - a > 1 for a, b in itertools.pairwise(g))  # runs of rows
+            if lines == 5:
+                cols = np.flatnonzero(a[g[0]])
+                box = [float(cols[0]), float(g[0]), float(cols[-1] + 1), float(g[-1] + 1)]
+                if self.pieces:
+                    cut = box[0] + 0.6 * (box[2] - box[0])
+                    back = box[2] - 0.6 * (box[2] - box[0])
+                    boxes.append({"cls": "staff", "box": [*box[:2], cut, box[3]], "score": 0.9})
+                    boxes.append({"cls": "staff", "box": [back, *box[1:]], "score": 0.8})
+                else:
+                    boxes.append({"cls": "staff", "box": box, "score": 0.9})
+        return boxes, space
+
+    def read(self, gray, staves):
+        return []
+
+
+@pytest.mark.parametrize("pieces", [False, True])
+def test_a_tall_page_of_small_staves_is_read_in_tiles_at_nine_px(pieces):
+    a = np.full((2600, 2600), 255, np.uint8)
+    tops = [150 + 280 * i for i in range(8)]
+    for t in tops:
+        for k in range(5):
+            y = round(t + k * SMALL)
+            a[y : y + 2, 100:2500] = 0
+    a[tops[0] : tops[-1] + 4 * round(SMALL) + 2, 100:102] = 0  # the start line
+    models = ScaleSensitive(pieces)
+    layout = read_page(Image.fromarray(a), models, "tall/0001", 1)["layout.json"]
+    assert systems_of(layout) == [8]
+    for st, t in zip(layout["systems"][0]["staves"], tops, strict=True):
+        xs = [p[0] for p in st["lines"][0]]
+        assert abs(st["lines"][0][0][1] - t - 0.5) < 1 and xs[0] <= 102 and xs[-1] >= 2498
+    whole, *tiles = models.calls
+    assert whole[1] < 8.5 and len(tiles) == 4  # two by two
+    assert all(abs(px - 9) < 0.01 for _, px in tiles)
+
+
+def test_a_staff_whose_lines_fade_before_the_end_keeps_the_systems_bars():
+    a = np.asarray(synthetic_page()).copy()
+    top1 = round(TOPS[1]) - 4
+    a[top1 : top1 + round(4 * S) + 10, 1080 : X1 - 12] = 255  # staff 1's lines gone there
+    layout = read_page(Image.fromarray(a), StubModels(), "synthetic/0001", 1)["layout.json"]
+    (system,) = layout["systems"]
+    idx = formats.LayoutIndex(layout)
+    assert [len(idx.staff_cells[st["id"]]) for st in system["staves"]] == [3, 3, 3]
+    assert all(geo.staff_x_range(st)[1] >= X1 - 2 for st in system["staves"])
