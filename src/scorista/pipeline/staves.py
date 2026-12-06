@@ -124,6 +124,8 @@ def fit_staff(
     h, w = ink.shape
     x0, y0, x1, y1 = (float(v) for v in box)
     guess = (y1 - y0) / 4 if 0.6 * space <= (y1 - y0) / 4 <= 1.6 * space else space
+    if not math.isfinite(guess) or guess <= 0 or x1 <= x0 or y1 < y0:
+        raise StaffFitError(f"invalid staff window {box}")
     gx0, gx1 = max(0, math.floor(x0 - 2 * guess)), min(w, math.ceil(x1 + 2 * guess))
     gy0, gy1 = max(0, math.floor(y0 - 2 * guess)), min(h, math.ceil(y1 + 2 * guess))
     if gx1 - gx0 < 4 * guess or gy1 - gy0 < 5 * guess:
@@ -139,6 +141,8 @@ def fit_staff(
     # the top line within one staff space of the box's top edge
     oy = gy0 + 0.5  # page y of the centre of the region's first row
     tops = np.arange(max(0.0, y0 - oy - guess), y0 - oy + guess, 0.5)
+    if not len(tops):
+        raise StaffFitError(f"empty staff-line search window in box {box}")
     pts_x, pts_k, pts_y = [], [], []
     for xc, prof in zip(centres, profiles, strict=True):
         score = comb(prof, tops, spaces)
@@ -165,6 +169,8 @@ def fit_staff(
         for kk in range(5):
             yy = float(model.y(xc, kk)) - oy
             sel = (rows >= yy - half) & (rows <= yy + half)
+            if not sel.any():
+                continue
             wgt = prof[sel] - prof[sel].min()
             if wgt.sum() <= 0 or prof[sel].max() < 0.3:
                 continue
@@ -179,7 +185,7 @@ def fit_staff(
         raise StaffFitError(f"lines of the staff in box {box} cross or collapse")
 
     if x_range is not None:
-        return _sampled(model, *x_range, guess)
+        return _sampled(model, *x_range, guess, h)
 
     # 4. extent: columns where at least three lines carry ink
     cols = np.arange(
@@ -197,16 +203,20 @@ def fit_staff(
         hits += ok
     # a vertical stroke (barline, bracket) inks every row: it is no evidence of lines, but a
     # staff that reaches it ends on it
-    t = np.clip(np.floor(model.y(cols + 0.5, 0)).astype(int), 0, h)
-    b = np.clip(np.floor(model.y(cols + 0.5, 4)).astype(int) + 1, 0, h)
-    r0, r1 = int(t.min()), int(b.max())
+    upper, lower = model.y(cols + 0.5, 0), model.y(cols + 0.5, 4)
+    t = np.clip(np.floor(upper).astype(int), 0, h)
+    b = np.clip(np.floor(lower).astype(int) + 1, 0, h)
+    # A polynomial can leave the page in the search margin. Such columns
+    # supply no evidence; the rest of the staff can still have a sound fit.
+    visible = (upper >= 0) & (lower <= h) & (lower > upper)
+    r0, r1 = int(min(t.min(), b.min())), int(max(t.max(), b.max()))
     band = ink[r0:r1, cols[0] : cols[-1] + 1]
     cs = np.vstack([np.zeros((1, len(cols)), np.int32), np.cumsum(band, axis=0, dtype=np.int32)])
     t, b = t - r0, b - r0
     span = np.maximum(b - t, 1)
     i = np.arange(len(cols))
     stroke = (cs[b, i] - cs[t, i]) / span >= STROKE_COVER
-    inside = (hits >= HITS_MIN) & ~stroke
+    inside = (hits >= HITS_MIN) & ~stroke & visible
     runs, start, gap = [], None, 0
     for i, v in enumerate(inside):
         if v:
@@ -237,16 +247,24 @@ def fit_staff(
     sx0, sx1 = float(cols[a]), float(cols[b] + 1)
     if sx1 - sx0 < 4 * guess:
         raise StaffFitError(f"staff in box {box} is shorter than four staff spaces")
-    return _sampled(model, sx0, sx1, guess)
+    return _sampled(model, sx0, sx1, guess, h)
 
 
-def _sampled(model: _Model, sx0: float, sx1: float, guess: float) -> list[list[list[float]]]:
+def _sampled(
+    model: _Model, sx0: float, sx1: float, guess: float, height: int
+) -> list[list[list[float]]]:
     n = max(2, math.ceil((sx1 - sx0) / (SAMPLE_SPACES * guess)) + 1)
     xs = np.round(np.linspace(sx0, sx1, n), 2)
-    return [
+    lines = [
         [[float(xx), round(float(yy), 2)] for xx, yy in zip(xs, model.y(xs, kk), strict=True)]
         for kk in range(5)
     ]
+    ys = np.asarray(lines)[:, :, 1]
+    if ys.min() < 0 or ys.max() > height:
+        raise StaffFitError("staff lines leave the page near the ends of the fit")
+    if np.any(np.diff(ys, axis=0) <= 0):
+        raise StaffFitError("staff lines cross near the ends of the fit")
+    return lines
 
 
 def staff_space_of(lines) -> float:

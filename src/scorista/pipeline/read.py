@@ -3,10 +3,10 @@
     files = read_page(image, models, page_id)   # {"page.json": ..., "layout.json": ...,
                                                 #  "symbols.json": ...}
 
-Steps: the staff space is measured on the page and the layout model runs with the page scaled
-to about 9 px per staff space; when the staff boxes it finds say the staff space is more than
-15% off, it runs a second time at their staff space. A page whose staves the model saw at
-less than 8.5 px per staff space (a tall page of small staves, held to the model's 1920 px
+Page tilt is estimated from long five-line tracks. The layout model runs in the level frame at
+about 9 px per staff space. A conflicting box height triggers a local pixel-pitch check before
+a second scale pass. The fitted grid is mapped back before the original image is read. A page seen
+at less than 8.5 px per staff space (a tall page of small staves, held to the model's 1920 px
 long side) is read again in overlapping tiles at 9 px per staff space (`tiled_boxes`). The
 layout is built from its boxes on the page's ink (`pipeline.layout`). Every staff is then
 cut into a strip at 20 px per staff space along its fitted lines and the reader runs on the
@@ -33,6 +33,8 @@ from scorista.formats.validate import sort_marks
 from scorista.layout import predict as lp
 from scorista.layout.predict import NoStaffLines
 
+from . import layout as grid
+from . import straighten
 from .layout import PIPELINE, STRUCTURE_SCORE, all_ids, build_layout, nms, producer
 from .marks import marks_from_detections, relink
 from .staves import ink_mask
@@ -256,6 +258,32 @@ def open_system_repeats(layout: dict, marks: list[dict]) -> list[dict]:
     some staff, and is at most `SIGNS_SPACES` staff spaces long; such a stretch without the
     signs stays a cell, and its system is flagged. Returns the marks relinked."""
     idx = geo.LayoutIndex(layout)
+    # The layout can identify a sign-only gap before reading. Restore its cells
+    # if the reader actually found music there, so pickup notes retain an owner.
+    outside = [m for m in marks if m["cell"] is None and family(m["cls"]) in ("notehead", "rest")]
+    if outside:
+        openings = grid.opening_repeats(layout, layout["cells"])
+        restore = set()
+        for m in outside:
+            x = geo.anchor(m)[0]
+            staff = m["staff"]
+            previous = grid.x_range(idx.staves[staff])[0]
+            for bar in idx.systems[idx.staff_system[staff]]["barlines"]:
+                right = idx.crossing_x(bar["id"], staff)
+                if right is None:
+                    continue
+                if (staff, bar["id"]) in openings and previous <= x < right:
+                    restore.add(bar["id"])
+                previous = right
+        if restore:
+            old = layout["cells"]
+            keep = {(sid, bid) for sid, bid in openings if bid not in restore}
+            layout["cells"] = grid.derive_cells(
+                layout, grid.tail_staves(layout), old, openings=keep
+            )
+            marks = relink(layout, marks)
+            grid.assign_text_owners(layout)
+            idx = geo.LayoutIndex(layout)
     heads = {m["cell"] for m in marks if family(m["cls"]) in ("notehead", "rest")}
     signs = {m["cell"] for m in marks if family(m["cls"]) in ("clef", "accidental", "timesig")}
     space = {st["id"]: st["staff_space"] for s in layout["systems"] for st in s["staves"]}
@@ -290,6 +318,7 @@ def open_system_repeats(layout: dict, marks: list[dict]) -> list[dict]:
     if not drop:
         return marks
     layout["cells"] = [c for c in layout["cells"] if c["id"] not in drop]
+    grid.assign_text_owners(layout)
     return relink(layout, marks)
 
 
@@ -327,6 +356,90 @@ def page_file(page_id: str, size, page_number: int | None) -> dict:
     }
 
 
+def staff_pitch(gray, boxes, prior):
+    """Mode of consecutive ink-run pitches in staff boxes, sampled down individual columns."""
+    import itertools
+    from collections import Counter
+
+    pixels = np.asarray(gray)
+    pitches = Counter()
+    for x0, y0, x1, y1 in boxes:
+        ya, yb = max(0, math.floor(y0 - prior)), min(gray.height, math.ceil(y1 + prior))
+        if yb <= ya:
+            continue
+        xs = np.linspace(x0, x1, 23)[1:-1].astype(int).clip(0, gray.width - 1)
+        for col in pixels[ya:yb, xs].T:
+            starts = np.flatnonzero(np.diff(col < 128, prepend=False) & (col < 128))
+            gaps = np.diff(starts)
+            # Adjacent pitches of a five-line comb agree locally even under slant.
+            for a, b in itertools.pairwise(gaps):
+                if a >= 3 and abs(a - b) <= 1 and 0.5 * prior <= a <= 2 * prior:
+                    pitches[int(a)] += 1
+    if not pitches:
+        return prior
+    best = max(pitches, key=lambda n: (pitches[n - 1] + pitches[n] + pitches[n + 1], pitches[n]))
+    near = range(best - 1, best + 2)
+    return sum(n * pitches[n] for n in near) / sum(pitches[n] for n in near)
+
+
+def detect_layout_boxes(gray: Image.Image, models, report: Progress):
+    """Page detections, estimated staff space and flags after the scale and tile passes."""
+    try:
+        boxes, space = models.detect_layout(gray)
+    except NoStaffLines:
+        boxes, space = [], 0.0
+    staff_boxes = [b["box"] for b in boxes if b["cls"] == "staff" and b["score"] >= STRUCTURE_SCORE]
+    flags = []
+    if staff_boxes and space:
+        # Box height is only a trigger to check. A slanted or bent staff can
+        # fill a tall box while the pitch between adjacent lines stays small.
+        height_space = statistics.median((b[3] - b[1]) / 4 for b in staff_boxes)
+        if abs(height_space / space - 1) > SECOND_PASS:
+            found = staff_pitch(gray, staff_boxes, space)
+            if (
+                SPACE_RANGE[0] <= found / space <= SPACE_RANGE[1]
+                and abs(found / space - 1) > SECOND_PASS
+            ):
+                report("layout, second pass", 0, 1)
+                boxes, space = models.detect_layout(gray, space=found)
+    seen = space and lp.scale_for(*gray.size, space) * space
+    if seen and seen < TILE_BELOW:
+        size = math.floor(lp.MAX_SIDE * space / lp.STAFF_SPACE)
+        overlap = math.ceil(TILE_OVERLAP * space)
+        n = len(tile_starts(gray.width, size, overlap)) * len(
+            tile_starts(gray.height, size, overlap)
+        )
+        if n <= MAX_TILES:
+            report("layout, tiles", 0, 1)
+            boxes = tiled_boxes(models, gray, space, boxes)
+        else:
+            flags.append(
+                f"the layout model saw this page at {seen:.1f} px per staff space and it is too "
+                f"large to read in tiles ({n}); staves may be missing"
+            )
+    return boxes, space, flags
+
+
+def fit_page_layout(gray, models, page_id, report):
+    """Run layout in the chosen frame; return the fitted grid in source-page coordinates."""
+    degrees = straighten.angle(gray)
+    fit = (
+        gray.rotate(degrees, Image.Resampling.BICUBIC, expand=True, fillcolor=255)
+        if degrees
+        else gray
+    )
+    boxes, space, flags = detect_layout_boxes(fit, models, report)
+    ink = ink_mask(np.asarray(fit))
+    to_page = straighten.inverse_map(degrees, gray.size, fit.size) if degrees else grid.page_point
+    layout = build_layout(
+        ink, boxes, page_id, producer(models.names["layout"]), space, flags, to_page
+    )
+    if degrees:
+        straighten.restore(layout, degrees, gray.size, fit.size)
+        ink = ink_mask(np.asarray(gray))
+    return layout, ink
+
+
 def read_page(
     image: Image.Image,
     models,
@@ -344,42 +457,8 @@ def read_page(
     layout is built the same from its boxes in any order."""
     report = progress or (lambda stage, done, total: None)
     gray = image.convert("L")
-    ink = ink_mask(np.asarray(gray))
     report("layout", 0, 1)
-    try:
-        boxes, space = models.detect_layout(gray)
-    except NoStaffLines:
-        boxes, space = [], 0.0
-    heights = [
-        (b["box"][3] - b["box"][1]) / 4
-        for b in boxes
-        if b["cls"] == "staff" and b["score"] >= STRUCTURE_SCORE
-    ]
-    flags = []
-    if heights:
-        found = statistics.median(heights)
-        if (
-            SPACE_RANGE[0] <= found / space <= SPACE_RANGE[1]
-            and abs(found / space - 1) > SECOND_PASS
-        ):
-            report("layout, second pass", 0, 1)
-            boxes, space = models.detect_layout(gray, space=found)
-    seen = space and lp.scale_for(*gray.size, space) * space
-    if seen and seen < TILE_BELOW:
-        size = math.floor(lp.MAX_SIDE * space / lp.STAFF_SPACE)
-        overlap = math.ceil(TILE_OVERLAP * space)
-        n = len(tile_starts(gray.width, size, overlap)) * len(
-            tile_starts(gray.height, size, overlap)
-        )
-        if n <= MAX_TILES:
-            report("layout, tiles", 0, 1)
-            boxes = tiled_boxes(models, gray, space, boxes)
-        else:
-            flags.append(
-                f"the layout model saw this page at {seen:.1f} px per staff space and it is too "
-                f"large to read in tiles ({n}); staves may be missing"
-            )
-    layout = build_layout(ink, boxes, page_id, producer(models.names["layout"]), space, flags)
+    layout, ink = fit_page_layout(gray, models, page_id, report)
     staves = [st["id"] for s in layout["systems"] for st in s["staves"]]
     report("reading staves", 0, len(staves))
     marks = read_staves(gray, ink, layout, staves, models, all_ids(layout), random.Random(seed))

@@ -1,0 +1,1373 @@
+kind	view	dimension	bin	class	labels	detections	tp	precision	recall
+orchestra	val	all	all	bar	7991	8025	7988	0.995389	0.999625
+orchestra	val	all	all	barline	6935	6991	6935	0.99199	1.0
+orchestra	val	all	all	brace	0	0	0		
+orchestra	val	all	all	bracket	77	77	77	1.0	1.0
+orchestra	val	all	all	staff	1364	1364	1364	1.0	1.0
+orchestra	val	all	all	system	77	79	77	0.974684	1.0
+orchestra	val	all	all	text_bar_number	77	77	77	1.0	1.0
+orchestra	val	all	all	text_composer	0	0	0		
+orchestra	val	all	all	text_expression	1387	1372	1367	0.996356	0.98558
+orchestra	val	all	all	text_instrument	1364	1364	1364	1.0	1.0
+orchestra	val	all	all	text_lyric	0	0	0		
+orchestra	val	all	all	text_other	4	4	4	1.0	1.0
+orchestra	val	all	all	text_tempo	0	0	0		
+orchestra	val	all	all	text_title	0	0	0		
+orchestra	val	bars/system	1-4	bar	1772	1772	1772	1.0	1.0
+orchestra	val	bars/system	1-4	barline	1563	1571	1563	0.994908	1.0
+orchestra	val	bars/system	1-4	brace	0	0	0		
+orchestra	val	bars/system	1-4	bracket	27	27	27	1.0	1.0
+orchestra	val	bars/system	1-4	staff	479	479	479	1.0	1.0
+orchestra	val	bars/system	1-4	system	27	27	27	1.0	1.0
+orchestra	val	bars/system	1-4	text_bar_number	27	27	27	1.0	1.0
+orchestra	val	bars/system	1-4	text_composer	0	0	0		
+orchestra	val	bars/system	1-4	text_expression	356	337	336	0.997033	0.94382
+orchestra	val	bars/system	1-4	text_instrument	479	479	479	1.0	1.0
+orchestra	val	bars/system	1-4	text_lyric	0	0	0		
+orchestra	val	bars/system	1-4	text_other	0	0	0		
+orchestra	val	bars/system	1-4	text_tempo	0	0	0		
+orchestra	val	bars/system	1-4	text_title	0	0	0		
+orchestra	val	bars/system	5-8	bar	4790	4787	4787	1.0	0.999374
+orchestra	val	bars/system	5-8	barline	4071	4083	4071	0.997061	1.0
+orchestra	val	bars/system	5-8	brace	0	0	0		
+orchestra	val	bars/system	5-8	bracket	41	41	41	1.0	1.0
+orchestra	val	bars/system	5-8	staff	729	729	729	1.0	1.0
+orchestra	val	bars/system	5-8	system	41	42	41	0.97619	1.0
+orchestra	val	bars/system	5-8	text_bar_number	41	41	41	1.0	1.0
+orchestra	val	bars/system	5-8	text_composer	0	0	0		
+orchestra	val	bars/system	5-8	text_expression	795	798	795	0.996241	1.0
+orchestra	val	bars/system	5-8	text_instrument	729	729	729	1.0	1.0
+orchestra	val	bars/system	5-8	text_lyric	0	0	0		
+orchestra	val	bars/system	5-8	text_other	0	0	0		
+orchestra	val	bars/system	5-8	text_tempo	0	0	0		
+orchestra	val	bars/system	5-8	text_title	0	0	0		
+orchestra	val	bars/system	9+	bar	1429	1466	1429	0.974761	1.0
+orchestra	val	bars/system	9+	barline	1301	1337	1301	0.973074	1.0
+orchestra	val	bars/system	9+	brace	0	0	0		
+orchestra	val	bars/system	9+	bracket	9	9	9	1.0	1.0
+orchestra	val	bars/system	9+	staff	156	156	156	1.0	1.0
+orchestra	val	bars/system	9+	system	9	10	9	0.9	1.0
+orchestra	val	bars/system	9+	text_bar_number	9	9	9	1.0	1.0
+orchestra	val	bars/system	9+	text_composer	0	0	0		
+orchestra	val	bars/system	9+	text_expression	236	237	236	0.995781	1.0
+orchestra	val	bars/system	9+	text_instrument	156	156	156	1.0	1.0
+orchestra	val	bars/system	9+	text_lyric	0	0	0		
+orchestra	val	bars/system	9+	text_other	4	4	4	1.0	1.0
+orchestra	val	bars/system	9+	text_tempo	0	0	0		
+orchestra	val	bars/system	9+	text_title	0	0	0		
+orchestra	val	px/space	7-<8.5	bar	2780	2777	2777	1.0	0.998921
+orchestra	val	px/space	7-<8.5	barline	2462	2475	2462	0.994747	1.0
+orchestra	val	px/space	7-<8.5	brace	0	0	0		
+orchestra	val	px/space	7-<8.5	bracket	26	26	26	1.0	1.0
+orchestra	val	px/space	7-<8.5	staff	488	488	488	1.0	1.0
+orchestra	val	px/space	7-<8.5	system	26	27	26	0.962963	1.0
+orchestra	val	px/space	7-<8.5	text_bar_number	26	26	26	1.0	1.0
+orchestra	val	px/space	7-<8.5	text_composer	0	0	0		
+orchestra	val	px/space	7-<8.5	text_expression	373	362	358	0.98895	0.959786
+orchestra	val	px/space	7-<8.5	text_instrument	488	488	488	1.0	1.0
+orchestra	val	px/space	7-<8.5	text_lyric	0	0	0		
+orchestra	val	px/space	7-<8.5	text_other	4	4	4	1.0	1.0
+orchestra	val	px/space	7-<8.5	text_tempo	0	0	0		
+orchestra	val	px/space	7-<8.5	text_title	0	0	0		
+orchestra	val	px/space	8.5-<10	bar	4692	4729	4692	0.992176	1.0
+orchestra	val	px/space	8.5-<10	barline	4003	4040	4003	0.990842	1.0
+orchestra	val	px/space	8.5-<10	brace	0	0	0		
+orchestra	val	px/space	8.5-<10	bracket	48	48	48	1.0	1.0
+orchestra	val	px/space	8.5-<10	staff	805	805	805	1.0	1.0
+orchestra	val	px/space	8.5-<10	system	48	49	48	0.979592	1.0
+orchestra	val	px/space	8.5-<10	text_bar_number	48	48	48	1.0	1.0
+orchestra	val	px/space	8.5-<10	text_composer	0	0	0		
+orchestra	val	px/space	8.5-<10	text_expression	980	976	975	0.998975	0.994898
+orchestra	val	px/space	8.5-<10	text_instrument	805	805	805	1.0	1.0
+orchestra	val	px/space	8.5-<10	text_lyric	0	0	0		
+orchestra	val	px/space	8.5-<10	text_other	0	0	0		
+orchestra	val	px/space	8.5-<10	text_tempo	0	0	0		
+orchestra	val	px/space	8.5-<10	text_title	0	0	0		
+orchestra	val	px/space	<7	bar	519	519	519	1.0	1.0
+orchestra	val	px/space	<7	barline	470	476	470	0.987395	1.0
+orchestra	val	px/space	<7	brace	0	0	0		
+orchestra	val	px/space	<7	bracket	3	3	3	1.0	1.0
+orchestra	val	px/space	<7	staff	71	71	71	1.0	1.0
+orchestra	val	px/space	<7	system	3	3	3	1.0	1.0
+orchestra	val	px/space	<7	text_bar_number	3	3	3	1.0	1.0
+orchestra	val	px/space	<7	text_composer	0	0	0		
+orchestra	val	px/space	<7	text_expression	34	34	34	1.0	1.0
+orchestra	val	px/space	<7	text_instrument	71	71	71	1.0	1.0
+orchestra	val	px/space	<7	text_lyric	0	0	0		
+orchestra	val	px/space	<7	text_other	0	0	0		
+orchestra	val	px/space	<7	text_tempo	0	0	0		
+orchestra	val	px/space	<7	text_title	0	0	0		
+orchestra	val	staves/system	13+	bar	7250	7284	7247	0.99492	0.999586
+orchestra	val	staves/system	13+	barline	6389	6443	6389	0.991619	1.0
+orchestra	val	staves/system	13+	brace	0	0	0		
+orchestra	val	staves/system	13+	bracket	64	64	64	1.0	1.0
+orchestra	val	staves/system	13+	staff	1231	1231	1231	1.0	1.0
+orchestra	val	staves/system	13+	system	64	65	64	0.984615	1.0
+orchestra	val	staves/system	13+	text_bar_number	64	64	64	1.0	1.0
+orchestra	val	staves/system	13+	text_composer	0	0	0		
+orchestra	val	staves/system	13+	text_expression	1206	1191	1186	0.995802	0.983416
+orchestra	val	staves/system	13+	text_instrument	1231	1231	1231	1.0	1.0
+orchestra	val	staves/system	13+	text_lyric	0	0	0		
+orchestra	val	staves/system	13+	text_other	4	4	4	1.0	1.0
+orchestra	val	staves/system	13+	text_tempo	0	0	0		
+orchestra	val	staves/system	13+	text_title	0	0	0		
+orchestra	val	staves/system	5-12	bar	741	741	741	1.0	1.0
+orchestra	val	staves/system	5-12	barline	546	548	546	0.99635	1.0
+orchestra	val	staves/system	5-12	brace	0	0	0		
+orchestra	val	staves/system	5-12	bracket	13	13	13	1.0	1.0
+orchestra	val	staves/system	5-12	staff	133	133	133	1.0	1.0
+orchestra	val	staves/system	5-12	system	13	14	13	0.928571	1.0
+orchestra	val	staves/system	5-12	text_bar_number	13	13	13	1.0	1.0
+orchestra	val	staves/system	5-12	text_composer	0	0	0		
+orchestra	val	staves/system	5-12	text_expression	181	181	181	1.0	1.0
+orchestra	val	staves/system	5-12	text_instrument	133	133	133	1.0	1.0
+orchestra	val	staves/system	5-12	text_lyric	0	0	0		
+orchestra	val	staves/system	5-12	text_other	0	0	0		
+orchestra	val	staves/system	5-12	text_tempo	0	0	0		
+orchestra	val	staves/system	5-12	text_title	0	0	0		
+orchestra	val_inked_full	all	all	bar	7991	8017	7982	0.995634	0.998874
+orchestra	val_inked_full	all	all	barline	6935	6985	6932	0.992412	0.999567
+orchestra	val_inked_full	all	all	brace	0	0	0		
+orchestra	val_inked_full	all	all	bracket	77	77	77	1.0	1.0
+orchestra	val_inked_full	all	all	staff	1364	1363	1363	1.0	0.999267
+orchestra	val_inked_full	all	all	system	77	78	77	0.987179	1.0
+orchestra	val_inked_full	all	all	text_bar_number	77	77	77	1.0	1.0
+orchestra	val_inked_full	all	all	text_composer	0	0	0		
+orchestra	val_inked_full	all	all	text_expression	1386	1372	1367	0.996356	0.986291
+orchestra	val_inked_full	all	all	text_instrument	1364	1364	1364	1.0	1.0
+orchestra	val_inked_full	all	all	text_lyric	0	0	0		
+orchestra	val_inked_full	all	all	text_other	4	4	4	1.0	1.0
+orchestra	val_inked_full	all	all	text_tempo	0	0	0		
+orchestra	val_inked_full	all	all	text_title	0	0	0		
+orchestra	val_inked_full	bars/system	1-4	bar	1772	1772	1772	1.0	1.0
+orchestra	val_inked_full	bars/system	1-4	barline	1563	1568	1563	0.996811	1.0
+orchestra	val_inked_full	bars/system	1-4	brace	0	0	0		
+orchestra	val_inked_full	bars/system	1-4	bracket	27	27	27	1.0	1.0
+orchestra	val_inked_full	bars/system	1-4	staff	479	479	479	1.0	1.0
+orchestra	val_inked_full	bars/system	1-4	system	27	27	27	1.0	1.0
+orchestra	val_inked_full	bars/system	1-4	text_bar_number	27	27	27	1.0	1.0
+orchestra	val_inked_full	bars/system	1-4	text_composer	0	0	0		
+orchestra	val_inked_full	bars/system	1-4	text_expression	355	337	336	0.997033	0.946479
+orchestra	val_inked_full	bars/system	1-4	text_instrument	479	479	479	1.0	1.0
+orchestra	val_inked_full	bars/system	1-4	text_lyric	0	0	0		
+orchestra	val_inked_full	bars/system	1-4	text_other	0	0	0		
+orchestra	val_inked_full	bars/system	1-4	text_tempo	0	0	0		
+orchestra	val_inked_full	bars/system	1-4	text_title	0	0	0		
+orchestra	val_inked_full	bars/system	5-8	bar	4790	4781	4781	1.0	0.998121
+orchestra	val_inked_full	bars/system	5-8	barline	4071	4080	4069	0.997304	0.999509
+orchestra	val_inked_full	bars/system	5-8	brace	0	0	0		
+orchestra	val_inked_full	bars/system	5-8	bracket	41	41	41	1.0	1.0
+orchestra	val_inked_full	bars/system	5-8	staff	729	728	728	1.0	0.998628
+orchestra	val_inked_full	bars/system	5-8	system	41	42	41	0.97619	1.0
+orchestra	val_inked_full	bars/system	5-8	text_bar_number	41	41	41	1.0	1.0
+orchestra	val_inked_full	bars/system	5-8	text_composer	0	0	0		
+orchestra	val_inked_full	bars/system	5-8	text_expression	795	799	795	0.994994	1.0
+orchestra	val_inked_full	bars/system	5-8	text_instrument	729	729	729	1.0	1.0
+orchestra	val_inked_full	bars/system	5-8	text_lyric	0	0	0		
+orchestra	val_inked_full	bars/system	5-8	text_other	0	0	0		
+orchestra	val_inked_full	bars/system	5-8	text_tempo	0	0	0		
+orchestra	val_inked_full	bars/system	5-8	text_title	0	0	0		
+orchestra	val_inked_full	bars/system	9+	bar	1429	1464	1429	0.976093	1.0
+orchestra	val_inked_full	bars/system	9+	barline	1301	1337	1300	0.972326	0.999231
+orchestra	val_inked_full	bars/system	9+	brace	0	0	0		
+orchestra	val_inked_full	bars/system	9+	bracket	9	9	9	1.0	1.0
+orchestra	val_inked_full	bars/system	9+	staff	156	156	156	1.0	1.0
+orchestra	val_inked_full	bars/system	9+	system	9	9	9	1.0	1.0
+orchestra	val_inked_full	bars/system	9+	text_bar_number	9	9	9	1.0	1.0
+orchestra	val_inked_full	bars/system	9+	text_composer	0	0	0		
+orchestra	val_inked_full	bars/system	9+	text_expression	236	236	236	1.0	1.0
+orchestra	val_inked_full	bars/system	9+	text_instrument	156	156	156	1.0	1.0
+orchestra	val_inked_full	bars/system	9+	text_lyric	0	0	0		
+orchestra	val_inked_full	bars/system	9+	text_other	4	4	4	1.0	1.0
+orchestra	val_inked_full	bars/system	9+	text_tempo	0	0	0		
+orchestra	val_inked_full	bars/system	9+	text_title	0	0	0		
+orchestra	val_inked_full	px/space	7-<8.5	bar	2924	2923	2923	1.0	0.999658
+orchestra	val_inked_full	px/space	7-<8.5	barline	2575	2584	2573	0.995743	0.999223
+orchestra	val_inked_full	px/space	7-<8.5	brace	0	0	0		
+orchestra	val_inked_full	px/space	7-<8.5	bracket	27	27	27	1.0	1.0
+orchestra	val_inked_full	px/space	7-<8.5	staff	506	506	506	1.0	1.0
+orchestra	val_inked_full	px/space	7-<8.5	system	27	27	27	1.0	1.0
+orchestra	val_inked_full	px/space	7-<8.5	text_bar_number	27	27	27	1.0	1.0
+orchestra	val_inked_full	px/space	7-<8.5	text_composer	0	0	0		
+orchestra	val_inked_full	px/space	7-<8.5	text_expression	401	389	386	0.992288	0.962594
+orchestra	val_inked_full	px/space	7-<8.5	text_instrument	506	506	506	1.0	1.0
+orchestra	val_inked_full	px/space	7-<8.5	text_lyric	0	0	0		
+orchestra	val_inked_full	px/space	7-<8.5	text_other	4	4	4	1.0	1.0
+orchestra	val_inked_full	px/space	7-<8.5	text_tempo	0	0	0		
+orchestra	val_inked_full	px/space	7-<8.5	text_title	0	0	0		
+orchestra	val_inked_full	px/space	8.5-<10	bar	4548	4575	4540	0.99235	0.998241
+orchestra	val_inked_full	px/space	8.5-<10	barline	3890	3929	3890	0.990074	1.0
+orchestra	val_inked_full	px/space	8.5-<10	brace	0	0	0		
+orchestra	val_inked_full	px/space	8.5-<10	bracket	47	47	47	1.0	1.0
+orchestra	val_inked_full	px/space	8.5-<10	staff	787	786	786	1.0	0.998729
+orchestra	val_inked_full	px/space	8.5-<10	system	47	48	47	0.979167	1.0
+orchestra	val_inked_full	px/space	8.5-<10	text_bar_number	47	47	47	1.0	1.0
+orchestra	val_inked_full	px/space	8.5-<10	text_composer	0	0	0		
+orchestra	val_inked_full	px/space	8.5-<10	text_expression	951	948	947	0.998945	0.995794
+orchestra	val_inked_full	px/space	8.5-<10	text_instrument	787	787	787	1.0	1.0
+orchestra	val_inked_full	px/space	8.5-<10	text_lyric	0	0	0		
+orchestra	val_inked_full	px/space	8.5-<10	text_other	0	0	0		
+orchestra	val_inked_full	px/space	8.5-<10	text_tempo	0	0	0		
+orchestra	val_inked_full	px/space	8.5-<10	text_title	0	0	0		
+orchestra	val_inked_full	px/space	<7	bar	519	519	519	1.0	1.0
+orchestra	val_inked_full	px/space	<7	barline	470	472	469	0.993644	0.997872
+orchestra	val_inked_full	px/space	<7	brace	0	0	0		
+orchestra	val_inked_full	px/space	<7	bracket	3	3	3	1.0	1.0
+orchestra	val_inked_full	px/space	<7	staff	71	71	71	1.0	1.0
+orchestra	val_inked_full	px/space	<7	system	3	3	3	1.0	1.0
+orchestra	val_inked_full	px/space	<7	text_bar_number	3	3	3	1.0	1.0
+orchestra	val_inked_full	px/space	<7	text_composer	0	0	0		
+orchestra	val_inked_full	px/space	<7	text_expression	34	35	34	0.971429	1.0
+orchestra	val_inked_full	px/space	<7	text_instrument	71	71	71	1.0	1.0
+orchestra	val_inked_full	px/space	<7	text_lyric	0	0	0		
+orchestra	val_inked_full	px/space	<7	text_other	0	0	0		
+orchestra	val_inked_full	px/space	<7	text_tempo	0	0	0		
+orchestra	val_inked_full	px/space	<7	text_title	0	0	0		
+orchestra	val_inked_full	staves/system	13+	bar	7250	7282	7247	0.995194	0.999586
+orchestra	val_inked_full	staves/system	13+	barline	6389	6437	6386	0.992077	0.99953
+orchestra	val_inked_full	staves/system	13+	brace	0	0	0		
+orchestra	val_inked_full	staves/system	13+	bracket	64	64	64	1.0	1.0
+orchestra	val_inked_full	staves/system	13+	staff	1231	1231	1231	1.0	1.0
+orchestra	val_inked_full	staves/system	13+	system	64	65	64	0.984615	1.0
+orchestra	val_inked_full	staves/system	13+	text_bar_number	64	64	64	1.0	1.0
+orchestra	val_inked_full	staves/system	13+	text_composer	0	0	0		
+orchestra	val_inked_full	staves/system	13+	text_expression	1205	1191	1186	0.995802	0.984232
+orchestra	val_inked_full	staves/system	13+	text_instrument	1231	1231	1231	1.0	1.0
+orchestra	val_inked_full	staves/system	13+	text_lyric	0	0	0		
+orchestra	val_inked_full	staves/system	13+	text_other	4	4	4	1.0	1.0
+orchestra	val_inked_full	staves/system	13+	text_tempo	0	0	0		
+orchestra	val_inked_full	staves/system	13+	text_title	0	0	0		
+orchestra	val_inked_full	staves/system	5-12	bar	741	735	735	1.0	0.991903
+orchestra	val_inked_full	staves/system	5-12	barline	546	548	546	0.99635	1.0
+orchestra	val_inked_full	staves/system	5-12	brace	0	0	0		
+orchestra	val_inked_full	staves/system	5-12	bracket	13	13	13	1.0	1.0
+orchestra	val_inked_full	staves/system	5-12	staff	133	132	132	1.0	0.992481
+orchestra	val_inked_full	staves/system	5-12	system	13	13	13	1.0	1.0
+orchestra	val_inked_full	staves/system	5-12	text_bar_number	13	13	13	1.0	1.0
+orchestra	val_inked_full	staves/system	5-12	text_composer	0	0	0		
+orchestra	val_inked_full	staves/system	5-12	text_expression	181	181	181	1.0	1.0
+orchestra	val_inked_full	staves/system	5-12	text_instrument	133	133	133	1.0	1.0
+orchestra	val_inked_full	staves/system	5-12	text_lyric	0	0	0		
+orchestra	val_inked_full	staves/system	5-12	text_other	0	0	0		
+orchestra	val_inked_full	staves/system	5-12	text_tempo	0	0	0		
+orchestra	val_inked_full	staves/system	5-12	text_title	0	0	0		
+orchestra	val_inked_low	all	all	bar	7991	8018	7982	0.99551	0.998874
+orchestra	val_inked_low	all	all	barline	6935	6990	6933	0.991845	0.999712
+orchestra	val_inked_low	all	all	brace	0	0	0		
+orchestra	val_inked_low	all	all	bracket	77	77	77	1.0	1.0
+orchestra	val_inked_low	all	all	staff	1364	1363	1363	1.0	0.999267
+orchestra	val_inked_low	all	all	system	77	77	77	1.0	1.0
+orchestra	val_inked_low	all	all	text_bar_number	77	77	77	1.0	1.0
+orchestra	val_inked_low	all	all	text_composer	0	0	0		
+orchestra	val_inked_low	all	all	text_expression	1387	1369	1367	0.998539	0.98558
+orchestra	val_inked_low	all	all	text_instrument	1364	1364	1364	1.0	1.0
+orchestra	val_inked_low	all	all	text_lyric	0	0	0		
+orchestra	val_inked_low	all	all	text_other	4	4	4	1.0	1.0
+orchestra	val_inked_low	all	all	text_tempo	0	0	0		
+orchestra	val_inked_low	all	all	text_title	0	0	0		
+orchestra	val_inked_low	bars/system	1-4	bar	1772	1772	1772	1.0	1.0
+orchestra	val_inked_low	bars/system	1-4	barline	1563	1566	1563	0.998084	1.0
+orchestra	val_inked_low	bars/system	1-4	brace	0	0	0		
+orchestra	val_inked_low	bars/system	1-4	bracket	27	27	27	1.0	1.0
+orchestra	val_inked_low	bars/system	1-4	staff	479	479	479	1.0	1.0
+orchestra	val_inked_low	bars/system	1-4	system	27	27	27	1.0	1.0
+orchestra	val_inked_low	bars/system	1-4	text_bar_number	27	27	27	1.0	1.0
+orchestra	val_inked_low	bars/system	1-4	text_composer	0	0	0		
+orchestra	val_inked_low	bars/system	1-4	text_expression	356	336	336	1.0	0.94382
+orchestra	val_inked_low	bars/system	1-4	text_instrument	479	479	479	1.0	1.0
+orchestra	val_inked_low	bars/system	1-4	text_lyric	0	0	0		
+orchestra	val_inked_low	bars/system	1-4	text_other	0	0	0		
+orchestra	val_inked_low	bars/system	1-4	text_tempo	0	0	0		
+orchestra	val_inked_low	bars/system	1-4	text_title	0	0	0		
+orchestra	val_inked_low	bars/system	5-8	bar	4790	4782	4781	0.999791	0.998121
+orchestra	val_inked_low	bars/system	5-8	barline	4071	4083	4070	0.996816	0.999754
+orchestra	val_inked_low	bars/system	5-8	brace	0	0	0		
+orchestra	val_inked_low	bars/system	5-8	bracket	41	41	41	1.0	1.0
+orchestra	val_inked_low	bars/system	5-8	staff	729	728	728	1.0	0.998628
+orchestra	val_inked_low	bars/system	5-8	system	41	41	41	1.0	1.0
+orchestra	val_inked_low	bars/system	5-8	text_bar_number	41	41	41	1.0	1.0
+orchestra	val_inked_low	bars/system	5-8	text_composer	0	0	0		
+orchestra	val_inked_low	bars/system	5-8	text_expression	795	797	795	0.997491	1.0
+orchestra	val_inked_low	bars/system	5-8	text_instrument	729	729	729	1.0	1.0
+orchestra	val_inked_low	bars/system	5-8	text_lyric	0	0	0		
+orchestra	val_inked_low	bars/system	5-8	text_other	0	0	0		
+orchestra	val_inked_low	bars/system	5-8	text_tempo	0	0	0		
+orchestra	val_inked_low	bars/system	5-8	text_title	0	0	0		
+orchestra	val_inked_low	bars/system	9+	bar	1429	1464	1429	0.976093	1.0
+orchestra	val_inked_low	bars/system	9+	barline	1301	1341	1300	0.969426	0.999231
+orchestra	val_inked_low	bars/system	9+	brace	0	0	0		
+orchestra	val_inked_low	bars/system	9+	bracket	9	9	9	1.0	1.0
+orchestra	val_inked_low	bars/system	9+	staff	156	156	156	1.0	1.0
+orchestra	val_inked_low	bars/system	9+	system	9	9	9	1.0	1.0
+orchestra	val_inked_low	bars/system	9+	text_bar_number	9	9	9	1.0	1.0
+orchestra	val_inked_low	bars/system	9+	text_composer	0	0	0		
+orchestra	val_inked_low	bars/system	9+	text_expression	236	236	236	1.0	1.0
+orchestra	val_inked_low	bars/system	9+	text_instrument	156	156	156	1.0	1.0
+orchestra	val_inked_low	bars/system	9+	text_lyric	0	0	0		
+orchestra	val_inked_low	bars/system	9+	text_other	4	4	4	1.0	1.0
+orchestra	val_inked_low	bars/system	9+	text_tempo	0	0	0		
+orchestra	val_inked_low	bars/system	9+	text_title	0	0	0		
+orchestra	val_inked_low	px/space	7-<8.5	bar	2924	2923	2923	1.0	0.999658
+orchestra	val_inked_low	px/space	7-<8.5	barline	2575	2586	2575	0.995746	1.0
+orchestra	val_inked_low	px/space	7-<8.5	brace	0	0	0		
+orchestra	val_inked_low	px/space	7-<8.5	bracket	27	27	27	1.0	1.0
+orchestra	val_inked_low	px/space	7-<8.5	staff	506	506	506	1.0	1.0
+orchestra	val_inked_low	px/space	7-<8.5	system	27	27	27	1.0	1.0
+orchestra	val_inked_low	px/space	7-<8.5	text_bar_number	27	27	27	1.0	1.0
+orchestra	val_inked_low	px/space	7-<8.5	text_composer	0	0	0		
+orchestra	val_inked_low	px/space	7-<8.5	text_expression	401	388	386	0.994845	0.962594
+orchestra	val_inked_low	px/space	7-<8.5	text_instrument	506	506	506	1.0	1.0
+orchestra	val_inked_low	px/space	7-<8.5	text_lyric	0	0	0		
+orchestra	val_inked_low	px/space	7-<8.5	text_other	4	4	4	1.0	1.0
+orchestra	val_inked_low	px/space	7-<8.5	text_tempo	0	0	0		
+orchestra	val_inked_low	px/space	7-<8.5	text_title	0	0	0		
+orchestra	val_inked_low	px/space	8.5-<10	bar	4548	4576	4540	0.992133	0.998241
+orchestra	val_inked_low	px/space	8.5-<10	barline	3890	3930	3889	0.989567	0.999743
+orchestra	val_inked_low	px/space	8.5-<10	brace	0	0	0		
+orchestra	val_inked_low	px/space	8.5-<10	bracket	47	47	47	1.0	1.0
+orchestra	val_inked_low	px/space	8.5-<10	staff	787	786	786	1.0	0.998729
+orchestra	val_inked_low	px/space	8.5-<10	system	47	47	47	1.0	1.0
+orchestra	val_inked_low	px/space	8.5-<10	text_bar_number	47	47	47	1.0	1.0
+orchestra	val_inked_low	px/space	8.5-<10	text_composer	0	0	0		
+orchestra	val_inked_low	px/space	8.5-<10	text_expression	952	947	947	1.0	0.994748
+orchestra	val_inked_low	px/space	8.5-<10	text_instrument	787	787	787	1.0	1.0
+orchestra	val_inked_low	px/space	8.5-<10	text_lyric	0	0	0		
+orchestra	val_inked_low	px/space	8.5-<10	text_other	0	0	0		
+orchestra	val_inked_low	px/space	8.5-<10	text_tempo	0	0	0		
+orchestra	val_inked_low	px/space	8.5-<10	text_title	0	0	0		
+orchestra	val_inked_low	px/space	<7	bar	519	519	519	1.0	1.0
+orchestra	val_inked_low	px/space	<7	barline	470	474	469	0.989451	0.997872
+orchestra	val_inked_low	px/space	<7	brace	0	0	0		
+orchestra	val_inked_low	px/space	<7	bracket	3	3	3	1.0	1.0
+orchestra	val_inked_low	px/space	<7	staff	71	71	71	1.0	1.0
+orchestra	val_inked_low	px/space	<7	system	3	3	3	1.0	1.0
+orchestra	val_inked_low	px/space	<7	text_bar_number	3	3	3	1.0	1.0
+orchestra	val_inked_low	px/space	<7	text_composer	0	0	0		
+orchestra	val_inked_low	px/space	<7	text_expression	34	34	34	1.0	1.0
+orchestra	val_inked_low	px/space	<7	text_instrument	71	71	71	1.0	1.0
+orchestra	val_inked_low	px/space	<7	text_lyric	0	0	0		
+orchestra	val_inked_low	px/space	<7	text_other	0	0	0		
+orchestra	val_inked_low	px/space	<7	text_tempo	0	0	0		
+orchestra	val_inked_low	px/space	<7	text_title	0	0	0		
+orchestra	val_inked_low	staves/system	13+	bar	7250	7283	7247	0.995057	0.999586
+orchestra	val_inked_low	staves/system	13+	barline	6389	6443	6387	0.991308	0.999687
+orchestra	val_inked_low	staves/system	13+	brace	0	0	0		
+orchestra	val_inked_low	staves/system	13+	bracket	64	64	64	1.0	1.0
+orchestra	val_inked_low	staves/system	13+	staff	1231	1231	1231	1.0	1.0
+orchestra	val_inked_low	staves/system	13+	system	64	64	64	1.0	1.0
+orchestra	val_inked_low	staves/system	13+	text_bar_number	64	64	64	1.0	1.0
+orchestra	val_inked_low	staves/system	13+	text_composer	0	0	0		
+orchestra	val_inked_low	staves/system	13+	text_expression	1206	1188	1186	0.998316	0.983416
+orchestra	val_inked_low	staves/system	13+	text_instrument	1231	1231	1231	1.0	1.0
+orchestra	val_inked_low	staves/system	13+	text_lyric	0	0	0		
+orchestra	val_inked_low	staves/system	13+	text_other	4	4	4	1.0	1.0
+orchestra	val_inked_low	staves/system	13+	text_tempo	0	0	0		
+orchestra	val_inked_low	staves/system	13+	text_title	0	0	0		
+orchestra	val_inked_low	staves/system	5-12	bar	741	735	735	1.0	0.991903
+orchestra	val_inked_low	staves/system	5-12	barline	546	547	546	0.998172	1.0
+orchestra	val_inked_low	staves/system	5-12	brace	0	0	0		
+orchestra	val_inked_low	staves/system	5-12	bracket	13	13	13	1.0	1.0
+orchestra	val_inked_low	staves/system	5-12	staff	133	132	132	1.0	0.992481
+orchestra	val_inked_low	staves/system	5-12	system	13	13	13	1.0	1.0
+orchestra	val_inked_low	staves/system	5-12	text_bar_number	13	13	13	1.0	1.0
+orchestra	val_inked_low	staves/system	5-12	text_composer	0	0	0		
+orchestra	val_inked_low	staves/system	5-12	text_expression	181	181	181	1.0	1.0
+orchestra	val_inked_low	staves/system	5-12	text_instrument	133	133	133	1.0	1.0
+orchestra	val_inked_low	staves/system	5-12	text_lyric	0	0	0		
+orchestra	val_inked_low	staves/system	5-12	text_other	0	0	0		
+orchestra	val_inked_low	staves/system	5-12	text_tempo	0	0	0		
+orchestra	val_inked_low	staves/system	5-12	text_title	0	0	0		
+orchestra	val_scan_low	all	all	bar	7991	7827	7663	0.979047	0.958954
+orchestra	val_scan_low	all	all	barline	6935	6860	6795	0.990525	0.979813
+orchestra	val_scan_low	all	all	brace	0	0	0		
+orchestra	val_scan_low	all	all	bracket	77	77	77	1.0	1.0
+orchestra	val_scan_low	all	all	staff	1364	1258	1253	0.996025	0.918622
+orchestra	val_scan_low	all	all	system	77	57	55	0.964912	0.714286
+orchestra	val_scan_low	all	all	text_bar_number	77	75	75	1.0	0.974026
+orchestra	val_scan_low	all	all	text_composer	0	0	0		
+orchestra	val_scan_low	all	all	text_expression	1387	1332	1319	0.99024	0.950973
+orchestra	val_scan_low	all	all	text_instrument	1364	1365	1364	0.999267	1.0
+orchestra	val_scan_low	all	all	text_lyric	0	0	0		
+orchestra	val_scan_low	all	all	text_other	4	4	4	1.0	1.0
+orchestra	val_scan_low	all	all	text_tempo	0	0	0		
+orchestra	val_scan_low	all	all	text_title	0	0	0		
+orchestra	val_scan_low	bars/system	1-4	bar	1772	1762	1729	0.981271	0.975734
+orchestra	val_scan_low	bars/system	1-4	barline	1563	1552	1539	0.991624	0.984645
+orchestra	val_scan_low	bars/system	1-4	brace	0	0	0		
+orchestra	val_scan_low	bars/system	1-4	bracket	27	27	27	1.0	1.0
+orchestra	val_scan_low	bars/system	1-4	staff	479	460	459	0.997826	0.958246
+orchestra	val_scan_low	bars/system	1-4	system	27	19	19	1.0	0.703704
+orchestra	val_scan_low	bars/system	1-4	text_bar_number	27	26	26	1.0	0.962963
+orchestra	val_scan_low	bars/system	1-4	text_composer	0	0	0		
+orchestra	val_scan_low	bars/system	1-4	text_expression	356	333	330	0.990991	0.926966
+orchestra	val_scan_low	bars/system	1-4	text_instrument	479	479	479	1.0	1.0
+orchestra	val_scan_low	bars/system	1-4	text_lyric	0	0	0		
+orchestra	val_scan_low	bars/system	1-4	text_other	0	0	0		
+orchestra	val_scan_low	bars/system	1-4	text_tempo	0	0	0		
+orchestra	val_scan_low	bars/system	1-4	text_title	0	0	0		
+orchestra	val_scan_low	bars/system	5-8	bar	4790	4634	4515	0.97432	0.942589
+orchestra	val_scan_low	bars/system	5-8	barline	4071	3986	3974	0.996989	0.976173
+orchestra	val_scan_low	bars/system	5-8	brace	0	0	0		
+orchestra	val_scan_low	bars/system	5-8	bracket	41	41	41	1.0	1.0
+orchestra	val_scan_low	bars/system	5-8	staff	729	662	660	0.996979	0.90535
+orchestra	val_scan_low	bars/system	5-8	system	41	31	29	0.935484	0.707317
+orchestra	val_scan_low	bars/system	5-8	text_bar_number	41	40	40	1.0	0.97561
+orchestra	val_scan_low	bars/system	5-8	text_composer	0	0	0		
+orchestra	val_scan_low	bars/system	5-8	text_expression	795	776	768	0.989691	0.966038
+orchestra	val_scan_low	bars/system	5-8	text_instrument	729	730	729	0.99863	1.0
+orchestra	val_scan_low	bars/system	5-8	text_lyric	0	0	0		
+orchestra	val_scan_low	bars/system	5-8	text_other	0	0	0		
+orchestra	val_scan_low	bars/system	5-8	text_tempo	0	0	0		
+orchestra	val_scan_low	bars/system	5-8	text_title	0	0	0		
+orchestra	val_scan_low	bars/system	9+	bar	1429	1431	1419	0.991614	0.993002
+orchestra	val_scan_low	bars/system	9+	barline	1301	1322	1282	0.969743	0.985396
+orchestra	val_scan_low	bars/system	9+	brace	0	0	0		
+orchestra	val_scan_low	bars/system	9+	bracket	9	9	9	1.0	1.0
+orchestra	val_scan_low	bars/system	9+	staff	156	136	134	0.985294	0.858974
+orchestra	val_scan_low	bars/system	9+	system	9	7	7	1.0	0.777778
+orchestra	val_scan_low	bars/system	9+	text_bar_number	9	9	9	1.0	1.0
+orchestra	val_scan_low	bars/system	9+	text_composer	0	0	0		
+orchestra	val_scan_low	bars/system	9+	text_expression	236	223	221	0.991031	0.936441
+orchestra	val_scan_low	bars/system	9+	text_instrument	156	156	156	1.0	1.0
+orchestra	val_scan_low	bars/system	9+	text_lyric	0	0	0		
+orchestra	val_scan_low	bars/system	9+	text_other	4	4	4	1.0	1.0
+orchestra	val_scan_low	bars/system	9+	text_tempo	0	0	0		
+orchestra	val_scan_low	bars/system	9+	text_title	0	0	0		
+orchestra	val_scan_low	px/space	7-<8.5	bar	2134	2133	2133	1.0	0.999531
+orchestra	val_scan_low	px/space	7-<8.5	barline	1897	1903	1896	0.996322	0.999473
+orchestra	val_scan_low	px/space	7-<8.5	brace	0	0	0		
+orchestra	val_scan_low	px/space	7-<8.5	bracket	23	23	23	1.0	1.0
+orchestra	val_scan_low	px/space	7-<8.5	staff	413	413	413	1.0	1.0
+orchestra	val_scan_low	px/space	7-<8.5	system	23	24	23	0.958333	1.0
+orchestra	val_scan_low	px/space	7-<8.5	text_bar_number	23	23	23	1.0	1.0
+orchestra	val_scan_low	px/space	7-<8.5	text_composer	0	0	0		
+orchestra	val_scan_low	px/space	7-<8.5	text_expression	325	312	310	0.99359	0.953846
+orchestra	val_scan_low	px/space	7-<8.5	text_instrument	413	413	413	1.0	1.0
+orchestra	val_scan_low	px/space	7-<8.5	text_lyric	0	0	0		
+orchestra	val_scan_low	px/space	7-<8.5	text_other	0	0	0		
+orchestra	val_scan_low	px/space	7-<8.5	text_tempo	0	0	0		
+orchestra	val_scan_low	px/space	7-<8.5	text_title	0	0	0		
+orchestra	val_scan_low	px/space	8.5-<10	bar	1978	1978	1976	0.998989	0.998989
+orchestra	val_scan_low	px/space	8.5-<10	barline	1713	1714	1713	0.999417	1.0
+orchestra	val_scan_low	px/space	8.5-<10	brace	0	0	0		
+orchestra	val_scan_low	px/space	8.5-<10	bracket	19	19	19	1.0	1.0
+orchestra	val_scan_low	px/space	8.5-<10	staff	309	308	308	1.0	0.996764
+orchestra	val_scan_low	px/space	8.5-<10	system	19	19	19	1.0	1.0
+orchestra	val_scan_low	px/space	8.5-<10	text_bar_number	19	19	19	1.0	1.0
+orchestra	val_scan_low	px/space	8.5-<10	text_composer	0	0	0		
+orchestra	val_scan_low	px/space	8.5-<10	text_expression	393	394	393	0.997462	1.0
+orchestra	val_scan_low	px/space	8.5-<10	text_instrument	309	309	309	1.0	1.0
+orchestra	val_scan_low	px/space	8.5-<10	text_lyric	0	0	0		
+orchestra	val_scan_low	px/space	8.5-<10	text_other	4	4	4	1.0	1.0
+orchestra	val_scan_low	px/space	8.5-<10	text_tempo	0	0	0		
+orchestra	val_scan_low	px/space	8.5-<10	text_title	0	0	0		
+orchestra	val_scan_low	px/space	<7	bar	3879	3716	3554	0.956405	0.916216
+orchestra	val_scan_low	px/space	<7	barline	3325	3243	3186	0.982424	0.958195
+orchestra	val_scan_low	px/space	<7	brace	0	0	0		
+orchestra	val_scan_low	px/space	<7	bracket	35	35	35	1.0	1.0
+orchestra	val_scan_low	px/space	<7	staff	642	537	532	0.990689	0.82866
+orchestra	val_scan_low	px/space	<7	system	35	14	13	0.928571	0.371429
+orchestra	val_scan_low	px/space	<7	text_bar_number	35	33	33	1.0	0.942857
+orchestra	val_scan_low	px/space	<7	text_composer	0	0	0		
+orchestra	val_scan_low	px/space	<7	text_expression	669	626	616	0.984026	0.920777
+orchestra	val_scan_low	px/space	<7	text_instrument	642	643	642	0.998445	1.0
+orchestra	val_scan_low	px/space	<7	text_lyric	0	0	0		
+orchestra	val_scan_low	px/space	<7	text_other	0	0	0		
+orchestra	val_scan_low	px/space	<7	text_tempo	0	0	0		
+orchestra	val_scan_low	px/space	<7	text_title	0	0	0		
+orchestra	val_scan_low	staves/system	13+	bar	7250	7086	6922	0.976856	0.954759
+orchestra	val_scan_low	staves/system	13+	barline	6389	6312	6249	0.990019	0.978087
+orchestra	val_scan_low	staves/system	13+	brace	0	0	0		
+orchestra	val_scan_low	staves/system	13+	bracket	64	64	64	1.0	1.0
+orchestra	val_scan_low	staves/system	13+	staff	1231	1127	1122	0.995563	0.911454
+orchestra	val_scan_low	staves/system	13+	system	64	45	44	0.977778	0.6875
+orchestra	val_scan_low	staves/system	13+	text_bar_number	64	62	62	1.0	0.96875
+orchestra	val_scan_low	staves/system	13+	text_composer	0	0	0		
+orchestra	val_scan_low	staves/system	13+	text_expression	1206	1151	1138	0.988705	0.943615
+orchestra	val_scan_low	staves/system	13+	text_instrument	1231	1232	1231	0.999188	1.0
+orchestra	val_scan_low	staves/system	13+	text_lyric	0	0	0		
+orchestra	val_scan_low	staves/system	13+	text_other	4	4	4	1.0	1.0
+orchestra	val_scan_low	staves/system	13+	text_tempo	0	0	0		
+orchestra	val_scan_low	staves/system	13+	text_title	0	0	0		
+orchestra	val_scan_low	staves/system	5-12	bar	741	741	741	1.0	1.0
+orchestra	val_scan_low	staves/system	5-12	barline	546	548	546	0.99635	1.0
+orchestra	val_scan_low	staves/system	5-12	brace	0	0	0		
+orchestra	val_scan_low	staves/system	5-12	bracket	13	13	13	1.0	1.0
+orchestra	val_scan_low	staves/system	5-12	staff	133	131	131	1.0	0.984962
+orchestra	val_scan_low	staves/system	5-12	system	13	12	11	0.916667	0.846154
+orchestra	val_scan_low	staves/system	5-12	text_bar_number	13	13	13	1.0	1.0
+orchestra	val_scan_low	staves/system	5-12	text_composer	0	0	0		
+orchestra	val_scan_low	staves/system	5-12	text_expression	181	181	181	1.0	1.0
+orchestra	val_scan_low	staves/system	5-12	text_instrument	133	133	133	1.0	1.0
+orchestra	val_scan_low	staves/system	5-12	text_lyric	0	0	0		
+orchestra	val_scan_low	staves/system	5-12	text_other	0	0	0		
+orchestra	val_scan_low	staves/system	5-12	text_tempo	0	0	0		
+orchestra	val_scan_low	staves/system	5-12	text_title	0	0	0		
+quartet	val	all	all	bar	11756	11757	11756	0.999915	1.0
+quartet	val	all	all	barline	5342	5379	5342	0.993121	1.0
+quartet	val	all	all	brace	0	0	0		
+quartet	val	all	all	bracket	541	541	541	1.0	1.0
+quartet	val	all	all	staff	2164	2164	2164	1.0	1.0
+quartet	val	all	all	system	541	545	541	0.992661	1.0
+quartet	val	all	all	text_bar_number	518	518	518	1.0	1.0
+quartet	val	all	all	text_composer	7	8	7	0.875	1.0
+quartet	val	all	all	text_expression	3641	3650	3635	0.99589	0.998352
+quartet	val	all	all	text_instrument	28	28	28	1.0	1.0
+quartet	val	all	all	text_lyric	0	0	0		
+quartet	val	all	all	text_other	37	37	37	1.0	1.0
+quartet	val	all	all	text_tempo	90	92	89	0.967391	0.988889
+quartet	val	all	all	text_title	12	12	12	1.0	1.0
+quartet	val	bars/system	1-4	bar	2052	2052	2052	1.0	1.0
+quartet	val	bars/system	1-4	barline	1170	1186	1170	0.986509	1.0
+quartet	val	bars/system	1-4	brace	0	0	0		
+quartet	val	bars/system	1-4	bracket	145	145	145	1.0	1.0
+quartet	val	bars/system	1-4	staff	580	580	580	1.0	1.0
+quartet	val	bars/system	1-4	system	145	145	145	1.0	1.0
+quartet	val	bars/system	1-4	text_bar_number	139	139	139	1.0	1.0
+quartet	val	bars/system	1-4	text_composer	3	3	3	1.0	1.0
+quartet	val	bars/system	1-4	text_expression	900	906	896	0.988962	0.995556
+quartet	val	bars/system	1-4	text_instrument	12	12	12	1.0	1.0
+quartet	val	bars/system	1-4	text_lyric	0	0	0		
+quartet	val	bars/system	1-4	text_other	10	10	10	1.0	1.0
+quartet	val	bars/system	1-4	text_tempo	6	6	6	1.0	1.0
+quartet	val	bars/system	1-4	text_title	4	4	4	1.0	1.0
+quartet	val	bars/system	5-8	bar	7812	7813	7812	0.999872	1.0
+quartet	val	bars/system	5-8	barline	3271	3291	3271	0.993923	1.0
+quartet	val	bars/system	5-8	brace	0	0	0		
+quartet	val	bars/system	5-8	bracket	338	338	338	1.0	1.0
+quartet	val	bars/system	5-8	staff	1352	1352	1352	1.0	1.0
+quartet	val	bars/system	5-8	system	338	340	338	0.994118	1.0
+quartet	val	bars/system	5-8	text_bar_number	326	326	326	1.0	1.0
+quartet	val	bars/system	5-8	text_composer	3	4	3	0.75	1.0
+quartet	val	bars/system	5-8	text_expression	2188	2187	2186	0.999543	0.999086
+quartet	val	bars/system	5-8	text_instrument	12	12	12	1.0	1.0
+quartet	val	bars/system	5-8	text_lyric	0	0	0		
+quartet	val	bars/system	5-8	text_other	22	22	22	1.0	1.0
+quartet	val	bars/system	5-8	text_tempo	67	68	66	0.970588	0.985075
+quartet	val	bars/system	5-8	text_title	6	6	6	1.0	1.0
+quartet	val	bars/system	9+	bar	1892	1892	1892	1.0	1.0
+quartet	val	bars/system	9+	barline	901	902	901	0.998891	1.0
+quartet	val	bars/system	9+	brace	0	0	0		
+quartet	val	bars/system	9+	bracket	58	58	58	1.0	1.0
+quartet	val	bars/system	9+	staff	232	232	232	1.0	1.0
+quartet	val	bars/system	9+	system	58	60	58	0.966667	1.0
+quartet	val	bars/system	9+	text_bar_number	53	53	53	1.0	1.0
+quartet	val	bars/system	9+	text_composer	1	1	1	1.0	1.0
+quartet	val	bars/system	9+	text_expression	553	557	553	0.992819	1.0
+quartet	val	bars/system	9+	text_instrument	4	4	4	1.0	1.0
+quartet	val	bars/system	9+	text_lyric	0	0	0		
+quartet	val	bars/system	9+	text_other	5	5	5	1.0	1.0
+quartet	val	bars/system	9+	text_tempo	17	18	17	0.944444	1.0
+quartet	val	bars/system	9+	text_title	2	2	2	1.0	1.0
+quartet	val	px/space	7-<8.5	bar	2252	2252	2252	1.0	1.0
+quartet	val	px/space	7-<8.5	barline	981	1000	981	0.981	1.0
+quartet	val	px/space	7-<8.5	brace	0	0	0		
+quartet	val	px/space	7-<8.5	bracket	103	103	103	1.0	1.0
+quartet	val	px/space	7-<8.5	staff	412	412	412	1.0	1.0
+quartet	val	px/space	7-<8.5	system	103	104	103	0.990385	1.0
+quartet	val	px/space	7-<8.5	text_bar_number	99	99	99	1.0	1.0
+quartet	val	px/space	7-<8.5	text_composer	2	2	2	1.0	1.0
+quartet	val	px/space	7-<8.5	text_expression	620	619	619	1.0	0.998387
+quartet	val	px/space	7-<8.5	text_instrument	8	8	8	1.0	1.0
+quartet	val	px/space	7-<8.5	text_lyric	0	0	0		
+quartet	val	px/space	7-<8.5	text_other	11	11	11	1.0	1.0
+quartet	val	px/space	7-<8.5	text_tempo	24	24	24	1.0	1.0
+quartet	val	px/space	7-<8.5	text_title	4	4	4	1.0	1.0
+quartet	val	px/space	8.5-<10	bar	9504	9505	9504	0.999895	1.0
+quartet	val	px/space	8.5-<10	barline	4361	4379	4361	0.995889	1.0
+quartet	val	px/space	8.5-<10	brace	0	0	0		
+quartet	val	px/space	8.5-<10	bracket	438	438	438	1.0	1.0
+quartet	val	px/space	8.5-<10	staff	1752	1752	1752	1.0	1.0
+quartet	val	px/space	8.5-<10	system	438	441	438	0.993197	1.0
+quartet	val	px/space	8.5-<10	text_bar_number	419	419	419	1.0	1.0
+quartet	val	px/space	8.5-<10	text_composer	5	6	5	0.833333	1.0
+quartet	val	px/space	8.5-<10	text_expression	3021	3031	3016	0.995051	0.998345
+quartet	val	px/space	8.5-<10	text_instrument	20	20	20	1.0	1.0
+quartet	val	px/space	8.5-<10	text_lyric	0	0	0		
+quartet	val	px/space	8.5-<10	text_other	26	26	26	1.0	1.0
+quartet	val	px/space	8.5-<10	text_tempo	66	68	65	0.955882	0.984848
+quartet	val	px/space	8.5-<10	text_title	8	8	8	1.0	1.0
+quartet	val	staves/system	1-4	bar	11756	11757	11756	0.999915	1.0
+quartet	val	staves/system	1-4	barline	5342	5379	5342	0.993121	1.0
+quartet	val	staves/system	1-4	brace	0	0	0		
+quartet	val	staves/system	1-4	bracket	541	541	541	1.0	1.0
+quartet	val	staves/system	1-4	staff	2164	2164	2164	1.0	1.0
+quartet	val	staves/system	1-4	system	541	545	541	0.992661	1.0
+quartet	val	staves/system	1-4	text_bar_number	518	518	518	1.0	1.0
+quartet	val	staves/system	1-4	text_composer	7	8	7	0.875	1.0
+quartet	val	staves/system	1-4	text_expression	3641	3650	3635	0.99589	0.998352
+quartet	val	staves/system	1-4	text_instrument	28	28	28	1.0	1.0
+quartet	val	staves/system	1-4	text_lyric	0	0	0		
+quartet	val	staves/system	1-4	text_other	37	37	37	1.0	1.0
+quartet	val	staves/system	1-4	text_tempo	90	92	89	0.967391	0.988889
+quartet	val	staves/system	1-4	text_title	12	12	12	1.0	1.0
+quartet	val_inked_full	all	all	bar	11756	11759	11756	0.999745	1.0
+quartet	val_inked_full	all	all	barline	5342	5385	5342	0.992015	1.0
+quartet	val_inked_full	all	all	brace	0	0	0		
+quartet	val_inked_full	all	all	bracket	541	541	541	1.0	1.0
+quartet	val_inked_full	all	all	staff	2164	2165	2164	0.999538	1.0
+quartet	val_inked_full	all	all	system	541	546	541	0.990842	1.0
+quartet	val_inked_full	all	all	text_bar_number	518	518	518	1.0	1.0
+quartet	val_inked_full	all	all	text_composer	7	8	7	0.875	1.0
+quartet	val_inked_full	all	all	text_expression	3641	3653	3634	0.994799	0.998077
+quartet	val_inked_full	all	all	text_instrument	28	28	28	1.0	1.0
+quartet	val_inked_full	all	all	text_lyric	0	0	0		
+quartet	val_inked_full	all	all	text_other	37	38	37	0.973684	1.0
+quartet	val_inked_full	all	all	text_tempo	90	90	89	0.988889	0.988889
+quartet	val_inked_full	all	all	text_title	12	12	12	1.0	1.0
+quartet	val_inked_full	bars/system	1-4	bar	2052	2052	2052	1.0	1.0
+quartet	val_inked_full	bars/system	1-4	barline	1170	1184	1170	0.988176	1.0
+quartet	val_inked_full	bars/system	1-4	brace	0	0	0		
+quartet	val_inked_full	bars/system	1-4	bracket	145	145	145	1.0	1.0
+quartet	val_inked_full	bars/system	1-4	staff	580	580	580	1.0	1.0
+quartet	val_inked_full	bars/system	1-4	system	145	145	145	1.0	1.0
+quartet	val_inked_full	bars/system	1-4	text_bar_number	139	139	139	1.0	1.0
+quartet	val_inked_full	bars/system	1-4	text_composer	3	3	3	1.0	1.0
+quartet	val_inked_full	bars/system	1-4	text_expression	900	908	897	0.987885	0.996667
+quartet	val_inked_full	bars/system	1-4	text_instrument	12	12	12	1.0	1.0
+quartet	val_inked_full	bars/system	1-4	text_lyric	0	0	0		
+quartet	val_inked_full	bars/system	1-4	text_other	10	10	10	1.0	1.0
+quartet	val_inked_full	bars/system	1-4	text_tempo	6	6	6	1.0	1.0
+quartet	val_inked_full	bars/system	1-4	text_title	4	4	4	1.0	1.0
+quartet	val_inked_full	bars/system	5-8	bar	7812	7815	7812	0.999616	1.0
+quartet	val_inked_full	bars/system	5-8	barline	3271	3298	3271	0.991813	1.0
+quartet	val_inked_full	bars/system	5-8	brace	0	0	0		
+quartet	val_inked_full	bars/system	5-8	bracket	338	338	338	1.0	1.0
+quartet	val_inked_full	bars/system	5-8	staff	1352	1352	1352	1.0	1.0
+quartet	val_inked_full	bars/system	5-8	system	338	341	338	0.991202	1.0
+quartet	val_inked_full	bars/system	5-8	text_bar_number	326	326	326	1.0	1.0
+quartet	val_inked_full	bars/system	5-8	text_composer	3	4	3	0.75	1.0
+quartet	val_inked_full	bars/system	5-8	text_expression	2188	2189	2185	0.998173	0.998629
+quartet	val_inked_full	bars/system	5-8	text_instrument	12	12	12	1.0	1.0
+quartet	val_inked_full	bars/system	5-8	text_lyric	0	0	0		
+quartet	val_inked_full	bars/system	5-8	text_other	22	23	22	0.956522	1.0
+quartet	val_inked_full	bars/system	5-8	text_tempo	67	68	67	0.985294	1.0
+quartet	val_inked_full	bars/system	5-8	text_title	6	6	6	1.0	1.0
+quartet	val_inked_full	bars/system	9+	bar	1892	1892	1892	1.0	1.0
+quartet	val_inked_full	bars/system	9+	barline	901	903	901	0.997785	1.0
+quartet	val_inked_full	bars/system	9+	brace	0	0	0		
+quartet	val_inked_full	bars/system	9+	bracket	58	58	58	1.0	1.0
+quartet	val_inked_full	bars/system	9+	staff	232	233	232	0.995708	1.0
+quartet	val_inked_full	bars/system	9+	system	58	60	58	0.966667	1.0
+quartet	val_inked_full	bars/system	9+	text_bar_number	53	53	53	1.0	1.0
+quartet	val_inked_full	bars/system	9+	text_composer	1	1	1	1.0	1.0
+quartet	val_inked_full	bars/system	9+	text_expression	553	556	552	0.992806	0.998192
+quartet	val_inked_full	bars/system	9+	text_instrument	4	4	4	1.0	1.0
+quartet	val_inked_full	bars/system	9+	text_lyric	0	0	0		
+quartet	val_inked_full	bars/system	9+	text_other	5	5	5	1.0	1.0
+quartet	val_inked_full	bars/system	9+	text_tempo	17	16	16	1.0	0.941176
+quartet	val_inked_full	bars/system	9+	text_title	2	2	2	1.0	1.0
+quartet	val_inked_full	px/space	7-<8.5	bar	2448	2448	2448	1.0	1.0
+quartet	val_inked_full	px/space	7-<8.5	barline	988	1001	988	0.987013	1.0
+quartet	val_inked_full	px/space	7-<8.5	brace	0	0	0		
+quartet	val_inked_full	px/space	7-<8.5	bracket	111	111	111	1.0	1.0
+quartet	val_inked_full	px/space	7-<8.5	staff	444	444	444	1.0	1.0
+quartet	val_inked_full	px/space	7-<8.5	system	111	111	111	1.0	1.0
+quartet	val_inked_full	px/space	7-<8.5	text_bar_number	107	107	107	1.0	1.0
+quartet	val_inked_full	px/space	7-<8.5	text_composer	2	2	2	1.0	1.0
+quartet	val_inked_full	px/space	7-<8.5	text_expression	672	673	671	0.997028	0.998512
+quartet	val_inked_full	px/space	7-<8.5	text_instrument	8	8	8	1.0	1.0
+quartet	val_inked_full	px/space	7-<8.5	text_lyric	0	0	0		
+quartet	val_inked_full	px/space	7-<8.5	text_other	9	9	9	1.0	1.0
+quartet	val_inked_full	px/space	7-<8.5	text_tempo	23	24	23	0.958333	1.0
+quartet	val_inked_full	px/space	7-<8.5	text_title	4	4	4	1.0	1.0
+quartet	val_inked_full	px/space	8.5-<10	bar	9308	9311	9308	0.999678	1.0
+quartet	val_inked_full	px/space	8.5-<10	barline	4354	4384	4354	0.993157	1.0
+quartet	val_inked_full	px/space	8.5-<10	brace	0	0	0		
+quartet	val_inked_full	px/space	8.5-<10	bracket	430	430	430	1.0	1.0
+quartet	val_inked_full	px/space	8.5-<10	staff	1720	1721	1720	0.999419	1.0
+quartet	val_inked_full	px/space	8.5-<10	system	430	435	430	0.988506	1.0
+quartet	val_inked_full	px/space	8.5-<10	text_bar_number	411	411	411	1.0	1.0
+quartet	val_inked_full	px/space	8.5-<10	text_composer	5	6	5	0.833333	1.0
+quartet	val_inked_full	px/space	8.5-<10	text_expression	2969	2980	2963	0.994295	0.997979
+quartet	val_inked_full	px/space	8.5-<10	text_instrument	20	20	20	1.0	1.0
+quartet	val_inked_full	px/space	8.5-<10	text_lyric	0	0	0		
+quartet	val_inked_full	px/space	8.5-<10	text_other	28	29	28	0.965517	1.0
+quartet	val_inked_full	px/space	8.5-<10	text_tempo	67	66	66	1.0	0.985075
+quartet	val_inked_full	px/space	8.5-<10	text_title	8	8	8	1.0	1.0
+quartet	val_inked_full	staves/system	1-4	bar	11756	11759	11756	0.999745	1.0
+quartet	val_inked_full	staves/system	1-4	barline	5342	5385	5342	0.992015	1.0
+quartet	val_inked_full	staves/system	1-4	brace	0	0	0		
+quartet	val_inked_full	staves/system	1-4	bracket	541	541	541	1.0	1.0
+quartet	val_inked_full	staves/system	1-4	staff	2164	2165	2164	0.999538	1.0
+quartet	val_inked_full	staves/system	1-4	system	541	546	541	0.990842	1.0
+quartet	val_inked_full	staves/system	1-4	text_bar_number	518	518	518	1.0	1.0
+quartet	val_inked_full	staves/system	1-4	text_composer	7	8	7	0.875	1.0
+quartet	val_inked_full	staves/system	1-4	text_expression	3641	3653	3634	0.994799	0.998077
+quartet	val_inked_full	staves/system	1-4	text_instrument	28	28	28	1.0	1.0
+quartet	val_inked_full	staves/system	1-4	text_lyric	0	0	0		
+quartet	val_inked_full	staves/system	1-4	text_other	37	38	37	0.973684	1.0
+quartet	val_inked_full	staves/system	1-4	text_tempo	90	90	89	0.988889	0.988889
+quartet	val_inked_full	staves/system	1-4	text_title	12	12	12	1.0	1.0
+quartet	val_inked_low	all	all	bar	11756	11756	11755	0.999915	0.999915
+quartet	val_inked_low	all	all	barline	5342	5373	5341	0.994044	0.999813
+quartet	val_inked_low	all	all	brace	0	0	0		
+quartet	val_inked_low	all	all	bracket	541	541	541	1.0	1.0
+quartet	val_inked_low	all	all	staff	2164	2165	2164	0.999538	1.0
+quartet	val_inked_low	all	all	system	541	545	541	0.992661	1.0
+quartet	val_inked_low	all	all	text_bar_number	518	518	518	1.0	1.0
+quartet	val_inked_low	all	all	text_composer	7	7	7	1.0	1.0
+quartet	val_inked_low	all	all	text_expression	3641	3657	3636	0.994258	0.998627
+quartet	val_inked_low	all	all	text_instrument	28	28	28	1.0	1.0
+quartet	val_inked_low	all	all	text_lyric	0	0	0		
+quartet	val_inked_low	all	all	text_other	37	39	37	0.948718	1.0
+quartet	val_inked_low	all	all	text_tempo	90	90	90	1.0	1.0
+quartet	val_inked_low	all	all	text_title	12	12	12	1.0	1.0
+quartet	val_inked_low	bars/system	1-4	bar	2052	2052	2052	1.0	1.0
+quartet	val_inked_low	bars/system	1-4	barline	1170	1176	1170	0.994898	1.0
+quartet	val_inked_low	bars/system	1-4	brace	0	0	0		
+quartet	val_inked_low	bars/system	1-4	bracket	145	145	145	1.0	1.0
+quartet	val_inked_low	bars/system	1-4	staff	580	580	580	1.0	1.0
+quartet	val_inked_low	bars/system	1-4	system	145	145	145	1.0	1.0
+quartet	val_inked_low	bars/system	1-4	text_bar_number	139	139	139	1.0	1.0
+quartet	val_inked_low	bars/system	1-4	text_composer	3	3	3	1.0	1.0
+quartet	val_inked_low	bars/system	1-4	text_expression	900	906	896	0.988962	0.995556
+quartet	val_inked_low	bars/system	1-4	text_instrument	12	12	12	1.0	1.0
+quartet	val_inked_low	bars/system	1-4	text_lyric	0	0	0		
+quartet	val_inked_low	bars/system	1-4	text_other	10	10	10	1.0	1.0
+quartet	val_inked_low	bars/system	1-4	text_tempo	6	6	6	1.0	1.0
+quartet	val_inked_low	bars/system	1-4	text_title	4	4	4	1.0	1.0
+quartet	val_inked_low	bars/system	5-8	bar	7812	7812	7812	1.0	1.0
+quartet	val_inked_low	bars/system	5-8	barline	3271	3295	3271	0.992716	1.0
+quartet	val_inked_low	bars/system	5-8	brace	0	0	0		
+quartet	val_inked_low	bars/system	5-8	bracket	338	338	338	1.0	1.0
+quartet	val_inked_low	bars/system	5-8	staff	1352	1352	1352	1.0	1.0
+quartet	val_inked_low	bars/system	5-8	system	338	340	338	0.994118	1.0
+quartet	val_inked_low	bars/system	5-8	text_bar_number	326	326	326	1.0	1.0
+quartet	val_inked_low	bars/system	5-8	text_composer	3	3	3	1.0	1.0
+quartet	val_inked_low	bars/system	5-8	text_expression	2188	2190	2187	0.99863	0.999543
+quartet	val_inked_low	bars/system	5-8	text_instrument	12	12	12	1.0	1.0
+quartet	val_inked_low	bars/system	5-8	text_lyric	0	0	0		
+quartet	val_inked_low	bars/system	5-8	text_other	22	23	22	0.956522	1.0
+quartet	val_inked_low	bars/system	5-8	text_tempo	67	67	67	1.0	1.0
+quartet	val_inked_low	bars/system	5-8	text_title	6	6	6	1.0	1.0
+quartet	val_inked_low	bars/system	9+	bar	1892	1892	1891	0.999471	0.999471
+quartet	val_inked_low	bars/system	9+	barline	901	902	900	0.997783	0.99889
+quartet	val_inked_low	bars/system	9+	brace	0	0	0		
+quartet	val_inked_low	bars/system	9+	bracket	58	58	58	1.0	1.0
+quartet	val_inked_low	bars/system	9+	staff	232	233	232	0.995708	1.0
+quartet	val_inked_low	bars/system	9+	system	58	60	58	0.966667	1.0
+quartet	val_inked_low	bars/system	9+	text_bar_number	53	53	53	1.0	1.0
+quartet	val_inked_low	bars/system	9+	text_composer	1	1	1	1.0	1.0
+quartet	val_inked_low	bars/system	9+	text_expression	553	561	553	0.98574	1.0
+quartet	val_inked_low	bars/system	9+	text_instrument	4	4	4	1.0	1.0
+quartet	val_inked_low	bars/system	9+	text_lyric	0	0	0		
+quartet	val_inked_low	bars/system	9+	text_other	5	6	5	0.833333	1.0
+quartet	val_inked_low	bars/system	9+	text_tempo	17	17	17	1.0	1.0
+quartet	val_inked_low	bars/system	9+	text_title	2	2	2	1.0	1.0
+quartet	val_inked_low	px/space	7-<8.5	bar	2396	2396	2396	1.0	1.0
+quartet	val_inked_low	px/space	7-<8.5	barline	971	984	971	0.986789	1.0
+quartet	val_inked_low	px/space	7-<8.5	brace	0	0	0		
+quartet	val_inked_low	px/space	7-<8.5	bracket	107	107	107	1.0	1.0
+quartet	val_inked_low	px/space	7-<8.5	staff	428	428	428	1.0	1.0
+quartet	val_inked_low	px/space	7-<8.5	system	107	107	107	1.0	1.0
+quartet	val_inked_low	px/space	7-<8.5	text_bar_number	103	103	103	1.0	1.0
+quartet	val_inked_low	px/space	7-<8.5	text_composer	2	2	2	1.0	1.0
+quartet	val_inked_low	px/space	7-<8.5	text_expression	647	647	647	1.0	1.0
+quartet	val_inked_low	px/space	7-<8.5	text_instrument	8	8	8	1.0	1.0
+quartet	val_inked_low	px/space	7-<8.5	text_lyric	0	0	0		
+quartet	val_inked_low	px/space	7-<8.5	text_other	9	9	9	1.0	1.0
+quartet	val_inked_low	px/space	7-<8.5	text_tempo	23	23	23	1.0	1.0
+quartet	val_inked_low	px/space	7-<8.5	text_title	4	4	4	1.0	1.0
+quartet	val_inked_low	px/space	8.5-<10	bar	9360	9360	9359	0.999893	0.999893
+quartet	val_inked_low	px/space	8.5-<10	barline	4371	4389	4370	0.995671	0.999771
+quartet	val_inked_low	px/space	8.5-<10	brace	0	0	0		
+quartet	val_inked_low	px/space	8.5-<10	bracket	434	434	434	1.0	1.0
+quartet	val_inked_low	px/space	8.5-<10	staff	1736	1737	1736	0.999424	1.0
+quartet	val_inked_low	px/space	8.5-<10	system	434	438	434	0.990868	1.0
+quartet	val_inked_low	px/space	8.5-<10	text_bar_number	415	415	415	1.0	1.0
+quartet	val_inked_low	px/space	8.5-<10	text_composer	5	5	5	1.0	1.0
+quartet	val_inked_low	px/space	8.5-<10	text_expression	2994	3010	2989	0.993023	0.99833
+quartet	val_inked_low	px/space	8.5-<10	text_instrument	20	20	20	1.0	1.0
+quartet	val_inked_low	px/space	8.5-<10	text_lyric	0	0	0		
+quartet	val_inked_low	px/space	8.5-<10	text_other	28	30	28	0.933333	1.0
+quartet	val_inked_low	px/space	8.5-<10	text_tempo	67	67	67	1.0	1.0
+quartet	val_inked_low	px/space	8.5-<10	text_title	8	8	8	1.0	1.0
+quartet	val_inked_low	staves/system	1-4	bar	11756	11756	11755	0.999915	0.999915
+quartet	val_inked_low	staves/system	1-4	barline	5342	5373	5341	0.994044	0.999813
+quartet	val_inked_low	staves/system	1-4	brace	0	0	0		
+quartet	val_inked_low	staves/system	1-4	bracket	541	541	541	1.0	1.0
+quartet	val_inked_low	staves/system	1-4	staff	2164	2165	2164	0.999538	1.0
+quartet	val_inked_low	staves/system	1-4	system	541	545	541	0.992661	1.0
+quartet	val_inked_low	staves/system	1-4	text_bar_number	518	518	518	1.0	1.0
+quartet	val_inked_low	staves/system	1-4	text_composer	7	7	7	1.0	1.0
+quartet	val_inked_low	staves/system	1-4	text_expression	3641	3657	3636	0.994258	0.998627
+quartet	val_inked_low	staves/system	1-4	text_instrument	28	28	28	1.0	1.0
+quartet	val_inked_low	staves/system	1-4	text_lyric	0	0	0		
+quartet	val_inked_low	staves/system	1-4	text_other	37	39	37	0.948718	1.0
+quartet	val_inked_low	staves/system	1-4	text_tempo	90	90	90	1.0	1.0
+quartet	val_inked_low	staves/system	1-4	text_title	12	12	12	1.0	1.0
+quartet	val_scan_low	all	all	bar	11756	11515	11407	0.990621	0.970313
+quartet	val_scan_low	all	all	barline	5342	5216	5157	0.988689	0.965369
+quartet	val_scan_low	all	all	brace	0	0	0		
+quartet	val_scan_low	all	all	bracket	541	535	534	0.998131	0.987061
+quartet	val_scan_low	all	all	staff	2164	2048	2040	0.996094	0.942699
+quartet	val_scan_low	all	all	system	541	522	520	0.996169	0.961183
+quartet	val_scan_low	all	all	text_bar_number	518	493	490	0.993915	0.945946
+quartet	val_scan_low	all	all	text_composer	7	5	5	1.0	0.714286
+quartet	val_scan_low	all	all	text_expression	3641	3592	3544	0.986637	0.973359
+quartet	val_scan_low	all	all	text_instrument	28	28	28	1.0	1.0
+quartet	val_scan_low	all	all	text_lyric	0	0	0		
+quartet	val_scan_low	all	all	text_other	37	38	34	0.894737	0.918919
+quartet	val_scan_low	all	all	text_tempo	90	92	88	0.956522	0.977778
+quartet	val_scan_low	all	all	text_title	12	9	9	1.0	0.75
+quartet	val_scan_low	bars/system	1-4	bar	2052	2049	2033	0.992191	0.990741
+quartet	val_scan_low	bars/system	1-4	barline	1170	1181	1162	0.983912	0.993162
+quartet	val_scan_low	bars/system	1-4	brace	0	0	0		
+quartet	val_scan_low	bars/system	1-4	bracket	145	145	144	0.993103	0.993103
+quartet	val_scan_low	bars/system	1-4	staff	580	552	549	0.994565	0.946552
+quartet	val_scan_low	bars/system	1-4	system	145	137	137	1.0	0.944828
+quartet	val_scan_low	bars/system	1-4	text_bar_number	139	130	130	1.0	0.935252
+quartet	val_scan_low	bars/system	1-4	text_composer	3	2	2	1.0	0.666667
+quartet	val_scan_low	bars/system	1-4	text_expression	900	876	860	0.981735	0.955556
+quartet	val_scan_low	bars/system	1-4	text_instrument	12	12	12	1.0	1.0
+quartet	val_scan_low	bars/system	1-4	text_lyric	0	0	0		
+quartet	val_scan_low	bars/system	1-4	text_other	10	11	10	0.909091	1.0
+quartet	val_scan_low	bars/system	1-4	text_tempo	6	6	6	1.0	1.0
+quartet	val_scan_low	bars/system	1-4	text_title	4	3	3	1.0	0.75
+quartet	val_scan_low	bars/system	5-8	bar	7812	7649	7574	0.990195	0.969534
+quartet	val_scan_low	bars/system	5-8	barline	3271	3156	3121	0.98891	0.954142
+quartet	val_scan_low	bars/system	5-8	brace	0	0	0		
+quartet	val_scan_low	bars/system	5-8	bracket	338	333	333	1.0	0.985207
+quartet	val_scan_low	bars/system	5-8	staff	1352	1282	1279	0.99766	0.946006
+quartet	val_scan_low	bars/system	5-8	system	338	331	330	0.996979	0.976331
+quartet	val_scan_low	bars/system	5-8	text_bar_number	326	315	312	0.990476	0.957055
+quartet	val_scan_low	bars/system	5-8	text_composer	3	3	3	1.0	1.0
+quartet	val_scan_low	bars/system	5-8	text_expression	2188	2163	2140	0.989367	0.978062
+quartet	val_scan_low	bars/system	5-8	text_instrument	12	12	12	1.0	1.0
+quartet	val_scan_low	bars/system	5-8	text_lyric	0	0	0		
+quartet	val_scan_low	bars/system	5-8	text_other	22	21	19	0.904762	0.863636
+quartet	val_scan_low	bars/system	5-8	text_tempo	67	69	65	0.942029	0.970149
+quartet	val_scan_low	bars/system	5-8	text_title	6	6	6	1.0	1.0
+quartet	val_scan_low	bars/system	9+	bar	1892	1817	1800	0.990644	0.951374
+quartet	val_scan_low	bars/system	9+	barline	901	879	874	0.994312	0.970033
+quartet	val_scan_low	bars/system	9+	brace	0	0	0		
+quartet	val_scan_low	bars/system	9+	bracket	58	57	57	1.0	0.982759
+quartet	val_scan_low	bars/system	9+	staff	232	214	212	0.990654	0.913793
+quartet	val_scan_low	bars/system	9+	system	58	54	53	0.981481	0.913793
+quartet	val_scan_low	bars/system	9+	text_bar_number	53	48	48	1.0	0.90566
+quartet	val_scan_low	bars/system	9+	text_composer	1	0	0		0.0
+quartet	val_scan_low	bars/system	9+	text_expression	553	553	544	0.983725	0.983725
+quartet	val_scan_low	bars/system	9+	text_instrument	4	4	4	1.0	1.0
+quartet	val_scan_low	bars/system	9+	text_lyric	0	0	0		
+quartet	val_scan_low	bars/system	9+	text_other	5	6	5	0.833333	1.0
+quartet	val_scan_low	bars/system	9+	text_tempo	17	17	17	1.0	1.0
+quartet	val_scan_low	bars/system	9+	text_title	2	0	0		0.0
+quartet	val_scan_low	px/space	7-<8.5	bar	2276	2276	2276	1.0	1.0
+quartet	val_scan_low	px/space	7-<8.5	barline	991	999	991	0.991992	1.0
+quartet	val_scan_low	px/space	7-<8.5	brace	0	0	0		
+quartet	val_scan_low	px/space	7-<8.5	bracket	99	99	99	1.0	1.0
+quartet	val_scan_low	px/space	7-<8.5	staff	396	396	396	1.0	1.0
+quartet	val_scan_low	px/space	7-<8.5	system	99	99	99	1.0	1.0
+quartet	val_scan_low	px/space	7-<8.5	text_bar_number	96	96	96	1.0	1.0
+quartet	val_scan_low	px/space	7-<8.5	text_composer	2	2	2	1.0	1.0
+quartet	val_scan_low	px/space	7-<8.5	text_expression	717	717	716	0.998605	0.998605
+quartet	val_scan_low	px/space	7-<8.5	text_instrument	8	8	8	1.0	1.0
+quartet	val_scan_low	px/space	7-<8.5	text_lyric	0	0	0		
+quartet	val_scan_low	px/space	7-<8.5	text_other	4	4	4	1.0	1.0
+quartet	val_scan_low	px/space	7-<8.5	text_tempo	22	24	22	0.916667	1.0
+quartet	val_scan_low	px/space	7-<8.5	text_title	4	4	4	1.0	1.0
+quartet	val_scan_low	px/space	8.5-<10	bar	4972	4973	4972	0.999799	1.0
+quartet	val_scan_low	px/space	8.5-<10	barline	2120	2139	2120	0.991117	1.0
+quartet	val_scan_low	px/space	8.5-<10	brace	0	0	0		
+quartet	val_scan_low	px/space	8.5-<10	bracket	219	219	219	1.0	1.0
+quartet	val_scan_low	px/space	8.5-<10	staff	876	877	876	0.99886	1.0
+quartet	val_scan_low	px/space	8.5-<10	system	219	221	219	0.99095	1.0
+quartet	val_scan_low	px/space	8.5-<10	text_bar_number	211	211	211	1.0	1.0
+quartet	val_scan_low	px/space	8.5-<10	text_composer	2	2	2	1.0	1.0
+quartet	val_scan_low	px/space	8.5-<10	text_expression	1668	1675	1667	0.995224	0.9994
+quartet	val_scan_low	px/space	8.5-<10	text_instrument	8	8	8	1.0	1.0
+quartet	val_scan_low	px/space	8.5-<10	text_lyric	0	0	0		
+quartet	val_scan_low	px/space	8.5-<10	text_other	19	17	17	1.0	0.894737
+quartet	val_scan_low	px/space	8.5-<10	text_tempo	43	43	43	1.0	1.0
+quartet	val_scan_low	px/space	8.5-<10	text_title	4	4	4	1.0	1.0
+quartet	val_scan_low	px/space	<7	bar	4508	4266	4159	0.974918	0.922582
+quartet	val_scan_low	px/space	<7	barline	2231	2078	2046	0.984601	0.917078
+quartet	val_scan_low	px/space	<7	brace	0	0	0		
+quartet	val_scan_low	px/space	<7	bracket	223	217	216	0.995392	0.96861
+quartet	val_scan_low	px/space	<7	staff	892	775	768	0.990968	0.860987
+quartet	val_scan_low	px/space	<7	system	223	202	202	1.0	0.90583
+quartet	val_scan_low	px/space	<7	text_bar_number	211	186	183	0.983871	0.867299
+quartet	val_scan_low	px/space	<7	text_composer	3	1	1	1.0	0.333333
+quartet	val_scan_low	px/space	<7	text_expression	1256	1200	1161	0.9675	0.924363
+quartet	val_scan_low	px/space	<7	text_instrument	12	12	12	1.0	1.0
+quartet	val_scan_low	px/space	<7	text_lyric	0	0	0		
+quartet	val_scan_low	px/space	<7	text_other	14	17	13	0.764706	0.928571
+quartet	val_scan_low	px/space	<7	text_tempo	25	25	23	0.92	0.92
+quartet	val_scan_low	px/space	<7	text_title	4	1	1	1.0	0.25
+quartet	val_scan_low	staves/system	1-4	bar	11756	11515	11407	0.990621	0.970313
+quartet	val_scan_low	staves/system	1-4	barline	5342	5216	5157	0.988689	0.965369
+quartet	val_scan_low	staves/system	1-4	brace	0	0	0		
+quartet	val_scan_low	staves/system	1-4	bracket	541	535	534	0.998131	0.987061
+quartet	val_scan_low	staves/system	1-4	staff	2164	2048	2040	0.996094	0.942699
+quartet	val_scan_low	staves/system	1-4	system	541	522	520	0.996169	0.961183
+quartet	val_scan_low	staves/system	1-4	text_bar_number	518	493	490	0.993915	0.945946
+quartet	val_scan_low	staves/system	1-4	text_composer	7	5	5	1.0	0.714286
+quartet	val_scan_low	staves/system	1-4	text_expression	3641	3592	3544	0.986637	0.973359
+quartet	val_scan_low	staves/system	1-4	text_instrument	28	28	28	1.0	1.0
+quartet	val_scan_low	staves/system	1-4	text_lyric	0	0	0		
+quartet	val_scan_low	staves/system	1-4	text_other	37	38	34	0.894737	0.918919
+quartet	val_scan_low	staves/system	1-4	text_tempo	90	92	88	0.956522	0.977778
+quartet	val_scan_low	staves/system	1-4	text_title	12	9	9	1.0	0.75
+song	val	all	all	bar	3787	3789	3787	0.999472	1.0
+song	val	all	all	barline	2807	2819	2807	0.995743	1.0
+song	val	all	all	brace	241	241	241	1.0	1.0
+song	val	all	all	bracket	8	8	8	1.0	1.0
+song	val	all	all	staff	757	757	757	1.0	1.0
+song	val	all	all	system	245	249	245	0.983936	1.0
+song	val	all	all	text_bar_number	210	212	210	0.990566	1.0
+song	val	all	all	text_composer	6	6	6	1.0	1.0
+song	val	all	all	text_expression	646	658	644	0.978723	0.996904
+song	val	all	all	text_instrument	151	154	151	0.980519	1.0
+song	val	all	all	text_lyric	4148	4164	4125	0.990634	0.994455
+song	val	all	all	text_other	62	65	62	0.953846	1.0
+song	val	all	all	text_tempo	63	66	58	0.878788	0.920635
+song	val	all	all	text_title	69	70	69	0.985714	1.0
+song	val	bars/system	1-4	bar	988	989	988	0.998989	1.0
+song	val	bars/system	1-4	barline	789	798	789	0.988722	1.0
+song	val	bars/system	1-4	brace	94	94	94	1.0	1.0
+song	val	bars/system	1-4	bracket	4	4	4	1.0	1.0
+song	val	bars/system	1-4	staff	301	301	301	1.0	1.0
+song	val	bars/system	1-4	system	98	101	98	0.970297	1.0
+song	val	bars/system	1-4	text_bar_number	88	88	88	1.0	1.0
+song	val	bars/system	1-4	text_composer	2	2	2	1.0	1.0
+song	val	bars/system	1-4	text_expression	232	238	232	0.97479	1.0
+song	val	bars/system	1-4	text_instrument	82	85	82	0.964706	1.0
+song	val	bars/system	1-4	text_lyric	1322	1330	1306	0.981955	0.987897
+song	val	bars/system	1-4	text_other	40	40	40	1.0	1.0
+song	val	bars/system	1-4	text_tempo	23	20	18	0.9	0.782609
+song	val	bars/system	1-4	text_title	20	20	20	1.0	1.0
+song	val	bars/system	5-8	bar	1941	1942	1941	0.999485	1.0
+song	val	bars/system	5-8	barline	1408	1411	1408	0.997874	1.0
+song	val	bars/system	5-8	brace	115	115	115	1.0	1.0
+song	val	bars/system	5-8	bracket	4	4	4	1.0	1.0
+song	val	bars/system	5-8	staff	360	360	360	1.0	1.0
+song	val	bars/system	5-8	system	115	116	115	0.991379	1.0
+song	val	bars/system	5-8	text_bar_number	97	99	97	0.979798	1.0
+song	val	bars/system	5-8	text_composer	4	4	4	1.0	1.0
+song	val	bars/system	5-8	text_expression	270	273	270	0.989011	1.0
+song	val	bars/system	5-8	text_instrument	57	57	57	1.0	1.0
+song	val	bars/system	5-8	text_lyric	2172	2179	2169	0.995411	0.998619
+song	val	bars/system	5-8	text_other	20	23	20	0.869565	1.0
+song	val	bars/system	5-8	text_tempo	24	26	24	0.923077	1.0
+song	val	bars/system	5-8	text_title	35	36	35	0.972222	1.0
+song	val	bars/system	9+	bar	858	858	858	1.0	1.0
+song	val	bars/system	9+	barline	610	610	610	1.0	1.0
+song	val	bars/system	9+	brace	32	32	32	1.0	1.0
+song	val	bars/system	9+	bracket	0	0	0		
+song	val	bars/system	9+	staff	96	96	96	1.0	1.0
+song	val	bars/system	9+	system	32	32	32	1.0	1.0
+song	val	bars/system	9+	text_bar_number	25	25	25	1.0	1.0
+song	val	bars/system	9+	text_composer	0	0	0		
+song	val	bars/system	9+	text_expression	144	147	142	0.965986	0.986111
+song	val	bars/system	9+	text_instrument	12	12	12	1.0	1.0
+song	val	bars/system	9+	text_lyric	654	655	650	0.992366	0.993884
+song	val	bars/system	9+	text_other	2	2	2	1.0	1.0
+song	val	bars/system	9+	text_tempo	16	20	16	0.8	1.0
+song	val	bars/system	9+	text_title	14	14	14	1.0	1.0
+song	val	px/space	7-<8.5	bar	710	710	710	1.0	1.0
+song	val	px/space	7-<8.5	barline	533	533	533	1.0	1.0
+song	val	px/space	7-<8.5	brace	44	44	44	1.0	1.0
+song	val	px/space	7-<8.5	bracket	2	2	2	1.0	1.0
+song	val	px/space	7-<8.5	staff	140	140	140	1.0	1.0
+song	val	px/space	7-<8.5	system	46	49	46	0.938776	1.0
+song	val	px/space	7-<8.5	text_bar_number	40	41	40	0.97561	1.0
+song	val	px/space	7-<8.5	text_composer	2	2	2	1.0	1.0
+song	val	px/space	7-<8.5	text_expression	171	175	170	0.971429	0.994152
+song	val	px/space	7-<8.5	text_instrument	41	44	41	0.931818	1.0
+song	val	px/space	7-<8.5	text_lyric	910	920	904	0.982609	0.993407
+song	val	px/space	7-<8.5	text_other	11	11	11	1.0	1.0
+song	val	px/space	7-<8.5	text_tempo	17	17	17	1.0	1.0
+song	val	px/space	7-<8.5	text_title	12	12	12	1.0	1.0
+song	val	px/space	8.5-<10	bar	3077	3079	3077	0.99935	1.0
+song	val	px/space	8.5-<10	barline	2274	2286	2274	0.994751	1.0
+song	val	px/space	8.5-<10	brace	197	197	197	1.0	1.0
+song	val	px/space	8.5-<10	bracket	6	6	6	1.0	1.0
+song	val	px/space	8.5-<10	staff	617	617	617	1.0	1.0
+song	val	px/space	8.5-<10	system	199	200	199	0.995	1.0
+song	val	px/space	8.5-<10	text_bar_number	170	171	170	0.994152	1.0
+song	val	px/space	8.5-<10	text_composer	4	4	4	1.0	1.0
+song	val	px/space	8.5-<10	text_expression	475	483	474	0.981366	0.997895
+song	val	px/space	8.5-<10	text_instrument	110	110	110	1.0	1.0
+song	val	px/space	8.5-<10	text_lyric	3238	3244	3221	0.99291	0.99475
+song	val	px/space	8.5-<10	text_other	51	54	51	0.944444	1.0
+song	val	px/space	8.5-<10	text_tempo	46	49	41	0.836735	0.891304
+song	val	px/space	8.5-<10	text_title	57	58	57	0.982759	1.0
+song	val	staves/system	1-4	bar	3649	3651	3649	0.999452	1.0
+song	val	staves/system	1-4	barline	2724	2734	2724	0.996342	1.0
+song	val	staves/system	1-4	brace	237	237	237	1.0	1.0
+song	val	staves/system	1-4	bracket	4	4	4	1.0	1.0
+song	val	staves/system	1-4	staff	733	733	733	1.0	1.0
+song	val	staves/system	1-4	system	241	245	241	0.983673	1.0
+song	val	staves/system	1-4	text_bar_number	207	209	207	0.990431	1.0
+song	val	staves/system	1-4	text_composer	6	6	6	1.0	1.0
+song	val	staves/system	1-4	text_expression	635	647	633	0.978362	0.99685
+song	val	staves/system	1-4	text_instrument	146	149	146	0.979866	1.0
+song	val	staves/system	1-4	text_lyric	4015	4029	3992	0.990817	0.994271
+song	val	staves/system	1-4	text_other	61	64	61	0.953125	1.0
+song	val	staves/system	1-4	text_tempo	61	64	56	0.875	0.918033
+song	val	staves/system	1-4	text_title	67	67	67	1.0	1.0
+song	val	staves/system	5-12	bar	138	138	138	1.0	1.0
+song	val	staves/system	5-12	barline	83	85	83	0.976471	1.0
+song	val	staves/system	5-12	brace	4	4	4	1.0	1.0
+song	val	staves/system	5-12	bracket	4	4	4	1.0	1.0
+song	val	staves/system	5-12	staff	24	24	24	1.0	1.0
+song	val	staves/system	5-12	system	4	4	4	1.0	1.0
+song	val	staves/system	5-12	text_bar_number	3	3	3	1.0	1.0
+song	val	staves/system	5-12	text_composer	0	0	0		
+song	val	staves/system	5-12	text_expression	11	11	11	1.0	1.0
+song	val	staves/system	5-12	text_instrument	5	5	5	1.0	1.0
+song	val	staves/system	5-12	text_lyric	133	135	133	0.985185	1.0
+song	val	staves/system	5-12	text_other	1	1	1	1.0	1.0
+song	val	staves/system	5-12	text_tempo	2	2	2	1.0	1.0
+song	val	staves/system	5-12	text_title	2	3	2	0.666667	1.0
+song	val_inked_full	all	all	bar	3787	3789	3786	0.999208	0.999736
+song	val_inked_full	all	all	barline	2807	2830	2807	0.991873	1.0
+song	val_inked_full	all	all	brace	241	241	241	1.0	1.0
+song	val_inked_full	all	all	bracket	8	8	8	1.0	1.0
+song	val_inked_full	all	all	staff	757	757	757	1.0	1.0
+song	val_inked_full	all	all	system	245	249	245	0.983936	1.0
+song	val_inked_full	all	all	text_bar_number	210	210	210	1.0	1.0
+song	val_inked_full	all	all	text_composer	6	6	6	1.0	1.0
+song	val_inked_full	all	all	text_expression	646	665	645	0.969925	0.998452
+song	val_inked_full	all	all	text_instrument	151	149	148	0.993289	0.980132
+song	val_inked_full	all	all	text_lyric	4148	4164	4120	0.989433	0.99325
+song	val_inked_full	all	all	text_other	62	63	61	0.968254	0.983871
+song	val_inked_full	all	all	text_tempo	63	64	58	0.90625	0.920635
+song	val_inked_full	all	all	text_title	69	71	69	0.971831	1.0
+song	val_inked_full	bars/system	1-4	bar	988	990	987	0.99697	0.998988
+song	val_inked_full	bars/system	1-4	barline	789	799	789	0.987484	1.0
+song	val_inked_full	bars/system	1-4	brace	94	94	94	1.0	1.0
+song	val_inked_full	bars/system	1-4	bracket	4	4	4	1.0	1.0
+song	val_inked_full	bars/system	1-4	staff	301	301	301	1.0	1.0
+song	val_inked_full	bars/system	1-4	system	98	101	98	0.970297	1.0
+song	val_inked_full	bars/system	1-4	text_bar_number	88	88	88	1.0	1.0
+song	val_inked_full	bars/system	1-4	text_composer	2	2	2	1.0	1.0
+song	val_inked_full	bars/system	1-4	text_expression	232	241	232	0.962656	1.0
+song	val_inked_full	bars/system	1-4	text_instrument	82	80	79	0.9875	0.963415
+song	val_inked_full	bars/system	1-4	text_lyric	1322	1330	1304	0.980451	0.986384
+song	val_inked_full	bars/system	1-4	text_other	40	39	39	1.0	0.975
+song	val_inked_full	bars/system	1-4	text_tempo	23	19	18	0.947368	0.782609
+song	val_inked_full	bars/system	1-4	text_title	20	22	20	0.909091	1.0
+song	val_inked_full	bars/system	5-8	bar	1941	1941	1941	1.0	1.0
+song	val_inked_full	bars/system	5-8	barline	1408	1419	1408	0.992248	1.0
+song	val_inked_full	bars/system	5-8	brace	115	115	115	1.0	1.0
+song	val_inked_full	bars/system	5-8	bracket	4	4	4	1.0	1.0
+song	val_inked_full	bars/system	5-8	staff	360	360	360	1.0	1.0
+song	val_inked_full	bars/system	5-8	system	115	116	115	0.991379	1.0
+song	val_inked_full	bars/system	5-8	text_bar_number	97	97	97	1.0	1.0
+song	val_inked_full	bars/system	5-8	text_composer	4	4	4	1.0	1.0
+song	val_inked_full	bars/system	5-8	text_expression	270	274	270	0.985401	1.0
+song	val_inked_full	bars/system	5-8	text_instrument	57	57	57	1.0	1.0
+song	val_inked_full	bars/system	5-8	text_lyric	2172	2177	2167	0.995407	0.997698
+song	val_inked_full	bars/system	5-8	text_other	20	21	20	0.952381	1.0
+song	val_inked_full	bars/system	5-8	text_tempo	24	26	24	0.923077	1.0
+song	val_inked_full	bars/system	5-8	text_title	35	35	35	1.0	1.0
+song	val_inked_full	bars/system	9+	bar	858	858	858	1.0	1.0
+song	val_inked_full	bars/system	9+	barline	610	612	610	0.996732	1.0
+song	val_inked_full	bars/system	9+	brace	32	32	32	1.0	1.0
+song	val_inked_full	bars/system	9+	bracket	0	0	0		
+song	val_inked_full	bars/system	9+	staff	96	96	96	1.0	1.0
+song	val_inked_full	bars/system	9+	system	32	32	32	1.0	1.0
+song	val_inked_full	bars/system	9+	text_bar_number	25	25	25	1.0	1.0
+song	val_inked_full	bars/system	9+	text_composer	0	0	0		
+song	val_inked_full	bars/system	9+	text_expression	144	150	143	0.953333	0.993056
+song	val_inked_full	bars/system	9+	text_instrument	12	12	12	1.0	1.0
+song	val_inked_full	bars/system	9+	text_lyric	654	657	649	0.987823	0.992355
+song	val_inked_full	bars/system	9+	text_other	2	3	2	0.666667	1.0
+song	val_inked_full	bars/system	9+	text_tempo	16	19	16	0.842105	1.0
+song	val_inked_full	bars/system	9+	text_title	14	14	14	1.0	1.0
+song	val_inked_full	px/space	7-<8.5	bar	698	699	698	0.998569	1.0
+song	val_inked_full	px/space	7-<8.5	barline	525	531	525	0.988701	1.0
+song	val_inked_full	px/space	7-<8.5	brace	44	44	44	1.0	1.0
+song	val_inked_full	px/space	7-<8.5	bracket	2	2	2	1.0	1.0
+song	val_inked_full	px/space	7-<8.5	staff	140	140	140	1.0	1.0
+song	val_inked_full	px/space	7-<8.5	system	46	49	46	0.938776	1.0
+song	val_inked_full	px/space	7-<8.5	text_bar_number	40	40	40	1.0	1.0
+song	val_inked_full	px/space	7-<8.5	text_composer	2	2	2	1.0	1.0
+song	val_inked_full	px/space	7-<8.5	text_expression	189	195	188	0.964103	0.994709
+song	val_inked_full	px/space	7-<8.5	text_instrument	41	40	39	0.975	0.95122
+song	val_inked_full	px/space	7-<8.5	text_lyric	893	901	884	0.981132	0.989922
+song	val_inked_full	px/space	7-<8.5	text_other	10	9	9	1.0	0.9
+song	val_inked_full	px/space	7-<8.5	text_tempo	19	19	18	0.947368	0.947368
+song	val_inked_full	px/space	7-<8.5	text_title	12	12	12	1.0	1.0
+song	val_inked_full	px/space	8.5-<10	bar	3089	3090	3088	0.999353	0.999676
+song	val_inked_full	px/space	8.5-<10	barline	2282	2299	2282	0.992605	1.0
+song	val_inked_full	px/space	8.5-<10	brace	197	197	197	1.0	1.0
+song	val_inked_full	px/space	8.5-<10	bracket	6	6	6	1.0	1.0
+song	val_inked_full	px/space	8.5-<10	staff	617	617	617	1.0	1.0
+song	val_inked_full	px/space	8.5-<10	system	199	200	199	0.995	1.0
+song	val_inked_full	px/space	8.5-<10	text_bar_number	170	170	170	1.0	1.0
+song	val_inked_full	px/space	8.5-<10	text_composer	4	4	4	1.0	1.0
+song	val_inked_full	px/space	8.5-<10	text_expression	457	470	457	0.97234	1.0
+song	val_inked_full	px/space	8.5-<10	text_instrument	110	109	109	1.0	0.990909
+song	val_inked_full	px/space	8.5-<10	text_lyric	3255	3263	3236	0.991725	0.994163
+song	val_inked_full	px/space	8.5-<10	text_other	52	54	52	0.962963	1.0
+song	val_inked_full	px/space	8.5-<10	text_tempo	44	45	40	0.888889	0.909091
+song	val_inked_full	px/space	8.5-<10	text_title	57	59	57	0.966102	1.0
+song	val_inked_full	staves/system	1-4	bar	3649	3651	3648	0.999178	0.999726
+song	val_inked_full	staves/system	1-4	barline	2724	2745	2724	0.99235	1.0
+song	val_inked_full	staves/system	1-4	brace	237	237	237	1.0	1.0
+song	val_inked_full	staves/system	1-4	bracket	4	4	4	1.0	1.0
+song	val_inked_full	staves/system	1-4	staff	733	733	733	1.0	1.0
+song	val_inked_full	staves/system	1-4	system	241	245	241	0.983673	1.0
+song	val_inked_full	staves/system	1-4	text_bar_number	207	207	207	1.0	1.0
+song	val_inked_full	staves/system	1-4	text_composer	6	6	6	1.0	1.0
+song	val_inked_full	staves/system	1-4	text_expression	635	654	634	0.969419	0.998425
+song	val_inked_full	staves/system	1-4	text_instrument	146	144	143	0.993056	0.979452
+song	val_inked_full	staves/system	1-4	text_lyric	4015	4031	3987	0.989085	0.993026
+song	val_inked_full	staves/system	1-4	text_other	61	62	60	0.967742	0.983607
+song	val_inked_full	staves/system	1-4	text_tempo	61	62	56	0.903226	0.918033
+song	val_inked_full	staves/system	1-4	text_title	67	69	67	0.971014	1.0
+song	val_inked_full	staves/system	5-12	bar	138	138	138	1.0	1.0
+song	val_inked_full	staves/system	5-12	barline	83	85	83	0.976471	1.0
+song	val_inked_full	staves/system	5-12	brace	4	4	4	1.0	1.0
+song	val_inked_full	staves/system	5-12	bracket	4	4	4	1.0	1.0
+song	val_inked_full	staves/system	5-12	staff	24	24	24	1.0	1.0
+song	val_inked_full	staves/system	5-12	system	4	4	4	1.0	1.0
+song	val_inked_full	staves/system	5-12	text_bar_number	3	3	3	1.0	1.0
+song	val_inked_full	staves/system	5-12	text_composer	0	0	0		
+song	val_inked_full	staves/system	5-12	text_expression	11	11	11	1.0	1.0
+song	val_inked_full	staves/system	5-12	text_instrument	5	5	5	1.0	1.0
+song	val_inked_full	staves/system	5-12	text_lyric	133	133	133	1.0	1.0
+song	val_inked_full	staves/system	5-12	text_other	1	1	1	1.0	1.0
+song	val_inked_full	staves/system	5-12	text_tempo	2	2	2	1.0	1.0
+song	val_inked_full	staves/system	5-12	text_title	2	2	2	1.0	1.0
+song	val_inked_low	all	all	bar	3787	3788	3787	0.999736	1.0
+song	val_inked_low	all	all	barline	2807	2826	2807	0.993277	1.0
+song	val_inked_low	all	all	brace	241	241	241	1.0	1.0
+song	val_inked_low	all	all	bracket	8	8	8	1.0	1.0
+song	val_inked_low	all	all	staff	757	757	757	1.0	1.0
+song	val_inked_low	all	all	system	245	249	245	0.983936	1.0
+song	val_inked_low	all	all	text_bar_number	210	211	210	0.995261	1.0
+song	val_inked_low	all	all	text_composer	6	6	6	1.0	1.0
+song	val_inked_low	all	all	text_expression	646	661	643	0.972769	0.995356
+song	val_inked_low	all	all	text_instrument	151	148	147	0.993243	0.97351
+song	val_inked_low	all	all	text_lyric	4148	4162	4122	0.990389	0.993732
+song	val_inked_low	all	all	text_other	62	63	62	0.984127	1.0
+song	val_inked_low	all	all	text_tempo	63	63	57	0.904762	0.904762
+song	val_inked_low	all	all	text_title	69	70	69	0.985714	1.0
+song	val_inked_low	bars/system	1-4	bar	988	989	988	0.998989	1.0
+song	val_inked_low	bars/system	1-4	barline	789	802	789	0.983791	1.0
+song	val_inked_low	bars/system	1-4	brace	94	94	94	1.0	1.0
+song	val_inked_low	bars/system	1-4	bracket	4	4	4	1.0	1.0
+song	val_inked_low	bars/system	1-4	staff	301	301	301	1.0	1.0
+song	val_inked_low	bars/system	1-4	system	98	101	98	0.970297	1.0
+song	val_inked_low	bars/system	1-4	text_bar_number	88	88	88	1.0	1.0
+song	val_inked_low	bars/system	1-4	text_composer	2	2	2	1.0	1.0
+song	val_inked_low	bars/system	1-4	text_expression	232	238	231	0.970588	0.99569
+song	val_inked_low	bars/system	1-4	text_instrument	82	79	78	0.987342	0.95122
+song	val_inked_low	bars/system	1-4	text_lyric	1322	1330	1306	0.981955	0.987897
+song	val_inked_low	bars/system	1-4	text_other	40	40	40	1.0	1.0
+song	val_inked_low	bars/system	1-4	text_tempo	23	17	17	1.0	0.73913
+song	val_inked_low	bars/system	1-4	text_title	20	21	20	0.952381	1.0
+song	val_inked_low	bars/system	5-8	bar	1941	1941	1941	1.0	1.0
+song	val_inked_low	bars/system	5-8	barline	1408	1414	1408	0.995757	1.0
+song	val_inked_low	bars/system	5-8	brace	115	115	115	1.0	1.0
+song	val_inked_low	bars/system	5-8	bracket	4	4	4	1.0	1.0
+song	val_inked_low	bars/system	5-8	staff	360	360	360	1.0	1.0
+song	val_inked_low	bars/system	5-8	system	115	116	115	0.991379	1.0
+song	val_inked_low	bars/system	5-8	text_bar_number	97	98	97	0.989796	1.0
+song	val_inked_low	bars/system	5-8	text_composer	4	4	4	1.0	1.0
+song	val_inked_low	bars/system	5-8	text_expression	270	273	269	0.985348	0.996296
+song	val_inked_low	bars/system	5-8	text_instrument	57	57	57	1.0	1.0
+song	val_inked_low	bars/system	5-8	text_lyric	2172	2174	2168	0.99724	0.998158
+song	val_inked_low	bars/system	5-8	text_other	20	21	20	0.952381	1.0
+song	val_inked_low	bars/system	5-8	text_tempo	24	28	24	0.857143	1.0
+song	val_inked_low	bars/system	5-8	text_title	35	35	35	1.0	1.0
+song	val_inked_low	bars/system	9+	bar	858	858	858	1.0	1.0
+song	val_inked_low	bars/system	9+	barline	610	610	610	1.0	1.0
+song	val_inked_low	bars/system	9+	brace	32	32	32	1.0	1.0
+song	val_inked_low	bars/system	9+	bracket	0	0	0		
+song	val_inked_low	bars/system	9+	staff	96	96	96	1.0	1.0
+song	val_inked_low	bars/system	9+	system	32	32	32	1.0	1.0
+song	val_inked_low	bars/system	9+	text_bar_number	25	25	25	1.0	1.0
+song	val_inked_low	bars/system	9+	text_composer	0	0	0		
+song	val_inked_low	bars/system	9+	text_expression	144	150	143	0.953333	0.993056
+song	val_inked_low	bars/system	9+	text_instrument	12	12	12	1.0	1.0
+song	val_inked_low	bars/system	9+	text_lyric	654	658	648	0.984802	0.990826
+song	val_inked_low	bars/system	9+	text_other	2	2	2	1.0	1.0
+song	val_inked_low	bars/system	9+	text_tempo	16	18	16	0.888889	1.0
+song	val_inked_low	bars/system	9+	text_title	14	14	14	1.0	1.0
+song	val_inked_low	px/space	7-<8.5	bar	698	698	698	1.0	1.0
+song	val_inked_low	px/space	7-<8.5	barline	525	526	525	0.998099	1.0
+song	val_inked_low	px/space	7-<8.5	brace	44	44	44	1.0	1.0
+song	val_inked_low	px/space	7-<8.5	bracket	2	2	2	1.0	1.0
+song	val_inked_low	px/space	7-<8.5	staff	140	140	140	1.0	1.0
+song	val_inked_low	px/space	7-<8.5	system	46	49	46	0.938776	1.0
+song	val_inked_low	px/space	7-<8.5	text_bar_number	40	40	40	1.0	1.0
+song	val_inked_low	px/space	7-<8.5	text_composer	2	2	2	1.0	1.0
+song	val_inked_low	px/space	7-<8.5	text_expression	189	193	187	0.968912	0.989418
+song	val_inked_low	px/space	7-<8.5	text_instrument	41	39	38	0.974359	0.926829
+song	val_inked_low	px/space	7-<8.5	text_lyric	893	904	885	0.978982	0.991041
+song	val_inked_low	px/space	7-<8.5	text_other	10	10	10	1.0	1.0
+song	val_inked_low	px/space	7-<8.5	text_tempo	19	19	18	0.947368	0.947368
+song	val_inked_low	px/space	7-<8.5	text_title	12	12	12	1.0	1.0
+song	val_inked_low	px/space	8.5-<10	bar	3089	3090	3089	0.999676	1.0
+song	val_inked_low	px/space	8.5-<10	barline	2282	2300	2282	0.992174	1.0
+song	val_inked_low	px/space	8.5-<10	brace	197	197	197	1.0	1.0
+song	val_inked_low	px/space	8.5-<10	bracket	6	6	6	1.0	1.0
+song	val_inked_low	px/space	8.5-<10	staff	617	617	617	1.0	1.0
+song	val_inked_low	px/space	8.5-<10	system	199	200	199	0.995	1.0
+song	val_inked_low	px/space	8.5-<10	text_bar_number	170	171	170	0.994152	1.0
+song	val_inked_low	px/space	8.5-<10	text_composer	4	4	4	1.0	1.0
+song	val_inked_low	px/space	8.5-<10	text_expression	457	468	456	0.974359	0.997812
+song	val_inked_low	px/space	8.5-<10	text_instrument	110	109	109	1.0	0.990909
+song	val_inked_low	px/space	8.5-<10	text_lyric	3255	3258	3237	0.993554	0.99447
+song	val_inked_low	px/space	8.5-<10	text_other	52	53	52	0.981132	1.0
+song	val_inked_low	px/space	8.5-<10	text_tempo	44	44	39	0.886364	0.886364
+song	val_inked_low	px/space	8.5-<10	text_title	57	58	57	0.982759	1.0
+song	val_inked_low	staves/system	1-4	bar	3649	3650	3649	0.999726	1.0
+song	val_inked_low	staves/system	1-4	barline	2724	2741	2724	0.993798	1.0
+song	val_inked_low	staves/system	1-4	brace	237	237	237	1.0	1.0
+song	val_inked_low	staves/system	1-4	bracket	4	4	4	1.0	1.0
+song	val_inked_low	staves/system	1-4	staff	733	733	733	1.0	1.0
+song	val_inked_low	staves/system	1-4	system	241	245	241	0.983673	1.0
+song	val_inked_low	staves/system	1-4	text_bar_number	207	208	207	0.995192	1.0
+song	val_inked_low	staves/system	1-4	text_composer	6	6	6	1.0	1.0
+song	val_inked_low	staves/system	1-4	text_expression	635	650	632	0.972308	0.995276
+song	val_inked_low	staves/system	1-4	text_instrument	146	143	142	0.993007	0.972603
+song	val_inked_low	staves/system	1-4	text_lyric	4015	4028	3989	0.990318	0.993524
+song	val_inked_low	staves/system	1-4	text_other	61	62	61	0.983871	1.0
+song	val_inked_low	staves/system	1-4	text_tempo	61	59	55	0.932203	0.901639
+song	val_inked_low	staves/system	1-4	text_title	67	68	67	0.985294	1.0
+song	val_inked_low	staves/system	5-12	bar	138	138	138	1.0	1.0
+song	val_inked_low	staves/system	5-12	barline	83	85	83	0.976471	1.0
+song	val_inked_low	staves/system	5-12	brace	4	4	4	1.0	1.0
+song	val_inked_low	staves/system	5-12	bracket	4	4	4	1.0	1.0
+song	val_inked_low	staves/system	5-12	staff	24	24	24	1.0	1.0
+song	val_inked_low	staves/system	5-12	system	4	4	4	1.0	1.0
+song	val_inked_low	staves/system	5-12	text_bar_number	3	3	3	1.0	1.0
+song	val_inked_low	staves/system	5-12	text_composer	0	0	0		
+song	val_inked_low	staves/system	5-12	text_expression	11	11	11	1.0	1.0
+song	val_inked_low	staves/system	5-12	text_instrument	5	5	5	1.0	1.0
+song	val_inked_low	staves/system	5-12	text_lyric	133	134	133	0.992537	1.0
+song	val_inked_low	staves/system	5-12	text_other	1	1	1	1.0	1.0
+song	val_inked_low	staves/system	5-12	text_tempo	2	4	2	0.5	1.0
+song	val_inked_low	staves/system	5-12	text_title	2	2	2	1.0	1.0
+song	val_scan_low	all	all	bar	3787	3782	3773	0.99762	0.996303
+song	val_scan_low	all	all	barline	2807	2811	2796	0.994664	0.996081
+song	val_scan_low	all	all	brace	241	243	238	0.979424	0.987552
+song	val_scan_low	all	all	bracket	8	8	8	1.0	1.0
+song	val_scan_low	all	all	staff	757	740	734	0.991892	0.969617
+song	val_scan_low	all	all	system	245	242	240	0.991736	0.979592
+song	val_scan_low	all	all	text_bar_number	210	204	202	0.990196	0.961905
+song	val_scan_low	all	all	text_composer	6	4	4	1.0	0.666667
+song	val_scan_low	all	all	text_expression	646	640	615	0.960938	0.952012
+song	val_scan_low	all	all	text_instrument	151	148	145	0.97973	0.960265
+song	val_scan_low	all	all	text_lyric	4148	4256	4037	0.948543	0.97324
+song	val_scan_low	all	all	text_other	62	53	50	0.943396	0.806452
+song	val_scan_low	all	all	text_tempo	63	69	55	0.797101	0.873016
+song	val_scan_low	all	all	text_title	69	60	58	0.966667	0.84058
+song	val_scan_low	bars/system	1-4	bar	988	983	983	1.0	0.994939
+song	val_scan_low	bars/system	1-4	barline	789	799	789	0.987484	1.0
+song	val_scan_low	bars/system	1-4	brace	94	95	94	0.989474	1.0
+song	val_scan_low	bars/system	1-4	bracket	4	4	4	1.0	1.0
+song	val_scan_low	bars/system	1-4	staff	301	296	294	0.993243	0.976744
+song	val_scan_low	bars/system	1-4	system	98	99	97	0.979798	0.989796
+song	val_scan_low	bars/system	1-4	text_bar_number	88	85	85	1.0	0.965909
+song	val_scan_low	bars/system	1-4	text_composer	2	1	1	1.0	0.5
+song	val_scan_low	bars/system	1-4	text_expression	232	239	228	0.953975	0.982759
+song	val_scan_low	bars/system	1-4	text_instrument	82	80	79	0.9875	0.963415
+song	val_scan_low	bars/system	1-4	text_lyric	1322	1352	1303	0.963757	0.985628
+song	val_scan_low	bars/system	1-4	text_other	40	36	34	0.944444	0.85
+song	val_scan_low	bars/system	1-4	text_tempo	23	24	19	0.791667	0.826087
+song	val_scan_low	bars/system	1-4	text_title	20	15	15	1.0	0.75
+song	val_scan_low	bars/system	5-8	bar	1941	1943	1938	0.997427	0.998454
+song	val_scan_low	bars/system	5-8	barline	1408	1405	1400	0.996441	0.994318
+song	val_scan_low	bars/system	5-8	brace	115	115	112	0.973913	0.973913
+song	val_scan_low	bars/system	5-8	bracket	4	4	4	1.0	1.0
+song	val_scan_low	bars/system	5-8	staff	360	349	348	0.997135	0.966667
+song	val_scan_low	bars/system	5-8	system	115	112	112	1.0	0.973913
+song	val_scan_low	bars/system	5-8	text_bar_number	97	94	92	0.978723	0.948454
+song	val_scan_low	bars/system	5-8	text_composer	4	3	3	1.0	0.75
+song	val_scan_low	bars/system	5-8	text_expression	270	261	253	0.969349	0.937037
+song	val_scan_low	bars/system	5-8	text_instrument	57	56	54	0.964286	0.947368
+song	val_scan_low	bars/system	5-8	text_lyric	2172	2238	2102	0.939231	0.967772
+song	val_scan_low	bars/system	5-8	text_other	20	15	14	0.933333	0.7
+song	val_scan_low	bars/system	5-8	text_tempo	24	26	23	0.884615	0.958333
+song	val_scan_low	bars/system	5-8	text_title	35	33	31	0.939394	0.885714
+song	val_scan_low	bars/system	9+	bar	858	856	852	0.995327	0.993007
+song	val_scan_low	bars/system	9+	barline	610	607	607	1.0	0.995082
+song	val_scan_low	bars/system	9+	brace	32	33	32	0.969697	1.0
+song	val_scan_low	bars/system	9+	bracket	0	0	0		
+song	val_scan_low	bars/system	9+	staff	96	95	92	0.968421	0.958333
+song	val_scan_low	bars/system	9+	system	32	31	31	1.0	0.96875
+song	val_scan_low	bars/system	9+	text_bar_number	25	25	25	1.0	1.0
+song	val_scan_low	bars/system	9+	text_composer	0	0	0		
+song	val_scan_low	bars/system	9+	text_expression	144	140	134	0.957143	0.930556
+song	val_scan_low	bars/system	9+	text_instrument	12	12	12	1.0	1.0
+song	val_scan_low	bars/system	9+	text_lyric	654	666	632	0.948949	0.966361
+song	val_scan_low	bars/system	9+	text_other	2	2	2	1.0	1.0
+song	val_scan_low	bars/system	9+	text_tempo	16	19	13	0.684211	0.8125
+song	val_scan_low	bars/system	9+	text_title	14	12	12	1.0	0.857143
+song	val_scan_low	px/space	7-<8.5	bar	827	827	827	1.0	1.0
+song	val_scan_low	px/space	7-<8.5	barline	616	619	616	0.995153	1.0
+song	val_scan_low	px/space	7-<8.5	brace	47	47	47	1.0	1.0
+song	val_scan_low	px/space	7-<8.5	bracket	2	2	2	1.0	1.0
+song	val_scan_low	px/space	7-<8.5	staff	152	152	152	1.0	1.0
+song	val_scan_low	px/space	7-<8.5	system	49	49	49	1.0	1.0
+song	val_scan_low	px/space	7-<8.5	text_bar_number	40	40	40	1.0	1.0
+song	val_scan_low	px/space	7-<8.5	text_composer	1	1	1	1.0	1.0
+song	val_scan_low	px/space	7-<8.5	text_expression	137	140	136	0.971429	0.992701
+song	val_scan_low	px/space	7-<8.5	text_instrument	51	50	50	1.0	0.980392
+song	val_scan_low	px/space	7-<8.5	text_lyric	980	992	978	0.985887	0.997959
+song	val_scan_low	px/space	7-<8.5	text_other	5	5	5	1.0	1.0
+song	val_scan_low	px/space	7-<8.5	text_tempo	20	19	17	0.894737	0.85
+song	val_scan_low	px/space	7-<8.5	text_title	17	17	17	1.0	1.0
+song	val_scan_low	px/space	8.5-<10	bar	1340	1340	1340	1.0	1.0
+song	val_scan_low	px/space	8.5-<10	barline	978	982	978	0.995927	1.0
+song	val_scan_low	px/space	8.5-<10	brace	84	84	84	1.0	1.0
+song	val_scan_low	px/space	8.5-<10	bracket	4	4	4	1.0	1.0
+song	val_scan_low	px/space	8.5-<10	staff	269	269	269	1.0	1.0
+song	val_scan_low	px/space	8.5-<10	system	86	86	86	1.0	1.0
+song	val_scan_low	px/space	8.5-<10	text_bar_number	73	73	73	1.0	1.0
+song	val_scan_low	px/space	8.5-<10	text_composer	1	1	1	1.0	1.0
+song	val_scan_low	px/space	8.5-<10	text_expression	235	240	234	0.975	0.995745
+song	val_scan_low	px/space	8.5-<10	text_instrument	53	53	53	1.0	1.0
+song	val_scan_low	px/space	8.5-<10	text_lyric	1358	1358	1348	0.992636	0.992636
+song	val_scan_low	px/space	8.5-<10	text_other	23	23	23	1.0	1.0
+song	val_scan_low	px/space	8.5-<10	text_tempo	20	21	18	0.857143	0.9
+song	val_scan_low	px/space	8.5-<10	text_title	26	27	26	0.962963	1.0
+song	val_scan_low	px/space	<7	bar	1620	1615	1606	0.994427	0.991358
+song	val_scan_low	px/space	<7	barline	1213	1210	1202	0.993388	0.990932
+song	val_scan_low	px/space	<7	brace	110	112	107	0.955357	0.972727
+song	val_scan_low	px/space	<7	bracket	2	2	2	1.0	1.0
+song	val_scan_low	px/space	<7	staff	336	319	313	0.981191	0.931548
+song	val_scan_low	px/space	<7	system	110	107	105	0.981308	0.954545
+song	val_scan_low	px/space	<7	text_bar_number	97	91	89	0.978022	0.917526
+song	val_scan_low	px/space	<7	text_composer	4	2	2	1.0	0.5
+song	val_scan_low	px/space	<7	text_expression	274	260	245	0.942308	0.894161
+song	val_scan_low	px/space	<7	text_instrument	47	45	42	0.933333	0.893617
+song	val_scan_low	px/space	<7	text_lyric	1810	1906	1711	0.897692	0.945304
+song	val_scan_low	px/space	<7	text_other	34	25	22	0.88	0.647059
+song	val_scan_low	px/space	<7	text_tempo	23	29	20	0.689655	0.869565
+song	val_scan_low	px/space	<7	text_title	26	16	15	0.9375	0.576923
+song	val_scan_low	staves/system	1-4	bar	3649	3644	3635	0.99753	0.996163
+song	val_scan_low	staves/system	1-4	barline	2724	2728	2713	0.994501	0.995962
+song	val_scan_low	staves/system	1-4	brace	237	239	234	0.979079	0.987342
+song	val_scan_low	staves/system	1-4	bracket	4	4	4	1.0	1.0
+song	val_scan_low	staves/system	1-4	staff	733	716	710	0.99162	0.968622
+song	val_scan_low	staves/system	1-4	system	241	238	236	0.991597	0.979253
+song	val_scan_low	staves/system	1-4	text_bar_number	207	201	199	0.99005	0.961353
+song	val_scan_low	staves/system	1-4	text_composer	6	4	4	1.0	0.666667
+song	val_scan_low	staves/system	1-4	text_expression	635	631	606	0.96038	0.954331
+song	val_scan_low	staves/system	1-4	text_instrument	146	143	140	0.979021	0.958904
+song	val_scan_low	staves/system	1-4	text_lyric	4015	4120	3904	0.947573	0.972354
+song	val_scan_low	staves/system	1-4	text_other	61	52	49	0.942308	0.803279
+song	val_scan_low	staves/system	1-4	text_tempo	61	66	53	0.80303	0.868852
+song	val_scan_low	staves/system	1-4	text_title	67	59	57	0.966102	0.850746
+song	val_scan_low	staves/system	5-12	bar	138	138	138	1.0	1.0
+song	val_scan_low	staves/system	5-12	barline	83	83	83	1.0	1.0
+song	val_scan_low	staves/system	5-12	brace	4	4	4	1.0	1.0
+song	val_scan_low	staves/system	5-12	bracket	4	4	4	1.0	1.0
+song	val_scan_low	staves/system	5-12	staff	24	24	24	1.0	1.0
+song	val_scan_low	staves/system	5-12	system	4	4	4	1.0	1.0
+song	val_scan_low	staves/system	5-12	text_bar_number	3	3	3	1.0	1.0
+song	val_scan_low	staves/system	5-12	text_composer	0	0	0		
+song	val_scan_low	staves/system	5-12	text_expression	11	9	9	1.0	0.818182
+song	val_scan_low	staves/system	5-12	text_instrument	5	5	5	1.0	1.0
+song	val_scan_low	staves/system	5-12	text_lyric	133	136	133	0.977941	1.0
+song	val_scan_low	staves/system	5-12	text_other	1	1	1	1.0	1.0
+song	val_scan_low	staves/system	5-12	text_tempo	2	3	2	0.666667	1.0
+song	val_scan_low	staves/system	5-12	text_title	2	1	1	1.0	0.5

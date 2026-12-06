@@ -1,0 +1,41 @@
+case	cause	name	view	label	prediction	observation
+8	fit-exception	song_lc6151215_k0_p001	val_scan_low			The gently sloping voice row and its divisions are visible. The fitter raises an empty-array exception and returns no page.
+16	fit-exception	quartet_sq9160476_k6_p013	val_scan_low			The upper quartet rows slope upwards and remain legible. The empty-array exception loses all four systems.
+21	fit-exception	orchestra_Brahms_Op.98_2_k2_p005	val_scan_low			The twenty-row system is skewed but the top row and its barlines are legible. The fit raises the empty-array exception.
+30	fit-exception	orchestra_Brahms_Op.98_3_k3_p045	val_inked_low			The upper orchestral rows and their barlines remain visible in heavy ink. A fit exception loses the complete page.
+2	one-line-percussion	orchestra_Brahms_Op.98_3_k9_p020	val_inked_low			The single-line part above the strings is absent. The lower five staves become another system despite aligned bars.
+7	one-line-percussion	orchestra_Brahms_Op.98_3_k4_p006	val			The part immediately above the strings has one line. The five-line fitter returns 22 staves of 23.
+10	one-line-percussion	orchestra_Brahms_Op.98_3_k7_p029	val_inked_full			The selected single-line part has nine labelled bars. The fit reports two on its shortest row.
+15	one-line-percussion	orchestra_Brahms_Op.98_3_k0_p020	val_inked_full			The horizontal percussion line is clear in the printed view. The fit omits it despite an input space of 8.8 pixels.
+18	one-line-percussion	orchestra_Brahms_Op.98_3_k1_p011	val_inked_low			A single-line part with notes and rests sits below the horns. The fit counts eleven staves in a twelve-staff system.
+24	one-line-percussion	orchestra_Brahms_Op.98_3_k2_p028	val_inked_low			The selected percussion part is one horizontal line. Its fitted crossings start late, although the labelled bars span the page.
+32	one-line-percussion	orchestra_Brahms_Op.98_3_k5_p019	val_scan_low			The one-line part is visible between the timpani and strings. One missing row invalidates all twenty-three bar counts.
+4	recovered-detector-count	quartet_sq9811948_k3_p018	val			The purple box ends above the fourth staff of the middle system. The fit recovers all four.
+19	recovered-detector-count	quartet_sq9811948_k0_p016	val_inked_low			The first system box ends above the bottom staff. The fit recovers its bars and all four rows.
+22	recovered-detector-count	song_lc29747321_k1_p001	val			The raw detector counts the three rows in each system but misses the bar count. The fitted crossings match the vocal row.
+25	recovered-detector-count	orchestra_Brahms_Op.98_1_k0_p068	val_inked_low			The raw box grid counts nineteen rows in the tall system. The tiled fit assigns four bars to all twenty.
+26	recovered-detector-count	orchestra_Brahms_Op.98_4_k5_p007	val_scan_low			The raw grid counts twenty-two rows. The fit recovers twenty-four rows and five bars throughout the tall system.
+28	recovered-detector-count	song_lc6785268_k0_p003	val_inked_low			The lower choral system has six staves. The detector grid counts five, and the fit recovers the sixth.
+29	recovered-detector-count	quartet_sq8938822_k1_p021	val_inked_full			A duplicate low system box overlaps the last quartet system. The fitter recovers the four true systems.
+34	recovered-detector-count	orchestra_Brahms_Op.98_1_k3_p061	val_inked_full			The detector grid misses one row in the tall system. The fit returns five bars on all twenty staves.
+36	recovered-detector-count	orchestra_Beethoven_Op.21_1_k3_p024	val			The purple box stops short of the bottom of the eighteen-staff system. The fit recovers its last row.
+3	repeat-boundary	song_lc6150402_k1_p001	val_inked_low			The first labelled bar begins at a repeat after the key signature. The opening sign strip becomes an extra cell.
+9	repeat-boundary	orchestra_Beethoven_Op.21_2_k6_p009	val_inked_low			An opening repeat lies just before a labelled edge inside the system. The fitted grid inserts an extra interval on all 17 rows.
+11	repeat-boundary	orchestra_Beethoven_Op.21_2_k2_p009	val_inked_full			The extra red crossing lies at an opening repeat. Two close strokes enter the grid as separate borders.
+13	repeat-boundary	song_lc6994338_k1_p001	val			The vocal row begins with a clef and opening repeat. The fit gives the opening signs an extra cell.
+35	repeat-boundary	quartet_sq8509238_k5_p017	val_inked_low			Facing repeat signs near the variation change create a short extra cell. All four staves inherit it.
+6	scale-and-skew	quartet_sq35524196_k4_p001	val_scan_low			Four sloping rows are visible in each system. After the second pass at 4.8 pixels per space, the fit retains only one or two.
+17	scale-and-skew	song_lc6202660_k0_p002	val_scan_low			The sloped piano bass row contains clearly separated chords. The fit loses a staff in the first system at 5.4 pixels per space.
+27	scale-and-skew	orchestra_Brahms_Op.98_2_k9_p021	val_scan_low			A single thirteen-staff ensemble slopes downwards. At 4.8 pixels per space the second pass fragments it into several groups.
+5	staff-extent-or-crossings	orchestra_Beethoven_Op.21_1_k4_p008	val_scan_low			Bar strokes are visible in the selected bass-clef row. Two interior labelled edges lack a fitted crossing.
+12	staff-extent-or-crossings	quartet_sq22641487_k7_p018	val_inked_low			Beam pairs fill the selected row. Its first interior boundary has a green tick but no red crossing.
+20	staff-extent-or-crossings	quartet_sq34038344_k2_p013	val_scan_low			The second system's violin fit starts inside the row. The visible first internal barline has no fitted crossing.
+23	staff-extent-or-crossings	quartet_sq8853405_k4_p024	val_inked_full			Two visible early barlines in the selected viola row lack red crossings. Other staves keep the full four bars.
+31	staff-extent-or-crossings	song_lc5079527_k0_p004	val			The selected upper piano row has a late fit. The first interior barline lacks a crossing, leaving two bars of three.
+37	text-role-detector	quartet_sq24602446_k3_p002	val	text_tempo	text_composer	Poco meno mosso is a tempo instruction. The detector localizes it but calls it a composer.
+40	text-role-detector	song_lc6827644_k0_p001	val	text_expression	text_lyric	The italic ten marking lies below lyrics and above a slur. The detector localizes the marking but calls it lyric.
+38	text-role-label	song_lc6827644_k1_p001	val	text_expression	text_tempo	The source labels in Tempo as expression. Its printed wording supports a tempo label.
+39	text-role-label	song_lc6639381_k0_p003	val	text_tempo	text_expression	The source labels en mesure as tempo. Its italic type and position also resemble an expression instruction.
+1	voice-and-piano	song_lc5079527_k1_p003	val_inked_low			The voice separates from the braced piano on the first system. All three rows and their bar edges are visible.
+14	voice-and-piano	song_lc6474359_k1_p005	val_scan_low			The third system splits into voice and two piano staves. Its barlines still agree across the gap.
+33	voice-and-piano	song_lc6508497_k1_p001	val			The voice separates from the piano in the final system. Its braced rows and aligned barlines remain visible.

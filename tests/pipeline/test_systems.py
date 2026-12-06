@@ -6,6 +6,7 @@ from __future__ import annotations
 from collections import Counter
 
 import numpy as np
+import pytest
 from PIL import Image
 
 from scorista.formats import LayoutIndex
@@ -408,3 +409,190 @@ def test_a_voice_not_joined_to_the_piano_stays_in_its_system():
     p.through(1, 2)
     got = shape(p.layout())
     assert [n for n, _, _ in got] == [3]
+
+
+def test_lyrics_and_brace_outvote_a_divider_inside_the_vocal_system():
+    p = Page([1, 2], gap=60)
+    p.spans([(0, 2)])
+    p.dividers(0, 1)
+    p.boxes += [
+        box("brace", [X - 8, p.tops[1], X, p.tops[2] + 4 * S]),
+        box("text_lyric", [X + 50, p.tops[0] + 5 * S, X + 90, p.tops[0] + 6 * S]),
+    ]
+    assert [n for n, _, _ in shape(p.layout())] == [3]
+
+
+def test_one_line_carries_a_flag_and_does_not_vote_on_its_neighbours_bars():
+    for detected in (True, False):
+        p = Page([5])
+        t = p.tops[2]
+        p.ink[t : t + 4 * S + 1, :] = False
+        p.ink[t + 2 * S, X:Z] = True
+        if not detected:
+            p.boxes.remove(p.staff_boxes[2])
+        layout = p.layout()
+        [(n, bars, flags)] = shape(layout)
+        assert n == 4 and bars == [3] * 4
+        assert any("one-line staff at" in f for f in flags)
+
+
+def test_cropped_system_and_partial_underline_are_not_one_line_staves():
+    from scorista.pipeline.layout import single_lines
+
+    ink = np.zeros((170, W), bool)
+    for y in range(90, 127, 9):
+        ink[y, X:Z] = True
+    ink[45, X : X + round(0.82 * (Z - X))] = True
+    # Only the outer line of the lower staff is inside the system search.
+    # The unboxed underline above it ends before the last quarter.
+    assert single_lines(ink, [box("system", [X, 22, Z, 74])], S) == []
+
+
+def test_faint_one_line_in_a_failed_box_is_identified_from_its_full_width():
+    p = Page([3])
+    t = p.tops[1]
+    p.ink[t : t + 4 * S + 1] = False
+    xs = np.arange(X, Z)
+    p.ink[t + 2 * S + (xs - X) // 20 % 3 - 1, xs] = True
+    [(_, bars, flags)] = shape(p.layout())
+    assert bars == [3, 3]
+    assert any("one-line staff at" in f for f in flags)
+
+
+def test_empty_fit_window_is_flagged_locally():
+    p = Page([3])
+    p.boxes.append(box("staff", [X, -90, Z, -12]))
+    layout = p.layout()
+    [(n, bars, flags)] = shape(layout)
+    assert n == 3 and bars == [3] * 3
+    assert any("no five-line staff" in f for f in flags)
+
+
+def test_slanted_box_height_does_not_override_pixel_pitch():
+    p = Page([1])
+    tall = box("staff", [X, p.tops[0] - S, Z, p.tops[0] + 5 * S])
+
+    class Detector:
+        def detect_layout(self, gray, space=None):
+            assert space is None
+            return [tall], S
+
+    from scorista.pipeline import straighten
+
+    im = p.image().rotate(0.7, fillcolor=255)
+    assert abs(straighten.angle(im) + 0.7) < 0.1
+    assert R.detect_layout_boxes(im, Detector(), lambda *_: None)[1] == S
+
+
+@pytest.mark.parametrize("degrees", [-2.0, 1.4])
+def test_rotated_page_geometry_draws_on_the_input(tmp_path, degrees):
+    import math
+
+    from scorista import formats
+    from scorista.pipeline import straighten
+
+    p = Page([3])
+    p.boxes.extend(
+        [
+            box("brace", [X - 9, p.tops[1], X, p.tops[2] + 4 * S]),
+            box("text_lyric", [100, 98, 144, 110]),
+        ]
+    )
+    y_note = p.tops[0] + 2 * S
+    p.ink[y_note - 2 : y_note + 3, 318:327] = True
+    upright = p.image()
+    original = upright.rotate(-degrees, Image.Resampling.BICUBIC, fillcolor=255)
+    assert abs(straighten.angle(original) - degrees) < 0.1
+    assert straighten.angle(upright) == 0
+
+    class Detector:
+        names = p.names
+
+        def detect_layout(self, gray, space=None):
+            dx, dy = (gray.width - upright.width) / 2, (gray.height - upright.height) / 2
+            return [
+                {**d, "box": [z + v for z, v in zip(d["box"], (dx, dy, dx, dy), strict=True)]}
+                for d in p.boxes
+            ], S
+
+        def read(self, gray, staves):
+            assert gray.size == original.size
+            x, y = mapped(322.5, y_note + 0.5)
+            assert abs(float(staves[0].line_y(2, x)) - y) < 1
+            return [
+                {
+                    "cls": "notehead.black_p+00",
+                    "box": [x - 5, y - 3, x + 5, y + 3],
+                    "score": 0.95,
+                    "staff": 0,
+                    "position": 0,
+                }
+            ]
+
+    def mapped(x, y):
+        a = math.radians(degrees)
+        dx, dy = x - original.width / 2, y - original.height / 2
+        return (
+            original.width / 2 + math.cos(a) * dx - math.sin(a) * dy,
+            original.height / 2 + math.sin(a) * dx + math.cos(a) * dy,
+        )
+
+    files = read_page(original, Detector(), "synthetic/0001", 1)
+    sy = files["layout.json"]["systems"][0]
+    for st, t in zip(sy["staves"], p.tops, strict=True):
+        for i, line in enumerate(st["lines"]):
+            for x in (100, 400, 700):
+                sx, sy_ = mapped(x, t + i * S + 0.5)
+                assert abs(geo.line_y(line, sx) - sy_) < 1
+    for c, t in zip(sy["barlines"][1]["crossings"], p.tops, strict=True):
+        assert abs(c["x"] - mapped(260.5, t + 2 * S + 0.5)[0]) < 1.5
+    for obj, orig in zip(
+        [sy["groups"][0], files["layout.json"]["text_blocks"][0]], p.boxes[-2:], strict=True
+    ):
+        x0, y0, x1, y1 = orig["box"]
+        pts = np.array([mapped(x, y) for x in (x0, x1) for y in (y0, y1)])
+        assert np.allclose(obj["box"], [*pts.min(0), *pts.max(0)], atol=1)
+    [note] = files["symbols.json"]["marks"]
+    assert np.allclose(geo.anchor(note), mapped(322.5, y_note + 0.5), atol=1)
+    assert note["cell"] is not None
+    original.save(tmp_path / "page.png")
+    for name, obj in files.items():
+        formats.dump(obj, tmp_path / name)
+    assert formats.validate_page_set(tmp_path) == []
+
+
+def test_empty_centroid_windows_keep_the_visible_staff_and_flag_the_short_fit():
+    # The fitted tangent leaves the search window beyond the last visible ink.
+    # This formerly raised min() on an empty array and lost the entire page.
+    from scorista.pipeline import layout
+
+    ink = np.zeros((240, 800), bool)
+    for x in range(40, 360):
+        t = round(80 + 0.0001 * (x - 90) ** 2)
+        ink[t : t + 41 : 10, x] = True
+    fit = layout.build_layout(
+        ink, [box("staff", [40, 80, 745, 120])], "short", layout.producer("test"), 10
+    )
+    [system] = fit["systems"]
+    [staff] = system["staves"]
+    assert layout.x_range(staff) == (40, 360)
+    assert any("fits less than two thirds" in f for f in fit["flags"])
+
+
+@pytest.mark.parametrize("degrees", [-0.38, 0.38])
+def test_original_frame_preserves_the_margin_at_an_end_bar(degrees):
+    from scorista.pipeline import layout, straighten
+
+    p = Page([1])
+    grid = p.layout()
+    [system] = grid["systems"]
+    [staff] = system["staves"]
+    [crossing] = system["barlines"][0]["crossings"]
+    x0, _ = layout.x_range(staff)
+    crossing["x"] = x0 - staff["staff_space"] + 0.01
+    size = p.image().size
+    x, y = staff["lines"][2][0]
+    wanted = straighten.inverse_map(degrees, size, size)(x, y)
+    straighten.restore(grid, degrees, size, size)
+    assert np.allclose(staff["lines"][2][0], wanted, atol=0.01)
+    assert crossing["x"] >= layout.x_range(staff)[0] - staff["staff_space"]

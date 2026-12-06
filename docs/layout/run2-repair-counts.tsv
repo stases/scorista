@@ -1,0 +1,79 @@
+kind	view	stage	pages	pages_exact	systems	systems_exact	rows	bars_exact	fit_errors	straightened_pages	flagged_pages	pages_with_fewer_staves	fewer_staves_no_warning	one_line_flags	decreased_bar_counts	unsupported_rows	unsupported_flagged	peer_rows	peer_exact
+orchestra	val	before	75	74	77	68	1364	1133	1	0	30	9	1	0					
+orchestra	val	rotation	75	74	77	68	1364	1133	1	0	30	9	1	0					
+orchestra	val	windows	75	75	77	69	1364	1155	0	0	33	8	0	0					
+orchestra	val	grouping	75	75	77	69	1364	1155	0	0	33	8	0	0					
+orchestra	val	repeats	75	75	77	69	1364	1155	0	0	33	8	0	0		10	0	207	207
+orchestra	val	percussion	75	75	77	67	1364	1111	0	0	33	10	0	10	orchestra_Brahms_Op.98_3_k6_p008 22→0, orchestra_Brahms_Op.98_3_k7_p029 22→0	10	10	207	207
+orchestra	val_inked_full	before	75	75	77	70	1364	1176	0	0	36	7	1	0					
+orchestra	val_inked_full	rotation	75	75	77	70	1364	1176	0	5	37	7	1	0					
+orchestra	val_inked_full	windows	75	75	77	70	1364	1176	0	5	38	7	1	0					
+orchestra	val_inked_full	grouping	75	75	77	70	1364	1176	0	5	38	7	1	0					
+orchestra	val_inked_full	repeats	75	75	77	70	1364	1176	0	5	38	7	1	0		10	0	207	207
+orchestra	val_inked_full	percussion	75	75	77	67	1364	1112	0	5	39	10	0	10	orchestra_Brahms_Op.98_3_k3_p045 20→0, orchestra_Brahms_Op.98_3_k6_p008 22→0, orchestra_Brahms_Op.98_3_k7_p029 22→0	10	10	207	207
+orchestra	val_inked_low	before	75	72	77	68	1364	1132	1	0	35	8	2	0					
+orchestra	val_inked_low	rotation	75	71	77	67	1364	1132	1	5	36	8	2	0					
+orchestra	val_inked_low	windows	75	72	77	67	1364	1132	0	5	39	8	1	0					
+orchestra	val_inked_low	grouping	75	72	77	67	1364	1132	0	5	39	8	1	0					
+orchestra	val_inked_low	repeats	75	72	77	67	1364	1132	0	5	39	8	1	0		10	0	207	206
+orchestra	val_inked_low	percussion	75	73	77	65	1364	1088	0	5	40	10	0	10	orchestra_Brahms_Op.98_3_k2_p028 22→0, orchestra_Brahms_Op.98_3_k6_p008 22→0	10	10	207	206
+orchestra	val_scan_low	before	75	44	77	39	1364	639	11	0	41	34	2	0					
+orchestra	val_scan_low	rotation	75	71	77	68	1364	1133	1	46	38	7	1	0	orchestra_Beethoven_Op.21_2_k1_p011 12→11				
+orchestra	val_scan_low	windows	75	72	77	68	1364	1133	0	46	40	7	1	0					
+orchestra	val_scan_low	grouping	75	72	77	68	1364	1133	0	46	40	7	1	0					
+orchestra	val_scan_low	repeats	75	72	77	68	1364	1133	0	46	40	7	1	0		10	0	207	207
+orchestra	val_scan_low	percussion	75	75	77	67	1364	1111	0	46	41	10	0	10	orchestra_Brahms_Op.98_3_k6_p008 22→0	10	10	207	207
+quartet	val	before	150	150	541	540	2164	2132	0	0	10	1	1	0					
+quartet	val	rotation	150	150	541	540	2164	2132	0	0	10	1	1	0					
+quartet	val	windows	150	150	541	540	2164	2132	0	0	17	1	0	0					
+quartet	val	grouping	150	150	541	540	2164	2132	0	0	17	1	0	0					
+quartet	val	repeats	150	150	541	540	2164	2152	0	0	17	1	0	0					
+quartet	val	percussion	150	150	541	540	2164	2152	0	0	17	1	0	0					
+quartet	val_inked_full	before	150	150	541	540	2164	2132	0	0	8	1	1	0					
+quartet	val_inked_full	rotation	150	150	541	540	2164	2132	0	10	8	1	1	0					
+quartet	val_inked_full	windows	150	150	541	540	2164	2132	0	10	9	1	0	0					
+quartet	val_inked_full	grouping	150	150	541	540	2164	2132	0	10	9	1	0	0					
+quartet	val_inked_full	repeats	150	150	541	540	2164	2156	0	10	9	1	0	0					
+quartet	val_inked_full	percussion	150	150	541	540	2164	2156	0	10	9	1	0	0					
+quartet	val_inked_low	before	150	150	541	540	2164	2129	0	0	8	1	1	0					
+quartet	val_inked_low	rotation	150	150	541	540	2164	2129	0	9	8	1	1	0					
+quartet	val_inked_low	windows	150	150	541	540	2164	2129	0	9	10	1	0	0					
+quartet	val_inked_low	grouping	150	150	541	540	2164	2129	0	9	10	1	0	0					
+quartet	val_inked_low	repeats	150	150	541	540	2164	2153	0	9	10	1	0	0					
+quartet	val_inked_low	percussion	150	150	541	540	2164	2153	0	9	10	1	0	0					
+quartet	val_scan_low	before	150	120	541	396	2164	1179	20	0	62	47	4	0					
+quartet	val_scan_low	rotation	150	150	541	540	2164	2125	0	94	7	1	1	0					
+quartet	val_scan_low	windows	150	150	541	540	2164	2125	0	94	10	1	0	0					
+quartet	val_scan_low	grouping	150	150	541	540	2164	2125	0	94	10	1	0	0					
+quartet	val_scan_low	repeats	150	150	541	540	2164	2149	0	94	10	1	0	0					
+quartet	val_scan_low	percussion	150	150	541	540	2164	2149	0	94	10	1	0	0					
+real	real	before	70	70	280	280	1120	1094	0	0	2	0	0	0					
+real	real	rotation	70	70	280	280	1120	1094	0	0	2	0	0	0					
+real	real	windows	70	70	280	280	1120	1094	0	0	5	0	0	0					
+real	real	grouping	70	70	280	280	1120	1094	0	0	5	0	0	0					
+real	real	repeats	70	70	280	280	1120	1114	0	0	5	0	0	0					
+real	real	percussion	70	70	280	280	1120	1114	0	0	5	0	0	0					
+song	val	before	75	66	245	211	757	644	0	0	17	0	0	0					
+song	val	rotation	75	66	245	211	757	644	0	0	17	0	0	0					
+song	val	windows	75	66	245	211	757	644	0	0	17	0	0	0					
+song	val	grouping	75	74	245	242	757	736	0	0	10	0	0	0					
+song	val	repeats	75	74	245	242	757	742	0	0	10	0	0	0					
+song	val	percussion	75	74	245	242	757	742	0	0	10	0	0	0					
+song	val_inked_full	before	75	65	245	206	757	628	0	0	20	0	0	0					
+song	val_inked_full	rotation	75	65	245	206	757	628	0	4	20	0	0	0					
+song	val_inked_full	windows	75	65	245	206	757	628	0	4	20	0	0	0					
+song	val_inked_full	grouping	75	74	245	242	757	736	0	4	11	0	0	0					
+song	val_inked_full	repeats	75	74	245	242	757	742	0	4	11	0	0	0					
+song	val_inked_full	percussion	75	74	245	242	757	742	0	4	11	0	0	0					
+song	val_inked_low	before	75	61	245	194	757	595	0	0	21	0	0	0					
+song	val_inked_low	rotation	75	61	245	194	757	595	0	4	21	0	0	0					
+song	val_inked_low	windows	75	61	245	194	757	595	0	4	21	0	0	0					
+song	val_inked_low	grouping	75	74	245	242	757	739	0	4	9	0	0	0					
+song	val_inked_low	repeats	75	74	245	242	757	745	0	4	9	0	0	0					
+song	val_inked_low	percussion	75	74	245	242	757	745	0	4	9	0	0	0					
+song	val_scan_low	before	75	53	245	155	757	397	8	0	37	23	0	0					
+song	val_scan_low	rotation	75	62	245	200	757	613	0	43	20	0	0	0	song_lc29747321_k1_p001 3→0, song_lc5098659_k0_p002 6→0, song_lc6202270_k0_p001 10→0				
+song	val_scan_low	windows	75	62	245	200	757	613	0	43	21	0	0	0					
+song	val_scan_low	grouping	75	74	245	242	757	738	0	43	11	0	0	0					
+song	val_scan_low	repeats	75	74	245	242	757	744	0	43	11	0	0	0					
+song	val_scan_low	percussion	75	74	245	242	757	744	0	43	11	0	0	0					
