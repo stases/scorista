@@ -13,7 +13,11 @@
   "notes": 46,
   "rests": 1,
   "no_music": [],
-  "not_read": []
+  "not_read": [],
+  "score_flag_kinds": [
+   "bar numbers",
+   "curve"
+  ]
  },
  "pages.pdf": {
   "parts": 4,
@@ -26,7 +30,10 @@
   "notes": 499,
   "rests": 159,
   "no_music": [],
-  "not_read": []
+  "not_read": [],
+  "score_flag_kinds": [
+   "bar numbers"
+  ]
  },
  "title-and-music.pdf": {
   "parts": 4,
@@ -41,6 +48,37 @@
   "no_music": [
    "0001"
   ],
-  "not_read": []
+  "not_read": [],
+  "score_flag_kinds": [
+   "bar numbers",
+   "time"
+  ]
+ },
+ "orchestra.png": {
+  "parts": 11,
+  "measures": [
+   8,
+   8,
+   8,
+   8,
+   8,
+   8,
+   8,
+   8,
+   8,
+   8,
+   8
+  ],
+  "notes": 496,
+  "rests": 40,
+  "no_music": [],
+  "not_read": [],
+  "score_flag_kinds": [
+   "bar numbers",
+   "curve",
+   "tie",
+   "time",
+   "transposition"
+  ]
  }
 }

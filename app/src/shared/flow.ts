@@ -4,7 +4,7 @@
 // of the scan are which bars of the engraving.
 
 import { cellBox, indexLayout } from './geometry';
-import type { Box, Flag, Job, Layout } from './stage';
+import type { Box, Flag, Job, Layout, ScoreFlag } from './stage';
 
 /** A document: the pages read from one PDF, or from images opened together. */
 export interface DocumentInfo {
@@ -223,6 +223,21 @@ export function scanColumns(layout: Layout): Column[][] {
  * and stay for the editor.
  */
 export const CHECK_KINDS: ReadonlySet<string> = new Set(['bar_duration', 'overlap', 'empty']);
+
+/**
+ * The parts to check, when the stitcher could not tell which instrument each staff is on some systems (score flags of
+ * kind "layout" or "parts"): the printed numbers of their bars, taken from the MusicXML's first part (a flag's bar is
+ * an index of the score's bars), in order and each once. Null when there is no such flag.
+ */
+export function partsToCheck(flags: ScoreFlag[] | null | undefined, musicxml: string | null): { bars: string[] } | null {
+  const doubts = (flags ?? []).filter((f) => f.kind === 'layout' || f.kind === 'parts');
+  if (!doubts.length) return null;
+  const firstPart = musicxml?.split(/<part\s/)[1] ?? '';
+  const numbers = [...firstPart.matchAll(/<measure\b[^>]*\bnumber="([^"]*)"/g)].map((m) => m[1]);
+  const bars = [...new Set(doubts.flatMap((f) => (f.bar !== null && numbers[f.bar] !== undefined ? [f.bar] : [])))]
+    .sort((a, b) => a - b).map((i) => numbers[i]);
+  return { bars };
+}
 
 /** The cells the preview marks to check: those with a flag of a kind in CHECK_KINDS. */
 export const cellsToCheck = (flags: Flag[]) => new Set(flags.flatMap((f) => (f.cell && CHECK_KINDS.has(f.kind) ? [f.cell] : [])));

@@ -7,7 +7,10 @@ pages 1 and 2 of a score rendered by scorista.generator (the folder with pages/0
 pages/0002), each page one image at its own size, as a scan in a PDF would be.
 title-and-music.pdf is a title page without music (the head of page 1 above its first staff,
 on an empty page) followed by page 3. The smoke test uses OpenScore's Beethoven Op. 18 No. 2
-(CC0), rendered set m1-quartets-v2. Needs pymupdf and Pillow.
+(CC0), rendered set m1-quartets-v2. Needs pymupdf and Pillow. orchestra.png is not made here:
+it is a copy of $SCORISTA_DATA/tmp/orch/rendered/a4/mozart_like11_aligned/clean/pages/0002/
+page.png (Beethoven Op. 21 cut to 11 parts, OpenScore material rendered by the generator; two
+systems of 11 staves with their bars at the same x).
 """
 
 import json

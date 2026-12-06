@@ -519,3 +519,4 @@ html, body, #root { margin: 0; height: 100%; }
 .file-errors { display: flex; flex-direction: column; align-items: center; gap: 18px; }
 .file-errors .another { height: 30px; padding: 0 16px; }
 .strip .skipped { font-size: 11.5px; color: var(--muted); text-align: center; }
+.strip .parts-check { font-size: 11.5px; color: var(--muted); text-align: center; padding: 3px 6px; border-left: 2px solid rgba(245, 176, 40, 0.8); }

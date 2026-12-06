@@ -5,15 +5,15 @@
 Runs where the bundle was built: on macOS in the CI job, and on Linux to write the expected
 values and the reference reading (--write-expected), committed next to this file. Standard
 library only, so any python3 can run it. For each input (page.png, pages.pdf,
-title-and-music.pdf) one engine with a fresh project root and a fresh HOME reads it with the
-CPU provider. Checked: the MusicXML's parts, bars and notes and the pages without music
-against expected.json; the marks and MusicXML against the Linux reference (parity: marks
-matched by class and box, not by order; the MusicXML note for note); the token; no connection
-other than to 127.0.0.1 while it runs (sampled with lsof where it exists); nothing written
-under HOME; and that the engine stops when its parent ends. With --coreml page.png is read
-once more with the CoreML provider and compared with the CPU reading (reported, never a
-failure). Everything measured goes to --out/summary.json; the exit status is non-zero when a
-check fails.
+title-and-music.pdf, orchestra.png) one engine with a fresh project root and a fresh HOME
+reads it with the CPU provider. Checked: the MusicXML's parts, bars and notes, the pages
+without music and the kinds of the stitcher's flags against expected.json; the marks and
+MusicXML against the Linux reference (parity: marks matched by class and box, not by order;
+the MusicXML note for note); the token; no connection other than to 127.0.0.1 while it runs
+(sampled with lsof where it exists); nothing written under HOME; and that the engine stops
+when its parent ends. With --coreml page.png is read once more with the CoreML provider and
+compared with the CPU reading (reported, never a failure). Everything measured goes to
+--out/summary.json; the exit status is non-zero when a check fails.
 """
 
 from __future__ import annotations
@@ -42,6 +42,7 @@ INPUTS = {
     "page.png": "image/png",
     "pages.pdf": "application/pdf",
     "title-and-music.pdf": "application/pdf",  # a title page without music, then music
+    "orchestra.png": "image/png",  # 11 staves in two systems on an A4 page (tiles, parts)
 }
 MATCH_IOU = 0.5  # two marks are the same mark when their boxes overlap this much
 UNMATCHED_SHARE = 0.005  # marks of a page that may be found on one machine only
@@ -199,6 +200,7 @@ def read_input(engine_dir: Path, models: Path, name: str, out: Path, provider: s
                 json.dumps(call(port, token, "GET", f"/pages/{pid}/symbols"), indent=1).encode()
             )
         xml = call(port, token, "GET", "/musicxml")
+        score_flags = call(port, token, "GET", "/project")["score_flags"] or []
         # the parent goes: the engine must stop by itself
         engine.proc.kill()
         engine.proc.wait()
@@ -226,6 +228,7 @@ def read_input(engine_dir: Path, models: Path, name: str, out: Path, provider: s
         "pages": pages,
         "no_music": no_music,
         "not_read": not_read,
+        "score_flags": score_flags,
         "without_token": without_token,
         "stopped_after_parent_s": stopped,
         "outward_connections": sorted(engine.outward) if LSOF else "not checked (no lsof)",
@@ -282,6 +285,11 @@ def borderline(mark: dict, same_side: list) -> bool:
         o is not mark and o["cls"] == mark["cls"] and iou(o["box"], mark["box"]) >= 0.3
         for o in same_side
     )
+
+
+def flag_kinds(reading: dict) -> list[str]:
+    """The kinds of the stitcher's flags on the document (score_flags), each once."""
+    return sorted({f["kind"] for f in reading["score_flags"]})
 
 
 def compare_marks(ours: Path, reference: Path) -> tuple[dict, list[str]]:
@@ -440,6 +448,7 @@ def main() -> int:
             del counts["sha256"]
             expected[name] = {**counts, "no_music": result[name]["no_music"]}
             expected[name]["not_read"] = result[name]["not_read"]
+            expected[name]["score_flag_kinds"] = flag_kinds(result[name])
         EXPECTED.write_text(json.dumps(expected, indent=1) + "\n")
     else:
         expected = json.loads(EXPECTED.read_text())
@@ -448,6 +457,7 @@ def main() -> int:
         for name in INPUTS:
             got = {**result[name]["musicxml"], "no_music": result[name]["no_music"]}
             got["not_read"] = result[name]["not_read"]
+            got["score_flag_kinds"] = flag_kinds(result[name])
             for key, want in expected[name].items():
                 if got[key] != want:
                     failures.append(f"{name} {key}: expected {want}, got {got[key]}")

@@ -8,16 +8,16 @@
  </identification>
  <part-list>
   <score-part id="P1">
-   <part-name />
+   <part-name>Part 1</part-name>
   </score-part>
   <score-part id="P2">
-   <part-name />
+   <part-name>Part 2</part-name>
   </score-part>
   <score-part id="P3">
-   <part-name />
+   <part-name>Part 3</part-name>
   </score-part>
   <score-part id="P4">
-   <part-name />
+   <part-name>Part 4</part-name>
   </score-part>
  </part-list>
  <part id="P1">

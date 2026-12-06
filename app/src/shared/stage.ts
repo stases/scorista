@@ -241,6 +241,16 @@ export interface Project {
   /** The mark classes the reader can give. */
   classes: string[];
   pages: PageSummary[];
+  /** The stitcher's flags of the document's last MusicXML; null when none has been made since the last change. */
+  score_flags?: ScoreFlag[] | null;
+}
+
+/** A doubt of the stitcher about the whole score: `bar` is a bar index of the score, null when the flag names a page. */
+export interface ScoreFlag {
+  kind: string;
+  part: string | null;
+  bar: number | null;
+  detail: string;
 }
 
 /** What an edit wrote: its log entry, the files, and every object added, changed or deleted. */
