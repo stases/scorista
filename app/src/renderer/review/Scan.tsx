@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState, type PointerEvent } from 'react';
 import { positionY } from '../../shared/geometry';
-import type { CellInfo, Clef, DocumentModel, EventView, Op } from '../../shared/editor';
+import type { BarView, CellInfo, Clef, DocumentModel, EventView, Op } from '../../shared/editor';
 import type { Box, Point, Polyline } from '../../shared/stage';
 import {
   values,
@@ -13,7 +13,6 @@ import {
   staffPosition,
   userId,
   type Place,
-  type ScanCell,
   type Value,
 } from './music';
 import { ValueSign } from './Values';
@@ -56,6 +55,7 @@ export function Overview({
     <svg
       className="rv-overview"
       aria-label="Printed system"
+      preserveAspectRatio="xMidYMin meet"
       viewBox={[x - margin, y - 5 * s, r - x + 2 * margin, b - y + 8 * s].join(' ')}
     >
       <defs>
@@ -219,7 +219,7 @@ export function Ghost({
 interface Props {
   url: string;
   cell: CellInfo;
-  detail?: ScanCell;
+  detail?: BarView['cells'][number];
   events: EventView[];
   selected: string;
   sounding: string[];
@@ -232,7 +232,8 @@ interface Props {
   value: Value;
   mark: string;
   cls: string;
-  select: (key: string) => void;
+  reasonMarks?: string[];
+  select: (key: string | null) => void;
   hover: (p: Place) => void;
   insert: (p: Place) => void;
   selectMark: (id: string) => void;
@@ -297,6 +298,7 @@ export function Scan(p: Props) {
     const target = (e.target as Element).closest('[data-note],[data-mark]');
     if (target?.hasAttribute('data-mark')) p.selectMark(target.getAttribute('data-mark')!);
     else if (target?.hasAttribute('data-note')) p.select(target.getAttribute('data-note')!);
+    else if (!p.tool) p.select(null);
   };
   const clipBox: Box = [x, y - 2.8 * s, r, b + 2.8 * s];
   const markMode = p.tool === 'marks' || p.tool === 'draw';
@@ -362,6 +364,10 @@ export function Scan(p: Props) {
                   );
                 }),
               )}
+            {!markMode &&
+              p.detail?.marks
+                ?.filter((m) => p.reasonMarks?.includes(m.id))
+                .map((m) => <rect key={m.id} className="rv-reason-box" {...rect(m.box)} />)}
             {markMode &&
               p.detail?.marks?.map((m) => (
                 <rect

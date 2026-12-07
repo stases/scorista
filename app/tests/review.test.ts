@@ -285,3 +285,65 @@ it('uses the clef and key at the insertion beat on the selected staff', async ()
   expect(insertionSigns(bar, voice, 1, at, changes).clef).toEqual(bar.clef[0]);
   expect(insertionSigns(bar, voice, 1, { ...at, before: null }, changes)).toEqual({ clef: bass, key: { fifths: -2 } });
 });
+
+it('restores several note corrections together and keeps the original available after undo and redo', async () => {
+  const client = new StandinEditor(trio);
+  const apply = async (ops: Op[]) =>
+    client.command({
+      request: crypto.randomUUID(),
+      base_revision: (await client.document()).revision,
+      label: 'Edit bar',
+      ops,
+    });
+  const base = await client.bar(cell.part, cell.bar, 0);
+  expect(base.changed).toBe(false);
+  expect(base.cells[0].lines).toHaveLength(5);
+  expect(base.cells[0].edges.right?.crossings.length).toBeGreaterThan(0);
+  await apply([noteOp('ArrowUp', cell.page, e, n)!]);
+  await apply([noteOp('4', cell.page, e, n)!]);
+  const changed = await client.bar(cell.part, cell.bar, 0);
+  expect(changed.changed).toBe(true);
+  expect((await client.bar(cell.part, cell.bar, 0, 1)).musicxml).toBe(base.musicxml);
+  await apply([{ op: 'cell.restore', page: cell.page, target: cell.cell }]);
+  expect((await client.bar(cell.part, cell.bar, 0)).musicxml).toBe(base.musicxml);
+  await client.undo(3);
+  expect((await client.bar(cell.part, cell.bar, 0)).musicxml).toBe(changed.musicxml);
+  await client.redo(4);
+  expect((await client.bar(cell.part, cell.bar, 0)).changed).toBe(false);
+});
+
+it('fills an irregular meter with a whole-bar rest and retains the selected cursor staff', async () => {
+  const data = structuredClone(trio);
+  Object.assign(data.bars[0], { voices: [], expected: '5/8', time: { beats: 5, beat_type: 8 } });
+  const client = new StandinEditor(data);
+  await client.command({
+    request: 'five-eighths',
+    base_revision: 0,
+    label: 'Add whole-bar rest',
+    ops: [
+      {
+        op: 'event.insert',
+        page: cell.page,
+        value: {
+          id: 'uabc00001',
+          cell: cell.cell,
+          voice: 1,
+          before: null,
+          kind: 'rest',
+          type: 'whole',
+          dots: 0,
+          notes: [],
+          whole_bar: true,
+        },
+      },
+    ],
+  });
+  expect((await client.bar(cell.part, cell.bar, 0)).voices[0].events[0]).toMatchObject({
+    kind: 'rest',
+    duration: '5/8',
+    type: null,
+  });
+  const cursor = { part: cell.part, bar: cell.bar, staff: 2, order: 'system' } as const;
+  await client.cursor(cursor);
+  expect((await client.document()).cursor).toEqual(cursor);
+});

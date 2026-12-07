@@ -63,7 +63,7 @@
 }
 .rv kbd {
   font: 11px system-ui;
-  margin-left: 6px;
+  margin-left: 8px;
 }
 .rv button,
 .rv input,
@@ -715,8 +715,7 @@
   background: #1118215c;
 }
 .rv-sheet header,
-.rv-sheet footer,
-.rv-export-meta {
+.rv-sheet footer {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -782,25 +781,31 @@
   width: 100%;
   max-height: 100px;
 }
-.rv-export-meta,
-.rv-part-ranges section {
-  border-bottom: 1px solid var(--line);
-  padding: 8px 0;
-}
 .rv-sheet p {
   margin: 10px 0;
 }
-.rv-part-ranges {
-  max-height: 42vh;
-  overflow: auto;
+.rv-key-list {
+  width: min(348px, 70vw);
 }
-.rv-part-ranges small {
-  display: block;
-  margin-top: 3px;
+.rv-key-list div {
+  display: flex;
+  justify-content: space-between;
+  line-height: 1.65;
 }
-.rv-part-ranges progress {
-  width: 58px;
-  margin-left: auto;
+.rv-key-list dd {
+  color: var(--muted);
+}
+.rv-notice.fault strong {
+  color: #b3261e;
+}
+.rv.t-dark .rv-notice.fault {
+  border-color: #ff9a8f;
+}
+.rv.t-dark .rv-notice.fault strong {
+  color: #ff9a8f;
+}
+.rv-status .rv-muted .rv-reason {
+  color: var(--muted);
 }
 @media (max-width: 1200px) {
   .rv-body {
@@ -860,7 +865,22 @@
   padding-left: 84px;
 }
 .rv-line-tool {
+  position: relative;
   border-top: 1px solid var(--line);
+}
+.rv-line-locator {
+  pointer-events: none;
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  width: 60px;
+  height: 84px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+}
+.rv-line-locator svg {
+  width: 100%;
+  height: 100%;
 }
 .rv-line-tool > svg {
   display: block;
@@ -933,4 +953,48 @@
 
 .rv-beats.overfull i:last-child b {
   background: var(--doubt);
+}
+.rv-line-tool polyline:hover {
+  stroke-width: 3px;
+}
+.rv-line-tool .rv-grip {
+  fill: #313943;
+}
+.rv-line-tool .rv-grip.dragging {
+  fill: #883475;
+}
+.rv-line-tool .rv-edge.snapped {
+  stroke-dasharray: none;
+}
+.rv-line-label {
+  background: var(--bg);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+}
+
+.rv-detail.reason-selected .rv-engraved {
+  outline: 1px solid #554f45;
+  outline-offset: -2px;
+}
+.rv-detail.reason-selected .rv-bracket,
+.rv-reason-box {
+  fill: none;
+  stroke: #302f2e;
+  stroke-width: 2px;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+.rv .rv-reason[aria-pressed='true'] {
+  background: var(--hover);
+  color: var(--ink);
+}
+.rv-added {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.rv .rv-engraved button {
+  color: var(--ink);
 }

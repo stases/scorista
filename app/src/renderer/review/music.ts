@@ -11,27 +11,11 @@ import type {
   Op,
   VoiceView,
 } from '../../shared/editor';
-import type { Barline, Box, Polyline } from '../../shared/stage';
+import type { Box, Polyline } from '../../shared/stage';
 import { rawPosition } from '../../shared/geometry';
 import { keyAlter, pitchAt } from '../edit/bar';
 import { fraction, written } from '../../shared/notes';
 
-export interface ScanMark {
-  id: string;
-  cls: string;
-  box: Box;
-  by: 'model' | 'user';
-}
-export interface ScanCell {
-  lines?: Polyline[];
-  marks?: ScanMark[];
-  edges?: { left: Barline | null; right: Barline | null };
-}
-export type DetailedBar = Omit<BarView, 'cells'> & {
-  cells: (BarView['cells'][number] & ScanCell)[];
-  original?: BarView;
-  next_change?: Partial<Record<'key' | 'clef' | 'time', number | null>>;
-};
 export const values = ['whole', 'half', 'quarter', 'eighth', '16th', '32nd'] as const;
 export type Value = { type: NoteType; dots: number };
 export const numberOf = (s: string) => {
@@ -61,7 +45,7 @@ export function hasEnsembleSystem(cells: CellInfo[]) {
   }
   return false;
 }
-export function linesOf(box: Box, cell: ScanCell | undefined) {
+export function linesOf(box: Box, cell: BarView['cells'][number] | undefined) {
   return (
     cell?.lines ??
     Array.from({ length: 5 }, (_, i): Polyline => {

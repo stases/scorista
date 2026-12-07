@@ -1,13 +1,13 @@
 import { useEffect, useId, useRef, useState, type PointerEvent } from 'react';
 import type { Barline, Point } from '../../shared/stage';
-import type { CellInfo, DocumentModel, EditorClient, Op } from '../../shared/editor';
-import { cellId, sameCell, type DetailedBar, type ScanCell } from './music';
+import type { BarView, CellInfo, DocumentModel, EditorClient, Op } from '../../shared/editor';
+import { cellId, sameCell } from './music';
 
 interface Props {
   client: EditorClient;
   doc: DocumentModel;
   cell: CellInfo;
-  detail?: ScanCell;
+  detail?: BarView['cells'][number];
   url: string;
   zoom: number;
   select(c: CellInfo): void;
@@ -68,33 +68,45 @@ function snapToInk(img: HTMLImageElement | null, c: CellInfo, x: number, toleran
   }
 }
 export function BarLines(p: Props) {
-  const [details, setDetails] = useState<Map<string, ScanCell>>(new Map()),
+  const [details, setDetails] = useState<Map<string, BarView['cells'][number]>>(new Map()),
     [drag, setDrag] = useState<Drag | null>(null);
   const [active, setActive] = useState<'left' | 'right'>('right'),
     [error, setError] = useState('');
   const clip = useId();
+  const [scale, setScale] = useState(1);
   const image = useRef<HTMLImageElement | null>(null),
     svg = useRef<SVGSVGElement>(null);
+  const [pageSize, setPageSize] = useState<[number, number] | null>(null);
   const list = p.doc.cells.filter((c) => c.page === p.cell.page && c.system_id === p.cell.system_id);
   useEffect(() => {
     let live = true;
     const bars = new Map(list.map((c) => [c.part + '/' + c.bar, c]));
-    Promise.all([...bars.values()].map((c) => p.client.bar(c.part, c.bar, 0) as Promise<DetailedBar>)).then(
-      (views) => {
-        if (live) setDetails(new Map(views.flatMap((b) => b.cells.map((c) => [cellId(c), c as ScanCell] as const))));
-      },
-      () => {
-        if (live) setError('Some bar lines could not be loaded.');
-      },
-    );
+    setDetails(new Map());
+    setError('');
+    const load = async () => {
+      const byCell = new Map<string, BarView['cells'][number]>();
+      const queue = [...bars.values()].sort(
+        (a, b) => Number(b.staff_id === p.cell.staff_id) - Number(a.staff_id === p.cell.staff_id),
+      );
+      while (live && queue.length) {
+        const batch = await Promise.all(queue.splice(0, 4).map((c) => p.client.bar(c.part, c.bar, 0)));
+        if (!live) break;
+        for (const bar of batch) for (const c of bar.cells) byCell.set(cellId(c), c);
+        setDetails(new Map(byCell));
+      }
+    };
+    void load().catch(() => {
+      if (live) setError('Some bar lines could not be loaded.');
+    });
     return () => {
       live = false;
     };
-  }, [p.client, p.doc.revision, p.cell.page, p.cell.system_id]);
+  }, [p.client, p.doc.revision, p.cell.page, p.cell.system_id, p.cell.staff_id]);
   useEffect(() => {
     const img = new Image();
     img.onload = () => {
       image.current = img;
+      setPageSize([img.naturalWidth, img.naturalHeight]);
     };
     img.src = p.url;
     return () => {
@@ -103,7 +115,7 @@ export function BarLines(p: Props) {
     };
   }, [p.url]);
   const detail = (c: CellInfo) => details.get(cellId(c)) ?? (sameCell(c, p.cell) ? p.detail : undefined);
-  const picked = detail(p.cell),
+  const picked = p.detail ?? detail(p.cell),
     edges = picked?.edges;
   const x0 = Math.min(...list.map((c) => c.box[0])),
     x1 = Math.max(...list.map((c) => c.box[2])),
@@ -114,7 +126,15 @@ export function BarLines(p: Props) {
     height = (bottom - top + 9 * space) / p.zoom;
   const left = Math.min(x1 - width + 3 * space, Math.max(x0 - 3 * space, (p.cell.box[0] + p.cell.box[2] - width) / 2)),
     y = Math.min(bottom - height + 4 * space, Math.max(top - 5 * space, (p.cell.box[1] + p.cell.box[3] - height) / 2));
-  const scale = svg.current?.getScreenCTM()?.a || 1;
+  useEffect(() => {
+    const el = svg.current;
+    if (!el) return;
+    const measure = () => setScale(el.getScreenCTM()?.a || 1);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [width, height]);
   const update = (e: PointerEvent<SVGSVGElement>, d: Drag) => {
     const [px, py] = pagePoint(e),
       snapped = e.metaKey || e.ctrlKey ? null : snapToInk(image.current, d.cell, px, 6 / scale);
@@ -132,7 +152,7 @@ export function BarLines(p: Props) {
     if (e.button !== 0) return;
     const pt = pagePoint(e),
       c = cellAt(...pt);
-    if (!c) return;
+    if (!c || !detail(c)?.edges) return;
     const edge = Object.values(detail(c)?.edges ?? {})
       .filter((b): b is Barline => !!b)
       .map((edge) => ({
@@ -141,8 +161,9 @@ export function BarLines(p: Props) {
       }))
       .sort((a, b) => a.dx - b.dx)[0];
     const line = edge && edge.dx * scale <= 9 ? edge.edge : undefined;
-    setActive(detail(c)?.edges?.left?.id === line?.id ? 'left' : 'right');
+    if (line) setActive(detail(c)?.edges?.left?.id === line.id ? 'left' : 'right');
     e.currentTarget.setPointerCapture(e.pointerId);
+    setError('');
     setDrag({ cell: c, start: pt, point: pt, edge: line, single: e.altKey, snapped: false });
   };
   const up = (e: PointerEvent<SVGSVGElement>) => {
@@ -177,19 +198,39 @@ export function BarLines(p: Props) {
   const unique = new Map<string, Barline>();
   for (const c of list) for (const edge of Object.values(detail(c)?.edges ?? {})) if (edge) unique.set(edge.id, edge);
   const oldX = drag?.edge?.crossings.find((c) => c.staff === drag.cell.staff_id)?.x;
-  const heads =
-    drag && oldX !== undefined
-      ? list
-          .filter((c) => !drag.single || c.staff_id === drag.cell.staff_id)
-          .flatMap((c) =>
-            (detail(c)?.marks ?? [])
-              .filter((m) => /^(notehead|rest)\./.test(m.cls))
-              .filter((m) => {
-                const x = (m.box[0] + m.box[2]) / 2;
-                return x >= Math.min(oldX, drag.point[0]) && x < Math.max(oldX, drag.point[0]);
-              }),
-          )
-      : [];
+  const delta = drag && oldX !== undefined ? drag.point[0] - oldX : 0;
+  const heads: BarView['cells'][number]['marks'] = [];
+  const reopened = new Set<string>();
+  let destination: string | undefined;
+  if (drag?.edge && delta) {
+    for (const crossing of drag.edge.crossings) {
+      if (drag.single && crossing.staff !== drag.cell.staff_id) continue;
+      const neighbours = list.filter((c) => c.staff_id === crossing.staff &&
+        Object.values(detail(c)?.edges ?? {}).some((edge) => edge?.id === drag.edge?.id));
+      const receiving = neighbours.find((c) => detail(c)?.edges[delta > 0 ? 'right' : 'left']?.id === drag.edge?.id);
+      if (receiving) destination = p.doc.bars[receiving.bar]?.number;
+      const moved = neighbours.flatMap((c) => (detail(c)?.marks ?? []).filter((m) => {
+        const x = (m.box[0] + m.box[2]) / 2 - crossing.x;
+        return /^(notehead|rest)\./.test(m.cls) && x >= Math.min(0, delta) && x < Math.max(0, delta);
+      }));
+      heads.push(...moved);
+      if (moved.length) for (const c of neighbours) if (c.checked) reopened.add(cellId(c));
+    }
+  }
+  const notesMoved = heads.filter((m) => m.cls.startsWith('notehead.')).length;
+  const counts = [[notesMoved, 'note'], [heads.length - notesMoved, 'rest']] as const;
+  const moving = counts.filter(([n]) => n).map(([n, word]) => n + ' ' + word + (n === 1 ? '' : 's')).join(' and ');
+  const targetPart = p.doc.parts.findIndex((part) => part.id === drag?.cell.part);
+  const scope = drag?.single
+    ? (p.doc.parts[targetPart]?.name || 'Part ' + (targetPart + 1)) + ' only'
+    : (drag?.edge?.crossings.length ?? new Set(list.map((c) => c.staff_id)).size) + ' staves';
+  const label =
+    drag &&
+    (drag.edge
+      ? (moving ? moving + (heads.length === 1 ? ' moves' : ' move') + (destination ? ' to bar ' + destination : '') + ' · ' : '') + scope
+      : 'New bar ' + p.doc.bars[drag.cell.bar]?.number + ' · ' + scope) +
+      (drag.snapped ? ' · On the printed line' : '') +
+      (reopened.size ? ' · ' + reopened.size + (reopened.size === 1 ? ' check reopens' : ' checks reopen') : '');
   return (
     <div className="rv-line-tool">
       <svg
@@ -223,9 +264,11 @@ export function BarLines(p: Props) {
         </defs>
         <image href={p.url} opacity=".82" clipPath={'url(#' + clip + ')'} />
         <rect
-          x={p.cell.box[0]}
+          x={p.cell.box[0] + (drag?.edge && drag.edge.id === edges?.left?.id ? delta : 0)}
           y={p.cell.box[1] - space}
-          width={p.cell.box[2] - p.cell.box[0]}
+          width={Math.max(1, p.cell.box[2] - p.cell.box[0] +
+            (drag?.edge && drag.edge.id === edges?.right?.id ? delta : 0) -
+            (drag?.edge && drag.edge.id === edges?.left?.id ? delta : 0))}
           height={6 * space}
           className="rv-cell selected"
         />
@@ -266,12 +309,12 @@ export function BarLines(p: Props) {
             edges?.[side] && (
               <rect
                 key={side}
-                className="rv-grip"
+                className={'rv-grip' + (drag?.edge?.id === edges[side]?.id ? ' dragging' : '')}
                 rx={3 / scale}
-                x={p.cell.box[2 * i] - 4 / scale}
-                y={(p.cell.box[1] + p.cell.box[3]) / 2 - 11 / scale}
-                width={8 / scale}
-                height={22 / scale}
+                x={(drag?.edge && drag.edge.id === edges[side]?.id ? drag.point[0] : p.cell.box[2 * i]) - 6 / scale}
+                y={(p.cell.box[1] + p.cell.box[3]) / 2 - 14 / scale}
+                width={12 / scale}
+                height={28 / scale}
               />
             ),
         )}
@@ -279,7 +322,7 @@ export function BarLines(p: Props) {
           <>
             {drag.edge ? (
               <line
-                className="rv-edge moving"
+                className={'rv-edge moving' + (drag.snapped ? ' snapped' : '')}
                 x1={drag.point[0]}
                 x2={drag.point[0]}
                 y1={drag.single ? drag.cell.box[1] : top}
@@ -294,6 +337,17 @@ export function BarLines(p: Props) {
                 height={5 * space}
               />
             )}
+            {drag.edge &&
+              [drag.single ? drag.cell.box[1] : top, drag.single ? drag.cell.box[3] : bottom].map((at, i) => (
+                <rect
+                  key={i}
+                  x={drag.point[0] - 5 / scale}
+                  y={at - 5 / scale}
+                  width={10 / scale}
+                  height={10 / scale}
+                  fill="#883475"
+                />
+              ))}
             {heads.map((m) => (
               <ellipse
                 key={m.id}
@@ -336,19 +390,30 @@ export function BarLines(p: Props) {
                 className="rv-edge moving"
               />
             </svg>
+            {label && (
+              <foreignObject
+                x={Math.min(left + width - 210 / scale, drag.point[0] + 12 / scale)}
+                y={drag.point[1] - 14 / scale}
+                width={210 / scale}
+                height={50 / scale}
+              >
+                <span className="rv-line-label" style={{ fontSize: 12 / scale, padding: 4 / scale }}>
+                  {label}
+                </span>
+              </foreignObject>
+            )}
           </>
         )}
       </svg>
+      {pageSize && <div className="rv-line-locator" aria-label="System on the page">
+        <svg viewBox={'0 0 ' + pageSize.join(' ')}>
+          <image href={p.url} width={pageSize[0]} height={pageSize[1]} />
+          <rect x={Math.max(0, left)} y={Math.max(0, y)} width={width} height={height}
+            fill="none" stroke="#313943" vectorEffect="non-scaling-stroke" />
+        </svg>
+      </div>}
       <div className="rv-line-actions">
-        <small>
-          {drag
-            ? (drag.single
-                ? p.doc.parts.find((a) => a.id === drag.cell.part)?.name + ' only'
-                : (drag.edge?.crossings.length ?? new Set(list.map((c) => c.staff_id)).size) + ' staves') +
-              (drag.edge ? ' · ' + heads.length + ' signs move' : ' · Redraw bar') +
-              (drag.snapped ? ' · On the printed line' : '')
-            : error || 'Drag a line, or drag across the width of a bar.'}
-        </small>
+        <small>{label || error || 'Drag a line, or drag across the width of a bar.'}</small>
         <button onClick={() => nudge(-1)} aria-label="Move line left">
           ←
         </button>

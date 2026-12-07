@@ -33,6 +33,9 @@ const load = () =>
     pageMarginRight: 10,
     svgViewBox: true,
     mnumInterval: 0,
+  }).catch((e) => {
+    engine = undefined;
+    throw e;
   }));
 type Head = { key: string; x: number; y: number; w: number; h: number };
 interface Layout {
@@ -55,7 +58,7 @@ interface Props {
   value: Value;
   hover(p: Place): void;
   insert(p: Place): void;
-  select(k: string): void;
+  select(k: string | null): void;
   onSign(kind: 'clef' | 'key' | 'time'): void;
   preview?: { key: string; value: Value; onsets: number[] };
   clean: boolean;
@@ -89,13 +92,13 @@ export function Reading(p: Props) {
     load()
       .then((tk) => {
         if (!live) return;
-        if (!tk.loadData(new XMLSerializer().serializeToString(xml))) throw Error();
+        if (xml.querySelector('parsererror') || !tk.loadData(new XMLSerializer().serializeToString(xml))) throw Error();
         const svg = tk.renderToSVG(1);
         setDrawing({ svg, ids, xml: p.bar.musicxml });
       })
       .catch(() => {
         if (live) {
-          setError('The drawing is not ready.');
+          setError('Saved. The drawing is not ready.');
           setDrawing(null);
         }
       });
@@ -113,6 +116,12 @@ export function Reading(p: Props) {
     if (!el || !container || !drawing || drawing.xml !== p.bar.musicxml) return;
     const glyphs = [...el.querySelectorAll<SVGGraphicsElement>('g.note,g.rest,g.mRest')];
     const byId = new Map(glyphs.map((g) => [g.id, g]));
+    // An empty measure is padded for MusicXML export. Only show rests the reader found.
+    const empty = p.cell.bars === 1 && !p.bar.voices.some((v) => v.staff === p.cell.staff && v.events.length);
+    const lastMeasure = [...el.querySelectorAll('g.measure')].at(-1);
+    const staff = lastMeasure?.querySelectorAll('g.staff')[p.cell.staff - 1] ?? el.querySelector('g.staff');
+    const padding = empty ? [...(staff?.querySelectorAll('g.mRest,g.rest') ?? [])] : [];
+    padding.forEach((rest) => rest.setAttribute('visibility', 'hidden'));
     const targets = [...keys].flatMap(([index, key]) => {
       const g = byId.get(drawing.ids[index]) ?? (glyphs.length === drawing.ids.length ? glyphs[index] : undefined);
       if (!g) return [];
@@ -121,8 +130,6 @@ export function Reading(p: Props) {
     });
     const measure = () => {
       const frame = container.getBoundingClientRect();
-      const staff =
-        el.querySelectorAll('g.measure:last-of-type > g.staff')[p.cell.staff - 1] ?? el.querySelector('g.staff');
       const lines = staff?.querySelectorAll(':scope > path');
       if (!lines?.length) return;
       const top = lines[0].getBoundingClientRect().top - frame.top;
@@ -143,8 +150,12 @@ export function Reading(p: Props) {
     const ro = new ResizeObserver(measure);
     ro.observe(container);
     ro.observe(el);
-    return () => ro.disconnect();
-  }, [drawing, keys, p.cell.staff, p.bar.musicxml, p.kind]);
+    return () => {
+      ro.disconnect();
+      padding.forEach((rest) => rest.removeAttribute('visibility'));
+      targets.forEach(({ g }) => delete g.dataset.key);
+    };
+  }, [drawing, keys, p.cell.staff, p.cell.bars, p.bar, p.kind]);
   const events = p.voice?.events ?? [],
     [x, , r] = p.cell.box,
     width = layout?.width ?? 1,
@@ -191,6 +202,7 @@ export function Reading(p: Props) {
           else if (el.closest('.clef')) p.onSign('clef');
           else if (el.closest('.keySig')) p.onSign('key');
           else if (el.closest('.meterSig')) p.onSign('time');
+          else if (!el.closest('button')) p.select(null);
         }}
       >
         <div className="rv-verovio" ref={root} dangerouslySetInnerHTML={html} />
@@ -270,7 +282,10 @@ export function Reading(p: Props) {
               return (
                 <button
                   key={e.key}
-                  className={(e.edited.length ? 'edited ' : '') + (e.grace ? 'grace' : '')}
+                  className={
+                    (e.edited.length || e.by === 'user' || e.notes.some((n) => n.by === 'user') ? 'edited ' : '') +
+                    (e.grace ? 'grace' : '')
+                  }
                   aria-pressed={on}
                   title={valueWords(value) + (e.kind === 'rest' ? ' rest' : '')}
                   aria-label={'Voice ' + v.voice + ', ' + e.kind + ' ' + (i + 1)}

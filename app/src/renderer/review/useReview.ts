@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  type BarView,
   type CommandRequest,
   type EditorClient,
   type DocumentModel,
@@ -7,19 +8,20 @@ import {
   type Cursor,
   type Op,
 } from '../../shared/editor';
-import { cellId, ordered, sameCell, type DetailedBar } from './music';
+import { cellId, ordered, sameCell, valueWords } from './music';
 
 export interface OpenBar {
   doc: DocumentModel;
   cell: CellInfo;
-  bar: DetailedBar;
+  bar: BarView;
   order: Cursor['order'];
 }
 type Action = (current: OpenBar) => Promise<void>;
 export function useReview(client: EditorClient) {
   const [view, setView] = useState<OpenBar | null>(null),
     [busy, setBusy] = useState(false),
-    [message, notice] = useState(''),
+    [message, setMessage] = useState(''),
+    [undoMessage, setUndoMessage] = useState(false),
     [fault, setFault] = useState('');
   const current = useRef<OpenBar | null>(null),
     queue = useRef(Promise.resolve()),
@@ -29,20 +31,25 @@ export function useReview(client: EditorClient) {
   const ensureCurrent = () => {
     if (activeClient.current !== client) throw new Error('Document closed.');
   };
-  const originals = useRef(new Map<string, DetailedBar>());
   const retryRequest = useRef<CommandRequest | null>(null);
-  const retryStep = useRef<{ revision: number; cell: string } | null>(null);
+  const notice = (text: string, undo = false) => {
+    setMessage(text);
+    setUndoMessage(undo);
+  };
+  useEffect(() => {
+    if (!message) return;
+    const timeout = setTimeout(() => setMessage(''), message.startsWith('No change.') ? 3000 : 6000);
+    return () => clearTimeout(timeout);
+  }, [message]);
   const open = useCallback(
     async (doc: DocumentModel, c: CellInfo, order: Cursor['order'], save = false) => {
       const generation = epoch.current;
-      const bar = (await client.bar(c.part, c.bar, 0)) as DetailedBar;
+      if (save) await client.cursor({ part: c.part, bar: c.bar, order, ...(c.staff === 2 ? { staff: c.staff } : {}) });
+      const bar = await client.bar(c.part, c.bar, 0);
       if (generation !== epoch.current) return;
-      const k = c.part + '/' + c.bar;
-      if (!doc.cells.some((o) => o.part === c.part && o.bar === c.bar && o.edited)) originals.current.set(k, bar);
       const next = { doc, cell: c, bar, order };
       current.current = next;
       setView(next);
-      if (save) await client.cursor({ part: c.part, bar: c.bar, order });
     },
     [client],
   );
@@ -54,7 +61,9 @@ export function useReview(client: EditorClient) {
       const cursor = previous ?? doc.cursor;
       const c =
         (previous && doc.cells.find((c) => sameCell(c, previous.cell))) ||
-        doc.cells.find((c) => c.part === doc.cursor?.part && c.bar === doc.cursor.bar) ||
+        doc.cells.find(
+          (c) => c.part === doc.cursor?.part && c.bar === doc.cursor.bar && c.staff === (doc.cursor.staff ?? 1),
+        ) ||
         ordered(doc, doc.parts[0]?.id, 'part')[0] ||
         doc.cells[0];
       if (!c) {
@@ -74,9 +83,7 @@ export function useReview(client: EditorClient) {
     setBusy(false);
     notice('');
     current.current = null;
-    originals.current.clear();
     retryRequest.current = null;
-    retryStep.current = null;
     setView(null);
     setFault('');
     queue.current = refresh().catch((e) => {
@@ -87,15 +94,16 @@ export function useReview(client: EditorClient) {
       epoch.current++;
     };
   }, [refresh]);
-  const run = (action: Action) => {
+  const run = (action: Action, recovering = false) => {
     const gen = epoch.current;
     pending.current++;
     setBusy(true);
     queue.current = queue.current
       .then(async () => {
         if (gen !== epoch.current || !current.current) return;
+        if (retryRequest.current && !recovering) return;
         setFault('');
-        retryRequest.current = null;
+        notice('');
         try {
           await action(current.current);
         } catch (e) {
@@ -123,29 +131,67 @@ export function useReview(client: EditorClient) {
       throw e;
     }
     ensureCurrent();
-    await refresh(v);
+    try {
+      await refresh(v);
+    } catch {
+      throw new Error('Saved. The drawing is not ready.');
+    }
     ensureCurrent();
-    // One undo is a complete bar restore only when this was its first and only edit.
-    const local = req.ops.every((op) => 'page' in op && /^(note|event)\./.test(op.op));
-    retryStep.current =
-      result.transaction && local && !v.cell.edited ? { revision: result.revision, cell: cellId(v.cell) } : null;
-    notice(
-      result.transaction
-        ? result.reopened.length
-          ? result.reopened.length + ' checks reopened.'
-          : ''
-        : 'Already set.',
-    );
+    const op = req.ops[0];
+    const announcements: Partial<Record<Op['op'], string>> = {
+      'note.add': 'Chord tone added.',
+      'note.delete': 'Note deleted.',
+      'note.position': 'Pitch changed.',
+      'note.tie': 'Tie changed.',
+      'note.accidental': 'Accidental changed.',
+      'event.duration': 'Value changed.',
+      'event.articulation': 'Articulation changed.',
+      'event.delete': 'Rest deleted.',
+      'event.rest': 'Changed to a rest.',
+      'barline.move': 'Bar line moved.',
+      'cell.restore': 'Bar restored.',
+      'part.name': 'Part renamed.',
+      'mark.add': 'Mark added.',
+      'mark.class': 'Mark changed.',
+      'mark.delete': 'Mark deleted.',
+      'mark.move': 'Mark moved.',
+    };
+    if (result.transaction && op.op !== 'review.set') {
+      let text = announcements[op.op];
+      if (op.op === 'event.insert') text = op.value.kind === 'rest' ? 'Rest added.' : 'Note added.';
+      if (op.op === 'score.change') {
+        const numbers =
+          current.current?.doc.cells
+            .filter((c) => c.part === v.cell.part && result.cells.some((r) => r.cell === c.cell && r.page === c.page))
+            .map((c) => c.bar) ?? [];
+        const last = v.doc.bars[Math.max(v.cell.bar, ...numbers)]?.number;
+        text =
+          op.value.kind[0].toUpperCase() +
+          op.value.kind.slice(1) +
+          ' changed in ' +
+          (last === v.bar.number ? 'bar ' + last : 'bars ' + v.bar.number + '–' + last) +
+          '.';
+      }
+      notice(text ?? 'Change saved.', true);
+    } else if (!result.transaction) {
+      const value = op.op === 'event.duration' && valueWords(op.value);
+      notice(
+        value
+          ? 'No change. The note is already ' + (/^[aeiou]/.test(value) ? 'an ' : 'a ') + value + '.'
+          : 'No change.',
+      );
+    }
     return result;
   };
   const write = (v: OpenBar, ops: Op[], label: string) =>
     submit(v, { request: crypto.randomUUID(), base_revision: v.doc.revision, label, ops });
-  const retry = () => {
+  const retry = (discard = false) => {
     const req = retryRequest.current;
+    if (discard) retryRequest.current = null;
     run(async (v) => {
-      if (req) await submit(v, req);
+      if (req && !discard) await submit(v, req);
       else await refresh(v);
-    });
+    }, true);
   };
   const edit = (make: (v: OpenBar) => Op[] | undefined, label: string, done?: (v: OpenBar) => void) => {
     const anchor = view && cellId(view.cell);
@@ -181,8 +227,9 @@ export function useReview(client: EditorClient) {
     history,
     refresh,
     retry,
-    canRestore:
-      view && retryStep.current?.revision === view.doc.revision && retryStep.current.cell === cellId(view.cell),
-    original: view?.bar.original ?? (view && originals.current.get(view.cell.part + '/' + view.cell.bar)),
+    settled: () => queue.current,
+    undoMessage,
+    pendingLabel: retryRequest.current?.label,
+    pendingOp: retryRequest.current?.ops[0],
   };
 }

@@ -219,17 +219,12 @@ try {
       await page.getByLabel('Part name').fill('Violin II');
       await key('Enter');
       await ready();
+      await page.evaluate(() => document.addEventListener('fixture-export', () => window.reviewFixture.exported++));
       await click('Export…');
-      await shot('export');
-      await page.evaluate(() =>
-        document.addEventListener('fixture-export', () => window.reviewFixture.exported++, { once: true }),
-      );
-      await page.keyboard.press('Enter');
       await page.waitForFunction(() => window.reviewFixture.exported === 1);
       await page.locator('.rv').focus();
       await key('Control+e');
-      await page.getByRole('dialog', { name: 'Export' }).waitFor();
-      await key('Escape');
+      await page.waitForFunction(() => window.reviewFixture.exported === 2);
       await page.locator('.rv').focus();
       await page.keyboard.down('Space');
       await shot('clean');
@@ -287,7 +282,7 @@ try {
       });
       const before = (await sent()).length;
       await key('ArrowUp');
-      await page.getByText('Connection interrupted.').waitFor();
+      await page.getByText('Not saved.', { exact: true }).waitFor();
       await page.screenshot({ path: resolve(dest, width + 'x' + height + '-' + theme + '-edit-retry.png') });
       await click('Try again');
       await ready();
@@ -329,11 +324,11 @@ try {
       const cursor = await page.evaluate(async () => (await window.reviewFixture.client.document()).cursor);
       assert.deepEqual(cursor, { part: 'P2', bar: 1, order: 'system' });
       await shot('order-system');
-      for (let i = 0; i < 20 && !(await page.getByText('No open reasons').count()); i++) {
+      for (let i = 0; i < 20 && (await page.getByRole('button', { name: /Next doubtful/ }).isEnabled()); i++) {
         await key('d');
         await ready();
       }
-      await page.getByText('No open reasons').waitFor();
+      assert.ok(await page.getByRole('button', { name: /Next doubtful/ }).isDisabled());
       await shot('doubt-end');
       await open();
       await click('By system');
