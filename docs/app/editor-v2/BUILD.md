@@ -220,18 +220,31 @@ Never cut: undo, saving and reopening, the "decide automatically" switch, insert
 
 ## Status
 
-2026-12-07, late. Every package is joined in `ed/main` after three rounds (notes pass, Instruments step, engine) and one inspection by the visual designer. In work: the last end-to-end round and the second inspection; then the Mac build.
+2026-12-07, evening: the first version is complete on `ed/main` and goes to the Mac as branch `sa/editor-1`. How the owner tries it: `TRY.md`.
 
 | Item | State | Measured |
 |---|---|---|
-| Correction log, replay, undo, engine calls | done | 20 op kinds undo to identical bytes (trio); every stage write validated; saved note correction 163 ms p95 on an 18-staff page, 30 runs, cluster CPU |
-| Stitcher overrides, excerpts, review field | done | 166 of 166 documents byte-identical with empty overrides (3,389 pages) |
-| Unsure cases, label matching | done | 26 of 26 repeated labels matched on two renders, 0 wrong; real readings ask on 2 of 4 rendered orchestral works |
-| Instruments step, frame, bridge | done | real-engine screenshots of 59 states |
-| Notes pass | done | 2 inputs to add a note two ledger lines up, 2 to change a value, 1 to check and go on, 2 or 3 for "previous key from here" |
-| Acceptance walks | done | trio 18/18, quartet 68/68, orchestra 72/72 part-bars exact on notes |
-| Smoke references, no edits | identical | 4 of 4 inputs; an edit and its undo restore the bytes on all 4 |
+| Python suite, app unit tests | green | 1,596 Python tests passed, 7 skipped, lint clean; 224 of 224 app tests, TypeScript clean |
+| End-to-end, three runs in a row | green | 63 of 63 tests in each of 3 runs in one job; inputs per frequent correction 2 to 3 (design: 3 or 4); 2 inputs for a note eight ledger lines up |
+| Acceptance walks | pass | trio 18/18, quartet 68/68, orchestra 72/72 part-bars exact on notes |
+| Smoke references, no edits | identical | 4 of 4 inputs, with "Ask when unsure" and with "Decide automatically" |
+| Undo of every operation kind | identical bytes | 20 of 20 operation kinds, in the window |
+| Saved note correction, end to end over HTTP | 111 ms p95 | 18-staff orchestral page, 30 runs, cluster CPU; 59 ms p95 on the trio; bar refresh 10 ms p95 |
 
-The review manifest in the MusicXML records the revision of the last transaction in force; the engine's revision also advances on undo and redo, so redo gives the exported bytes back exactly while a stale write still gets 409.
+Measured on the real engine, 2026-12-07:
+
+- The three faults of the designer's last inspection are closed. Adding a note eight ledger lines above or below keeps the selected staff whole in the scan. The system note reads "Page 2: the app reads 3 systems here." with no engine words; joining is cut, so the step offers no action there. Names read "Clarinet 2 in A", "Horn 1 in D", "Clarinet 1" (decision 27).
+- Polish points closed: the pitch chip moves beside the ghost when ink lies above it; no "Part 6" in the name menu; one group line across an unnamed staff; the name column fits "Clarinet 2 in A ?"; the export sheet names split or joined systems in the window's words.
+- The card "two mappings fit equally" appears on the real engine. Input: Beethoven Op. 21/1 (validation work), rendered with hidden empty staves, 6 pages, the printed labels blanked after page 1. The engine asks it twice (pages 4 and 6 as one question, page 5); the card shows both instruments with their page-1 pictures (screenshots `shots/hidden/`).
+- The card "fewer staves than the instrument list" did not appear on the real engine. In both inputs tried, a system with fewer staves and no readable labels always had two equal mappings, and the engine asks that question first. It is seen only with the stand-in engine.
+
+Known faults, not fixed:
+
+- An unread label offers the nearest named parts. When the right instrument has no name yet ("Cl 2" on the Beethoven render), it is not among the three answers; the field "Type a name" covers it.
+- A staff whose name the app could not read shows "Part 7" in its chip.
+- The Instruments setting has no menu item; ⌘, opens it in a document, and "…" in the Instruments step switches it.
+- Not tested on a real Mac: the window, keys, playback and the editor's export. The Mac CI runs the engine's editor round trip (one edit and its undo give the reference bytes back) and the app's scripted session.
 
 Cut in this version: system split and join by hand (owner), re-read (design), range edits beyond the same-voice run, second voices and tuplets by hand, pace estimate (designer). Show marks (draw, relabel, move, delete) and the bar-line tool are in.
+
+The review manifest in the MusicXML records the revision of the last transaction in force; the engine's revision also advances on undo and redo, so redo gives the exported bytes back exactly while a stale write still gets 409.
