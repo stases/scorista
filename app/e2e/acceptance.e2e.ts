@@ -139,7 +139,7 @@ describe.runIf(scratch)('correcting editor acceptance', () => {
     for (const [i, page] of rows.entries()) {
       await w.button('Page ' + (i + 1));
       await expect.poll(() => chips.evaluateAll(els => els.map(el => el.getAttribute('aria-label')))).toEqual(
-        page.flatMap((rows, sys) => rows.map((part, staff) => `System ${sys + 1}, staff ${staff + 1}: ${part}`)));
+        page.flatMap((rows, sys) => rows.map((part, staff) => `System ${sys + 1}, staff ${staff + 1}: ${shownName(part)}`)));
     }
     await w.button('Back to preview');
     await w.button('Documents');
