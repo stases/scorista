@@ -1,0 +1,1 @@
+scorista service on sat12-dp150-679a3ae3-42d4-43c1-a1ce-e719802fee6e-3A93D330C4EF.local, http://127.0.0.1:49333

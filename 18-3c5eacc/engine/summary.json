@@ -1,0 +1,477 @@
+{
+ "platform": "darwin",
+ "machine": "arm64",
+ "models": {
+  "layout": "layout-pages-v1-inked-yolo26s-best layout-pages-v1-inked-yolo26s after 59 epochs",
+  "reader": "reader-v2-a-e033-best reader-v2-a after 33 epochs"
+ },
+ "page.png": {
+  "provider": "cpu",
+  "start_seconds": 1.22,
+  "read_seconds": 3.86,
+  "seconds_per_page": 3.86,
+  "peak_rss_mb": 572.3,
+  "pages": [
+   "0001"
+  ],
+  "no_music": [],
+  "not_read": [],
+  "score_flags": [
+   {
+    "kind": "bar numbers",
+    "part": null,
+    "bar": null,
+    "detail": "no printed bar number; bars counted from 1"
+   },
+   {
+    "kind": "curve",
+    "part": null,
+    "bar": null,
+    "detail": "page 1 staff st5: curve m81332876 continues from no curve of the system before"
+   },
+   {
+    "kind": "curve",
+    "part": "P3",
+    "bar": 2,
+    "detail": "curve m48268673 continues past the last system that shows its part"
+   }
+  ],
+  "without_token": 401,
+  "stopped_after_parent_s": 1.1,
+  "outward_connections": [],
+  "files_under_home": [],
+  "musicxml": {
+   "parts": 3,
+   "measures": [
+    6,
+    6,
+    6
+   ],
+   "notes": 46,
+   "rests": 1,
+   "sha256": "7c01dceaf40aa10a2709ab3d3e1e5bf8d6106a60040df739f166c46fd4625e70"
+  },
+  "parity": {
+   "0001.symbols.json": {
+    "marks": 146,
+    "reference_marks": 147,
+    "matched": 146,
+    "largest_box_difference_px": 0.01,
+    "largest_score_difference": 0.0026,
+    "only_here": [],
+    "only_in_reference": [
+     "stem at [1179, 387, 1183, 471] score 0.1024"
+    ],
+    "moved": []
+   },
+   "musicxml": "identical bytes"
+  }
+ },
+ "pages.pdf": {
+  "provider": "cpu",
+  "start_seconds": 0.83,
+  "read_seconds": 22.63,
+  "seconds_per_page": 11.31,
+  "peak_rss_mb": 1323.4,
+  "pages": [
+   "0001",
+   "0002"
+  ],
+  "no_music": [],
+  "not_read": [],
+  "score_flags": [
+   {
+    "kind": "bar numbers",
+    "part": null,
+    "bar": null,
+    "detail": "no printed bar number; bars counted from 1"
+   }
+  ],
+  "without_token": 401,
+  "stopped_after_parent_s": 1.1,
+  "outward_connections": [],
+  "files_under_home": [],
+  "musicxml": {
+   "parts": 4,
+   "measures": [
+    43,
+    43,
+    43,
+    43
+   ],
+   "notes": 499,
+   "rests": 159,
+   "sha256": "239dbb3e811ef246b55574535d3a3f423edf851f2ea9ea5c8830efa0234f1687"
+  },
+  "parity": {
+   "0001.symbols.json": {
+    "marks": 906,
+    "reference_marks": 906,
+    "matched": 906,
+    "largest_box_difference_px": 0.32,
+    "largest_score_difference": 0.0054,
+    "only_here": [],
+    "only_in_reference": [],
+    "moved": []
+   },
+   "0002.symbols.json": {
+    "marks": 1198,
+    "reference_marks": 1198,
+    "matched": 1198,
+    "largest_box_difference_px": 1.91,
+    "largest_score_difference": 0.009,
+    "only_here": [],
+    "only_in_reference": [],
+    "moved": []
+   },
+   "musicxml": "identical bytes"
+  }
+ },
+ "title-and-music.pdf": {
+  "provider": "cpu",
+  "start_seconds": 0.78,
+  "read_seconds": 16.97,
+  "seconds_per_page": 8.48,
+  "peak_rss_mb": 1259.7,
+  "pages": [
+   "0001",
+   "0002"
+  ],
+  "no_music": [
+   "0001"
+  ],
+  "not_read": [],
+  "score_flags": [
+   {
+    "kind": "bar numbers",
+    "part": null,
+    "bar": null,
+    "detail": "no printed bar number; bars counted from 1"
+   },
+   {
+    "kind": "time",
+    "part": null,
+    "bar": null,
+    "detail": "no time signature on these pages; 4/4 assumed"
+   }
+  ],
+  "without_token": 401,
+  "stopped_after_parent_s": 1.2,
+  "outward_connections": [],
+  "files_under_home": [],
+  "musicxml": {
+   "parts": 4,
+   "measures": [
+    17,
+    17,
+    17,
+    17
+   ],
+   "notes": 277,
+   "rests": 34,
+   "sha256": "5b33d01c89f266a52573dc70e40774f0d4f401573dd5c5022b69d9b7d4cbf846"
+  },
+  "parity": {
+   "0002.symbols.json": {
+    "marks": 1131,
+    "reference_marks": 1131,
+    "matched": 1131,
+    "largest_box_difference_px": 1.0,
+    "largest_score_difference": 0.0061,
+    "only_here": [],
+    "only_in_reference": [],
+    "moved": []
+   },
+   "musicxml": "identical bytes"
+  }
+ },
+ "orchestra.png": {
+  "provider": "cpu",
+  "start_seconds": 1.05,
+  "read_seconds": 41.61,
+  "seconds_per_page": 41.61,
+  "peak_rss_mb": 1939.3,
+  "pages": [
+   "0001"
+  ],
+  "no_music": [],
+  "not_read": [],
+  "score_flags": [
+   {
+    "kind": "bar numbers",
+    "part": null,
+    "bar": null,
+    "detail": "no printed bar number; bars counted from 1"
+   },
+   {
+    "kind": "time",
+    "part": null,
+    "bar": null,
+    "detail": "no time signature on these pages; 4/4 assumed"
+   },
+   {
+    "kind": "curve",
+    "part": "P1",
+    "bar": 2,
+    "detail": "a curve with an end at no notehead, or both ends at one"
+   },
+   {
+    "kind": "curve",
+    "part": "P1",
+    "bar": 2,
+    "detail": "a curve with an end at no notehead, or both ends at one"
+   },
+   {
+    "kind": "tie",
+    "part": "P3",
+    "bar": 1,
+    "detail": "note n38: a curve near the line between tie and slur, taken as a tie"
+   },
+   {
+    "kind": "curve",
+    "part": "P4",
+    "bar": 2,
+    "detail": "a curve with an end at no notehead, or both ends at one"
+   },
+   {
+    "kind": "curve",
+    "part": "P4",
+    "bar": 2,
+    "detail": "a curve with an end at no notehead, or both ends at one"
+   },
+   {
+    "kind": "curve",
+    "part": "P5",
+    "bar": 2,
+    "detail": "a curve with an end at no notehead, or both ends at one"
+   },
+   {
+    "kind": "curve",
+    "part": "P5",
+    "bar": 2,
+    "detail": "a curve with an end at no notehead, or both ends at one"
+   },
+   {
+    "kind": "curve",
+    "part": "P6",
+    "bar": 2,
+    "detail": "a curve with an end at no notehead, or both ends at one"
+   },
+   {
+    "kind": "curve",
+    "part": "P6",
+    "bar": 2,
+    "detail": "a curve with an end at no notehead, or both ends at one"
+   },
+   {
+    "kind": "curve",
+    "part": "P9",
+    "bar": 1,
+    "detail": "a curve with an end at no notehead, or both ends at one"
+   },
+   {
+    "kind": "curve",
+    "part": null,
+    "bar": null,
+    "detail": "page 1 staff st12: curve m4fbaecc0 continues from no curve of the system before"
+   },
+   {
+    "kind": "curve",
+    "part": "P1",
+    "bar": null,
+    "detail": "a curve with an end at no notehead, or both ends at one"
+   },
+   {
+    "kind": "curve",
+    "part": "P1",
+    "bar": null,
+    "detail": "a curve with an end at no notehead, or both ends at one"
+   },
+   {
+    "kind": "curve",
+    "part": "P1",
+    "bar": 6,
+    "detail": "a curve with an end at no notehead, or both ends at one"
+   },
+   {
+    "kind": "curve",
+    "part": "P1",
+    "bar": 6,
+    "detail": "a curve with an end at no notehead, or both ends at one"
+   },
+   {
+    "kind": "curve",
+    "part": "P1",
+    "bar": 6,
+    "detail": "a curve with an end at no notehead, or both ends at one"
+   },
+   {
+    "kind": "tie",
+    "part": "P3",
+    "bar": 5,
+    "detail": "note n286: a curve near the line between tie and slur, taken as a tie"
+   },
+   {
+    "kind": "curve",
+    "part": "P4",
+    "bar": 6,
+    "detail": "a curve with an end at no notehead, or both ends at one"
+   },
+   {
+    "kind": "curve",
+    "part": "P4",
+    "bar": 6,
+    "detail": "a curve with an end at no notehead, or both ends at one"
+   },
+   {
+    "kind": "curve",
+    "part": "P5",
+    "bar": 6,
+    "detail": "a curve with an end at no notehead, or both ends at one"
+   },
+   {
+    "kind": "curve",
+    "part": "P5",
+    "bar": 6,
+    "detail": "a curve with an end at no notehead, or both ends at one"
+   },
+   {
+    "kind": "curve",
+    "part": "P6",
+    "bar": 6,
+    "detail": "a curve with an end at no notehead, or both ends at one"
+   },
+   {
+    "kind": "curve",
+    "part": "P6",
+    "bar": 6,
+    "detail": "a curve with an end at no notehead, or both ends at one"
+   },
+   {
+    "kind": "curve",
+    "part": "P9",
+    "bar": 5,
+    "detail": "a curve with an end at no notehead, or both ends at one"
+   },
+   {
+    "kind": "transposition",
+    "part": "P3",
+    "bar": null,
+    "detail": "'Cl 1' may be a transposing instrument; its notes are exported as printed (written pitch), so playback may sound at another pitch"
+   },
+   {
+    "kind": "transposition",
+    "part": "P5",
+    "bar": null,
+    "detail": "'Hn 1' may be a transposing instrument; its notes are exported as printed (written pitch), so playback may sound at another pitch"
+   },
+   {
+    "kind": "transposition",
+    "part": "P6",
+    "bar": null,
+    "detail": "'Hn 2' may be a transposing instrument; its notes are exported as printed (written pitch), so playback may sound at another pitch"
+   }
+  ],
+  "without_token": 401,
+  "stopped_after_parent_s": 1.3,
+  "outward_connections": [],
+  "files_under_home": [],
+  "musicxml": {
+   "parts": 11,
+   "measures": [
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8
+   ],
+   "notes": 496,
+   "rests": 40,
+   "sha256": "2661db42158ecf45c245aa03184a9f01be4bd51dfc93c94bd33cf90d8561e13a"
+  },
+  "parity": {
+   "0001.symbols.json": {
+    "marks": 1629,
+    "reference_marks": 1628,
+    "matched": 1628,
+    "largest_box_difference_px": 0.83,
+    "largest_score_difference": 0.0078,
+    "only_here": [
+     "notehead.black at [1922, 281, 1936, 290] score 0.1867"
+    ],
+    "only_in_reference": [],
+    "moved": []
+   },
+   "musicxml": "identical bytes"
+  }
+ },
+ "coreml": {
+  "provider": "coreml",
+  "start_seconds": 2.31,
+  "read_seconds": 3.76,
+  "seconds_per_page": 3.76,
+  "peak_rss_mb": 1707.2,
+  "pages": [
+   "0001"
+  ],
+  "no_music": [],
+  "not_read": [],
+  "score_flags": [
+   {
+    "kind": "bar numbers",
+    "part": null,
+    "bar": null,
+    "detail": "no printed bar number; bars counted from 1"
+   },
+   {
+    "kind": "curve",
+    "part": null,
+    "bar": null,
+    "detail": "page 1 staff st5: curve m81332876 continues from no curve of the system before"
+   },
+   {
+    "kind": "curve",
+    "part": "P3",
+    "bar": 2,
+    "detail": "curve m48268673 continues past the last system that shows its part"
+   }
+  ],
+  "without_token": 401,
+  "stopped_after_parent_s": 0.7,
+  "outward_connections": [],
+  "files_under_home": [],
+  "musicxml": {
+   "parts": 3,
+   "measures": [
+    6,
+    6,
+    6
+   ],
+   "notes": 46,
+   "rests": 1,
+   "sha256": "7c01dceaf40aa10a2709ab3d3e1e5bf8d6106a60040df739f166c46fd4625e70"
+  },
+  "parity_with_cpu": {
+   "0001.symbols.json": {
+    "marks": 146,
+    "reference_marks": 146,
+    "matched": 146,
+    "largest_box_difference_px": 0.0,
+    "largest_score_difference": 0.0001,
+    "only_here": [],
+    "only_in_reference": [],
+    "moved": []
+   },
+   "musicxml": "identical bytes"
+  },
+  "same_as_cpu": true,
+  "differences": []
+ },
+ "failures": []
+}
