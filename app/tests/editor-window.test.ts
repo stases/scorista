@@ -57,14 +57,16 @@ describe.skipIf(!process.env.DISPLAY && process.platform === 'linux')('the struc
     await heading('Which instruments are these 2 staves?').waitFor();
     expect(await page.locator('.question-picture image').count()).toBe(1);
     expect(await page.locator('.fit-options image').count()).toBe(4);
-    expect(await page.locator('.system-sign').getAttribute('title')).toBe('Split');
-    expect(await page.locator('.joined-note').innerText()).toBe('Page 2: one system read as two. It is listed in the export.');
+    expect(await page.getByTitle('The app split this system', { exact:true }).count()).toBe(2);
+    expect(await page.locator('.joined-note').allTextContents()).toEqual(['Page 2: the app reads 2 systems here.']);
     await button('Another…').click();
     await heading('Which instruments play here?').waitFor();
     await button('Not sure').click();
     await page.locator('.waiting-question').filter({ hasText:'Which instruments are these 2 staves?' }).click();
     await page.keyboard.press('2');
     await heading('Which 3 instruments play here?').waitFor();
+    expect(await page.getByTitle('The app joined these systems', { exact:true }).count()).toBe(1);
+    expect(await page.locator('.joined-note').innerText()).toBe('Page 3: the app reads these staves as one system.');
     expect((await commands())[0].ops).toEqual([{ op:'structure.assign',value:{ staves:[
       { page:'0002',staff:'st1',part_of:{ page:'0001',staff:'st2' } },{ page:'0002',staff:'st2',part_of:{ page:'0001',staff:'st3' } },
     ] } }]);
@@ -159,6 +161,28 @@ describe.skipIf(!process.env.DISPLAY && process.platform === 'linux')('the struc
     await heading('The same label in 2 more places').waitFor(); await button('Not sure').click();
     await page.locator('.staff-chip.user').waitFor();
     expect((await commands())[0].ops[1]).toEqual({ op:'part.name',target:{ page:'0001',staff:'st1' },value:'Cor anglais' });
+  });
+
+  it('spans an unnamed staff with one group line and offers only named parts in its menu', async () => {
+    await review(); await heading('Is page 1 right?').waitFor();
+    await page.getByLabel('Score page', { exact:true }).selectOption('1');
+    const lowerSystem = page.locator('.row-page > div').nth(1);
+    const woodwinds = lowerSystem.locator('.staff-group');
+    expect(await woodwinds.allTextContents()).toEqual(['Woodwinds']);
+    const group = (await woodwinds.boundingBox())!;
+    const unnamed = lowerSystem.getByRole('button', { name:'System 2, staff 2: Part 6' });
+    const chip = (await unnamed.boundingBox())!;
+    expect(chip.y).toBeGreaterThan(group.y);
+    expect(chip.y + chip.height).toBeLessThan(group.y + group.height);
+    await unnamed.click();
+    const menu = page.getByRole('dialog', { name:'Name instruments' });
+    expect(await menu.getByRole('button').allTextContents()).toEqual(['Horn','Oboe','Flute']);
+    const field = menu.getByLabel('Type a name');
+    await field.fill('Clarinet 2'); await field.press('Enter');
+    await heading('What does this label say?').waitFor();
+    await page.getByLabel('Score page', { exact:true }).selectOption('1');
+    await lowerSystem.getByRole('button', { name:'System 2, staff 2: Clarinet 2' }).waitFor();
+    expect((await commands())[0].ops).toContainEqual({ op:'part.name',target:{ page:'0001',staff:'st6' },value:'Clarinet 2' });
   });
 
   it('retains the pending assignment after a refused save and retries it once', async () => {

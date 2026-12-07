@@ -82,7 +82,8 @@ function NameMenu({ selection, parts, onName, close }: {
       <button onClick={() => setMode('one')}>One instrument…</button>
     </>}
     {mode === 'one' ? <>
-      <div className="name-choices">{likelyParts(rows[0], parts).map((part) => <button key={part.id} onClick={() => useOne(part)}>{partName(part, parts)}</button>)}</div>
+      <div className="name-choices">{likelyParts(rows[0], parts).filter((part) => part.name).map((part) =>
+        <button key={part.id} onClick={() => useOne(part)}>{part.name}</button>)}</div>
       <form onSubmit={(e) => { e.preventDefault(); if (typed.trim()) useOne(parts.find((p) => p.name?.toLowerCase() === typed.trim().toLowerCase()) ?? likelyParts(rows[0], parts)[0], typed.trim()); }}>
         <input aria-label="Type a name" placeholder="Type a name" value={typed} onChange={(e) => setTyped(e.target.value)} />
       </form>
@@ -135,14 +136,17 @@ export function Rows({ page, systems, parts, image, unsure, disabled, onName, on
         const groups: { name: Family; top: number; bottom: number }[] = [];
         let previous: Family | undefined;
         for (const row of sys.staves) {
-          const name = familyOf(parts.find((p) => p.id === row.part)?.name ?? row.label?.text ?? '');
+          const instrument = parts.find((p) => p.id === row.part)?.name ?? row.label?.text;
+          if (!instrument) continue;
+          const name = familyOf(instrument);
           if (name && name === previous) groups.at(-1)!.bottom = row.box[3];
           else if (name) groups.push({ name, top: row.box[1], bottom: row.box[3] });
           previous = name;
         }
+        const sign = sys.joined?.kind === 'split' ? 'The app split this system' : 'The app joined these systems';
         return <div key={sys.system}>
           <div className="system-bracket" style={{ top:pct(first[1]), height:pct(last[3]-first[1]) }}>
-            <span>{index+1}</span>{sys.joined && <button className="system-sign" title={sys.joined.kind === 'split' ? 'Split' : 'Joined'} aria-label={sys.joined.text}
+            <span>{index+1}</span>{sys.joined && <button className="system-sign" title={sign} aria-label={sign}
               onClick={() => onSystem(sys.system)}><svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"
                 style={{ transform: sys.joined.kind === 'split' ? 'rotate(180deg)' : undefined }}>
                 <path d="M2 3h3l4 5h5 M2 13h3l4-5" fill="none" stroke="currentColor" strokeWidth="1.5" /></svg></button>}</div>
