@@ -1,0 +1,1332 @@
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import type { BarView, CellInfo, EditorClient, EventView, ExportSummary, Op } from '../../shared/editor';
+import { ThemeButton } from '../Toolbar';
+import { BarLines } from './BarLines';
+import { Reading } from './Reading';
+import { Overview, Scan, type Tool } from './Scan';
+import { ExportSheet, RangeSheet, type Change } from './Sheets';
+import { MusicDefs, ValueSign } from './Values';
+import { useReview, type OpenBar } from './useReview';
+import { printedSigns, insertionSigns } from './signs';
+import { sound } from './play';
+import {
+  anchors,
+  cellId,
+  duration,
+  hasEnsembleSystem,
+  insertValue,
+  insertion,
+  nextDoubt,
+  noteOp,
+  numberOf,
+  ordered,
+  pitch,
+  pitchHere,
+  placeAt,
+  reflow,
+  rhythmValue,
+  sameCell,
+  step,
+  valueWords,
+  values,
+  type DetailedBar,
+  type Place,
+  type Value,
+  type ScanCell,
+} from './music';
+import './review.css';
+
+type MenuCommand = 'undo' | 'redo' | 'export';
+export interface NotesPassProps {
+  client: EditorClient;
+  title: string;
+  pageImage(page: string): string;
+  dark: boolean;
+  onTheme(): void;
+  onBack(): void;
+  onStructure(): void;
+  onExport(): Promise<void>;
+  commands: { on(listener: (c: MenuCommand) => void): () => void };
+}
+const findEvent = (bar: BarView, key: string) =>
+  bar.voices.flatMap((v) => v.events).find((e) => e.key === key || e.notes.some((n) => n.key === key));
+const firstKey = (e?: EventView) => e?.notes[0]?.key ?? e?.key ?? '';
+const systemOrdinal = (v: OpenBar) =>
+  [...new Set(v.doc.bars.filter((b) => b.page === v.cell.page).map((b) => b.system))].indexOf(v.cell.system_id) + 1;
+export function NotesPass(p: NotesPassProps) {
+  const state = useReview(p.client),
+    { view, notice, edit } = state;
+  const surface = useRef<HTMLDivElement>(null),
+    visited = useRef(new Set<string>()),
+    playId = useRef(0),
+    stopper = useRef<() => void>(undefined);
+  const audio = useRef<AudioContext | null>(null);
+  const [selection, select] = useState(''),
+    [tool, setTool] = useState<Tool>(null),
+    [place, setPlace] = useState<Place | null>(null);
+  const [override, setOverride] = useState<Value | null>(null),
+    [multiple, setMultiple] = useState(false),
+    [zoom, setZoom] = useState(1);
+  const [clean, setClean] = useState(false),
+    [original, showOriginal] = useState(false),
+    [end, setEnd] = useState(false),
+    [noDoubt, setNoDoubt] = useState(false);
+  const [pop, menu] = useState<'parts' | 'play' | 'more' | 'progress' | null>(null),
+    [renaming, rename] = useState(false),
+    [name, setName] = useState('');
+  const [range, setRange] = useState<Change['kind'] | null>(null),
+    [summary, setSummary] = useState<ExportSummary | null>(null),
+    [exporting, setExporting] = useState(false);
+  const [playing, setPlaying] = useState(false),
+    [sounding, light] = useState<string[]>([]),
+    [tempo, setTempo] = useState('');
+  useEffect(() => {
+    if (pop !== 'play' || !view || tempo) return;
+    let active = true;
+    p.client.play(view.cell.part, view.cell.bar, view.cell.bar).then(
+      (clip) => {
+        if (active) setTempo('♩ = ' + clip.tempo + ' · ' + clip.tempo_source);
+      },
+      () => {},
+    );
+    return () => {
+      active = false;
+    };
+  }, [pop, view, p.client, tempo]);
+  const [expanded, expand] = useState(false),
+    [mark, setMark] = useState(''),
+    [cls, setCls] = useState(''),
+    [preview, setPreview] = useState<Value | null>(null);
+  const stop = () => {
+    playId.current++;
+    stopper.current?.();
+    stopper.current = undefined;
+    setPlaying(false);
+    light([]);
+  };
+  const focus = () => surface.current?.focus({ preventScroll: true });
+  useEffect(() => {
+    focus();
+    const release = () => setClean(false),
+      up = (e: globalThis.KeyboardEvent) => {
+        if (e.code === 'Space') release();
+      };
+    window.addEventListener('blur', release);
+    window.addEventListener('keyup', up);
+    return () => {
+      window.removeEventListener('blur', release);
+      window.removeEventListener('keyup', up);
+      playId.current++;
+      stopper.current?.();
+      void audio.current?.close();
+    };
+  }, []);
+  useEffect(() => {
+    if (!pop) return;
+    const outside = (e: globalThis.PointerEvent) => {
+      if (!(e.target as Element).closest('.rv-pop,.rv-menu-anchor')) menu(null);
+    };
+    document.addEventListener('pointerdown', outside);
+    return () => document.removeEventListener('pointerdown', outside);
+  }, [pop]);
+  const requestedKey = useRef<string | null>(null),
+    keepLines = useRef(false);
+  const location = view && cellId(view.cell);
+  useEffect(() => {
+    focus();
+    select(requestedKey.current ?? '');
+    requestedKey.current = null;
+    setPlace(null);
+    setTool(keepLines.current ? 'lines' : null);
+    keepLines.current = false;
+    showOriginal(false);
+    setEnd(false);
+    setNoDoubt(false);
+    setClean(false);
+    menu(null);
+    rename(false);
+    expand(false);
+    setMark('');
+    setPreview(null);
+    setZoom(1);
+    setTempo('');
+  }, [location]);
+  const stopTools = () => {
+    setTool(null);
+    setPlace(null);
+    setOverride(null);
+    setRange(null);
+    menu(null);
+    rename(false);
+    setSummary(null);
+    setPreview(null);
+  };
+  const dispatch = (c: MenuCommand) => {
+    if (
+      surface.current?.querySelector('dialog[open]') ||
+      document.activeElement?.matches('input,textarea,select,[contenteditable=true]')
+    )
+      return;
+    stop();
+    menu(null);
+    if (c === 'export')
+      state.run(async () => {
+        setSummary(await p.client.exportSummary());
+      });
+    else {
+      stopTools();
+      showOriginal(false);
+      state.history(c);
+    }
+  };
+  const menuDispatch = useRef(dispatch);
+  menuDispatch.current = dispatch;
+  useEffect(() => p.commands.on((c) => menuDispatch.current(c)), [p.commands]);
+  const shown = original && state.original ? state.original : view?.bar;
+  const signs = useMemo(() => (shown ? printedSigns(shown.musicxml) : []), [shown?.musicxml]);
+  const ensemble = useMemo(() => hasEnsembleSystem(view?.doc.cells ?? []), [view?.doc.cells]);
+  if (!view)
+    return (
+      <div className={'rv t-' + (p.dark ? 'dark' : 'light')}>
+        <header className="rv-toolbar">
+          <button onClick={p.onBack}>Back to preview</button>
+          <strong>{p.title}</strong>
+        </header>
+        <p role="status">{state.fault || 'Opening the score…'}</p>
+        {state.fault && (
+          <button onClick={() => state.refresh().catch((e) => state.setFault(e.message))}>Try again</button>
+        )}
+      </div>
+    );
+  const { doc, cell, order } = view,
+    bar = original && state.original ? state.original : view.bar;
+  const staffVoices = bar.voices.filter((v) => v.staff === cell.staff);
+  const all = staffVoices.flatMap((v) => v.events);
+  const event = all.find((e) => e.key === selection || e.notes.some((n) => n.key === selection)) ?? all[0];
+  const note = event?.notes.find((n) => n.key === selection) ?? event?.notes[0],
+    selected = note?.key ?? event?.key ?? '';
+  const voice = staffVoices.find((v) => v.events.includes(event)) ?? staffVoices[0];
+  const detail = bar.cells.find((c) => c.cell === cell.cell && c.page === cell.page) as ScanCell | undefined;
+  const marks =
+    detail?.marks ??
+    all.flatMap((e) =>
+      e.notes.filter((n) => n.head && n.box).map((n) => ({ id: n.head!, box: n.box!, cls: '', by: n.by })),
+    );
+  const chosen = marks.find((m) => m.id === mark);
+  const inForce = insertionSigns(bar, voice, cell.staff, place, signs);
+  const adding = tool === 'note' || tool === 'rest',
+    v = adding
+      ? (override ?? insertValue(bar, voice, place))
+      : event
+        ? rhythmValue(event)
+        : { type: 'quarter' as const, dots: 0 };
+  const part = doc.parts.find((a) => a.id === cell.part)!,
+    partName = part.name || 'Part ' + (doc.parts.indexOf(part) + 1);
+  const partCells = ordered(doc, cell.part, 'part'),
+    queue = ordered(doc, cell.part, order),
+    noNext = !step(queue, cell, 1, true);
+  const remaining = queue.filter((c) => !c.checked),
+    page = doc.bars[cell.bar]?.page ?? cell.page;
+  const changeCell = (c: CellInfo, nextOrder = order) => {
+    stop();
+    stopTools();
+    notice('');
+    state.run(async ({ doc }) => {
+      const actual = doc.cells.find((o) => sameCell(o, c));
+      if (actual) await state.open(doc, actual, nextOrder, true);
+    });
+  };
+  const move = (d: number) => {
+    const dest = step(partCells, cell, d);
+    if (dest) changeCell(dest);
+    else if (d > 0) setEnd(true);
+  };
+  const pick = (k: string) => {
+    const targetVoice = bar.voices.find((v) => v.events.some((e) => e.key === k || e.notes.some((n) => n.key === k)));
+    const other = doc.cells.find((c) => c.bar === cell.bar && c.part === cell.part && c.staff === targetVoice?.staff);
+    if (other && !sameCell(other, cell)) {
+      requestedKey.current = k;
+      changeCell(other);
+      return;
+    }
+    select(k);
+    setPreview(null);
+    setEnd(false);
+    focus();
+  };
+  const adjacent = (d: number) => {
+    const e = all[all.indexOf(event) + d];
+    if (e) pick(firstKey(e));
+  };
+  const send = (ops: Op[], label: string) => {
+    if (original) return;
+    stop();
+    edit(() => ops, label);
+  };
+  const change = (key: string, shift = false) => {
+    if (original) return;
+    if (adding && (/^[0-5]$/.test(key) || key === '.')) {
+      setOverride(key === '.' ? { ...v, dots: v.dots ? 0 : 1 } : { ...v, type: values[+key] });
+      return;
+    }
+    const labels: Record<string, string> = {
+      s: 'Change staccato',
+      t: 'Change tie',
+      '.': 'Change augmentation dot',
+      Delete: 'Delete ' + (note ? 'note' : 'rest'),
+      Backspace: 'Delete ' + (note ? 'note' : 'rest'),
+      ArrowUp: 'Raise pitch',
+      ArrowDown: 'Lower pitch',
+    };
+    stop();
+    setPreview(null);
+    edit(
+      (next) => {
+        const e = findEvent(next.bar, selected),
+          n = e?.notes.find((n) => n.key === selected),
+          op = noteOp(key, next.cell.page, e, n, shift);
+        return op ? [op] : [];
+      },
+      labels[key] ?? 'Set value to ' + valueWords({ type: values[+key], dots: v.dots }),
+    );
+  };
+  const clipped = note?.position === 20 || note?.position === -20;
+  const startInsert = (kind: 'note' | 'rest', repeat = false) => {
+    if (original) return;
+    stop();
+    menu(null);
+    setEnd(false);
+    setTool(tool === kind ? null : kind);
+    setMultiple(repeat);
+    setOverride(null);
+    const es = voice?.events ?? [],
+      xs = anchors(es, cell.box),
+      i = es.indexOf(event),
+      a = xs[i] ?? cell.box[0],
+      b = xs[i + 1] ?? cell.box[2];
+    setPlace(placeAt(es, xs, (a + b) / 2, note?.position ?? 0, (cell.box[3] - cell.box[1]) / 4, kind === 'rest'));
+  };
+  const insert = (where: Place) => {
+    if (!adding || original) return;
+    const val = override ?? insertValue(bar, voice, where);
+    const op = insertion(cell, voice?.voice ?? 1, where, tool === 'rest' ? 'rest' : 'note', val);
+    const id =
+      op.op === 'note.add' ? op.value.id : op.op === 'event.insert' ? (op.value.notes[0]?.id ?? op.value.id) : '';
+    stop();
+    if (!multiple) setTool(null);
+    edit(
+      () => [op],
+      where.chord ? 'Add chord tone' : tool === 'rest' ? 'Insert rest' : 'Insert note',
+      (next) => {
+        const key = ['u:' + id, id].find((k) => !!findEvent(next.bar, k));
+        if (key) select(key);
+      },
+    );
+  };
+  const check = (advance: boolean) => {
+    stop();
+    stopTools();
+    showOriginal(false);
+    state.run(async (current) => {
+      if (!advance || !current.cell.checked)
+        await state.write(
+          current,
+          [
+            {
+              op: 'review.set',
+              target: { page: current.cell.page, cell: current.cell.cell },
+              value: { layer: 'notes', checked: advance || !current.cell.checked },
+            },
+          ],
+          (current.cell.checked ? 'Reopen ' : 'Check ') + partName + ', bar ' + current.bar.number,
+        );
+      if (!advance) return;
+      const next = state.current.current!;
+      const dest = step(ordered(next.doc, next.cell.part, next.order), next.cell, 1, true);
+      if (dest) await state.open(next.doc, dest, next.order, true);
+      else setEnd(true);
+    });
+  };
+  const doubt = () => {
+    stop();
+    if (cell.reasons.length) visited.current.add(cellId(cell));
+    const c = nextDoubt(doc, visited.current);
+    if (c) {
+      visited.current.add(cellId(c));
+      changeCell(c);
+    } else {
+      setNoDoubt(true);
+      menu(null);
+    }
+  };
+  const play = async (mode: 'bar' | 'previous' | 'all') => {
+    menu(null);
+    if (playing) {
+      stop();
+      return;
+    }
+    const id = ++playId.current;
+    setPlaying(true);
+    try {
+      audio.current ??= new AudioContext();
+      await audio.current.resume();
+      const clip = await p.client.play(
+        mode === 'all' ? 'all' : cell.part,
+        mode === 'previous' ? Math.max(0, cell.bar - 1) : cell.bar,
+        cell.bar,
+      );
+      if (id !== playId.current) return;
+      setTempo('♩ = ' + clip.tempo + ' · ' + clip.tempo_source);
+      stopper.current = sound(audio.current, clip, light, () => {
+        setPlaying(false);
+        stopper.current = undefined;
+      });
+    } catch {
+      if (id === playId.current) {
+        stop();
+        notice('No sound. Check your sound output.');
+      }
+    }
+  };
+  const keyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    const target = e.target as Element;
+    if (e.nativeEvent.isComposing || target.closest('dialog,input,select,textarea,[contenteditable=true]')) return;
+    if (e.key === 'Escape') {
+      stopTools();
+      setEnd(false);
+      setClean(false);
+      focus();
+      return;
+    }
+    if (target !== surface.current) return;
+    const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+    if (e.metaKey || e.ctrlKey) {
+      if (key !== 'z' && key !== 'e') return;
+      e.preventDefault();
+      if (!e.repeat) dispatch(key === 'e' ? 'export' : e.shiftKey ? 'redo' : 'undo');
+      return;
+    }
+    if (e.altKey) return;
+    if (
+      ![
+        'ArrowLeft',
+        'ArrowRight',
+        'ArrowUp',
+        'ArrowDown',
+        'Enter',
+        'Delete',
+        'Backspace',
+        ' ',
+        'j',
+        'k',
+        'n',
+        'r',
+        's',
+        't',
+        'c',
+        'd',
+        'p',
+        'l',
+        '.',
+        ...values.map((_, i) => String(i)),
+      ].includes(key)
+    )
+      return;
+    e.preventDefault();
+    if (e.repeat && ['Enter', 'c', 'd', 'n', 'r', 't', 's', 'p', 'l', '.', 'Delete', 'Backspace'].includes(key)) return;
+    if (key === ' ') {
+      setClean(true);
+      return;
+    }
+    if (clean) return;
+    if ((tool === 'draw' || tool === 'marks') && (key === 'Delete' || key === 'Backspace')) {
+      if (chosen && tool === 'marks') send([{ op: 'mark.delete', page: cell.page, target: chosen.id }], 'Delete mark');
+      return;
+    }
+    if (adding && ['Delete', 'Backspace', 's', 't'].includes(key)) return;
+    if (adding && place) {
+      if (key === 'Enter') {
+        insert(place);
+        return;
+      }
+      if (key.startsWith('Arrow')) {
+        if (key === 'ArrowUp' || key === 'ArrowDown') {
+          setPlace({
+            ...place,
+            position: Math.max(-20, Math.min(20, place.position + (key === 'ArrowUp' ? 1 : -1) * (e.shiftKey ? 7 : 1))),
+          });
+          return;
+        }
+        const es = voice?.events ?? [],
+          xs = anchors(es, cell.box),
+          positions = [cell.box[0], ...xs, cell.box[2]].flatMap((a, i, arr) =>
+            i < arr.length - 1 ? [(a + arr[i + 1]) / 2, ...(i + 1 < arr.length - 1 ? [arr[i + 1]] : [])] : [],
+          );
+        const x =
+          key === 'ArrowRight'
+            ? positions.find((x) => x > place.x + 0.01)
+            : positions.reverse().find((x) => x < place.x - 0.01);
+        if (x !== undefined)
+          setPlace(placeAt(es, xs, x, place.position, (cell.box[3] - cell.box[1]) / 4, tool === 'rest'));
+        return;
+      }
+    }
+    switch (key) {
+      case 'ArrowLeft':
+        move(-1);
+        break;
+      case 'ArrowRight':
+        move(1);
+        break;
+      case 'j':
+        adjacent(-1);
+        break;
+      case 'k':
+        adjacent(1);
+        break;
+      case 'n':
+      case 'r':
+        startInsert(key === 'n' ? 'note' : 'rest', e.shiftKey);
+        break;
+      case 'Enter':
+        if (end) showEnd();
+        else check(true);
+        break;
+      case 'c':
+        check(false);
+        break;
+      case 'd':
+        doubt();
+        break;
+      case 'l':
+      case 'p':
+        void play(key === 'l' ? 'previous' : e.shiftKey ? 'all' : 'bar');
+        break;
+      default:
+        change(key, e.shiftKey);
+    }
+  };
+  const openRange = (kind: Change['kind']) => {
+    stop();
+    menu(null);
+    if (!original) setRange(kind);
+  };
+  const openMarks = () => {
+    stop();
+    setTool(tool === 'marks' ? null : 'marks');
+    setCls(doc.classes[0]?.cls ?? '');
+    setMark('');
+  };
+  const scoreMenu = (which: typeof pop) => menu(pop === which ? null : which);
+  const reasons = cell.reasons,
+    selectReason = (ids: string[]) => {
+      const n = all.flatMap((e) => e.notes).find((n) => n.head && ids.includes(n.head));
+      if (n) {
+        pick(n.key);
+        return;
+      }
+      const m = marks.find((m) => ids.includes(m.id));
+      if (m) {
+        setTool('marks');
+        setMark(m.id);
+        setCls(m.cls);
+      }
+    };
+  const saveName = () => {
+    const text = name.trim();
+    if (text && text !== partName)
+      send([{ op: 'part.name', target: part.anchor, value: text }], 'Rename part to ' + text);
+    rename(false);
+    menu(null);
+    focus();
+  };
+  const showEnd = () => {
+    if (remaining[0]) changeCell(remaining[0]);
+    else {
+      goNextPart();
+    }
+  };
+  const nextPart =
+    doc.parts.find((p, i) => i > doc.parts.indexOf(part) && doc.cells.some((c) => c.part === p.id && !c.checked)) ??
+    doc.parts.find((p) => p.id !== part.id && doc.cells.some((c) => c.part === p.id && !c.checked));
+  const goNextPart = () => {
+    const c = nextPart && ordered(doc, nextPart.id, 'part').find((c) => !c.checked);
+    if (c) changeCell(c);
+    else dispatch('export');
+  };
+  const setSummaryClosed = () => {
+    setSummary(null);
+    focus();
+  };
+  const button = (label: string, key: string, action: () => void, pressed?: boolean, disabled = false) => (
+    <button onClick={action} aria-pressed={pressed} disabled={disabled}>
+      {label}
+      <kbd>{key}</kbd>
+    </button>
+  );
+  return (
+    <div
+      ref={surface}
+      tabIndex={0}
+      className={'rv t-' + (p.dark ? 'dark' : 'light')}
+      aria-label="Score surface"
+      onKeyDown={keyDown}
+      onClick={(e) => {
+        const el = e.target as Element;
+        if (tool === 'lines' && el.closest('.rv-line-tool')) {
+          surface.current?.querySelector<SVGSVGElement>('.rv-line-tool > svg')?.focus();
+          return;
+        }
+        if (
+          !el.closest('input,select,textarea,label,dialog') &&
+          !surface.current?.querySelector('dialog[open],input:focus')
+        )
+          focus();
+      }}
+    >
+      <MusicDefs />
+      <header className={'rv-toolbar' + (window.scorista?.platform === 'darwin' ? ' inset' : '')}>
+        <button className="rv-quiet" onClick={p.onBack} aria-label="Back to preview" title="Back to preview">
+          ‹
+        </button>
+        <strong>{p.title || doc.title}</strong>
+        <span>
+          Page {Number(page) || page} · System {systemOrdinal(view)}
+        </span>
+        <i />
+        {ensemble && (
+          <button className="rv-quiet" onClick={p.onStructure}>
+            Instrument rows…
+          </button>
+        )}
+        <span role="status">{state.busy ? 'Saving…' : state.fault ? '' : 'Saved'}</span>
+        <button
+          className="rv-quiet rv-history"
+          aria-label="Undo"
+          title={'Undo ' + (doc.undo?.label ?? '') + '  ⌘Z'}
+          disabled={!doc.undo}
+          onClick={() => dispatch('undo')}
+        >
+          ↶
+        </button>
+        <button
+          className="rv-quiet rv-history"
+          aria-label="Redo"
+          title={'Redo ' + (doc.redo?.label ?? '') + '  ⇧⌘Z'}
+          disabled={!doc.redo}
+          onClick={() => dispatch('redo')}
+        >
+          ↷
+        </button>
+        <ThemeButton dark={p.dark} onTheme={p.onTheme} />
+        <button onClick={() => dispatch('export')}>Export…</button>
+      </header>
+      <main className="rv-body">
+        <article className="rv-desk">
+          <section className={'rv-card' + (clean ? ' clean' : '')}>
+            <header className="rv-spread">
+              <strong>Scan</strong>
+              <div className="rv-group">
+                <button
+                  aria-label="Zoom out"
+                  disabled={zoom <= 0.6}
+                  onClick={() => setZoom((z) => Math.max(0.6, z / 1.25))}
+                >
+                  −
+                </button>
+                <button onClick={() => setZoom(1)}>Fit</button>
+                <button aria-label="Zoom in" disabled={zoom >= 3} onClick={() => setZoom((z) => Math.min(3, z * 1.25))}>
+                  +
+                </button>
+              </div>
+            </header>
+            {tool === 'lines' ? (
+              <BarLines
+                client={p.client}
+                doc={doc}
+                cell={cell}
+                detail={detail}
+                url={p.pageImage(page)}
+                zoom={zoom}
+                select={(c) => {
+                  keepLines.current = true;
+                  changeCell(c);
+                }}
+                commit={send}
+              />
+            ) : (
+              <div className="rv-pages">
+                <div className="rv-context">
+                  <Overview doc={doc} cell={cell} url={p.pageImage(page)} clean={clean} select={changeCell} />
+                </div>
+                <div className="rv-detail">
+                  <Scan
+                    key={location + String(tool)}
+                    url={p.pageImage(page)}
+                    cell={cell}
+                    detail={{ ...detail, marks }}
+                    events={voice?.events ?? []}
+                    selected={selected}
+                    sounding={sounding}
+                    zoom={zoom}
+                    clean={clean}
+                    tool={tool}
+                    place={place}
+                    clef={inForce.clef}
+                    fifths={inForce.key.fifths}
+                    value={v}
+                    mark={mark}
+                    cls={cls}
+                    select={pick}
+                    hover={setPlace}
+                    insert={insert}
+                    selectMark={(id) => {
+                      setMark(id);
+                      setCls(marks.find((m) => m.id === id)?.cls || doc.classes[0]?.cls || '');
+                    }}
+                    commit={send}
+                  />
+                  {!clean && (
+                    <>
+                      <div className="rv-reading-head rv-spread">
+                        <strong>Reading</strong>
+                        {cell.edited && state.original && (
+                          <div className="rv-segment">
+                            {['Current', 'Original'].map((l, i) => (
+                              <button
+                                key={l}
+                                aria-pressed={original === !!i}
+                                onClick={() => {
+                                  stopTools();
+                                  stop();
+                                  showOriginal(!!i);
+                                }}
+                              >
+                                {l}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                        <span className="rv-flex" />
+                        <div className="rv-group rv-menu-anchor">
+                          {button(
+                            playing ? '■  Stop' : '▷  Play bar',
+                            'P',
+                            () => void play('bar'),
+                            undefined,
+                            original,
+                          )}
+                          <button aria-label="Playback options" onClick={() => scoreMenu('play')}>
+                            ⌄
+                          </button>
+                          {pop === 'play' && (
+                            <div className="rv-pop right">
+                              {button('This bar', 'P', () => void play('bar'))}
+                              {button('With the bar before', 'L', () => void play('previous'))}
+                              {button('All parts', '⇧P', () => void play('all'))}
+                              <small>{tempo || 'Written pitch'}</small>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                      <Reading
+                        bar={bar}
+                        clef={inForce.clef}
+                        fifths={inForce.key.fifths}
+                        cell={cell}
+                        selected={selected}
+                        sounding={sounding}
+                        voice={voice}
+                        kind={adding ? tool : null}
+                        place={place}
+                        value={v}
+                        hover={setPlace}
+                        insert={insert}
+                        select={pick}
+                        onSign={openRange}
+                        preview={
+                          preview && event && voice
+                            ? { key: event.key, value: preview, onsets: reflow(voice.events, event, preview) }
+                            : undefined
+                        }
+                        clean={clean}
+                      />
+                    </>
+                  )}
+                </div>
+              </div>
+            )}
+          </section>
+          <div className="rv-under">
+            <button aria-pressed={tool === 'marks' || tool === 'draw'} onClick={openMarks}>
+              Show marks
+            </button>
+            {detail?.edges && (
+              <button aria-pressed={tool === 'lines'} onClick={() => setTool(tool === 'lines' ? null : 'lines')}>
+                Move bar lines
+              </button>
+            )}
+            <button disabled={original} onClick={() => openRange('clef')}>
+              Clef, key, time…
+            </button>
+            <span>{tempo}</span>
+          </div>
+          {(state.fault || state.message) && (
+            <div className={'rv-notice' + (state.fault ? ' fault' : '')} role="status">
+              {state.fault || state.message}
+              {state.fault && <button onClick={state.retry}>Try again</button>}
+            </div>
+          )}
+        </article>
+        <aside className="rv-inspector" aria-label="Selected bar">
+          <div className="rv-scroll">
+            <div className="rv-spread">
+              <div className="rv-menu-anchor">
+                <button className="rv-part" aria-expanded={pop === 'parts'} onClick={() => scoreMenu('parts')}>
+                  {partName} ﹀
+                </button>
+                {pop === 'parts' && (
+                  <div className="rv-pop rv-parts">
+                    {doc.parts.map((a, i) => (
+                      <div className="rv-spread" key={a.id}>
+                        <button
+                          aria-current={a.id === part.id ? 'true' : undefined}
+                          onClick={() => {
+                            const cells = ordered(doc, a.id, 'part'),
+                              dest =
+                                cells.find((c) => c.bar <= cell.bar && c.bar + c.bars > cell.bar) ??
+                                cells.find((c) => c.bar >= cell.bar) ??
+                                cells.at(-1);
+                            if (dest) changeCell(dest);
+                          }}
+                        >
+                          {a.name || 'Part ' + (i + 1)}
+                        </button>
+                        {a.id === part.id && (
+                          <button
+                            aria-label="Rename part"
+                            onClick={() => {
+                              setName(partName);
+                              rename(true);
+                              menu(null);
+                            }}
+                          >
+                            ✎
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+              <div className="rv-order">
+                <small>Order</small>
+                <div className="rv-segment">
+                  {(['part', 'system'] as const).map((o) => (
+                    <button
+                      key={o}
+                      aria-label={'By ' + o}
+                      aria-pressed={order === o}
+                      onClick={() => changeCell(cell, o)}
+                    >
+                      {o === 'part' ? 'Part' : 'System'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+            {renaming && (
+              <form
+                className="rv-row"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  saveName();
+                }}
+              >
+                <input
+                  autoFocus
+                  aria-label="Part name"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') {
+                      rename(false);
+                      focus();
+                    }
+                  }}
+                />
+                <button>Save</button>
+              </form>
+            )}
+            <div className="rv-spread rv-bar-title">
+              <h2>Bar {bar.number}</h2>
+              <div className="rv-group">
+                <button
+                  title="Previous bar  ←"
+                  aria-label="Previous bar"
+                  disabled={!step(partCells, cell, -1)}
+                  onClick={() => move(-1)}
+                >
+                  ‹
+                </button>
+                <button title="Next bar  →" aria-label="Next bar" onClick={() => move(1)}>
+                  ›
+                </button>
+              </div>
+            </div>
+            <section className="rv-status">
+              <div className="rv-row">
+                <button
+                  className={'rv-state ' + (cell.checked ? 'checked' : reasons.length ? 'doubt' : '')}
+                  title="Check or reopen here  C"
+                  onClick={() => check(false)}
+                >
+                  {cell.checked
+                    ? '✓  Checked'
+                    : cell.expired
+                      ? '○  Changed since checked'
+                      : reasons.length
+                        ? '△  Doubtful'
+                        : '○  Not checked'}
+                </button>
+                {cell.checked && (
+                  <button className="rv-quiet" onClick={() => check(false)}>
+                    Reopen
+                  </button>
+                )}
+              </div>
+              <div className={cell.checked ? 'rv-muted' : ''}>
+                {(expanded ? reasons : reasons.slice(0, 3)).map((r, i) => (
+                  <button className="rv-reason" key={i} onClick={() => selectReason(r.marks)}>
+                    {r.text}
+                  </button>
+                ))}
+                {reasons.length > 3 && (
+                  <button className="rv-quiet" onClick={() => expand(!expanded)}>
+                    {expanded ? 'Show fewer' : reasons.length - 3 + ' more'}
+                  </button>
+                )}
+              </div>
+              {bar.time &&
+                staffVoices.map((voice) => (
+                  <div key={voice.voice} className="rv-beat-row">
+                    {staffVoices.length > 1 && (
+                      <small>
+                        Voice {voice.voice} · {Number((numberOf(voice.total) * bar.time!.beat_type).toFixed(2))} of{' '}
+                        {bar.time!.beats} beats
+                      </small>
+                    )}
+                    <div
+                      className={
+                        'rv-beats' + (numberOf(voice.total) * bar.time!.beat_type > bar.time!.beats ? ' overfull' : '')
+                      }
+                    >
+                      {Array.from({ length: Math.min(32, bar.time!.beats) }, (_, i) => (
+                        <i key={i}>
+                          <b
+                            style={{
+                              width:
+                                Math.min(1, Math.max(0, numberOf(voice.total) * bar.time!.beat_type - i)) * 100 + '%',
+                            }}
+                          />
+                        </i>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              <small>{bar.words}</small>
+              {bar.unresolved.map((u, i) => (
+                <p key={i}>{u.text}</p>
+              ))}
+            </section>
+            {end ? (
+              <section>
+                <h3>
+                  {doc.progress.checked === doc.progress.total
+                    ? 'All ' + doc.progress.total + ' bars are checked.'
+                    : order === 'part'
+                      ? 'End of ' + partName
+                      : 'End of this score'}
+                </h3>
+                <p>
+                  {remaining.length} bars left to check{order === 'part' ? ' in ' + partName : ''}.
+                </p>
+                {nextPart && remaining.length > 0 && (
+                  <button onClick={goNextPart}>
+                    Next part · {nextPart.name || 'Part ' + (doc.parts.indexOf(nextPart) + 1)}
+                  </button>
+                )}
+              </section>
+            ) : original ? (
+              <section>
+                <h3>Original reading</h3>
+                {state.canRestore ? (
+                  <button onClick={() => dispatch('undo')}>Restore this bar</button>
+                ) : (
+                  <button onClick={() => showOriginal(false)}>Back to current</button>
+                )}
+              </section>
+            ) : tool === 'marks' || tool === 'draw' || tool === 'lines' ? (
+              <section>
+                <div className="rv-spread">
+                  <h3>{tool === 'lines' ? 'Bar lines' : tool === 'draw' ? 'Draw a mark' : 'Show marks'}</h3>
+                  <button onClick={stopTools}>Done</button>
+                </div>
+                {tool === 'lines' ? (
+                  <p>Drag a line. Hold ⌥ for one staff.</p>
+                ) : (
+                  <>
+                    <p>
+                      {tool === 'draw'
+                        ? 'Drag a box around the sign.'
+                        : chosen
+                          ? (chosen.by === 'user' ? 'Added by you' : 'Read by the app') +
+                            ' · ' +
+                            (doc.classes.find((c) => c.cls === chosen.cls)?.name ?? 'Note head')
+                          : 'Select a sign on the scan.'}
+                    </p>
+                    <label>
+                      This is a
+                      <select aria-label="Musical sign" value={cls} onChange={(e) => setCls(e.target.value)}>
+                        {doc.classes.map((c) => (
+                          <option key={c.cls} value={c.cls}>
+                            {c.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <div className="rv-row">
+                      {chosen && tool === 'marks' && (
+                        <>
+                          <button
+                            onClick={() =>
+                              send(
+                                [{ op: 'mark.class', page: cell.page, target: chosen.id, value: cls }],
+                                'Relabel mark',
+                              )
+                            }
+                          >
+                            Change
+                          </button>
+                          <button
+                            onClick={() =>
+                              send([{ op: 'mark.delete', page: cell.page, target: chosen.id }], 'Delete mark')
+                            }
+                          >
+                            Delete mark
+                          </button>
+                        </>
+                      )}
+                      {tool !== 'draw' && doc.classes.length > 0 && (
+                        <button onClick={() => setTool('draw')}>Draw a mark</button>
+                      )}
+                    </div>
+                  </>
+                )}
+              </section>
+            ) : (
+              <section className="rv-note-tools">
+                <div className="rv-spread">
+                  <small>
+                    {adding
+                      ? tool === 'note'
+                        ? 'Add note'
+                        : 'Add rest'
+                      : event
+                        ? (event.kind === 'rest'
+                            ? 'Rest '
+                            : event.notes.length > 1
+                              ? 'Chord · ' + event.notes.length + ' notes · '
+                              : 'Note ') +
+                          (all.indexOf(event) + 1) +
+                          ' of ' +
+                          all.length
+                        : 'Empty bar'}
+                  </small>
+                  <div className="rv-group">
+                    <button
+                      aria-label="Previous note"
+                      title="Previous note  J"
+                      disabled={all.indexOf(event) <= 0}
+                      onClick={() => adjacent(-1)}
+                    >
+                      ‹
+                    </button>
+                    <button
+                      aria-label="Next note"
+                      title="Next note  K"
+                      disabled={all.indexOf(event) >= all.length - 1}
+                      onClick={() => adjacent(1)}
+                    >
+                      ›
+                    </button>
+                  </div>
+                </div>
+                <h3>
+                  {adding
+                    ? (tool === 'rest'
+                        ? 'Rest'
+                        : place
+                          ? pitchHere(inForce.clef, inForce.key.fifths, place.position)
+                          : 'Note') +
+                      ' · ' +
+                      valueWords(v)
+                    : event
+                      ? note
+                        ? pitch(note) + ' · ' + valueWords(v)
+                        : valueWords(v) + ' rest'
+                      : 'Add a note or rest'}
+                </h3>
+                {event?.notes.length > 1 && !adding && (
+                  <div className="rv-tones">
+                    {[...event.notes]
+                      .sort((a, b) => b.position - a.position)
+                      .map((n) => (
+                        <button key={n.key} aria-pressed={n.key === selected} onClick={() => pick(n.key)}>
+                          {pitch(n)}
+                        </button>
+                      ))}
+                  </div>
+                )}
+                <div className="rv-values">
+                  {values.map((t, i) => (
+                    <button
+                      key={t}
+                      aria-label={valueWords({ type: t, dots: 0 })}
+                      title={valueWords({ type: t, dots: 0 }) + '  ' + i}
+                      aria-pressed={v.type === t}
+                      disabled={!event && !adding}
+                      onMouseEnter={() => {
+                        if (!adding) setPreview({ ...v, type: t });
+                      }}
+                      onMouseLeave={() => setPreview(null)}
+                      onClick={() => change(String(i))}
+                    >
+                      <ValueSign value={{ type: t, dots: 0 }} />
+                    </button>
+                  ))}
+                  <button
+                    aria-label="Dot"
+                    title="Augmentation dot  ."
+                    disabled={!event && !adding}
+                    aria-pressed={v.dots > 0}
+                    onClick={() => change('.')}
+                  >
+                    •
+                  </button>
+                </div>
+                {!adding && event && (
+                  <>
+                    <div className="rv-spread">
+                      <div className="rv-row">
+                        {[
+                          ['↓', 'ArrowDown'],
+                          ['↑', 'ArrowUp'],
+                        ].map(([label, key]) => (
+                          <button
+                            key={key}
+                            aria-label={key === 'ArrowUp' ? 'Pitch up' : 'Pitch down'}
+                            title={key === 'ArrowUp' ? 'One step up  ↑' : 'One step down  ↓'}
+                            disabled={!note || adding || (clipped && (note!.position === 20) === (key === 'ArrowUp'))}
+                            onClick={() => change(key)}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="rv-row">
+                        {(['flat', 'natural', 'sharp'] as const).map((a, i) => (
+                          <button
+                            key={a}
+                            aria-label={a}
+                            title={a}
+                            disabled={!note || adding}
+                            aria-pressed={note?.accidental === a}
+                            onClick={() =>
+                              send(
+                                [
+                                  {
+                                    op: 'note.accidental',
+                                    page,
+                                    target: note!.key,
+                                    value: note!.accidental === a ? null : a,
+                                  },
+                                ],
+                                'Change printed accidental',
+                              )
+                            }
+                          >
+                            {['♭', '♮', '♯'][i]}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="rv-fill">
+                      {button(
+                        'Staccato',
+                        'S',
+                        () => change('s'),
+                        event?.articulations.includes('staccato'),
+                        !note || adding,
+                      )}
+                      {button('Tie', 'T', () => change('t'), note?.tie, !note || adding)}
+                      {button('Delete', '⌫', () => change('Delete'), undefined, !event || adding)}
+                    </div>
+                  </>
+                )}
+                <div className="rv-fill">
+                  {button('Add note', 'N', () => startInsert('note'), tool === 'note')}
+                  {button('Add rest', 'R', () => startInsert('rest'), tool === 'rest')}
+                </div>
+                {adding && <small>Click on the staff. Esc to stop.</small>}
+                {!event &&
+                  !adding &&
+                  bar.expected &&
+                  (() => {
+                    const full = insertValue(bar, undefined, null);
+                    return (
+                      Math.abs(numberOf(bar.expected!) - duration(full)) < 1e-8 && (
+                        <button
+                          onClick={() =>
+                            send(
+                              [
+                                insertion(
+                                  cell,
+                                  voice?.voice ?? 1,
+                                  { x: cell.box[0], position: 0, before: null, chord: null },
+                                  'rest',
+                                  full,
+                                ),
+                              ],
+                              'Add whole-bar rest',
+                            )
+                          }
+                        >
+                          Whole-bar rest
+                        </button>
+                      )
+                    );
+                  })()}
+                {!adding && event && (
+                  <div className="rv-menu-anchor">
+                    <button className="rv-quiet" aria-label="More note tools" onClick={() => scoreMenu('more')}>
+                      More…
+                    </button>
+                    {pop === 'more' && (
+                      <div className="rv-pop">
+                        <button
+                          disabled={!note}
+                          onClick={() => {
+                            send([{ op: 'event.rest', page, target: event.key }], 'Make rest');
+                            menu(null);
+                          }}
+                        >
+                          Make rest
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </section>
+            )}
+          </div>
+          <div className="rv-check-area">
+            <button className="rv-primary" onClick={() => (end ? showEnd() : check(true))}>
+              {end
+                ? remaining.length
+                  ? 'First bar not checked'
+                  : doc.progress.checked === doc.progress.total
+                    ? 'Export…'
+                    : 'Next part · ' + (nextPart?.name ?? 'Part')
+                : cell.checked
+                  ? 'Next bar not checked'
+                  : noNext
+                    ? '✓  Mark checked'
+                    : '✓  Mark checked · Next'}
+              <kbd>↵</kbd>
+            </button>
+            {noDoubt ? (
+              <>
+                <small>No open reasons</small>
+                <button
+                  className="rv-quiet"
+                  onClick={() => {
+                    const c = remaining[0];
+                    if (c) changeCell(c);
+                    else setEnd(true);
+                  }}
+                >
+                  Continue with unchecked bars
+                </button>
+              </>
+            ) : (
+              <button className="rv-quiet" onClick={doubt}>
+                Next doubtful <kbd>D</kbd>
+              </button>
+            )}
+          </div>
+        </aside>
+      </main>
+      <footer className="rv-footer rv-menu-anchor">
+        <progress max={doc.progress.total || 1} value={doc.progress.checked} />
+        <button onClick={() => scoreMenu('progress')}>
+          {doc.progress.checked} of {doc.progress.total} bars checked · {partName}{' '}
+          {partCells.filter((c) => c.checked).length} of {partCells.length}
+        </button>
+        {pop === 'progress' && (
+          <div className="rv-pop above">
+            {doc.parts.map((p, i) => {
+              const cells = doc.cells.filter((c) => c.part === p.id);
+              return (
+                <div className="rv-spread" key={p.id}>
+                  {p.name || 'Part ' + (i + 1)}
+                  <small>
+                    {cells.filter((c) => c.checked).length} of {cells.length}
+                  </small>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </footer>
+      {range && (
+        <RangeSheet
+          initial={range}
+          cell={cell}
+          bar={view.bar as DetailedBar}
+          doc={doc}
+          close={() => {
+            setRange(null);
+            focus();
+          }}
+          apply={(change) => {
+            setRange(null);
+            send(
+              [{ op: 'score.change', target: { cell: cell.cell, page: cell.page }, value: change }],
+              'Change ' + change.kind + ' from bar ' + bar.number,
+            );
+            focus();
+          }}
+        />
+      )}
+      {summary && (
+        <ExportSheet
+          doc={doc}
+          summary={summary}
+          close={setSummaryClosed}
+          busy={exporting}
+          save={() => {
+            if (exporting) return;
+            setExporting(true);
+            p.onExport()
+              .then(setSummaryClosed, (e) => {
+                setSummaryClosed();
+                state.setFault(String(e?.message ?? e));
+              })
+              .finally(() => setExporting(false));
+          }}
+        />
+      )}
+    </div>
+  );
+}
