@@ -35,7 +35,7 @@ it('passes the requested original bar through the editor bridge', async () => {
 });
 
 it('shows only the differing staves when two fits carry the whole system', () => {
-  const q = { id:'pair',kind:'two_fits' as const,page:'p',system:'s',text:'',staves:['a','b','c','d'],
+  const q = { id:'pair',kind:'two_fits' as const,page:'p',system:'s',text:'',sub:'',systems:[],staves:['a','b','c','d'],
     options:[['Flute','Horn 1','Horn 2','Bass'],['Flute','Trumpet 1','Trumpet 2','Bass']] };
   expect(unsureStaves(q)).toEqual(['b','c']);
   expect(questionTitle(q)).toBe('Which instruments are these 2 staves?');

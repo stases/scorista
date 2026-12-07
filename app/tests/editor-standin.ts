@@ -12,9 +12,9 @@ export const sampleView: StructureView = {
     joined:i === 1 ? { kind:'split',layout_systems:['s2'],text:'Page 2: one system read as two.' } : null,
     staves:i === 0 ? rows : rows.slice(0,3) })),
   questions:[
-    { id:'label',kind:'unread_label',page:'0001',system:'sy1',text:'Unread label',staves:['st1'],options:[] },
-    { id:'pairs',kind:'two_fits',page:'0002',system:'sy1',text:'Two fits',staves:['st1','st2'],options:[['p0','p1'],['p1','p2']] },
-    { id:'short',kind:'fewer_staves',page:'0003',system:'sy1',text:'Short system',staves:['st1','st2','st3'],options:[] },
+    { id:'label',kind:'unread_label',page:'0001',system:'sy1',text:'Unread label',sub:'',systems:[],staves:['st1'],options:[] },
+    { id:'pairs',kind:'two_fits',page:'0002',system:'sy1',text:'Two fits',sub:'',systems:[],staves:['st1','st2'],options:[['p0','p1'],['p1','p2']] },
+    { id:'short',kind:'fewer_staves',page:'0003',system:'sy1',text:'Short system',sub:'',systems:[],staves:['st1','st2','st3'],options:[] },
   ],
 };
 
