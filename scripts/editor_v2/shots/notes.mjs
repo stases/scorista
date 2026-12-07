@@ -187,7 +187,7 @@ async function walk(score, size, theme) {
         });
         const top = box.y + 3,
           bottom = box.y + box.height - 4;
-        const margin = 36;
+        const margin = 6; // The scan keeps the ghost about ten pixels inside its frame.
         if (py > top + margin && py < bottom - margin) {
           await page.mouse.move(px, py);
           await page.evaluate(() => new Promise(requestAnimationFrame));

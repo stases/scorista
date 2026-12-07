@@ -1,6 +1,7 @@
 import type { FlowApi } from '../../shared/api';
-import { EditorError, type EditorClient } from '../../shared/editor';
+import { EditorError, type DocumentModel, type EditorClient, type ExportSummary, type StructureView } from '../../shared/editor';
 import type { ServiceRequest } from '../../shared/service';
+import { shownDocument, shownStructure, shownSummary } from './names';
 
 export function makeEditorClient(flow: Pick<FlowApi, 'editor'>, document: string): EditorClient {
   async function call<T>(method: ServiceRequest['method'], route: string, body?: unknown): Promise<T> {
@@ -17,16 +18,16 @@ export function makeEditorClient(flow: Pick<FlowApi, 'editor'>, document: string
   const step = (route: 'undo' | 'redo', revision: number) =>
     call<Awaited<ReturnType<EditorClient['undo']>>>('POST', route, { request: crypto.randomUUID(), base_revision: revision });
   return {
-    document: () => call('GET', 'document'),
+    document: () => call<DocumentModel>('GET', 'document').then(shownDocument),
     bar: (part, bar, context, original) => call('GET', `bar?part=${encodeURIComponent(part)}&bar=${bar}&context=${context}${original === undefined ? '' : `&original=${original}`}`),
     play: (part, first, last) => call('GET', `play?part=${encodeURIComponent(part)}&first=${first}&last=${last}`),
     command: (request) => call('POST', 'commands', request),
     undo: (revision) => step('undo', revision),
     redo: (revision) => step('redo', revision),
-    structure: () => call('GET', 'structure'),
+    structure: () => call<StructureView>('GET', 'structure').then(shownStructure),
     match: (page, block) => call('POST', 'structure/match', { page, block }),
     settings: (settings, base_revision) => call('PUT', 'settings', { settings, base_revision }),
     cursor: async (cursor) => { await call('PUT', 'cursor', cursor); },
-    exportSummary: () => call('GET', 'export-summary'),
+    exportSummary: () => call<ExportSummary>('GET', 'export-summary').then(shownSummary),
   };
 }

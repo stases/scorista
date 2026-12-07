@@ -1,0 +1,22 @@
+import type { DocumentModel, ExportSummary, StructureView } from '../../shared/editor';
+
+// A printed name with its key in front ("A Clarinet 2", "D Horn 1", "Bb Trumpet") reads as
+// "Clarinet 2 in A" in the window; an instrument in C gets no key. The export keeps the printed name.
+const KEYED = /^([A-H])(b|♭|#|♯| flat| sharp)? ((?:bass )?clarinet|horn|trumpet|cornet)\b(.*)$/i;
+
+export function shownName(name: string): string;
+export function shownName(name: string | null): string | null;
+export function shownName(name: string | null) {
+  const match = name && !/\bin [A-H]\b/i.test(name) ? KEYED.exec(name.trim()) : null;
+  if (!match) return name;
+  const [, letter, sign, instrument, rest] = match;
+  const key = letter.toUpperCase() + (!sign ? '' : /b|♭|flat/i.test(sign) ? '♭' : '♯');
+  return instrument + rest + (key === 'C' ? '' : ' in ' + key);
+}
+
+const shownParts = <T extends { name: string | null }>(parts: T[]) =>
+  parts.map((part) => ({ ...part, name: shownName(part.name) }));
+
+export const shownDocument = (doc: DocumentModel): DocumentModel => ({ ...doc, parts: shownParts(doc.parts) });
+export const shownStructure = (view: StructureView): StructureView => ({ ...view, parts: shownParts(view.parts) });
+export const shownSummary = (summary: ExportSummary): ExportSummary => ({ ...summary, parts: shownParts(summary.parts) });

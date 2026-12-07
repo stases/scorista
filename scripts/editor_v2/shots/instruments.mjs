@@ -6,6 +6,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { shownName } from '../../../app/src/renderer/editor/names.ts';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 const appPath = join(root, 'app');
@@ -20,7 +21,7 @@ await mkdir(dest, { recursive: true });
 const rendered = (score, n) => join(data, 'tmp/orch/rendered/a4', score, 'clean/pages', String(n).padStart(4,'0'), 'page.png');
 const scores = {
   original: { inputs:[rendered('beethoven21_1',1), rendered('beethoven21_1h',2), rendered('beethoven21_1h',3)], staves:[18,18,18] },
-  haydn: { inputs:[1,3,5].map(n => rendered('haydn104_1',n)), staves:[18,13,6,5,18], answer:'A Clarinet 2', matches:1 },
+  haydn: { inputs:[1,3,5].map(n => rendered('haydn104_1',n)), staves:[18,13,6,5,18], answer:'Clarinet 2 in A', matches:1 },
   beethoven: { inputs:[2,3,6].map(n => rendered('beethoven21_1h',n)), staves:[18,18,15], answer:'Clarinet 2', matches:2 },
 };
 assert.ok(!onlyScore || Object.hasOwn(scores, onlyScore), 'Unknown score.');
@@ -106,7 +107,7 @@ async function walk(size, theme, score) {
       await names.waitFor();
       const choices = names.locator('.name-choices');
       assert.deepEqual((await choices.getByRole('button').allTextContents()).sort(),
-        view.parts.flatMap(p => p.name ? [p.name] : []).sort());
+        view.parts.flatMap(p => p.name ? [shownName(p.name)] : []).sort());
       assert.equal(await choices.evaluate(el => el.clientHeight % el.firstElementChild.offsetHeight), 0);
       assert.equal(await names.locator('form').evaluate(el => getComputedStyle(el, '::before').top), '-12px');
       await take('chip-menu');
@@ -142,7 +143,7 @@ async function walk(size, theme, score) {
       assert.equal(saved.revision, view.revision+1);
       const assigned = saved.systems.flatMap(s => s.staves).filter(row => row.decided === 'user');
       assert.equal(assigned.length, 1 + matches);
-      assert.ok(assigned.every(row => saved.parts.find(part => part.id === row.part)?.name === answer));
+      assert.ok(assigned.every(row => shownName(saved.parts.find(part => part.id === row.part)?.name ?? null) === answer));
       assert.ok(await page.locator('.answer-line').filter({ hasText:answer }).count());
       assert.equal(await waiting.count(), 0);
       await take('done');

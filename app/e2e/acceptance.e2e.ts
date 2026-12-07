@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Walk, repo } from './acceptance-window';
+import { shownName } from '../src/renderer/editor/names';
 
 const scratch = process.env.SCORISTA_ACCEPTANCE;
 let w: Walk;
@@ -187,7 +188,7 @@ describe.runIf(scratch)('correcting editor acceptance', () => {
       for (const [page, systems] of rows.entries()) {
         await w.button('Page ' + (page + 1));
         await expect.poll(() => chips.evaluateAll(els => els.map(el => el.getAttribute('aria-label')))).toEqual(
-          systems.flatMap((sys, i) => sys.map((part, j) => `System ${i+1}, staff ${j+1}: ${part}`)));
+          systems.flatMap((sys, i) => sys.map((part, j) => `System ${i+1}, staff ${j+1}: ${shownName(part)}`)));
       }
       return { correctStaves: rows.flat(2).length, exactNotes: bars.exact_notes, partBars: bars.expected };
     }
@@ -199,7 +200,7 @@ describe.runIf(scratch)('correcting editor acceptance', () => {
     await w.win.getByRole('heading', { name: 'What does this label say?' }).waitFor();
     await w.win.getByText('Page 2, staff 6', { exact: true }).waitFor();
     await w.measure('answer Cl 2 and confirm match', async () => {
-      await w.button(/^A Clarinet 2\s*1$/);
+      await w.button(/^Clarinet 2 in A\s*1$/);
       await w.win.getByRole('heading', { name: 'The same label in 1 more place' }).waitFor();
       expect(await w.btn('Page 3, label 1').getAttribute('aria-pressed')).toBe('true');
       await w.changed(() => w.button('Yes ↵'), 'structure.assign');
