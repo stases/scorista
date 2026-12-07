@@ -1,0 +1,486 @@
+{
+ "0002": {
+  "systems": [
+   {
+    "id": "sy1",
+    "staves": [
+     {
+      "id": "st1"
+     },
+     {
+      "id": "st2"
+     },
+     {
+      "id": "st3"
+     },
+     {
+      "id": "st4"
+     },
+     {
+      "id": "st5"
+     },
+     {
+      "id": "st6"
+     },
+     {
+      "id": "st7"
+     },
+     {
+      "id": "st8"
+     },
+     {
+      "id": "st9"
+     },
+     {
+      "id": "st10"
+     },
+     {
+      "id": "st11"
+     },
+     {
+      "id": "st12"
+     },
+     {
+      "id": "st13"
+     },
+     {
+      "id": "st14"
+     },
+     {
+      "id": "st15"
+     },
+     {
+      "id": "st16"
+     },
+     {
+      "id": "st17"
+     },
+     {
+      "id": "st18"
+     }
+    ]
+   }
+  ],
+  "text_blocks": [
+   {
+    "id": "t5",
+    "owner": "st1",
+    "role": "instrument_name",
+    "box": [
+     280.64,
+     320.02,
+     322.58,
+     339.51
+    ]
+   },
+   {
+    "id": "t9",
+    "owner": "st2",
+    "role": "instrument_name",
+    "box": [
+     280.46,
+     481.37,
+     325.21,
+     500.84
+    ]
+   },
+   {
+    "id": "t16",
+    "owner": "st3",
+    "role": "instrument_name",
+    "box": [
+     270.32,
+     638.78,
+     323.1,
+     658.66
+    ]
+   },
+   {
+    "id": "t23",
+    "owner": "st4",
+    "role": "instrument_name",
+    "box": [
+     270.42,
+     785.18,
+     325.15,
+     804.66
+    ]
+   },
+   {
+    "id": "t31",
+    "owner": "st5",
+    "role": "instrument_name",
+    "box": [
+     278.11,
+     950.06,
+     322.79,
+     969.99
+    ]
+   },
+   {
+    "id": "t39",
+    "owner": "st6",
+    "role": "instrument_name",
+    "box": [
+     278.28,
+     1138.37,
+     325.22,
+     1158.62
+    ]
+   },
+   {
+    "id": "t46",
+    "owner": "st7",
+    "role": "instrument_name",
+    "box": [
+     260.09,
+     1358.74,
+     322.41,
+     1378.2
+    ]
+   },
+   {
+    "id": "t53",
+    "owner": "st8",
+    "role": "instrument_name",
+    "box": [
+     260.12,
+     1553.49,
+     325.04,
+     1573.25
+    ]
+   },
+   {
+    "id": "t59",
+    "owner": "st9",
+    "role": "instrument_name",
+    "box": [
+     270.23,
+     1747.98,
+     322.62,
+     1766.94
+    ]
+   },
+   {
+    "id": "t66",
+    "owner": "st10",
+    "role": "instrument_name",
+    "box": [
+     270.01,
+     1894.07,
+     325.0,
+     1913.32
+    ]
+   },
+   {
+    "id": "t73",
+    "owner": "st11",
+    "role": "instrument_name",
+    "box": [
+     265.31,
+     2045.67,
+     322.34,
+     2071.17
+    ]
+   },
+   {
+    "id": "t78",
+    "owner": "st12",
+    "role": "instrument_name",
+    "box": [
+     265.13,
+     2203.47,
+     324.92,
+     2229.03
+    ]
+   },
+   {
+    "id": "t81",
+    "owner": "st13",
+    "role": "instrument_name",
+    "box": [
+     265.23,
+     2352.59,
+     325.31,
+     2378.3
+    ]
+   },
+   {
+    "id": "t85",
+    "owner": "st14",
+    "role": "instrument_name",
+    "box": [
+     249.07,
+     2498.78,
+     310.01,
+     2518.49
+    ]
+   },
+   {
+    "id": "t90",
+    "owner": "st15",
+    "role": "instrument_name",
+    "box": [
+     249.2,
+     2701.33,
+     312.51,
+     2721.17
+    ]
+   },
+   {
+    "id": "t94",
+    "owner": "st16",
+    "role": "instrument_name",
+    "box": [
+     272.37,
+     2869.41,
+     313.33,
+     2889.07
+    ]
+   },
+   {
+    "id": "t99",
+    "owner": "st17",
+    "role": "instrument_name",
+    "box": [
+     283.05,
+     3017.37,
+     312.0,
+     3037.14
+    ]
+   },
+   {
+    "id": "t104",
+    "owner": "st18",
+    "role": "instrument_name",
+    "box": [
+     280.59,
+     3168.58,
+     312.4,
+     3188.65
+    ]
+   }
+  ]
+ },
+ "0006": {
+  "systems": [
+   {
+    "id": "sy1",
+    "staves": [
+     {
+      "id": "st1"
+     },
+     {
+      "id": "st2"
+     },
+     {
+      "id": "st3"
+     },
+     {
+      "id": "st4"
+     },
+     {
+      "id": "st5"
+     },
+     {
+      "id": "st6"
+     },
+     {
+      "id": "st7"
+     },
+     {
+      "id": "st8"
+     },
+     {
+      "id": "st9"
+     },
+     {
+      "id": "st10"
+     },
+     {
+      "id": "st11"
+     },
+     {
+      "id": "st12"
+     },
+     {
+      "id": "st13"
+     },
+     {
+      "id": "st14"
+     },
+     {
+      "id": "st15"
+     }
+    ]
+   }
+  ],
+  "text_blocks": [
+   {
+    "id": "t2",
+    "owner": "st1",
+    "role": "instrument_name",
+    "box": [
+     280.73,
+     300.8,
+     322.39,
+     320.31
+    ]
+   },
+   {
+    "id": "t5",
+    "owner": "st2",
+    "role": "instrument_name",
+    "box": [
+     280.6,
+     480.71,
+     325.19,
+     500.22
+    ]
+   },
+   {
+    "id": "t8",
+    "owner": "st3",
+    "role": "instrument_name",
+    "box": [
+     270.48,
+     673.17,
+     322.8,
+     693.33
+    ]
+   },
+   {
+    "id": "t11",
+    "owner": "st4",
+    "role": "instrument_name",
+    "box": [
+     270.49,
+     843.53,
+     325.02,
+     863.37
+    ]
+   },
+   {
+    "id": "t14",
+    "owner": "st5",
+    "role": "instrument_name",
+    "box": [
+     278.43,
+     1013.44,
+     322.68,
+     1033.42
+    ]
+   },
+   {
+    "id": "t17",
+    "owner": "st6",
+    "role": "instrument_name",
+    "box": [
+     278.05,
+     1183.69,
+     325.27,
+     1203.8
+    ]
+   },
+   {
+    "id": "t20",
+    "owner": "st7",
+    "role": "instrument_name",
+    "box": [
+     260.21,
+     1364.64,
+     322.58,
+     1384.0
+    ]
+   },
+   {
+    "id": "t23",
+    "owner": "st8",
+    "role": "instrument_name",
+    "box": [
+     260.27,
+     1534.55,
+     324.91,
+     1554.39
+    ]
+   },
+   {
+    "id": "t27",
+    "owner": "st9",
+    "role": "instrument_name",
+    "box": [
+     270.24,
+     1706.02,
+     322.46,
+     1725.32
+    ]
+   },
+   {
+    "id": "t31",
+    "owner": "st10",
+    "role": "instrument_name",
+    "box": [
+     270.23,
+     1876.04,
+     325.09,
+     1895.57
+    ]
+   },
+   {
+    "id": "t34",
+    "owner": "st11",
+    "role": "instrument_name",
+    "box": [
+     249.06,
+     2046.11,
+     309.91,
+     2065.77
+    ]
+   },
+   {
+    "id": "t37",
+    "owner": "st12",
+    "role": "instrument_name",
+    "box": [
+     249.07,
+     2216.28,
+     312.37,
+     2235.97
+    ]
+   },
+   {
+    "id": "t40",
+    "owner": "st13",
+    "role": "instrument_name",
+    "box": [
+     272.5,
+     2408.35,
+     313.26,
+     2428.3
+    ]
+   },
+   {
+    "id": "t43",
+    "owner": "st14",
+    "role": "instrument_name",
+    "box": [
+     283.12,
+     2579.16,
+     311.95,
+     2598.24
+    ]
+   },
+   {
+    "id": "t46",
+    "owner": "st15",
+    "role": "instrument_name",
+    "box": [
+     280.46,
+     2748.58,
+     312.29,
+     2768.56
+    ]
+   }
+  ]
+ }
+}
