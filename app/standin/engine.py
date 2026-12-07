@@ -25,7 +25,7 @@ from scorista.pipeline import read as pipeline_read
 from scorista.service import __main__ as engine
 from scorista.service import app as service_app
 
-FIXTURE = Path(__file__).resolve().parents[2] / "tests" / "data" / "fixtures" / "trio" / "pages" / "0001"
+FIXTURE = Path(__file__).resolve().parents[2] / "tests/data/fixtures/trio/pages/0001"
 STANDIN = {"kind": "model", "name": "stand-in (fixture ground truth)", "version": "1"}
 DELAY = float(os.environ.get("SCORISTA_STANDIN_DELAY", "0.5"))
 
@@ -40,7 +40,7 @@ def _as_model(obj: dict) -> None:
 
 
 def fake_read(image, models, page_id, page_number=None, progress=None, seed=0):
-    """page.json, layout.json and symbols.json of a page, as pipeline.read.read_page returns them."""
+    """page.json, layout.json and symbols.json of a page, as pipeline.read.read_page gives them."""
     report = progress or (lambda stage, done, total: None)
     report("layout", 0, 1)
     time.sleep(DELAY / 2)
