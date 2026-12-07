@@ -219,15 +219,18 @@ Never cut: undo, saving and reopening, the "decide automatically" switch, insert
 
 ## Status
 
-2026-12-07, evening. Round 1 of five packages and round 2 of score, structure and the frame are joined in `ed/main`; round 2 of core and the notes pass run.
+2026-12-07, late. Every package is joined in `ed/main` after three rounds (notes pass, Instruments step, engine) and one inspection by the visual designer. In work: the last end-to-end round and the second inspection; then the Mac build.
 
 | Item | State | Measured |
 |---|---|---|
-| Correction log, replay, undo, engine calls | joined | 19 op kinds undo to identical bytes (trio); saved note correction 55 ms p95 on an 18-staff page, 30 runs, delta CPU |
-| Stitcher overrides, excerpts, review field | joined | 166 of 166 documents byte-identical with empty overrides (3,389 pages) |
-| Unsure cases, label matching | joined | 26 of 26 repeated labels matched on two renders, 0 wrong |
-| Instruments step, frame, bridge | joined | 193 app tests, 35 of 35 e2e in the last run |
-| Notes pass | round 2 runs | round 1: 2 inputs to add a note two ledger lines up, 1 to check and go on |
-| Smoke references, no edits | identical | 4 of 4 inputs, byte-identical MusicXML |
+| Correction log, replay, undo, engine calls | done | 20 op kinds undo to identical bytes (trio); every stage write validated; saved note correction 163 ms p95 on an 18-staff page, 30 runs, cluster CPU |
+| Stitcher overrides, excerpts, review field | done | 166 of 166 documents byte-identical with empty overrides (3,389 pages) |
+| Unsure cases, label matching | done | 26 of 26 repeated labels matched on two renders, 0 wrong; real readings ask on 2 of 4 rendered orchestral works |
+| Instruments step, frame, bridge | done | real-engine screenshots of 59 states |
+| Notes pass | done | 2 inputs to add a note two ledger lines up, 2 to change a value, 1 to check and go on, 2 or 3 for "previous key from here" |
+| Acceptance walks | done | trio 18/18, quartet 68/68, orchestra 72/72 part-bars exact on notes |
+| Smoke references, no edits | identical | 4 of 4 inputs; an edit and its undo restore the bytes on all 4 |
 
 The review manifest in the MusicXML records the revision of the last transaction in force; the engine's revision also advances on undo and redo, so redo gives the exported bytes back exactly while a stale write still gets 409.
+
+Cut in this version: system split and join by hand (owner), re-read (design), range edits beyond the same-voice run, second voices and tuplets by hand, pace estimate (designer). Show marks (draw, relabel, move, delete) and the bar-line tool are in.
