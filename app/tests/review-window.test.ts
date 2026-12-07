@@ -111,10 +111,64 @@ describe.skipIf(!process.env.DISPLAY && process.platform === 'linux')('notes win
       expect(label.y).toBeGreaterThanOrEqual(bounds.y);
       expect(label.y + label.height).toBeLessThanOrEqual(bounds.y + bounds.height);
       expect(await paper.boundingBox()).toEqual(bounds);
+      // Wheel all the way towards the mirrored pitch, as when aiming on the scan.
+      const scroller = page.locator('.rv-scan-scroll');
+      await scroller.evaluate((el, high) => { el.scrollTop = high ? 0 : el.scrollHeight; }, position > 0);
+      const margins = await scroller.evaluate(async (el) => {
+        const api = (window as unknown as { reviewFixture: { client: StandinEditor } }).reviewFixture.client;
+        const svg = el.querySelector('svg')!;
+        const doc = await api.document();
+        const { box } = doc.cells.find(c => c.cell === svg.dataset.cell)!;
+        const m = svg.getScreenCTM()!;
+        const frame = el.getBoundingClientRect();
+        const head = el.querySelector('.rv-ghost ellipse')!.getBoundingClientRect();
+        return [box[1] * m.d + m.f - frame.top, frame.bottom - (box[3] * m.d + m.f),
+          head.top - frame.top, frame.bottom - head.bottom];
+      });
+      for (const margin of margins) expect(margin).toBeGreaterThanOrEqual(0);
     }
     await surface().press('ArrowUp');
     expect(await scanChip.isVisible()).toBe(true);
     expect(await readingChip.count()).toBe(0);
+  });
+  it('moves the scan chip 14 pixels beside the ghost only where the paper above contains ink', async () => {
+    const scan = page.locator('.rv-scan');
+    const { ink, blank, y, image } = await scan.evaluate(async (svg) => {
+      const api = (window as unknown as { reviewFixture: { client: StandinEditor } }).reviewFixture.client;
+      const doc = await api.document();
+      const cell = doc.cells.find(c => c.cell === svg.getAttribute('data-cell'))!;
+      const [l, t, r, b] = cell.box;
+      const ink = l + (r - l) * 0.3, blank = l + (r - l) * 0.7;
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.ceil(r + 1);
+      canvas.height = Math.ceil(b + 1);
+      const ctx = canvas.getContext('2d')!;
+      ctx.fillStyle = 'white';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = 'black';
+      ctx.fillRect(ink - 10, 0, 20, t);
+      return { ink, blank, y: t, image: canvas.toDataURL().split(',')[1] };
+    });
+    await page.route('**/fixtures/trio/0001.png', route =>
+      route.fulfill({ contentType: 'image/png', body: Buffer.from(image, 'base64') }));
+    await surface().press('n');
+    const chip = scan.locator('.rv-ghost-chip');
+    for (const [px, overlaps] of [[ink, true], [blank, false]] as const) {
+      const point = await scan.evaluate((el, [x, y]) => {
+        const p = new DOMPoint(x, y).matrixTransform((el as SVGSVGElement).getScreenCTM()!);
+        return [p.x, p.y] as const;
+      }, [px, y]);
+      await page.mouse.move(...point);
+      const head = (await scan.locator('.rv-ghost ellipse').boundingBox())!;
+      const x = head.x + head.width / 2;
+      if (overlaps) {
+        await expect.poll(async () => (await chip.boundingBox())!.x - x).toBeCloseTo(14, 0);
+      } else {
+        const label = (await chip.boundingBox())!;
+        expect(label.x).toBeLessThan(x);
+        expect(label.y + label.height / 2).toBeLessThan(head.y);
+      }
+    }
   });
   it('keeps the previewed pitch under the pointer when the upper scan margin expands', async () => {
     await surface().press('n');
