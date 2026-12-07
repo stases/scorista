@@ -105,3 +105,7 @@ He asked for a study of a second layout run with more music, with the bars as th
 Open, found on 2026-12-06 by the layout study (`docs/layout/run2.md` on branch `l2/layout`): the first layout training set was built before the splits for songs and orchestral works existed. It holds 89 training pages from ten orchestral movements that were sealed later, and 86 pages from ten movements that are now validation. The layout model has therefore seen pages of those ten sealed movements; the symbol reader has not. The owner decides whether those movements stay in the sealed test for the reader only, or are replaced.
 
 Open, 2026-12-07: the branch `night/orch-parts` (parts across pages of an orchestral score; reviewed, ready to merge) rests on the reader of printed instrument names, which bundles a small third-party text-recognition model (Latin PP-OCRv5 as an ONNX conversion, Apache 2.0 stated on its page, converter unnamed; `docs/stitch-part-names.md` on the branch). The owner decides whether that model may go into the app as it is, or after converting the original weights ourselves. Until then the branch stays unmerged.
+
+## 2026-12-07, morning
+
+The owner decided: the project stays private for now. The text-recognition model for printed instrument names (Latin PP-OCRv5 as the third-party ONNX conversion, Apache 2.0) is bundled as it is; the branch with the parts across pages is merged. If the app is published later, the licence notes of that day apply: PyMuPDF and the Ultralytics-trained models are AGPL, so a permissive release needs replacements.
