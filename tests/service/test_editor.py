@@ -1,8 +1,12 @@
 """The editor's HTTP contract on the trio fixture, including byte-exact history."""
 
 import json
+import random
 from copy import deepcopy
 from fractions import Fraction
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from xml.etree import ElementTree
 
 import pytest
 from test_editor_support import editor_packages  # noqa: F401
@@ -12,6 +16,7 @@ from scorista.edits.operations import OPS
 from scorista.edits.replay import Assemblies, Reading
 from scorista.formats.validate import _check_obj
 from scorista.pipeline import edit
+from scorista.service.project import PAGE_FILES, effective_path
 
 pytestmark = pytest.mark.usefixtures("editor_packages")
 
@@ -115,7 +120,18 @@ def _examples(s):
         dict(op="part.name", target=staff, value="First violin"),
         dict(op="structure.assign", value={"staves": [dict(page=PID, staff="st4", part_of=staff)]}),
         dict(op="review.set", target=cell, value={"layer": "notes", "checked": True}),
+        m("cell.restore", target="c1"),
     ]
+
+
+def _validate_effective(root, pid=PID):
+    page = root / "pages" / pid
+    with TemporaryDirectory(dir=root.parent) as tmp:
+        for name in (*PAGE_FILES, "page.png"):
+            path = page / name if name == "page.png" else effective_path(page, name)
+            if path.exists():
+                (Path(tmp) / name).symlink_to(path)
+        assert formats.validate_page_set(tmp) == []
 
 
 def _replayed(s):
@@ -126,7 +142,9 @@ def _replayed(s):
         for i, o in enumerate(t["ops"])
         if o.get("page") == PID
     ]
-    fresh = Reading(view.base[PID], ops, Assemblies(), lambda: s.pixels(PID)[1])
+    fresh = Reading(
+        view.base[PID], ops, Assemblies(), lambda: s.pixels(PID)[1], view.whole_lengths.get(PID)
+    )
     for name in ("layout", "events", "symbols", "flags"):
         assert fresh.files[name] == s.stage(PID, name)
         if name != "flags":
@@ -137,20 +155,26 @@ def _replayed(s):
 def test_apply_undo_redo_and_replay(kind, served):
     c, root = served()
     s = c.service
-    before = _xml(c)
     ops = {op["op"]: op for op in _examples(s)}
     assert set(ops) == set(OPS)
+    rev = 0
+    if kind == "cell.restore":
+        rev = _save(c, rev, [ops["note.position"]])["revision"]
+    before = _xml(c)
     raw = {f.name: f.read_bytes() for f in (root / "pages" / PID).glob("*.json")}
-    res = _save(c, 0, [ops[kind]])
-    assert res["transaction"] == "t1"
+    res = _save(c, rev, [ops[kind]])
+    assert res["transaction"] == f"t{rev + 1}"
     assert res["pages"] == [PID]
+    _validate_effective(root)
     after = _xml(c)
     assert b"scorista-review" in after
     _replayed(s)
-    _step(c, "undo", 1)
+    _step(c, "undo", rev + 1)
+    _validate_effective(root)
     assert _xml(c) == before
-    assert not (root / "pages" / PID / "edited").exists()
-    _step(c, "redo", 2)
+    assert (root / "pages" / PID / "edited").exists() == bool(rev)
+    _step(c, "redo", rev + 2)
+    _validate_effective(root)
     assert _xml(c) == after
     _replayed(s)
     assert raw == {f.name: f.read_bytes() for f in (root / "pages" / PID).glob("*.json")}
@@ -476,3 +500,373 @@ def test_mark_outside_page_rejected_before_publication(served, kit):
     )
     assert status == 400
     assert kit.tree(root, skip=()) == before
+
+
+def test_seeded_mixed_commands_validate_each_published_page(served):
+    c, root = served()
+    rng = random.Random(2319)
+    for rev in range(30):
+        r = c.service.snapshot().reading(PID)
+        key = rng.choice(sorted(k for k in r.keys if k.startswith("h:") and r.keys[k][2]))
+        cid, event, note = r.keys[key]
+        mid = key[2:]
+        mark = r.marks[mid]
+        uid = f"u{rev:08x}"
+        tone = dict(id=uid, position=rng.randrange(-12, 13), accidental=None)
+        ops = [
+            dict(op="note.position", target=key, value=note.get("position", mark["position"]) + 1),
+            dict(op="note.add", target=key, value=tone),
+            dict(op="note.delete", target=key),
+            dict(op="event.rest", target=key),
+            dict(
+                op="event.articulation",
+                target=key,
+                value=dict(name="accent", on="accent" not in event["articulations"]),
+            ),
+            dict(
+                op="event.insert",
+                value=dict(
+                    id=uid,
+                    cell=cid,
+                    before=key,
+                    voice=event["voice"],
+                    kind="rest",
+                    type="eighth",
+                    dots=1,
+                    notes=[],
+                ),
+            ),
+            dict(op="mark.move", target=mid, value=dict(box=[x + 1 for x in mark["box"]])),
+            dict(
+                op="mark.add",
+                value=dict(id=uid, staff=mark["staff"], cls="artic.tenuto", box=mark["box"]),
+            ),
+            dict(op="mark.delete", target=mid),
+        ]
+        if r.fields.get(event["id"]):
+            ops.append(dict(op="cell.restore", target=cid))
+        op = dict(rng.choice(ops), page=PID)
+        result = _save(c, rev, [op])
+        assert result["transaction"], (rev, op)
+        _validate_effective(root)
+        _replayed(c.service)
+
+
+BAR = "/editor/bar?part=P1&bar=0&context=0"
+
+
+def test_original_bar_and_effective_ink(served, kit):
+    c, root = served()
+    ops = {o["op"]: o for o in _examples(c.service)}
+    initial = _get(c, BAR)
+    assert not initial["changed"]
+    original = BAR + "&original=1"
+    assert _get(c, original) == initial
+    _save(c, 0, [ops["review.set"]])
+    assert not _get(c, BAR)["changed"]
+    _save(c, 1, [ops[k] for k in ("barline.move", "mark.move", "mark.add")])
+    current = _get(c, BAR)
+    assert current["changed"]
+    for cell in current["cells"]:
+        r = c.service.snapshot().reading(cell["page"])
+        assert cell["lines"] == r.idx.staves[cell["staff_id"]]["lines"]
+        assert len(cell["lines"]) == 5
+        for side in ("left", "right"):
+            edge = r.idx.barlines.get(r.idx.cells[cell["cell"]][side])
+            assert cell["edges"][side] == (edge if edge and edge["kind"] != "invisible" else None)
+        assert cell["marks"] == [
+            dict(
+                id=m["id"],
+                cls=m["cls"],
+                box=m["box"],
+                by="user" if m["by"] == "person" else "model",
+            )
+            for m in r.marks.values()
+            if m["cell"] == cell["cell"]
+        ]
+    marked = {m["id"] for cell in current["cells"] for m in cell["marks"] if m["by"] == "user"}
+    assert {ops["mark.move"]["target"], ops["mark.add"]["value"]["id"]} <= marked
+    before = kit.tree(root, skip=())
+    assert _get(c, original) == {**initial, "revision": 2, "changed": True}
+    assert before == kit.tree(root, skip=())
+    assert c.json("GET", BAR + "&original=2")[0] == 400
+    assert c.json("GET", BAR + "&original=")[0] == 400
+    assert c.json("GET", BAR + "&original=0&original=1")[0] == 400
+
+
+def test_restore_in_order_and_other_cell_untouched(served):
+    c, root = served()
+    ops = {o["op"]: o for o in _examples(c.service)}
+    first = _get(c, BAR)
+    key = next(
+        k
+        for k, v in c.service.snapshot().reading(PID).keys.items()
+        if k.startswith("h:") and v[0] == "c2"
+    )
+    other = dict(ops["note.position"], target=key, value=-5)
+    _save(
+        c,
+        0,
+        [ops[k] for k in ("event.insert", "note.position", "note.tie", "event.articulation")]
+        + [other],
+    )
+    edited = _xml(c)
+    _save(c, 1, [ops["cell.restore"]])
+    assert _get(c, BAR) == {**first, "revision": 2}
+    assert _get(c, "/editor/bar?part=P1&bar=1&context=0")["changed"]
+    assert c.service.snapshot().overrides == {}
+    _validate_effective(root)
+    _step(c, "undo", 2)
+    assert _xml(c) == edited
+    manifest = ElementTree.fromstring(edited).find(
+        './/miscellaneous-field[@name="scorista-review"]'
+    )
+    assert json.loads(manifest.text)["revision"] == 1
+    assert _get(c, "/editor/document")["revision"] == 3
+    _save(c, 3, [ops["note.delete"], ops["cell.restore"], ops["note.accidental"]])
+    bar = _get(c, BAR)
+    assert bar["changed"]
+    n = next(
+        n
+        for v in bar["voices"]
+        for e in v["events"]
+        for n in e["notes"]
+        if n["key"] == ops["note.accidental"]["target"]
+    )
+    assert n["accidental"] == "sharp"
+    assert not bar["unresolved"]
+    _replayed(c.service)
+
+
+def test_changed_excludes_context_and_score_wide_divisions(served):
+    c, _ = served()
+    ops = {o["op"]: o for o in _examples(c.service)}
+    insert = ops["event.insert"]
+    insert["value"].update(type="64th", dots=3)
+    _save(c, 0, [insert])
+    assert _get(c, BAR)["changed"]
+    adjacent = "/editor/bar?part=P1&bar=1&context=1"
+    current, original = _get(c, adjacent), _get(c, adjacent + "&original=1")
+    assert not current["changed"] and not original["changed"]
+    assert current["musicxml"] != original["musicxml"]
+
+
+def test_restore_releases_dormant_correction_but_keeps_mark_edit(served):
+    c, _ = served()
+    ops = {o["op"]: o for o in _examples(c.service)}
+    _save(c, 0, [ops["note.position"]])
+    _save(c, 1, [ops["mark.delete"]])
+    assert _get(c, BAR)["unresolved"]
+    assert _save(c, 2, [ops["cell.restore"]])["transaction"] == "t3"
+    restored = _get(c, BAR)
+    assert restored["changed"] and not restored["unresolved"]
+    _step(c, "undo", 3)
+    assert _get(c, BAR)["unresolved"]
+
+
+def test_rest_follows_effective_meter_in_same_batch_and_later(served):
+    c, root = served()
+    ops = {o["op"]: o for o in _examples(c.service)}
+    insert = ops["event.insert"]
+    insert["value"].update(
+        whole_bar=True, kind="rest", notes=[], type="64th", dots=3, before=None, voice=2
+    )
+
+    def time(beats):
+        return dict(
+            op="score.change",
+            target=CELL,
+            value=dict(kind="time", value=dict(beats=beats, beat_type=8), through="end"),
+        )
+
+    def check(length):
+        bar = _get(c, BAR)
+        voice = next(v for v in bar["voices"] if v["voice"] == 2)
+        (rest,) = voice["events"]
+        assert rest["duration"] == bar["expected"] == length
+        measure = ElementTree.fromstring(bar["musicxml"])
+        assert measure.find('.//rest[@measure="yes"]') is not None
+        stage = c.service.stage(PID, "events")["cells"][0]
+        raw = next(e for e in stage["events"] if e["id"] == insert["value"]["id"])
+        assert raw["duration"] == length and raw["whole_bars"] == 1 and raw["type"] is None
+        _validate_effective(root)
+        _replayed(c.service)
+
+    _save(c, 0, [insert, time(3)])
+    check("3/8")
+    _save(c, 1, [time(5)])
+    check("5/8")
+    _step(c, "undo", 2)
+    check("3/8")
+
+
+def test_structure_questions_and_joined_export_come_from_structure(served, monkeypatch):
+    from scorista import structure
+    from scorista.service import structure as route
+
+    c, _ = served()
+    structure_view = route.structure_view
+    places = ["Page 1: two systems read as one"]
+    monkeypatch.setattr(structure, "joined_places", lambda score: places)
+    monkeypatch.setattr(
+        route,
+        "structure_view",
+        lambda view: {
+            **structure_view(view),
+            "questions": [{"id": "grouped"}] if view.settings["instrument_rows"] == "ask" else [],
+        },
+    )
+    for setting in ("ask", "auto"):
+        if setting == "auto":
+            assert (
+                c.json(
+                    "PUT",
+                    "/editor/settings",
+                    dict(settings=dict(instrument_rows=setting), base_revision=0),
+                )[0]
+                == 200
+            )
+        doc = _get(c, "/editor/document")
+        questions = _get(c, "/editor/structure")["questions"]
+        assert doc["questions"] == len(questions) and doc["structure_first"] == bool(questions)
+    op = next(o for o in _examples(c.service) if o["op"] == "review.set")
+    _save(c, 1, [op])
+    assert _get(c, "/editor/export-summary")["systems_joined"] == places
+    review = ElementTree.fromstring(_xml(c)).find('.//miscellaneous-field[@name="scorista-review"]')
+    assert json.loads(review.text)["systems_joined"] == places
+
+
+def test_cursor_staff_reopens_and_selects_next_change_staff(served, monkeypatch):
+    from scorista.export import excerpt
+    from scorista.service.app import Service
+    from scorista.service.project import Project
+
+    c, root = served()
+    # Give the lower two staves a brace and one shared instrument label.
+    page = root / "pages" / PID
+    layout = formats.load(page / "layout.json")
+    for system in layout["systems"]:
+        for st in system["staves"]:
+            st["part"] = None
+        (group,) = system["groups"]
+        group.update(kind="brace", staves=[st["id"] for st in system["staves"][1:]])
+    layout["text_blocks"] = [t for t in layout["text_blocks"] if t["id"] != "t6"]
+    text = formats.load(page / "text.json")
+    text["blocks"] = [b for b in text["blocks"] if b["block"] != "t6"]
+    formats.dump(layout, page / "layout.json")
+    formats.dump(text, page / "text.json")
+    assert formats.validate_page_set(page) == []
+    part = next(p["id"] for p in _get(c, "/editor/document")["parts"] if p["staves"] == 2)
+    cursor = dict(part=part, bar=0, order="part", staff=2)
+    assert c.json("PUT", "/editor/cursor", cursor) == (200, {})
+    assert _get(c, "/editor/document")["cursor"] == cursor
+    assert c.json("PUT", "/editor/cursor", {**cursor, "staff": 3})[0] == 400
+    calls = []
+
+    def next_change(score, part, bar, staff):
+        calls.append((part, bar, staff))
+        return dict(key=2, time=None, clef=3)
+
+    monkeypatch.setattr(excerpt, "next_change", next_change)
+    c.service.project.close()
+    project = Project(root)
+    try:
+        reopened = Service(project, None)
+        assert reopened.editor_document()["cursor"] == cursor
+        assert reopened.editor_bar(part, 0, 0)["next_change"] == dict(key=2, time=None, clef=3)
+        assert calls == [(part, 0, 2)]
+    finally:
+        project.close()
+
+
+def test_carried_meter_rewrites_rest_and_following_onset_on_another_page(served):
+    c, root = served()
+    project = c.service.project
+    page = project.folder(PID)
+    files = {f.name: formats.load(f) for f in page.glob("*.json")}
+    pid = "0002"
+    source_id = "fixture_trio/0002"
+    files["page.json"].update(id=source_id, page_number=2)
+    for name in ("layout.json", "symbols.json", "events.json", "flags.json", "text.json"):
+        files[name]["page"] = source_id
+    for cell in files["layout.json"]["cells"]:
+        cell["bar"]["index"] += 6
+        cell["bar"]["number"] = str(cell["bar"]["index"] + 1)
+    project.stage_page("second", pid, files, (page / "page.png").read_bytes())
+    project.add_pages("second", [dict(project.page(PID), id=pid)])
+    insert = next(o for o in _examples(c.service) if o["op"] == "event.insert")
+    insert["page"] = pid
+    insert["value"].update(whole_bar=True, kind="rest", notes=[], type="64th")
+    _save(c, 0, [insert])
+
+    def timings():
+        events = next(
+            c["events"] for c in c.service.stage(pid, "events")["cells"] if c["cell"] == "c1"
+        )
+        rest, following = events[:2]
+        return rest["duration"], following["onset"]
+
+    before = timings()
+    result = _save(
+        c,
+        1,
+        [
+            dict(
+                op="score.change",
+                target=CELL,
+                value=dict(kind="time", value=dict(beats=5, beat_type=8), through="end"),
+            )
+        ],
+    )
+    assert result["pages"] == [PID, pid]
+    assert timings() == ("5/8", "5/8") != before
+    _validate_effective(root, pid)
+    assert _step(c, "undo", 2)["pages"] == [PID, pid]
+    assert timings() == before
+    assert _step(c, "redo", 3)["pages"] == [PID, pid]
+    assert timings() == ("5/8", "5/8")
+
+
+def test_cross_file_validation_refuses_the_whole_revision(served, kit, monkeypatch):
+    from scorista.edits import store
+
+    c, root = served()
+    op = _examples(c.service)[0]
+    differences = store._differences
+
+    def missing_head(old, new):
+        writes = differences(old, new)
+        events = deepcopy(writes[PID, "events"])
+        note = events["cells"][0]["events"][0]["notes"][0]
+        note["head"] = "missing-head"
+        assert not _check_obj(events, "events.json")
+        writes[PID, "events"] = events
+        return writes
+
+    monkeypatch.setattr(store, "_differences", missing_head)
+    before = kit.tree(root, skip=())
+    status, error = c.json(
+        "POST", "/editor/commands", dict(request="r", base_revision=0, label="Pitch", ops=[op])
+    )
+    assert status == 400
+    assert any("missing-head" in problem for problem in error["problems"])
+    assert kit.tree(root, skip=()) == before
+
+
+def test_moving_a_head_after_restore_keeps_its_old_pitch_correction_released(served):
+    c, _ = served()
+    ops = {o["op"]: o for o in _examples(c.service)}
+    pitch = ops["note.position"]
+    _save(c, 0, [pitch])
+    _save(c, 1, [ops["cell.restore"]])
+    r = c.service.snapshot().reading(PID)
+    mid = pitch["target"][2:]
+    box = r.marks[mid]["box"]
+    left, right = r.idx.cell_x_range("c2")
+    dx = (left + right - box[0] - box[2]) / 2
+    moved = [box[0] + dx, box[1], box[2] + dx, box[3]]
+    _save(c, 2, [dict(op="mark.move", page=PID, target=mid, value=dict(box=moved))])
+    r = c.service.snapshot().reading(PID)
+    cid, _, note = r.keys[pitch["target"]]
+    assert cid == "c2" and note["position"] == r.marks[mid]["position"]
+    assert "pitch" not in r.fields.get(note["id"], ())

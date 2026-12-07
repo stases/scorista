@@ -161,20 +161,24 @@ The correcting editor saves each command, its receipt and its effective page fil
 | Method and route | Request or query | Response |
 |---|---|---|
 | GET `/editor/document` | None | Parts, bars, staff-cell outlines, reasons, reviews, progress, history labels, settings and cursor. |
-| GET `/editor/bar` | `part`, zero-based `bar`, `context=0 or 1` | One part-bar with MusicXML, selectable notes and rests, rhythm, review and dormant corrections. Context 1 includes the previous bar in the excerpt when available. |
+| GET `/editor/bar` | `part`, zero-based `bar`, `context=0 or 1`, optional `original=1` | One part-bar with MusicXML, rhythm, review, staff lines, marks, barlines and the next printed clef, key and time changes. Context 1 includes the previous bar in the excerpt when available. |
 | GET `/editor/play` | `part` or `part=all`, inclusive `first` and `last` | Tempo and notes to play, with start and duration in whole notes. |
 | POST `/editor/commands` | `request`, `base_revision`, `label`, `ops` | Revision, transaction id, affected pages and cells, reopened checks and created ids. A command with no effect returns a null transaction. |
 | POST `/editor/undo`, `/editor/redo` | `request`, `base_revision` | Revision, moved transaction, label and pages. An empty stack gives 409. |
 | GET `/editor/structure` | None | Systems, instrument rows, labels and open questions. |
 | POST `/editor/structure/match` | `page`, `block` | Matching label crops for confirmation. |
 | PUT `/editor/settings` | `settings`, `base_revision`, optional `request` | Revision. Instrument rows accept `ask` or `auto`. |
-| PUT `/editor/cursor` | `part`, zero-based `bar`, `order` (`part` or `system`) | Empty object. Saving the cursor keeps history and revision. |
-| GET `/editor/export-summary` | None | Counts, open structure questions and printed bar ranges by part. |
+| PUT `/editor/cursor` | `part`, zero-based `bar`, `order` (`part` or `system`), optional `staff` (1 or 2) | Empty object. Saving the cursor keeps history and revision. |
+| GET `/editor/export-summary` | None | Counts, open structure questions, places where the stitcher joined or split systems, and printed bar ranges by part. |
 
 Use the [shared types](../../app/src/shared/editor.ts) for field names and the [operations table](../app/editor-v2/BUILD.md#operations) for the correction vocabulary. Request objects accept keys in any order. Invalid operations return 400 before publication.
 
 A matching request id and body return the original result, including after reopening. Reusing the id for another action or body returns 409. A stale base returns 409 with the current `revision`. Cache the returned revision even when a command made no transaction.
 
-Stage GETs and MusicXML use the effective page files. A review expires when the stitched notes digest of its cell changes. The export includes the review manifest when a correction or check is in force. Its measure ranges count from one. The manifest's revision identifies the active transaction, so undo and redo restore identical XML bytes. The HTTP revision continues to increase on each step.
+Stage GETs and MusicXML use the effective page files. A review expires when the stitched notes digest of its cell changes. The export includes the review manifest when a correction or check is in force. Its measure ranges count from one. Its `systems_joined` list matches the export summary. The manifest records the revision of the last active transaction. Undo and redo each advance the HTTP revision and restore the corresponding MusicXML bytes.
+
+`original=1` reads the part-bar from the source files with no corrections or checks. Both views report the current HTTP revision. The `changed` field compares the selected bar with its original reading, independently of checks and the previous bar. The next printed changes use the saved cursor staff for that part, or its first staff otherwise.
+
+Before publishing a stage change, the service validates the proposed page with `scorista.formats.validate_page_set`. The check includes existing overlays and any source file exposed by undo or restore. Commands that write only the correction log have no new stage files to validate.
 
 Legacy layout, symbols, events, reread, accept, right, undo and redo return 409 while the correcting editor has an active or redoable transaction. Reading stages remains available.

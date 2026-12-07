@@ -1,9 +1,11 @@
 """One consistent revision of the document. Its expensive derived values are shared by reads."""
 
 from collections import defaultdict
+from fractions import Fraction
 from functools import cached_property
 from threading import RLock
 
+from scorista import structure
 from scorista.service.project import ProjectError
 
 from . import score as engine
@@ -78,22 +80,76 @@ class Snapshot:
 
     def replay(self, pid):
         return Reading(
-            self.base[pid], ops_for(self.log, pid), self.assemblies, lambda: self.pixels(pid)[1]
+            self.base[pid],
+            ops_for(self.log, pid),
+            self.assemblies,
+            lambda: self.pixels(pid)[1],
+            self.whole_lengths.get(pid),
         )
 
-    def after(self, log, pages, appended=None):
-        new = Snapshot(
+    @cached_property
+    def whole_cells(self):
+        cells = defaultdict(set)
+        for tx in self.log["transactions"]:
+            for op in tx["ops"]:
+                if op["op"] == "event.insert" and op["value"].get("whole_bar"):
+                    cells[op["page"]].add(op["value"]["cell"])
+                elif op["op"] == "cell.restore":
+                    cells[op["page"]].discard(op["target"])
+        return {pid: ids for pid, ids in cells.items() if ids}
+
+    @cached_property
+    def whole_lengths(self):
+        if not self.whole_cells:
+            return {}
+        # Meter belongs to the stitched score, and can come from an earlier page,
+        # another staff or a score.change in this batch. First resolve those signs,
+        # then replay the voice with its actual rest length (including onset shifts).
+        provisional = self._with_files(self.log, self.base)
+        provisional.whole_lengths = {}
+        for pid in self.base:
+            if ops_for(self.log, pid):
+                provisional.effective[pid] = provisional.reading(pid).files
+        score = provisional.stitched()
+        lengths = defaultdict(dict)
+        for k, pid in enumerate(self.base):
+            for cid in self.whole_cells.get(pid, ()):
+                if location := score.cells.get((k, cid)):
+                    part, staff, bar, _ = location
+                    _, _, meter = engine.signs(score, part, bar, staff)
+                    if meter:
+                        lengths[pid][cid] = Fraction(meter["beats"], meter["beat_type"])
+        return lengths
+
+    def _with_files(self, log, files):
+        return Snapshot(
             self.project,
             self.title,
             log,
             self.base,
-            dict(self.effective),
+            dict(files),
             self.assemblies,
             self.pixels,
             self.text_reader,
         )
+
+    @cached_property
+    def original(self):
+        if not self.log["transactions"]:
+            return self
+        return self._with_files({**self.log, "transactions": [], "cursor": None}, self.base)
+
+    def after(self, log, pages, appended=None):
+        new = self._with_files(log, self.effective)
+        new.original = self.original
         new.readings = dict(self.readings)
-        for pid in pages & self.base.keys():
+        if (
+            not pages
+            and log["transactions"] == self.log["transactions"]
+            and new.settings == self.settings
+        ):
+            return new
+        for pid in (pages | new.whole_cells.keys()) & self.base.keys():
             ops = (
                 [
                     (appended["id"], i, op)
@@ -103,7 +159,11 @@ class Snapshot:
                 if appended
                 else []
             )
-            if ops and all(op["op"] in ("note.position", "note.accidental") for _, _, op in ops):
+            if (
+                pid not in new.whole_cells
+                and ops
+                and all(op["op"] in ("note.position", "note.accidental") for _, _, op in ops)
+            ):
                 r = self.reading(pid).with_pitches(ops)
             else:
                 r = new.replay(pid)
@@ -129,13 +189,7 @@ class Snapshot:
 
     @cached_property
     def answers(self):
-        return {
-            (st["page"], st["staff"]): st["part_of"]
-            for tx in self.log["transactions"]
-            for op in tx["ops"]
-            if op["op"] == "structure.assign"
-            for st in op["value"]["staves"]
-        }
+        return engine.staff_answers(self.log)
 
     @cached_property
     def overrides(self):
@@ -282,7 +336,10 @@ class Snapshot:
                 if ref(c) == cursor["cell"]:
                     anchor = cursor["part_anchor"]
                     owner = next((p["id"] for p in self.parts if p["anchor"] == anchor), c["part"])
-                    return dict(part=owner, bar=c["bar"], order=cursor["order"])
+                    result = dict(part=owner, bar=c["bar"], order=cursor["order"])
+                    if "staff" in cursor:
+                        result["staff"] = c["staff"]
+                    return result
         return None
 
     @cached_property
@@ -349,6 +406,7 @@ class Snapshot:
             doubtful=sum(bool(c["reasons"]) and not c["checked"] for c in self.cells),
             edited=sum(c["edited"] for c in self.cells),
             questions=self.questions,
+            systems_joined=structure.joined_places(self.stitched()),
             parts=parts,
         )
         # The export identifies the active history tip. Undo and redo restore its bytes.
@@ -359,4 +417,5 @@ class Snapshot:
             goal="notes",
             parts=manifest,
             questions_open=self.questions,
+            systems_joined=summary["systems_joined"],
         )

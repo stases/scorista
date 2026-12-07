@@ -30,24 +30,6 @@ def playback(view, part, first, last):
     return {**result, "notes": notes}
 
 
-def _signs(score, part, bar, count):
-    clefs = [{"sign": "G", "line": 2, "octave": 0} for _ in range(count)]
-    key, time = {"fifths": 0}, None
-    for m in score["measures"]:
-        if m["part"] != part or m["bar"] > bar:
-            continue
-        for c in m["changes"]:
-            if m["bar"] == bar and Fraction(c["onset"]):
-                continue
-            if c["kind"] == "clef":
-                clefs[c.get("staff", 1) - 1] = c["value"]
-            elif c["kind"] == "key":
-                key = c["value"]
-            elif c["kind"] == "time":
-                time = c["value"]
-    return clefs, key, time
-
-
 def _union(boxes):
     if boxes:
         return [
@@ -59,7 +41,31 @@ def _union(boxes):
     return None
 
 
-def bar_view(view, part, bar, context):
+def _ink(view, cell):
+    reading = view.reading(cell["page"])
+    cid = cell["cell"]
+    edges = {}
+    for side in ("left", "right"):
+        edge = reading.idx.barlines.get(reading.idx.cells[cid][side])
+        edges[side] = edge if edge and edge["kind"] != "invisible" else None
+    return {
+        **{k: cell[k] for k in ("page", "cell", "staff", "staff_id", "box")},
+        "lines": reading.idx.staves[cell["staff_id"]]["lines"],
+        "marks": [
+            {
+                "id": m["id"],
+                "cls": m["cls"],
+                "box": m["box"],
+                "by": "user" if m["by"] == "person" else "model",
+            }
+            for m in reading.marks.values()
+            if m["cell"] == cid
+        ],
+        "edges": edges,
+    }
+
+
+def _contents(view, part, bar, context, staff):
     cells = view.bar_cells(part, bar)
     score = view.stitched()
     first = max(0, bar - context)
@@ -68,8 +74,8 @@ def bar_view(view, part, bar, context):
     indices = {}
     for i, nid in enumerate(order):
         indices.setdefault(nid, i)
-    count = next(p["staves"] for p in view.parts if p["id"] == part)
-    clef, key, time = _signs(score, part, bar, count)
+    clef, key, time = engine.signs(score, part, bar, staff or 1)
+    count = len(clef)
     measure = next(m for m in score["measures"] if m["part"] == part and m["bar"] == bar)
     voices = defaultdict(list)
     for e in measure["events"]:
@@ -145,7 +151,11 @@ def bar_view(view, part, bar, context):
             )
         )
     lengths = [engine.helpers().duration_words(score, part, bar, st) for st in range(1, count + 1)]
-    duration = max(lengths, key=lambda x: Fraction(x["total"]))
+    duration = (
+        lengths[min(staff, count) - 1]
+        if staff
+        else max(lengths, key=lambda x: Fraction(x["total"]))
+    )
     unresolved = []
     for pid in dict.fromkeys(c["page"] for c in cells):
         selected = {c["cell"] for c in cells if c["page"] == pid}
@@ -157,7 +167,8 @@ def bar_view(view, part, bar, context):
         part=part,
         bar=bar,
         number=view.bars[bar]["number"],
-        cells=[{k: c[k] for k in ("page", "cell", "staff", "staff_id", "box")} for c in cells],
+        cells=[_ink(view, c) for c in cells],
+        next_change=engine.helpers().next_change(score, part, bar, min(staff or 1, count)),
         musicxml=xml,
         previous=first < bar,
         clef=clef,
@@ -192,3 +203,76 @@ def bar_view(view, part, bar, context):
         ),
         unresolved=unresolved,
     )
+
+
+def _reading_value(bar):
+    # Compare one bar without its check, edit provenance, or regenerated XML ids.
+    xml = ElementTree.fromstring(bar["musicxml"])
+    for note in xml.iter("note"):
+        note.attrib.pop("id", None)
+    # The writer chooses divisions for the entire score. A new sixteenth in a
+    # different bar can rescale every tick in this otherwise identical excerpt.
+    divisions = xml.find(".//divisions")
+    if divisions is not None:
+        unit = int(divisions.text)
+        divisions.text = "1"
+        for duration in xml.iter("duration"):
+            duration.text = str(Fraction(int(duration.text), unit))
+        for offset in xml.iter("offset"):
+            offset.text = str(Fraction(int(offset.text), unit))
+    cells = []
+    for cell in bar["cells"]:
+        marks = [(m["id"], m["cls"], m["box"]) for m in cell["marks"]]
+        edges = {
+            k: {f: v for f, v in e.items() if f not in ("by", "score")} if e else None
+            for k, e in cell["edges"].items()
+        }
+        cells.append({**cell, "marks": marks, "edges": edges})
+    events = [
+        (
+            v["staff"],
+            v["voice"],
+            e["type"],
+            e["dots"],
+            e["tuplet"],
+            [(n["key"], n["position"], n["accidental"]) for n in e["notes"]],
+        )
+        for v in bar["voices"]
+        for e in v["events"]
+    ]
+    return ElementTree.tostring(xml), cells, events, bar["time"], bar["expected"]
+
+
+def bar_view(view, part, bar, context, original=False):
+    cursor = view.cursor() or {}
+    staff = cursor.get("staff") if cursor.get("part") == part else None
+    baseline = view.original
+    if not view.log["transactions"]:
+        return {**_contents(view, part, bar, context, staff), "changed": False}
+    current = _contents(view, part, bar, 0, staff)
+    # If a correction introduced this part/bar, locate the source by its printed cell.
+    source_part, source_bar = part, bar
+    if part not in {p["id"] for p in baseline.parts} or bar >= len(baseline.bars):
+        for c in current["cells"]:
+            page = list(baseline.base).index(c["page"])
+            location = baseline.stitched().cells.get((page, c["cell"]))
+            if location:
+                source_part, _, source_bar, _ = location
+                break
+        else:
+            if original:
+                raise ProjectError("This bar has no original reading")
+            return {
+                **(_contents(view, part, bar, context, staff) if context else current),
+                "changed": True,
+            }
+    source = _contents(baseline, source_part, source_bar, 0, staff)
+    changed = _reading_value(current) != _reading_value(source)
+    shown = source if original else current
+    if context:
+        shown = (
+            _contents(baseline, source_part, source_bar, context, staff)
+            if original
+            else _contents(view, part, bar, context, staff)
+        )
+    return {**shown, "revision": view.revision, "changed": changed}

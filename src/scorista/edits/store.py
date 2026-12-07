@@ -43,15 +43,19 @@ def _anchors(view, ops):
                 for anchor in (st, st["part_of"]):
                     if anchor["staff"] not in view.reading(anchor["page"]).idx.staves:
                         raise ProjectError("Unknown staff")
-        if kind == "event.insert" and op["value"]["cell"] not in view.reading(op["page"]).idx.cells:
-            raise ProjectError("Unknown cell")
+        if kind in ("cell.restore", "event.insert"):
+            cell = op["target"] if kind == "cell.restore" else op["value"]["cell"]
+            if cell not in view.reading(op["page"]).idx.cells:
+                raise ProjectError("Unknown cell")
 
 
-def _differences(old, new, pids):
+def _differences(old, new):
     writes = {}
-    for pid in pids & old.base.keys():
+    for pid, files in new.effective.items():
+        if files is old.effective[pid]:
+            continue
         for stage in ("layout", "symbols", "events", "flags"):
-            value = new.effective[pid][stage]
+            value = files[stage]
             if value != old.effective[pid][stage]:
                 writes[pid, stage] = None if value == old.base[pid][stage] else value
     return writes
@@ -91,10 +95,23 @@ def _command(old, log, body):
         if op["op"] == "review.set":
             t = op["target"]
             op["digest"] = new.cell_digest(t["page"], t["cell"]) if op["value"]["checked"] else None
-    writes = _differences(old, new, pids)
+    writes = _differences(old, new)
+    pids.update(pid for pid, _ in writes)
     checked = any(new.reviews.get(key) != old.reviews.get(key) for key in new.reviews)
+    released = any(
+        op["op"] == "cell.restore"
+        and (
+            old.reading(op["page"]).unresolved != new.reading(op["page"]).unresolved
+            or old.reading(op["page"]).fields != new.reading(op["page"]).fields
+        )
+        for op in ops
+    )
     changed = bool(
-        writes or new.overrides != old.overrides or new.answers != old.answers or checked
+        writes
+        or new.overrides != old.overrides
+        or new.answers != old.answers
+        or checked
+        or released
     )
     if changed:
         log["undone"] = []
@@ -134,7 +151,14 @@ def plan(old, action, body):
         if not cells:
             raise ProjectError("This bar has no cell for a cursor")
         part = next(p for p in old.parts if p["id"] == body["part"])
-        log["cursor"] = dict(part_anchor=part["anchor"], cell=ref(cells[0]), order=body["order"])
+        cell = cells[0]
+        if "staff" in body:
+            cell = next((c for c in cells if c["staff"] == body["staff"]), None)
+            if cell is None:
+                raise ProjectError("This bar has no such staff")
+        log["cursor"] = dict(part_anchor=part["anchor"], cell=ref(cell), order=body["order"])
+        if "staff" in body:
+            log["cursor"]["staff"] = body["staff"]
         new, writes, result = old.after(log, set()), {}, {}
         new._score = old.stitched()
     else:
@@ -143,7 +167,9 @@ def plan(old, action, body):
             new, writes, result = _command(old, log, body)
         elif action == "settings":
             log["settings"] = dict(body["settings"])
-            new, writes, result = old.after(log, set()), {}, {"revision": log["revision"]}
+            new = old.after(log, set())
+            writes = _differences(old, new)
+            result = {"revision": log["revision"]}
         else:
             active, undone = log["transactions"], log["undone"]
             source, dest = (active, undone) if action == "undo" else (undone, active)
@@ -153,7 +179,8 @@ def plan(old, action, body):
             dest.append(tx)
             pids = {p for op in tx["ops"] for p in pages_of(op)}
             new = old.after(log, {op["page"] for op in tx["ops"] if "page" in op})
-            writes = _differences(old, new, pids)
+            writes = _differences(old, new)
+            pids.update(pid for pid, _ in writes)
             result = dict(
                 revision=log["revision"],
                 transaction=tx["id"],

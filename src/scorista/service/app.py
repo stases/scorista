@@ -921,8 +921,8 @@ class Service:
             self._editor_stamp = (self.project, self.project.generation)
             return result
 
-    def editor_bar(self, part, index, context):
-        return bar.bar_view(self.snapshot(), part, index, context)
+    def editor_bar(self, part, index, context, original=False):
+        return bar.bar_view(self.snapshot(), part, index, context, original)
 
     def editor_play(self, part, first, last):
         return bar.playback(self.snapshot(), part, first, last)
