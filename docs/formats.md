@@ -654,6 +654,8 @@ Decisions taken in this specification, with the reason, after an independent rev
 
 ## 18. The editor's project folder: project.json and edits.json
 
+The correcting editor keeps its own history in section 19. The files in this section remain the source reading for page replay. Projects without a correction log open at revision zero.
+
 The service (`scorista.service`, docs/editor/service.md) keeps one document in a project folder: `pages/<4 digits>/` page folders as in section 3 (page.png, page.json, layout.json, symbols.json, and once assembly has run events.json and flags.json; the fake mode also text.json), and next to them `project.json`, `edits.json`, `history/` and, once MusicXML was asked for, `score.json`. The service writes these files; they are not stage files and `scorista.formats` does not validate them (the service checks their format and version when it opens a project). Both are canonical JSON as in section 2.
 
 project.json:
@@ -698,3 +700,26 @@ edits.json:
 
 Every change of the folder is one transaction: the new bytes of all files it writes, and the page folders it moves in from `.staging/`, are first written to `.journal/` with a manifest, then applied, then the journal is removed. A project opened with a complete journal applies it again before anything else; an incomplete one (no manifest) is discarded, as are `.staging/`, `.trash/`, `.scratch/` (validation copies), `.journal-done/`, temporary files `.<name>.tmp-<random>` and any history folder no edit names. A journal is retired by renaming it to `.journal-done/` in one step before it is deleted, so a journal with a manifest always holds all its files; a move whose folder is on neither side stops the opening with an error. The folder holds `.lock`, the lock of the process that has it open (`flock`); another process does not open it. A project folder with a symbolic link anywhere is not opened. The files therefore never mix two states after a crash.
 
+
+## 19. The correcting editor's project file
+
+`corrections.json` stores the user's corrections beside the reading. Opening a project for review only reads files. The first editor write creates the log.
+
+| Field | Contents |
+|---|---|
+| `format`, `version` | `"scorista-corrections"`, `1`. Section 2 defines the JSON encoding. |
+| `revision` | Nonnegative integer. Commands, history steps and settings advance it. The saved cursor keeps the revision. |
+| `settings` | `{"instrument_rows":"ask"}` by default. With `"auto"`, stitching ignores stored staff assignments. |
+| `transactions`, `undone` | Active transactions in time order and the redo stack. Redo takes the last entry. A new transaction clears the redo stack. |
+| `receipts` | The last 200 request ids, each with `request`, a SHA-256 `digest` of the action and body, and its original `result`. |
+| `cursor` | Null or `{part_anchor:{page,staff},cell:{page,cell},order}`. The view resolves the anchors against the current score. |
+
+A transaction has `id`, `time`, `request`, `label` and `ops`. Its id is `t` followed by the revision that created it. Its time uses UTC and whole seconds. The label appears in the undo and redo controls.
+
+Each operation uses the wire fields in the [editor contract](app/editor-v2/BUILD.md#operations). A stored `review.set` also has a `digest`. Checking stores the stitched notes digest of the cell after the batch. Unchecking stores null. The last active review decides the cell's state.
+
+The page folder in an anchor has four digits. A note uses its printed head (`h:<mark>`), a rest uses its rest mark (`r:<mark>`), and a user addition uses `u:<id>`. A missing target leaves its correction dormant. Undo can restore the target.
+
+Replay begins with the section 18 page files. It applies barline moves, relinks marks, applies mark edits and assembles the effective marks when needed. It then applies note and event edits in transaction order and computes the resulting flags. Score overrides resolve against the current page order and current note ids at stitch time.
+
+Only stage files that differ from the source reading appear under `pages/<id>/edited/`. Removing the last effective file removes that directory. The log, receipt and every affected file share the project journal described in section 18. Recovery publishes the complete revision.

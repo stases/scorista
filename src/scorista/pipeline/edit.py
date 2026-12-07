@@ -302,7 +302,16 @@ def drop_lost_cells(events: dict, layout: dict) -> dict:
     return {**events, "cells": kept}
 
 
-def rescore(pages: list[tuple]) -> tuple[dict, str]:
+def stitch_pages(pages: list[tuple], overrides=None):
+    """Stitch once. Keep the original one-argument call for the automatic chain."""
+    return (
+        downstream.build_score(pages, overrides=overrides)
+        if overrides
+        else downstream.build_score(pages)
+    )
+
+
+def rescore(pages: list[tuple], overrides=None) -> tuple[dict, str]:
     """(score.json, MusicXML) of a document from its pages' (layout, events, text, symbols)."""
-    score = downstream.build_score(pages)
+    score = stitch_pages(pages, overrides)
     return score, downstream.musicxml(score)

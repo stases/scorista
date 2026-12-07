@@ -33,6 +33,11 @@ import numpy as np
 from PIL import Image
 
 from scorista import formats
+from scorista.assemble.cell import mark_name
+from scorista.edits import bar, operations, store
+from scorista.edits import score as editor_score
+from scorista.edits.document import Snapshot
+from scorista.edits.replay import Assemblies
 from scorista.formats.schema import EVENTS, LAYOUT, SYMBOLS
 from scorista.layout.predict import NoStaffLines
 from scorista.pipeline import downstream, edit
@@ -49,6 +54,7 @@ from .project import (
     Project,
     ProjectError,
     check_page,
+    effective_path,
     flag_count,
     new_page_entry,
     structure,
@@ -92,6 +98,10 @@ class Service:
         self.rng = random.Random(seed)
         self._images: dict[str, tuple] = {}
         self._image_lock = threading.Lock()
+        self._editor_writer = threading.Lock()
+        self._editor_stamp = None
+        self._editor_view = None
+        self._assemblies = Assemblies()
 
     @property
     def project(self) -> Project:
@@ -123,7 +133,7 @@ class Service:
                         "stale": p["stale"],
                         "stale_staves": p["stale_staves"],
                         "right": p["right"],
-                        "flags": flag_count(flags := project.file(p["id"], "flags.json")),
+                        "flags": flag_count(flags := project.effective_file(p["id"], "flags.json")),
                         "flags_open": None
                         if flags is None
                         else sum(f["cell"] not in p["right"] for f in flags["flags"]),
@@ -155,22 +165,32 @@ class Service:
         return (self.project.folder(pid) / "page.png").read_bytes()
 
     def stage(self, pid: str, what: str) -> dict:
-        obj = self.project.file(pid, STAGES[what])
-        if obj is None:
-            stale = self.project.page(pid)["stale"]
-            why = "assembly has not run on this page" if what in stale else "not written"
-            raise ProjectError(f"page {pid} has no {STAGES[what]}: {why}", status=404)
-        return obj
+        with self.lock:
+            obj = self.project.effective_file(pid, STAGES[what])
+            if obj is None:
+                stale = self.project.page(pid)["stale"]
+                why = "assembly has not run on this page" if what in stale else "not written"
+                raise ProjectError(f"page {pid} has no {STAGES[what]}: {why}", status=404)
+            return obj
 
-    def _pixels(self, pid: str):
-        """(grey image, ink mask) of a page, computed once."""
+    def pixels(self, pid: str):
+        return self._page_pixels(self.project, pid)
+
+    def _page_pixels(self, project, pid):
+        """Read the PNG under the project lock. Decode and measure its ink outside it."""
+        with self.lock:
+            if project is not self.project:
+                raise ProjectError("The project has changed", status=409)
+            cache = self._images
+            with self._image_lock:
+                if pid in cache:
+                    return cache[pid]
+            data = (project.folder(pid) / "page.png").read_bytes()
+        with Image.open(io.BytesIO(data)) as im:
+            gray = im.convert("L")
+        result = gray, ink_mask(np.asarray(gray))
         with self._image_lock:
-            if pid not in self._images:
-                with Image.open(self.project.folder(pid) / "page.png") as im:
-                    gray = im.convert("L")
-                    gray.load()
-                self._images[pid] = (gray, ink_mask(np.asarray(gray)))
-            return self._images[pid]
+            return cache.setdefault(pid, result)
 
     def _free(self, pid: str) -> None:
         """Busy (409, with the job) while a job works on the page; 409 for a page that has no
@@ -335,13 +355,14 @@ class Service:
         if problems:
             raise ProjectError("malformed layout; nothing was changed", problems)
         with self.project.lock:
+            self._legacy()
             self._free(pid)
             entry = self.project.page(pid)
             old_layout = self.project.file(pid, "layout.json")
             old_symbols = self.project.file(pid, "symbols.json")
             if body["page"] != old_layout["page"]:
                 raise ProjectError(f"layout of page {body['page']!r} sent to page {pid}")
-            gray, ink = self._pixels(pid)
+            gray, ink = self.pixels(pid)
             try:
                 layout, changed = edit.apply_layout_edit(old_layout, body, ink)
             except (KeyError, IndexError, TypeError, ValueError) as e:
@@ -392,7 +413,7 @@ class Service:
 
                     kept = [b for b in kept if b["by"] != "model"]
                     edited = {b["block"] for b in kept}
-                    fresh = transcribe(self._pixels(pid)[0], layout, reader)
+                    fresh = transcribe(self.pixels(pid)[0], layout, reader)
                     text = {**text, "producer": fresh["producer"]}
                     kept += [b for b in fresh["blocks"] if b["block"] not in edited]
                 else:
@@ -443,13 +464,14 @@ class Service:
         if problems:
             raise ProjectError("malformed symbols; nothing was changed", problems)
         with self.project.lock:
+            self._legacy()
             self._free(pid)
             entry = self.project.page(pid)
             layout = self.project.file(pid, "layout.json")
             old = self.project.file(pid, "symbols.json")
             if body["page"] != old["page"]:
                 raise ProjectError(f"symbols of page {body['page']!r} sent to page {pid}")
-            _, ink = self._pixels(pid)
+            _, ink = self.pixels(pid)
             try:
                 symbols = edit.apply_symbols_edit(old, body, layout, ink, self.rng)
             except (KeyError, IndexError, TypeError, ValueError) as e:
@@ -472,6 +494,7 @@ class Service:
         if problems:
             raise ProjectError("malformed events; nothing was changed", problems)
         with self.project.lock:
+            self._legacy()
             self._free(pid)
             entry = self.project.page(pid)
             old = self.project.file(pid, "events.json")
@@ -509,6 +532,7 @@ class Service:
         self, pid: str, staves: list[str] | None = None, replace_person: bool = False
     ) -> dict:
         with self.project.lock:
+            self._legacy()
             self._free(pid)
             entry = self.project.page(pid)
             layout = self.project.file(pid, "layout.json")
@@ -518,7 +542,7 @@ class Service:
             unknown = [s for s in staves if s not in known]
             if unknown or not staves:
                 raise ProjectError(f"no such staves on page {pid}: {unknown or 'none given'}")
-            gray, ink = self._pixels(pid)
+            gray, ink = self.pixels(pid)
             start, suppressed = symbols, entry["suppressed"]
             if replace_person:  # the person asked for the model's reading of these staves
                 start = {
@@ -556,6 +580,7 @@ class Service:
 
     def accept(self, pid: str) -> dict:
         with self.project.lock:
+            self._legacy()
             self._free(pid)
             result = self.project.commit(
                 pid, f"POST /pages/{pid}/accept", {}, page={"state": "accepted"}
@@ -565,6 +590,7 @@ class Service:
     def right(self, pid: str, cell: str, right: bool = True) -> dict:
         """Mark a cell as read right (or take the mark back)."""
         with self.project.lock:
+            self._legacy()
             self._free(pid)
             entry = self.project.page(pid)
             layout = self.project.file(pid, "layout.json")
@@ -579,6 +605,7 @@ class Service:
 
     def _step(self, which: str, expected: str | None) -> dict:
         with self.project.lock:
+            self._legacy()
             log = self.project.edits()["edits" if which == "undo" else "undone"]
             if log:
                 self._free(log[-1]["page"])
@@ -608,7 +635,7 @@ class Service:
                 raise Busy(running)
             self.project.delete_page(pid)
             with self._image_lock:
-                self._images.pop(pid, None)
+                self._images = {k: v for k, v in self._images.items() if k != pid}
             return {"deleted": pid, "pages": [p["id"] for p in self.project.pages()]}
 
     def set_order(self, ids) -> dict:
@@ -632,7 +659,7 @@ class Service:
         one changed last first."""
         found = []
         for d in sorted(self.root.iterdir()) if self.root.is_dir() else []:
-            files = [d / "project.json", d / "edits.json"]
+            files = [d / "project.json", d / "edits.json", d / "corrections.json"]
             if d.is_symlink() or not d.is_dir() or not files[0].is_file():
                 continue
             changed = max(f.stat().st_mtime for f in files if f.exists())
@@ -734,61 +761,230 @@ class Service:
                 return self.summary()
             return self._switch(Project(path, lock=self.lock))
 
-    def musicxml_name(self) -> str:
+    def musicxml_name(self, title=None) -> str:
         """A file name for the document's MusicXML: its title, without characters a file
         system refuses."""
-        name = re.sub(r'[\x00-\x1f/\\:*?"<>|]+', "_", self.project.info()["title"]).strip(" ._")
+        name = re.sub(
+            r'[\x00-\x1f/\\:*?"<>|]+',
+            "_",
+            title if title is not None else self.project.info()["title"],
+        ).strip(" ._")
         return (name[:120] or "score") + ".musicxml"
 
-    def musicxml(self) -> str:
-        """The document's MusicXML from its pages with music, in order; pages with no music
-        or not read are left out."""
-        with self.project.lock:
-            pages = []
-            for p in self.project.pages():
-                if p["state"] in UNREAD:
-                    continue
-                events = self.project.file(p["id"], "events.json")
-                if events is None or "events" in p["stale"]:
-                    raise NotAvailable(
-                        f"page {p['id']} has no current events (assembly has not run on it)"
-                    )
-                pid = p["id"]
-                layout = self.project.file(pid, "layout.json")
-                text = self.project.file(pid, "text.json")
-                reader = getattr(self.models, "label_reader", None)
-                stale_names = (
-                    text is not None
-                    and text["producer"]["name"] == LABEL_MODEL
-                    and text["producer"]["version"] != LABEL_VERSION
-                )
-                if stale_names and (
-                    reader or text["producer"]["version"] not in READABLE_LABEL_VERSIONS
-                ):
-                    text = {**text, "blocks": [b for b in text["blocks"] if b["by"] != "model"]}
-                if (
-                    (text is None or stale_names)
-                    and reader
-                    and any(t["role"] == "instrument_name" for t in layout["text_blocks"])
-                ):
-                    # Old projects already hold the pixels and boxes. Read only their names.
-                    from scorista.infer.part_names import transcribe
+    def _legacy(self):
+        log = self.project.corrections()
+        if log["transactions"] or log["undone"]:
+            raise store.Conflict("Use the correcting editor for this project", log["revision"])
 
-                    with Image.open(self.project.folder(pid) / "page.png") as image:
-                        fresh = transcribe(image.convert("L"), layout, reader)
-                    if text:
-                        edited = {b["block"] for b in text["blocks"]}
-                        fresh["blocks"] = text["blocks"] + [
-                            b for b in fresh["blocks"] if b["block"] not in edited
-                        ]
-                        fresh["edited_by"] = text["edited_by"]
-                    text = fresh
-                pages.append((layout, events, text, self.project.file(pid, "symbols.json")))
-            if not pages:
-                raise ProjectError("no page of the document has music that was read", status=409)
-            score, xml = edit.rescore(pages)
-            self.project.write_score(score)
-            return xml
+    def _editor_text(self, image_data, layout, text):
+        reader = getattr(self.models, "label_reader", None)
+        stale_names = (
+            text is not None
+            and text["producer"]["name"] == LABEL_MODEL
+            and text["producer"]["version"] != LABEL_VERSION
+        )
+        if stale_names and (reader or text["producer"]["version"] not in READABLE_LABEL_VERSIONS):
+            text = {**text, "blocks": [b for b in text["blocks"] if b["by"] != "model"]}
+        if (
+            (text is None or stale_names)
+            and reader
+            and any(t["role"] == "instrument_name" for t in layout["text_blocks"])
+        ):
+            # Old projects already hold the pixels and boxes. Read only their names.
+            from scorista.infer.part_names import transcribe
+
+            with Image.open(io.BytesIO(image_data)) as image:
+                fresh = transcribe(image.convert("L"), layout, reader)
+            if text:
+                edited = {b["block"] for b in text["blocks"]}
+                fresh["blocks"] = text["blocks"] + [
+                    b for b in fresh["blocks"] if b["block"] not in edited
+                ]
+                fresh["edited_by"] = text["edited_by"]
+            text = fresh
+        return text
+
+    def snapshot(self):
+        """Read files under the lock. Stitch and serve views outside it."""
+        with self.lock:
+            project = self.project
+            stamp = (project, project.generation)
+            if self._editor_stamp == stamp:
+                return self._editor_view
+            info, log = project.info(), project.corrections()
+            raw, overlays, images = {}, {}, {}
+            for page in info["pages"]:
+                if page["state"] in UNREAD:
+                    continue
+                pid = page["id"]
+                folder = project.path(f"pages/{pid}")
+                raw[pid], overlays[pid] = {}, {}
+                for stage, name in STAGES.items():
+                    path = folder / name
+                    raw[pid][stage] = path.read_bytes() if path.is_file() else None
+                    edited = effective_path(folder, name)
+                    if edited != path:
+                        overlays[pid][stage] = edited.read_bytes()
+                if raw[pid]["events"] is None or "events" in page["stale"]:
+                    raise NotAvailable(
+                        f"page {pid} has no current events (assembly has not run on it)"
+                    )
+                if getattr(self.models, "label_reader", None):
+                    text = raw[pid]["text"]
+                    producer = formats.loads(text.decode())["producer"] if text else {}
+                    if not text or (
+                        producer["name"] == LABEL_MODEL and producer["version"] != LABEL_VERSION
+                    ):
+                        images[pid] = (folder / "page.png").read_bytes()
+
+        def parse(files):
+            return {
+                k: formats.loads(data.decode()) if data is not None else None
+                for k, data in files.items()
+            }
+
+        base = {pid: parse(files) for pid, files in raw.items()}
+        effective = {pid: {**files, **parse(overlays[pid])} for pid, files in base.items()}
+        view = Snapshot(
+            project,
+            info["title"],
+            log,
+            base,
+            effective,
+            self._assemblies,
+            lambda pid: self._page_pixels(project, pid),
+            lambda pid, layout, text: self._editor_text(images.get(pid), layout, text),
+        )
+        with self.lock:
+            if project is self._project and stamp == (project, project.generation):
+                if self._editor_stamp != stamp:
+                    self._editor_stamp, self._editor_view = stamp, view
+                return self._editor_view
+        return view
+
+    def effective_pages(self):
+        return self.snapshot().effective_pages()
+
+    def stitched(self):
+        return self.snapshot().stitched()
+
+    @property
+    def settings(self):
+        return self.snapshot().settings
+
+    @property
+    def revision(self):
+        return self.snapshot().revision
+
+    def editor_document(self):
+        classes = [
+            {"cls": cls, "name": _class_name(cls), "family": cls.split(".")[0]} for cls in CLASSES
+        ]
+        return self.snapshot().document(classes)
+
+    def editor_write(self, action, body):
+        operations.validate(action, body)
+        with self._editor_writer:
+            return self._publish_editor(action, body)
+
+    def _publish_editor(self, action, body):
+        # Work on immutable inputs, then compare again under the publishing lock. An
+        # idempotent retry may have won the race while this command was being prepared.
+        with self.lock:
+            old = self.snapshot()
+            stamp = self._editor_stamp
+            repeated = store.receipt(old.log, action, body)
+            if repeated is not None:
+                return repeated
+            if running := self.jobs.running():
+                raise Busy(running)
+        try:
+            new, writes, result = store.plan(old, action, body)
+        except (ValueError, KeyError, IndexError, TypeError) as e:
+            if isinstance(e, ProjectError):
+                raise
+            raise ProjectError(f"The correction could not be applied: {e}") from e
+        with self.lock:
+            if stamp != (self.project, self.project.generation):
+                if self.project is old.project:
+                    log = self.project.corrections()
+                    repeated = store.receipt(log, action, body)
+                    if repeated is not None:
+                        return repeated
+                raise store.Conflict(
+                    "The document has changed", self.project.corrections()["revision"]
+                )
+            if running := self.jobs.running():
+                raise Busy(running)
+            self.project.save_corrections(new.log, writes, invalidate=action != "cursor")
+            self._editor_view = new
+            self._editor_stamp = (self.project, self.project.generation)
+            return result
+
+    def editor_bar(self, part, index, context):
+        return bar.bar_view(self.snapshot(), part, index, context)
+
+    def editor_play(self, part, first, last):
+        return bar.playback(self.snapshot(), part, first, last)
+
+    def musicxml(self, view=None) -> str:
+        view = view or self.snapshot()
+        if not view.effective:
+            raise ProjectError("No page of the document has music that was read", status=409)
+        score = view.stitched()
+        active = any(
+            op["op"] != "structure.assign" or view.settings["instrument_rows"] == "ask"
+            for tx in view.log["transactions"]
+            for op in tx["ops"]
+        )
+        review = view.summary()[1] if active else None
+        xml = editor_score.xml(score, review)
+        with self.lock:
+            if self._editor_view is view and self._editor_stamp == (
+                self.project,
+                self.project.generation,
+            ):
+                self.project.write_score(score)
+        return xml
+
+
+def _class_name(cls):
+    if cls.endswith(".small"):
+        return "Small " + _class_name(cls.removesuffix(".small")).lower()
+    names = {
+        "notehead.black": "filled notehead",
+        "notehead.half": "open notehead",
+        "notehead.diamond.half": "open diamond notehead",
+        "notehead.whole": "whole notehead",
+        "clef.g": "treble clef",
+        "clef.f": "bass clef",
+        "clef.c": "C clef",
+        "ledger": "ledger line",
+        "extender.dashes": "dashed extension line",
+        "hairpin.cresc": "crescendo",
+        "hairpin.dim": "diminuendo",
+        "gliss.line": "glissando line",
+        "timesig.cut": "cut time",
+        "timesig.common": "common time",
+        "rest.doublewhole": "double whole rest",
+        "wiggle.arpeggio": "arpeggio",
+        "wiggle.trill": "trill extension",
+        "breath.comma": "breath mark",
+    }
+    fam, _, value = cls.partition(".")
+    if cls.endswith(".change"):
+        return _class_name(cls.removesuffix(".change")) + " change"
+    if cls in names:
+        return names[cls][:1].upper() + names[cls][1:]
+    if fam in ("timesig", "tuplet", "tremolo") and value.isdigit():
+        return (
+            {"timesig": "Time signature", "tuplet": "Tuplet", "tremolo": "Tremolo"}[fam]
+            + " "
+            + value
+        )
+    if fam in ("artic", "accidental") or not value:
+        return mark_name(cls).capitalize()
+    return " ".join(reversed(cls.replace("8th", "eighth").split("."))).capitalize()
 
 
 __all__ = ["Busy", "NotAvailable", "ProjectError", "Service"]

@@ -153,3 +153,28 @@ Answer, at once (no staff read again) or as the job's result:
 ## Fake mode
 
 `--fake` serves the fixture page (`tests/data/fixtures/trio`) with its ground truth as model output: layout, symbols and text by a "model" with scores from a seeded generator (about one in seven below 0.5), events by a "rule"; no truth.json; flags when the checks' code is present. Edits, undo, redo, re-assembly through the adapter and re-reads run for real; a re-read hands back the fixture's marks nearest to each staff through the same conversion as the reader's detections, so their geometry is then derived from boxes and ink. Reading new pages answers 501. No torch, no GPU.
+
+## Correcting editor
+
+The correcting editor saves each command, its receipt and its effective page files in one project transaction. Its requests use the same local origin and token checks as the other calls.
+
+| Method and route | Request or query | Response |
+|---|---|---|
+| GET `/editor/document` | None | Parts, bars, staff-cell outlines, reasons, reviews, progress, history labels, settings and cursor. |
+| GET `/editor/bar` | `part`, zero-based `bar`, `context=0 or 1` | One part-bar with MusicXML, selectable notes and rests, rhythm, review and dormant corrections. Context 1 includes the previous bar in the excerpt when available. |
+| GET `/editor/play` | `part` or `part=all`, inclusive `first` and `last` | Tempo and notes to play, with start and duration in whole notes. |
+| POST `/editor/commands` | `request`, `base_revision`, `label`, `ops` | Revision, transaction id, affected pages and cells, reopened checks and created ids. A command with no effect returns a null transaction. |
+| POST `/editor/undo`, `/editor/redo` | `request`, `base_revision` | Revision, moved transaction, label and pages. An empty stack gives 409. |
+| GET `/editor/structure` | None | Systems, instrument rows, labels and open questions. |
+| POST `/editor/structure/match` | `page`, `block` | Matching label crops for confirmation. |
+| PUT `/editor/settings` | `settings`, `base_revision`, optional `request` | Revision. Instrument rows accept `ask` or `auto`. |
+| PUT `/editor/cursor` | `part`, zero-based `bar`, `order` (`part` or `system`) | Empty object. Saving the cursor keeps history and revision. |
+| GET `/editor/export-summary` | None | Counts, open structure questions and printed bar ranges by part. |
+
+Use the [shared types](../../app/src/shared/editor.ts) for field names and the [operations table](../app/editor-v2/BUILD.md#operations) for the correction vocabulary. Request objects accept keys in any order. Invalid operations return 400 before publication.
+
+A matching request id and body return the original result, including after reopening. Reusing the id for another action or body returns 409. A stale base returns 409 with the current `revision`. Cache the returned revision even when a command made no transaction.
+
+Stage GETs and MusicXML use the effective page files. A review expires when the stitched notes digest of its cell changes. The export includes the review manifest when a correction or check is in force. Its measure ranges count from one. The manifest's revision identifies the active transaction, so undo and redo restore identical XML bytes. The HTTP revision continues to increase on each step.
+
+Legacy layout, symbols, events, reread, accept, right, undo and redo return 409 while the correcting editor has an active or redoable transaction. Reading stages remains available.
