@@ -178,6 +178,49 @@ describe.runIf(scratch)('correcting editor acceptance', () => {
       [14, 1], [14, 2], [14, 3], [14, 4], [15, 4]]);
   }, 360000);
 
+  it('Haydn 104, answer the printed clarinet label and confirm its match', async () => {
+    await open('haydn104');
+    await instruments();
+    const footer = w.win.locator('footer');
+    await footer.getByText('1 question · 3 pages').waitFor();
+
+    async function checkReading() {
+      const { bars, rows }: { bars: { exact_notes: number; expected: number }; rows: string[][][] } = w.scoreExport('haydn104');
+      expect(bars).toMatchObject({ exact_notes: 399, expected: 432, got: 432, moved: 0 });
+      expect(rows.flat().map(sys => sys.length)).toEqual([18, 13, 6, 5, 18]);
+      const chips = w.btn(/^System \d+, staff \d+:/);
+      for (const [page, systems] of rows.entries()) {
+        await w.button('Page ' + (page + 1));
+        await expect.poll(() => chips.evaluateAll(els => els.map(el => el.getAttribute('aria-label')))).toEqual(
+          systems.flatMap((sys, i) => sys.map((part, j) => `System ${i+1}, staff ${j+1}: ${part}`)));
+      }
+      return { correctStaves: rows.flat(2).length, exactNotes: bars.exact_notes, partBars: bars.expected };
+    }
+
+    const original = await w.export();
+    const before = await checkReading();
+    await w.button('Page 1');
+    await w.button(/^Yes\b/);
+    await w.win.getByRole('heading', { name: 'What does this label say?' }).waitFor();
+    await w.win.getByText('Page 2, staff 6', { exact: true }).waitFor();
+    await w.measure('answer Cl 2 and confirm match', async () => {
+      await w.button(/^A Clarinet 2\s*1$/);
+      await w.win.getByRole('heading', { name: 'The same label in 1 more place' }).waitFor();
+      expect(await w.btn('Page 3, label 1').getAttribute('aria-pressed')).toBe('true');
+      await w.changed(() => w.button(/^Yes, all 1/), 'structure.assign');
+    });
+    expect(w.log().transactions.at(-1)?.ops).toEqual([{ op: 'structure.assign', value: { staves:
+      ['0002','0003'].map(page => ({ page, staff: 'st6', part_of: { page: '0001', staff: 'st6' } })) } }]);
+    await footer.getByText('0 questions · 3 pages').waitFor();
+    expect((await w.export()).equals(original)).toBe(false);
+    const after = await checkReading();
+    await w.button('Instrument options');
+    await w.button('Decide automatically from now on');
+    await w.win.getByText('The app decides the instrument rows. Change this in Settings.').waitFor();
+    expect((await w.export()).equals(original)).toBe(true);
+    console.log(JSON.stringify({ walk: 'haydn104', before, after, inputs: w.count, corrections: w.counts }));
+  });
+
   for (const file of ['page.png', 'pages.pdf', 'title-and-music.pdf', 'orchestra.png']) {
     it('exports unchanged smoke bytes on ask and auto for ' + file, async () => {
       await open(file);
