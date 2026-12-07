@@ -91,16 +91,11 @@ describe.runIf(scratch)('correcting editor acceptance', () => {
       if (part !== 1) return;
       if (bar === 9) {
         await w.measure('violin I 9 carried key', async () => {
-          await w.button(/Clef, key, time/);
-          await w.button('Key');
-          const select = w.win.getByLabel('Key signature');
-          // The Key tab has focus. Tab past Time to the signature list, then step from C major to F major.
-          await w.key('Tab');
-          await w.key('Tab');
-          expect(await select.evaluate(el => el === document.activeElement)).toBe(true);
-          await w.key('ArrowUp');
-          expect(await select.inputValue()).toBe('-1');
-          await w.changed(() => w.button(/^Apply/), 'score.change');
+          await w.button('Use the previous key from here');
+          const sheet = w.win.getByRole('dialog', { name: 'Clef, key, time' });
+          expect(await sheet.getByRole('button', { name: 'Key', exact: true }).getAttribute('aria-pressed')).toBe('true');
+          expect(await sheet.getByLabel('Key signature').inputValue()).toBe('-1');
+          await w.changed(() => w.key('Enter'), 'score.change');
         });
         await w.measure('violin I 9 sharp', async () => {
           await w.click(w.win.getByRole('button', { name: /^Voice 1, note / }).first());
@@ -207,11 +202,11 @@ describe.runIf(scratch)('correcting editor acceptance', () => {
       await w.button(/^A Clarinet 2\s*1$/);
       await w.win.getByRole('heading', { name: 'The same label in 1 more place' }).waitFor();
       expect(await w.btn('Page 3, label 1').getAttribute('aria-pressed')).toBe('true');
-      await w.changed(() => w.button(/^Yes, all 1/), 'structure.assign');
+      await w.changed(() => w.button('Yes ↵'), 'structure.assign');
     });
     expect(w.log().transactions.at(-1)?.ops).toEqual([{ op: 'structure.assign', value: { staves:
       ['0002','0003'].map(page => ({ page, staff: 'st6', part_of: { page: '0001', staff: 'st6' } })) } }]);
-    await footer.getByText('0 questions · 3 pages').waitFor();
+    await footer.getByText('No questions · 3 pages', { exact: true }).waitFor();
     expect((await w.export()).equals(original)).toBe(false);
     const after = await checkReading();
     await w.button('Instrument options');
@@ -256,7 +251,7 @@ const actions = {
   'note.tie': press('t'),
   'event.duration': press('4'),
   'event.articulation': press('s'),
-  'event.rest': async () => { await w.button('More note tools'); await w.button('Make rest'); },
+  'event.rest': () => w.button('Make rest'),
   'event.insert': () => w.insert(8, 'end'),
   'event.delete': press('Delete'),
   'cell.restore': async () => { await w.button('Original'); await w.button('Restore this bar'); },
@@ -300,9 +295,13 @@ const actions = {
     await w.click(chip);
     const revision = w.log().revision;
     await w.click(w.win.getByRole('dialog', { name: 'Name instruments' }).getByRole('button', { name, exact: true }));
-    const match = w.btn(/^Yes, all/);
-    await expect.poll(async () => await match.isVisible() || w.log().revision > revision, { timeout: 10000 }).toBe(true);
-    if (await match.isVisible()) await w.click(match);
+    const heading = w.win.getByRole('heading', { name: /^The same label in / });
+    await expect.poll(async () => await heading.isVisible() || w.log().revision > revision, { timeout: 10000 }).toBe(true);
+    if (await heading.isVisible()) {
+      const selected = await w.win.getByRole('button', { name: /^Page \d+, label \d+$/, pressed: true }).count();
+      const answer = selected === 0 ? 'None of them' : selected === 1 ? 'Yes' : `Yes, all ${selected}`;
+      await w.button(answer + ' ↵');
+    }
   },
   'review.set': press('c'),
 } satisfies Record<Kind, () => Promise<void>>;
