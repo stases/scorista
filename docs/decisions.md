@@ -115,3 +115,5 @@ The owner decided (2026-12-07): the first user of the correcting editor is a pla
 ## 2026-12-07, generality
 
 The owner does not want rules fitted to single examples; the Shostakovich excerpt he supplied is a check only and is never tuned on. He will supply public-domain scans for a real test across kinds; the orchestrating session gives him the links. Parked by him, to be raised again later: the small step "laws of notation and abstaining" (refuse an invalid time signature; keep the page order and ask when the mapping of staves to instruments is uncertain). The joined study is `docs/general/README.md` on branch `night/general`.
+
+The owner decided (2026-12-07): orchestral scores are handled in the assisted way in the next version. The app proposes the structure (which staves form a system, which staff is which instrument); where it is unsure it changes nothing and asks, and the user confirms or corrects once. Quartets, piano music and songs stay automatic.
