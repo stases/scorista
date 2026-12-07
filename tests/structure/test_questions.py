@@ -295,7 +295,10 @@ def test_joined_field_and_one_summary_place_for_both_halves_of_a_split():
         split,
         None,
     ]
-    assert joined_places(snap.score) == [joined["text"], split["text"]]
+    assert joined_places(snap.score) == [
+        "Page 1: the app reads separate system boxes as one system.",
+        "Page 2: the app reads 2 systems.",
+    ]
 
 
 def test_count_instruments_and_printed_staves_separately():

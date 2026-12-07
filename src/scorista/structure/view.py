@@ -1,5 +1,7 @@
 """Show the stitcher's row assignments and ask about unresolved orchestral rows."""
 
+from collections import Counter
+
 from .questions import _labels, _questions
 
 
@@ -57,10 +59,15 @@ def structure_view(score, pages, settings, revision, *, pixels_of=None) -> dict:
 
 
 def joined_places(score) -> list[str]:
-    """List each layout join or split once, even when both halves describe the split."""
-    places = {}
+    """Each layout join or split once, even when both halves describe the split, in the
+    window's words (the stitcher's own text names the page reader)."""
+    places = Counter()
     for s in score.systems:
         if joined := s.get("joined"):
-            key = s["page"], joined["kind"], tuple(joined["layout_systems"])
-            places.setdefault(key, joined["text"])
-    return list(places.values())
+            places[s["page"], joined["kind"], tuple(joined["layout_systems"])] += 1
+    return [
+        f"Page {page + 1}: the app reads {n} systems."
+        if kind == "split"
+        else f"Page {page + 1}: the app reads separate system boxes as one system."
+        for (page, kind, _), n in places.items()
+    ]
