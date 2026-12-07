@@ -99,7 +99,7 @@ export function ExportSheet({ onExport, onClose, busy, error, engraved }: {
 export function EngineBanner({ engine, flow }: { engine: EngineState; flow: FlowApi }) {
   if (engine.state !== 'failed') return null;
   return (
-    <div className="banner" role="alert">
+    <div className="banner" role="alert" style={{ borderLeftColor: '#B3261E' }}>
       <span>{engine.message}</span>
       <span className="spacer" />
       <button className="link" onClick={() => void flow.showLog()}>Show log</button>

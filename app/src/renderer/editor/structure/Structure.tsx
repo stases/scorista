@@ -223,7 +223,7 @@ export function Structure(p: Props) {
     void run(async () => {
       await client.settings({ instrument_rows:automatic ? 'ask' : 'auto' },view.revision);
       const next = await read(); setData(next); setMatch(null); setRestAutomatic(false); show(PROPOSAL,next.view);
-      setStatus(automatic ? '' : 'The app decides the instrument rows. Change this in Settings.');
+      setStatus('');
     });
   };
   function go(i: number) {
@@ -233,7 +233,7 @@ export function Structure(p: Props) {
   }
   const skip = () => { p.onSkip(); p.onContinue(); };
   const doneButton = <button className="solid" data-key="Enter" onClick={restAutomatic || (questions.length && !q && !proposal) ? skip : p.onContinue}>Correct the notes <kbd>↵</kbd></button>;
-  const fault = error && <div className="instrument-error" role="alert" title={error}>
+  const fault = error && <div className={draft && !draft.saved ? 'instrument-error unsaved' : 'instrument-error'} role="alert" title={error}>
       {draft ? <><strong>{draft.saved ? 'Saved.' : 'Not saved.'}</strong> {draft.saved ? 'The drawing is not ready.' : 'Your change is still on screen.'}</> : error}
       <button onClick={() => retry.current && void run(retry.current)}>Try again</button>
       {draft && !draft.saved && <button onClick={() => { setError(''); setDraft(null); setMatch(null); }}>Discard</button>}</div>;
@@ -254,10 +254,10 @@ export function Structure(p: Props) {
     </header>
     {!view && fault}
     {!data && !error && <div className="empty" role="status">Opening the instruments…</div>}
-    {view && page && <div className="instrument-body">
+    {view && page && <div className="instrument-body" data-matching={match ? true : undefined}>
       <nav className="instrument-pages" aria-label="Score pages">{p.pages.map((pg,i) =>
         <button key={pg.id} aria-label={`Page ${i+1}`} aria-current={index === i ? 'page' : undefined} onClick={() => go(i)} disabled={busy || !!draft || !!match}>
-          <img loading="lazy" src={p.pageImage(pg.id)} width={pg.width} height={pg.height} alt="" /><span>{i+1}
+          <span className="thumb-paper"><img loading="lazy" src={p.pageImage(pg.id)} width={pg.width} height={pg.height} alt="" /></span><span>{i+1}
           {questions.some((item) => item.page === pg.id) && <i className="doubt-dot" title="Open questions" />}</span>
         </button>)}</nav>
       <Rows key={page.id+'/'+view.revision} page={page} systems={displaySystems} image={p.pageImage(page.id)} parts={displayParts} disabled={busy || !!draft || automatic || restAutomatic || !!match}
@@ -269,7 +269,7 @@ export function Structure(p: Props) {
           {menu && <><div className="menu-dismiss" onClick={() => setMenu(false)} /><div className="instrument-options">
             <button onClick={switchSetting}>{automatic ? 'Ask when unsure' : 'Decide automatically from now on'}</button>
             {!automatic && !restAutomatic && <button onClick={() => { setMenu(false); p.onSkip(); setRestAutomatic(true); setMatch(null); setActive(null);
-              setStatus('The app decides the instrument rows. Change this in Settings.'); }}>Decide the rest automatically</button>}</div></>}
+              setStatus(''); }}>Decide the rest automatically</button>}</div></>}
         </div>
         {!done && <p className="question-count">{count(questions.length,'question')}</p>}
         <fieldset disabled={busy || !!draft}>
@@ -283,16 +283,18 @@ export function Structure(p: Props) {
             <div className="done-message"><h3>✓ &nbsp;All instruments are set.</h3><p>{count(view.parts.length,'instrument')} · {count(p.pages.length,'page')}</p></div> :
             (automatic || restAutomatic) && <p>The app decides the instrument rows. Change this in Settings.</p>}
           {!automatic && !restAutomatic && <>
-            {!proposal && full && <button className={approved ? 'answer-line' : 'waiting-question'} onClick={() => show(PROPOSAL,view)} disabled={!!match}>
-              <i />{approved ? `Page ${pageIndex(full.page)+1} · Looks right` : `Is page ${pageIndex(full.page)+1} right?`}<small>{approved ? 'Change' : ''}</small></button>}
+            {!proposal && full && !approved && <button className="waiting-question" onClick={() => show(PROPOSAL,view)} disabled={!!match}>
+              <i /><span>Is page {pageIndex(full.page)+1} right?</span></button>}
             {questions.filter((item) => item.id !== q?.id || !!match).map((item) =>
               <button key={item.id} className="waiting-question" title={questionTitle(item)} disabled={!!match} onClick={() => show(item.id,view,item)}>
                 <i className="doubt-dot" /><span>{questionTitle(item)}</span><small>{deferred[item.id] || `Page ${pageIndex(item.page)+1}`}</small></button>)}
+            {!proposal && approved && full && <button className="answer-line" onClick={() => show(PROPOSAL,view)} disabled={!!match}>
+              <i />Page {pageIndex(full.page)+1} · Looks right<small>Change</small></button>}
             {answers.filter((a) => a.q.id !== q?.id && !questions.some((item) => item.id === a.q.id)).map((a) =>
               <button key={a.q.id} className="answer-line" title={location(a.q)+' · '+a.text} disabled={!!match} onClick={() => show(a.q.id,view,a.q)}>
                 <i /><span>{location(a.q)} · {a.text}</span><small>Change</small></button>)}
           </>}
-          {systems.filter((s) => s.joined).map((s) => <p key={s.system} className="joined-note">{s.joined!.text}</p>)}
+          {[...new Set(systems.flatMap((s) => s.joined ? [s.joined.text] : []))].map((text) => <p key={text} className="joined-note">{text} It is listed in the export.</p>)}
         </fieldset>
         {(done || automatic || (!match && !q && !proposal)) && <div className="panel-foot">{doneButton}
           {done && <button className="quiet" onClick={() => show(PROPOSAL,view)}>Look again</button>}</div>}

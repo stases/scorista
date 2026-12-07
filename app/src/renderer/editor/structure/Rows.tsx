@@ -8,14 +8,17 @@ export type PageSize = Pick<PageSummary, 'id' | 'width' | 'height'>;
 export type Box = StructureStaff['box'];
 const center = (b: Box) => (b[1] + b[3]) / 2;
 
-export function Crop({ image, page, box, label, bracket, outline, fadeAbove, align }: {
-  image: string; page: PageSize; box: Box; label: string; bracket?: Box; outline?: Box; fadeAbove?: number; align?: string;
+export function Crop({ image, page, box, label, bracket, outline, fadeAbove, align, frame }: {
+  image: string; page: PageSize; box: Box; label: string; bracket?: Box; outline?: Box; fadeAbove?: number; align?: string; frame?: [number, number];
 }) {
   const [x, y, right, bottom] = box;
-  return <svg className="row-crop" preserveAspectRatio={align} viewBox={`${x} ${y} ${Math.max(1, right-x)} ${Math.max(1, bottom-y)}`} role="img" aria-label={label}>
+  const width = Math.max(1, right-x), height = Math.max(1, bottom-y);
+  const [fw, fh] = frame ?? [width, height];
+  return <svg className="row-crop" preserveAspectRatio={align} viewBox={`${x-(fw-width)/2} ${y-(fh-height)/2} ${fw} ${fh}`} role="img" aria-label={label}>
     <svg x={x} y={y} width={right-x} height={bottom-y} viewBox={`${x} ${y} ${right-x} ${bottom-y}`} overflow="hidden">
+      <rect x={x} y={y} width={width} height={height} fill="var(--paper)" />
       <image href={image} width={page.width} height={page.height} />
-      {fadeAbove !== undefined && <rect x={x} y={y} width={right-x} height={Math.max(0, fadeAbove-y)} fill="white" opacity=".6" />}
+      {fadeAbove !== undefined && <rect x={x} y={y} width={right-x} height={Math.max(0, fadeAbove-y)} fill="var(--paper)" opacity=".6" />}
       {outline && <rect x={outline[0]} y={outline[1]} width={outline[2]-outline[0]} height={outline[3]-outline[1]} fill="none"
         stroke="#885600" rx="3" vectorEffect="non-scaling-stroke" strokeWidth="1.5" />}
       {bracket && <path d={`M${bracket[0]+5} ${bracket[1]}h-5V${bracket[3]}h5`} fill="none" stroke="#885600" strokeWidth="2" vectorEffect="non-scaling-stroke" />}
@@ -45,8 +48,14 @@ function NameMenu({ selection, parts, onName, close }: {
   const [typed, setTyped] = useState('');
   useLayoutEffect(() => {
     const rect = menu.current!.getBoundingClientRect();
-    setPosition({ left: Math.max(8, Math.min(selection.x, window.innerWidth - rect.width - 8)),
-      top: Math.max(8, Math.min(selection.y, window.innerHeight - rect.height - 8)) });
+    const lastTop = window.innerHeight - rect.height - 8;
+    const above = selection.y - rect.height - 30;
+    const group = selection.start !== selection.end;
+    const top = group && selection.y > lastTop && above >= 8 ? above : Math.min(selection.y, lastTop);
+    // When neither side fits vertically, keep the count beside the menu.
+    const left = group && top < selection.y && top + rect.height > selection.y - 24
+      ? selection.x + 86 : selection.x;
+    setPosition({ left: Math.max(8, Math.min(left, window.innerWidth - rect.width - 8)), top: Math.max(8, top) });
     menu.current!.focus();
   }, [selection, mode]);
   useEffect(() => {
@@ -73,7 +82,7 @@ function NameMenu({ selection, parts, onName, close }: {
       <button onClick={() => setMode('one')}>One instrument…</button>
     </>}
     {mode === 'one' ? <>
-      {likelyParts(rows[0], parts).map((part) => <button key={part.id} onClick={() => useOne(part)}>{partName(part, parts)}</button>)}
+      <div className="name-choices">{likelyParts(rows[0], parts).map((part) => <button key={part.id} onClick={() => useOne(part)}>{partName(part, parts)}</button>)}</div>
       <form onSubmit={(e) => { e.preventDefault(); if (typed.trim()) useOne(parts.find((p) => p.name?.toLowerCase() === typed.trim().toLowerCase()) ?? likelyParts(rows[0], parts)[0], typed.trim()); }}>
         <input aria-label="Type a name" placeholder="Type a name" value={typed} onChange={(e) => setTyped(e.target.value)} />
       </form>
@@ -133,7 +142,7 @@ export function Rows({ page, systems, parts, image, unsure, disabled, onName, on
         }
         return <div key={sys.system}>
           <div className="system-bracket" style={{ top:pct(first[1]), height:pct(last[3]-first[1]) }}>
-            <span>{index+1}</span>{sys.joined && <button className="system-sign" title={sys.joined.text} aria-label={sys.joined.text}
+            <span>{index+1}</span>{sys.joined && <button className="system-sign" title={sys.joined.kind === 'split' ? 'Split' : 'Joined'} aria-label={sys.joined.text}
               onClick={() => onSystem(sys.system)}><svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"
                 style={{ transform: sys.joined.kind === 'split' ? 'rotate(180deg)' : undefined }}>
                 <path d="M2 3h3l4 5h5 M2 13h3l4-5" fill="none" stroke="currentColor" strokeWidth="1.5" /></svg></button>}</div>
@@ -153,7 +162,8 @@ export function Rows({ page, systems, parts, image, unsure, disabled, onName, on
         </div>;
       })}
       {band && selection && band.length > 1 && <div className="staff-band" style={{ top:pct(band[0].box[1]),height:pct(band.at(-1)!.box[3]-band[0].box[1]) }}>
-        {createPortal(<span className="band-count" style={{ left:Math.max(8,Math.min(window.innerWidth-86,selection.x+8)), top:Math.max(4,(menu && paper.current ? paper.current.getBoundingClientRect().top + band[0].box[1]*paper.current.clientHeight/page.height : selection.y)-30) }}>{band.length} staves</span>, document.querySelector('.instruments')!)}</div>}
+        {createPortal(<span className="band-count" style={{ left:Math.min(window.innerWidth-86, Math.max(selection.x+10, paper.current!.getBoundingClientRect().left+6)),
+          top:Math.max(4, selection.y-24) }}>{band.length} staves</span>, document.querySelector('.instruments')!)}</div>}
     </div>
   </div>{menu && <NameMenu selection={menu} parts={parts} close={() => setMenu(null)} onName={(choices, family) => {
     setMenu(null); onName(menu.system, choices, family);

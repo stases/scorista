@@ -10,7 +10,7 @@
 .instruments *, .instrument-banner *, .instruments *::before { box-sizing: border-box; }
 .instruments button, .instrument-banner button { cursor: pointer; }
 .instruments button:disabled { cursor: default; opacity: .48; }
-.sv :is(.instruments,.instrument-banner,.instrument-settings,.editor-export) :is(button,input):focus-visible {
+.sv :is(.document-content,.instrument-settings,.editor-export) :is(button,input,select):focus-visible {
   outline: 2px solid var(--ink); outline-offset: 2px;
 }
 .instruments h1, .instruments h3, .instruments p, .instrument-settings h3, .editor-export h3, .editor-export p { margin: 0; }
@@ -31,8 +31,11 @@
 .instrument-pages, .question-panel { overflow-y: auto; }
 .instrument-pages { padding: 12px 18px; border-right: 1px solid var(--line); }
 .instrument-pages button { display: grid; justify-items: center; width: 100%; gap: 4px; padding: 0; margin-bottom: 8px; border: 0; background: none; font-size: 12px; }
-.instrument-pages img { display: block; width: 100%; height: auto; background: var(--paper); border: 1px solid var(--line); border-radius: 2px; }
-.instrument-pages [aria-current=page] img { outline: 2px solid var(--ink); outline-offset: -2px; }
+.sv .thumb[aria-pressed=true] .paper { box-shadow: 0 0 0 2px var(--ink); }
+.instrument-body[data-matching] :is(.instrument-pages button,.staff-chip):disabled { opacity: 1; }
+.instrument-pages .thumb-paper { display: block; width: 100%; background: var(--paper); border: 1px solid var(--line); border-radius: 2px; }
+.instrument-pages img { display: block; width: 100%; height: auto; mix-blend-mode: multiply; }
+.instrument-pages [aria-current=page] .thumb-paper { outline: 2px solid var(--ink); outline-offset: -2px; }
 .doubt-dot, .answer-line i { display: inline-block; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--doubt); }
 .instrument-pages i { margin-left: 5px; vertical-align: middle; }
 .row-desk { --column: 206px; container-type: size; overflow: auto; background: var(--desk); }
@@ -53,7 +56,7 @@
 .sv .staff-chip.unsure { border: 1.5px solid var(--doubt); color: var(--doubt); }
 .sv .staff-chip.user { border-left: 2px solid var(--user-row); }
 .staff-band { position: absolute; pointer-events: none; left: -64px; right: 0; background: #8834751f; border: 1.5px solid #883475; border-radius: 4px; }
-.band-count { position: fixed; z-index: 1; border-radius: 4px; background: var(--bg); padding: 2px 6px; border: 1px solid var(--line); font-size: 12px; }
+.band-count { pointer-events: none; position: fixed; z-index: 5; border-radius: 4px; background: var(--bg); padding: 2px 6px; border: 1px solid var(--line); font-size: 12px; }
 .name-menu, .instrument-options { background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: 8px;
   padding: 4px; box-shadow: 0 4px 16px #0003; z-index: 4; }
 .name-menu { position: fixed; width: 194px; overflow-y: auto; max-height: min(390px,80vh); }
@@ -113,14 +116,14 @@
 .question-panel .joined-note { margin-top: 12px; padding: 8px 0; border-top: 1px solid var(--line); }
 .instruments footer { display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 0 24px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); }
 .instruments footer span:nth-child(2) { margin-left: auto; }
-.instrument-error { border-left: 3px solid #b3261e; padding: 8px 16px; }
+.instrument-error { border-left: 3px solid var(--line); padding: 8px 16px; }
 .instrument-banner { min-height: 34px; display: flex; align-items: center; gap: 8px; padding: 0 12px; border-left: 3px solid var(--doubt); border-bottom: 1px solid var(--line); }
 .instrument-banner span { margin-right: auto; }
 .instrument-settings .choices-list, .editor-export .choices-list { box-shadow: 0 0 0 1px var(--control-line); flex: none; }
 .instrument-settings .choices-list { margin: 12px 0; }
-.instrument-settings .choice[aria-checked=true] .radio, .editor-export .choice[aria-checked=true] .radio { border-color: var(--ink); }
+.sv :is(.instrument-settings,.export) .choice[aria-checked=true] .radio { border-color: var(--ink); }
 .keys .sheet.editor-export { max-height: 85vh; overflow-y: auto; }
-.editor-export .choices-list .ext { font-family: inherit; }
+.sv .export .choice .ext { font-family: inherit; color: var(--muted); }
 .export-parts > div { display: grid; grid-template-columns: minmax(0,1fr) 72px 52px; align-items: center; gap: 8px; min-height: 26px; }
 .export-parts small { text-align: right; }
 .export-parts progress { width: 100%; height: 3px; appearance: none; }
@@ -147,9 +150,20 @@
 .mapping-staves { border-left: 1.5px solid #885600; }
 .system-sign { display: grid; place-items: center; padding: 2px; left: 8px; right: auto; }
 .sv .waiting-question { font-size: 12px; }
-.name-menu form { position: sticky; bottom: 0; background: var(--bg); padding-top: 4px; }
+.name-menu:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.name-menu .solid { justify-content: center; }
+.name-choices { max-height: round(down, min(330px, calc(80vh - 60px)), 30px); overflow-y: auto; scroll-snap-type: y mandatory; }
+.name-choices button { height: 30px; scroll-snap-align: start; white-space: nowrap; overflow: hidden; }
+.name-menu form { position: relative; padding-top: 4px; }
+.name-menu form::before { content: ''; pointer-events: none; position: absolute; inset: -12px 0 100%;
+  background: linear-gradient(transparent, var(--bg)); }
+.waiting-question + .answer-line { margin-top: 12px; border-top: 1px solid var(--line); }
+.question-panel { container-type: inline-size; }
+@container (max-width: 319px) {
+  .waiting-question span { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+}
 .instrument-error button { margin-left: 8px; border: 1px solid var(--control-line); border-radius: 5px; background: var(--bg); padding: 3px 8px; }
-.t-dark .instrument-error { border-color: #ff9a8f; }
 .question-panel .instrument-error { padding: 6px 8px; margin-bottom: 12px; }
-.instrument-error strong { color: #b3261e; }
-.t-dark .instrument-error strong { color: #ff9a8f; }
+.instrument-error.unsaved { --fault: #b3261e; border-color: var(--fault); }
+.t-dark .instrument-error.unsaved { --fault: #ff9a8f; }
+.instrument-error.unsaved strong { color: var(--fault); }

@@ -57,7 +57,12 @@ describe.skipIf(!process.env.DISPLAY && process.platform === 'linux')('the struc
     await heading('Which instruments are these 2 staves?').waitFor();
     expect(await page.locator('.question-picture image').count()).toBe(1);
     expect(await page.locator('.fit-options image').count()).toBe(4);
-    expect(await page.locator('.system-sign').getAttribute('title')).toBe('Page 2: one system read as two.');
+    expect(await page.locator('.system-sign').getAttribute('title')).toBe('Split');
+    expect(await page.locator('.joined-note').innerText()).toBe('Page 2: one system read as two. It is listed in the export.');
+    await button('Another…').click();
+    await heading('Which instruments play here?').waitFor();
+    await button('Not sure').click();
+    await page.locator('.waiting-question').filter({ hasText:'Which instruments are these 2 staves?' }).click();
     await page.keyboard.press('2');
     await heading('Which 3 instruments play here?').waitFor();
     expect((await commands())[0].ops).toEqual([{ op:'structure.assign',value:{ staves:[
@@ -71,6 +76,7 @@ describe.skipIf(!process.env.DISPLAY && process.platform === 'linux')('the struc
     await page.getByText('1 question',{ exact:true }).waitFor();
     expect(await page.locator('.doubt-dot[title]').count()).toBe(1);
     expect(await page.locator('.answer-line').count()).toBe(3);
+    expect(await page.locator('.answer-line ~ .waiting-question').count()).toBe(0);
     await page.locator('.answer-line').filter({ hasText:'Page 2' }).click();
     await heading('Which instruments are these 2 staves?').waitFor();
   });
@@ -100,7 +106,14 @@ describe.skipIf(!process.env.DISPLAY && process.platform === 'linux')('the struc
     const first = (await chips.nth(3).boundingBox())!, last = (await chips.nth(7).boundingBox())!;
     await page.mouse.move(first.x+4,first.y+first.height/2); await page.mouse.down();
     await page.mouse.move(last.x+4,last.y+last.height/2,{ steps:8 });
-    await page.getByText('5 staves',{ exact:true }).waitFor(); await page.mouse.up();
+    const count = page.getByText('5 staves',{ exact:true });
+    await count.waitFor(); await page.mouse.up();
+    const picker = page.getByRole('dialog',{ name:'Name instruments' });
+    await picker.waitFor();
+    const band = (await count.boundingBox())!, menu = (await picker.boundingBox())!;
+    expect(band.x).toBeGreaterThan(first.x + first.width);
+    expect(band.y + band.height <= menu.y || menu.y + menu.height <= band.y ||
+      band.x + band.width <= menu.x || menu.x + menu.width <= band.x).toBe(true);
     await page.getByRole('button',{ name:/^Strings/ }).click();
     await page.getByText('Strings set on page 1.').waitFor();
     const names = ['Violin I','Violin II','Viola','Violoncello','Double bass'];
@@ -148,6 +161,7 @@ describe.skipIf(!process.env.DISPLAY && process.platform === 'linux')('the struc
 
   it('keeps the remaining questions open when the user chooses the app order for this visit', async () => {
     await review(); await button('Instrument options').click(); await button('Decide the rest automatically').click();
+    expect(await page.getByText('The app decides the instrument rows. Change this in Settings.', { exact:true }).count()).toBe(1);
     expect(await page.locator('.waiting-question').count()).toBe(0);
     await primary().click(); await button('Back to preview').click(); await page.getByText('Instruments not checked').waitFor();
     await button('Check').click(); await heading('Is page 1 right?').waitFor();
@@ -185,6 +199,8 @@ describe.skipIf(!process.env.DISPLAY && process.platform === 'linux')('the struc
     await sheet.getByText('8 of 12 bars are not checked. The file lists them.').waitFor();
     expect(await sheet.locator('.export-parts small').allTextContents()).toEqual(['3 of 3','0 of 3','1 of 3','0 of 3']);
     expect(await sheet.getByRole('radio').count()).toBe(4);
+    expect(await sheet.locator('[aria-checked=true] .radio').evaluate(el => getComputedStyle(el).borderLeftColor)).toBe('rgb(21, 23, 26)');
+    expect(await sheet.locator('.ext').first().evaluate(el => getComputedStyle(el).fontFamily === getComputedStyle(el.parentElement!).fontFamily)).toBe(true);
     expect(await sheet.getByText('Page 2: one system read as two.').count()).toBe(1);
     expect(await button('Export').evaluate((b) => document.activeElement === b)).toBe(true);
     await page.keyboard.press('Enter'); await sheet.waitFor({ state:'detached' });
