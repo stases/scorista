@@ -217,4 +217,15 @@ Never cut: undo, saving and reopening, the "decide automatically" switch, insert
 
 ## Status
 
-2026-12-07. Contract written; `night/side-flags` merged into `ed/main`. Round 1 starts with five packages.
+2026-12-07, evening. Round 1 of five packages and round 2 of score, structure and the frame are joined in `ed/main`; round 2 of core and the notes pass run.
+
+| Item | State | Measured |
+|---|---|---|
+| Correction log, replay, undo, engine calls | joined | 19 op kinds undo to identical bytes (trio); saved note correction 55 ms p95 on an 18-staff page, 30 runs, delta CPU |
+| Stitcher overrides, excerpts, review field | joined | 166 of 166 documents byte-identical with empty overrides (3,389 pages) |
+| Unsure cases, label matching | joined | 26 of 26 repeated labels matched on two renders, 0 wrong |
+| Instruments step, frame, bridge | joined | 193 app tests, 35 of 35 e2e in the last run |
+| Notes pass | round 2 runs | round 1: 2 inputs to add a note two ledger lines up, 1 to check and go on |
+| Smoke references, no edits | identical | 4 of 4 inputs, byte-identical MusicXML |
+
+The review manifest in the MusicXML records the revision of the last transaction in force; the engine's revision also advances on undo and redo, so redo gives the exported bytes back exactly while a stale write still gets 409.

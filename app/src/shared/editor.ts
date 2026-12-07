@@ -219,11 +219,16 @@ export interface Question {
   kind: QuestionKind;
   page: string;
   system: string;
-  /** The question in plain words, for example "This system shows 9 of 18 instruments. Which is each staff?". */
+  /** The question in plain words, for example "Which 9 instruments play here?". */
   text: string;
+  /** Where, in plain words: "Page 6, system 1 shows 9 of 18 staves." */
+  sub: string;
   staves: string[];
-  /** For two_fits: the two assignments that fit equally well, each a part id per staff. */
+  /** two_fits: the two assignments that fit equally well, a part id per staff. unread_label: up to three
+   * instruments, nearest first, each a one-element list with its part id. */
   options: string[][];
+  /** Every system this question stands for (equal questions are asked once), with its staves in question. */
+  systems: { page: string; system: string; staves: string[] }[];
 }
 export interface StructureView { revision: number; settings: Settings; parts: PartInfo[]; systems: StructureSystem[]; questions: Question[] }
 export interface LabelMatch { page: string; system: string; staff: string; block: string; box: [number, number, number, number] }
