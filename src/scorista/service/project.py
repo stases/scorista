@@ -166,6 +166,14 @@ def write_atomic(path: Path, data: bytes) -> None:
     _fsync_dir(path.parent)
 
 
+def effective_path(folder: Path, name: str) -> Path:
+    """The correcting editor's stage when present, otherwise the chain's reading."""
+    if name not in PAGE_FILES:
+        raise ProjectError(f"Unknown page file {name!r}", status=404)
+    edited = folder / "edited" / name
+    return edited if edited.is_file() else folder / name
+
+
 def encode(obj) -> bytes:
     return formats.dumps(obj).encode("utf-8")
 
@@ -236,6 +244,7 @@ class Project:
         self.title = title or self.root.name
         self.lock = lock or threading.RLock()
         self._holding = False
+        self.generation = 0
         if not self.root.exists():
             return
         first = self._hold()
@@ -249,6 +258,10 @@ class Project:
             problems = check_project(self.info(), self.edits())
             if problems:
                 raise ProjectError(f"{self.root}: not a project folder", problems)
+            if (self.root / "corrections.json").is_file():
+                from scorista.edits.operations import validate_log
+
+                validate_log(self.corrections())
             if first:
                 self._clean_history()
         except BaseException:
@@ -305,6 +318,14 @@ class Project:
             n: encode(d) for n, d in self._defaults().items() if not (self.root / n).exists()
         }
         writes = {**missing, **writes}
+        if (
+            "project.json" in writes
+            and "corrections.json" not in writes
+            and (self.root / "corrections.json").is_file()
+        ):
+            log = self.corrections()
+            log["revision"] += 1
+            writes["corrections.json"] = encode(log)
         if not writes and not moves:
             return
         journal = self.root / ".journal"
@@ -326,6 +347,8 @@ class Project:
         write_atomic(journal / "manifest.json", encode(manifest))
         _fsync_dir(self.root)
         self._apply(journal)
+        if moves or writes.keys() - {"score.json"}:
+            self.generation += 1
 
     def _apply(self, journal: Path) -> None:
         """Apply a journal (again, after a crash: each step can be repeated), then retire it:
@@ -343,8 +366,17 @@ class Project:
             target = self.path(rel)
             if name is None:
                 target.unlink(missing_ok=True)
+                parent = target.parent
+                if parent.is_dir():
+                    _fsync_dir(parent)
+                    if parent.name == "edited" and not any(parent.iterdir()):
+                        parent.rmdir()
+                        _fsync_dir(parent.parent)
             else:
+                new_folder = not target.parent.is_dir()
                 write_atomic(target, (journal / name).read_bytes())
+                if new_folder:
+                    _fsync_dir(target.parent.parent)
         done = self.root / ".journal-done"
         if done.exists():
             shutil.rmtree(done)
@@ -389,6 +421,34 @@ class Project:
         path = self.root / "edits.json"
         return formats.load(path) if path.exists() else self._defaults()["edits.json"]
 
+    def corrections(self) -> dict:
+        path = self.root / "corrections.json"
+        if path.is_file():
+            return formats.load(path)
+        return {
+            "format": "scorista-corrections",
+            "version": 1,
+            "revision": 0,
+            "settings": {"instrument_rows": "ask"},
+            "transactions": [],
+            "undone": [],
+            "receipts": [],
+            "cursor": None,
+        }
+
+    def effective_file(self, pid: str, name: str):
+        path = effective_path(self.folder(pid), name)
+        return formats.load(path) if path.is_file() else None
+
+    def save_corrections(self, log, changes, invalidate=True):
+        """One journal for the log and all changed effective files. None removes a file."""
+        writes = {"corrections.json": encode(log)}
+        for (pid, stage), obj in changes.items():
+            writes[f"pages/{pid}/edited/{stage}.json"] = None if obj is None else encode(obj)
+        if invalidate and (self.root / "score.json").is_file():
+            writes["score.json"] = None
+        self._transaction(writes)
+
     def pages(self) -> list[dict]:
         return self.info()["pages"]
 
@@ -411,6 +471,15 @@ class Project:
 
     def next_ids(self, n: int) -> list[str]:
         have = [int(p["id"]) for p in self.pages()]
+        from scorista.edits.operations import pages_of
+
+        log = self.corrections()
+        have.extend(
+            int(pid)
+            for tx in log["transactions"] + log["undone"]
+            for op in tx["ops"]
+            for pid in pages_of(op)
+        )
         start = max(have, default=0) + 1
         if start + n - 1 > 9999:
             raise ProjectError("a project holds at most 9999 pages")

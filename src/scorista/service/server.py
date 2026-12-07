@@ -40,6 +40,9 @@ import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlparse
 
+from scorista.edits.operations import validate
+from scorista.edits.store import Conflict
+
 from .app import STAGES, Busy, NotAvailable, ProjectError, Service
 
 log = logging.getLogger("scorista.service")
@@ -62,6 +65,17 @@ class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
     ROUTES = [
+        ("GET", r"/editor/document", "editor_document"),
+        ("GET", r"/editor/bar", "editor_bar"),
+        ("GET", r"/editor/play", "editor_play"),
+        ("GET", r"/editor/export-summary", "editor_summary"),
+        ("GET", r"/editor/structure", "editor_structure"),
+        ("POST", r"/editor/structure/match", "editor_match"),
+        ("POST", r"/editor/commands", "editor_write"),
+        ("POST", r"/editor/undo", "editor_write"),
+        ("POST", r"/editor/redo", "editor_write"),
+        ("PUT", r"/editor/settings", "editor_write"),
+        ("PUT", r"/editor/cursor", "editor_write"),
         ("GET", r"/project", "project"),
         ("GET", r"/projects", "projects"),
         ("POST", r"/projects", "new_project"),
@@ -251,7 +265,24 @@ class Handler(BaseHTTPRequestHandler):
             if found is None:
                 raise ProjectError(f"no route {method} {url.path}", status=404)
             name, match, _ = found
-            getattr(self, "h_" + name)(query=parse_qs(url.query), **match.groupdict())
+            if name in {
+                "put_layout",
+                "put_events",
+                "put_symbols",
+                "reread",
+                "accept",
+                "right",
+                "undo",
+                "redo",
+            }:
+                with self.service.lock:
+                    self.service._legacy()
+            params = match.groupdict()
+            if name == "editor_write":
+                params["action"] = path.removeprefix("/editor/")
+            getattr(self, "h_" + name)(query=parse_qs(url.query), **params)
+        except Conflict as e:
+            self._error(409, str(e), revision=e.revision)
         except ProjectError as e:
             self._error(e.status, str(e), e.problems)
         except Busy as e:
@@ -270,6 +301,53 @@ class Handler(BaseHTTPRequestHandler):
     # ---------------------------------------------------------------- calls
     def _reply(self, result: dict) -> None:
         self._json(202 if "job" in result else 200, result)
+
+    def h_editor_document(self, query):
+        self._json(200, self.service.editor_document())
+
+    def h_editor_write(self, query, action):
+        self._json(200, self.service.editor_write(action, self._object()))
+
+    def h_editor_structure(self, query):
+        from scorista.service.structure import structure_view
+
+        self._json(200, structure_view(self.service.snapshot()))
+
+    def h_editor_match(self, query):
+        from scorista.service.structure import match
+
+        body = self._object()
+        validate("match", body)
+        self._json(200, match(self.service.snapshot(), body["page"], body["block"]))
+
+    def h_editor_summary(self, query):
+        self._json(200, self.service.snapshot().summary()[0])
+
+    def _param(self, query, name, pattern):
+        values = query.get(name, [])
+        if len(values) != 1 or not re.fullmatch(pattern, values[0]):
+            raise ProjectError(f"Invalid or missing {name}")
+        return values[0]
+
+    def h_editor_bar(self, query):
+        self._json(
+            200,
+            self.service.editor_bar(
+                self._param(query, "part", r"[\w.-]+"),
+                int(self._param(query, "bar", r"\d+")),
+                int(self._param(query, "context", "[01]")),
+            ),
+        )
+
+    def h_editor_play(self, query):
+        self._json(
+            200,
+            self.service.editor_play(
+                self._param(query, "part", r"[\w.-]+"),
+                int(self._param(query, "first", r"\d+")),
+                int(self._param(query, "last", r"\d+")),
+            ),
+        )
 
     def h_project(self, query):
         self._json(200, self.service.summary())
@@ -339,8 +417,9 @@ class Handler(BaseHTTPRequestHandler):
         self._reply(self.service.right(pid, cell, right))
 
     def h_musicxml(self, query):
-        xml = self.service.musicxml().encode("utf-8")
-        name = self.service.musicxml_name()
+        view = self.service.snapshot()
+        xml = self.service.musicxml(view).encode("utf-8")
+        name = self.service.musicxml_name(view.title)
         ascii_name = name.encode("ascii", "replace").decode().replace("?", "_")
         self.extra = {
             "Content-Disposition": f'attachment; filename="{ascii_name}"; '

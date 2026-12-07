@@ -1,0 +1,362 @@
+"""One consistent revision of the document. Its expensive derived values are shared by reads."""
+
+from collections import defaultdict
+from functools import cached_property
+from threading import RLock
+
+from scorista.service.project import ProjectError
+
+from . import score as engine
+from .operations import digest
+from .replay import Reading
+
+CHECK_KINDS = {
+    "bar_duration",
+    "overlap",
+    "empty",
+    "repaired",
+    "no_head",
+    "no_stem",
+    "staff_onset",
+    "unused_note_mark",
+    "weak_notehead",
+    "weak_beam",
+}
+SCORE_REASONS = {"parts", "hidden staves", "tie", "transposition"}
+
+
+def ops_for(log, pid):
+    return [
+        (t["id"], i, op)
+        for t in log["transactions"]
+        for i, op in enumerate(t["ops"])
+        if op.get("page") == pid
+    ]
+
+
+def ref(cell):
+    return {k: cell[k] for k in ("page", "cell")}
+
+
+def _ranges(indices):
+    result = []
+    for i in sorted(set(indices)):
+        if result and result[-1][1] == i - 1:
+            result[-1][1] = i
+        else:
+            result.append([i, i])
+    return result
+
+
+class Snapshot:
+    def __init__(self, project, title, log, base, effective, assemblies, pixels, text_reader):
+        self.project = project
+        self.title = title
+        self.log = log
+        self.base = base
+        self.effective = effective
+        self.assemblies = assemblies
+        self.pixels = pixels
+        self.text_reader = text_reader
+        self.readings = {}
+        self.digests = {}
+        self.lock = RLock()
+
+    @property
+    def revision(self):
+        return self.log["revision"]
+
+    @property
+    def settings(self):
+        return self.log["settings"]
+
+    def reading(self, pid):
+        with self.lock:
+            if pid not in self.readings:
+                self.readings[pid] = self.replay(pid)
+            return self.readings[pid]
+
+    def replay(self, pid):
+        return Reading(
+            self.base[pid], ops_for(self.log, pid), self.assemblies, lambda: self.pixels(pid)[1]
+        )
+
+    def after(self, log, pages, appended=None):
+        new = Snapshot(
+            self.project,
+            self.title,
+            log,
+            self.base,
+            dict(self.effective),
+            self.assemblies,
+            self.pixels,
+            self.text_reader,
+        )
+        new.readings = dict(self.readings)
+        for pid in pages & self.base.keys():
+            ops = (
+                [
+                    (appended["id"], i, op)
+                    for i, op in enumerate(appended["ops"])
+                    if op.get("page") == pid
+                ]
+                if appended
+                else []
+            )
+            if ops and all(op["op"] in ("note.position", "note.accidental") for _, _, op in ops):
+                r = self.reading(pid).with_pitches(ops)
+            else:
+                r = new.replay(pid)
+            new.readings[pid] = r
+            new.effective[pid] = r.files
+        return new
+
+    @cached_property
+    def pages(self):
+        return [
+            (
+                pid,
+                f["layout"],
+                f["events"],
+                self.text_reader(pid, f["layout"], f["text"]),
+                f["symbols"],
+            )
+            for pid, f in self.effective.items()
+        ]
+
+    def effective_pages(self):
+        return self.pages
+
+    @cached_property
+    def answers(self):
+        return {
+            (st["page"], st["staff"]): st["part_of"]
+            for tx in self.log["transactions"]
+            for op in tx["ops"]
+            if op["op"] == "structure.assign"
+            for st in op["value"]["staves"]
+        }
+
+    @cached_property
+    def overrides(self):
+        return engine.overrides(self.effective, self.reading, self.log, self.answers)
+
+    def stitched(self):
+        with self.lock:
+            if not hasattr(self, "_score"):
+                overrides = self.overrides
+                pages = []
+                for pid, layout, events, text, symbols in self.pages:
+                    if self.log["transactions"] and any("signs" not in c for c in events["cells"]):
+                        events = self.reading(pid).score_events(events, overrides.get("changes"))
+                    pages.append((layout, events, text, symbols))
+                self._score = engine.build(pages, overrides)
+            return self._score
+
+    @cached_property
+    def reviews(self):
+        reviews = {}
+        for tx in self.log["transactions"]:
+            for op in tx["ops"]:
+                if op["op"] == "review.set":
+                    reviews[op["target"]["page"], op["target"]["cell"]] = op.get("digest")
+        return reviews
+
+    def cell_digest(self, pid, cid):
+        if (pid, cid) in self.digests:
+            return self.digests[pid, cid]
+        score = self.stitched()
+        k = list(self.effective).index(pid)
+        mapping = score.cells.get((k, cid))
+        if not mapping:
+            raise ProjectError("This cell has no bar in the score")
+        part, staff, bar, count = mapping
+        values = [
+            engine.helpers().digest(score, part, index, staff) for index in range(bar, bar + count)
+        ]
+        self.digests[pid, cid] = values[0] if count == 1 else digest(values)
+        return self.digests[pid, cid]
+
+    @cached_property
+    def cells(self):
+        score = self.stitched()
+        assigned = {(item["page"], item["staff"]) for item in self.overrides.get("staff_map", [])}
+        named = {(item["page"], item["staff"]) for item in self.overrides.get("names", [])}
+        named_parts = set()
+        for (page, cid), (part, *_) in score.cells.items():
+            pid = self.pages[page][0]
+            if (page, self.reading(pid).idx.cells[cid]["staff"]) in named:
+                named_parts.add(part)
+        changes = defaultdict(list)
+        for change in self.overrides.get("changes", []):
+            changes[change["page"], change["cell"]].append(change)
+        active = defaultdict(dict)
+        result = []
+        for k, (pid, f) in enumerate(self.effective.items()):
+            r = self.reading(pid)
+            reasons = defaultdict(list)
+            for flag in (f["flags"] or {}).get("flags", []):
+                if flag["kind"] in CHECK_KINDS:
+                    reasons[flag["cell"]].append({n: flag[n] for n in ("kind", "text", "marks")})
+            for cid, c in r.idx.cells.items():
+                if (k, cid) not in score.cells:
+                    continue
+                part, staff, bar, count = score.cells[k, cid]
+                signs = r.cells.get(cid, {}).get("signs", r.legacy_signs.get(cid, []))
+                scope = active[part, staff]
+                for sign in signs:
+                    if sign["onset"] == "0" and scope.get(sign["kind"]) == "next":
+                        scope.pop(sign["kind"])
+                for change in changes[k, cid]:
+                    scope[change["kind"]] = change["through"]
+                edited = bool(
+                    scope or cid in r.edited or part in named_parts or (k, c["staff"]) in assigned
+                )
+                for sign in signs:
+                    if sign["onset"] != "0" and scope.get(sign["kind"]) == "next":
+                        scope.pop(sign["kind"])
+                digest = self.reviews.get((pid, cid))
+                checked = bool(digest and self.cell_digest(pid, cid) == digest)
+                why = list(reasons[cid])
+                for flag in score.get("flags", []):
+                    if (
+                        flag["kind"] in SCORE_REASONS
+                        and flag["part"] in (None, part)
+                        and (flag["bar"] is None or bar <= flag["bar"] < bar + count)
+                    ):
+                        why.append({"kind": flag["kind"], "text": flag["detail"], "marks": []})
+                xs, ys = zip(*r.idx.cell_region(cid), strict=True)
+                result.append(
+                    dict(
+                        page=pid,
+                        cell=cid,
+                        part=part,
+                        staff=staff,
+                        bar=bar,
+                        bars=count,
+                        staff_id=c["staff"],
+                        system_id=r.idx.staff_system[c["staff"]],
+                        box=[min(xs), min(ys), max(xs), max(ys)],
+                        reasons=why,
+                        checked=checked,
+                        expired=bool(digest and not checked),
+                        edited=edited,
+                    )
+                )
+        return result
+
+    @property
+    def parts(self):
+        return self.structure["parts"]
+
+    @cached_property
+    def bars(self):
+        result = []
+        for b in self.stitched()["bars"]:
+            c = next((c for c in self.cells if c["bar"] <= b["index"] < c["bar"] + c["bars"]), None)
+            if c:
+                result.append(
+                    dict(
+                        index=b["index"], number=b["number"], page=c["page"], system=c["system_id"]
+                    )
+                )
+        return result
+
+    @cached_property
+    def cells_by_bar(self):
+        groups = defaultdict(list)
+        for c in self.cells:
+            for index in range(c["bar"], c["bar"] + c["bars"]):
+                groups[c["part"], index].append(c)
+        return groups
+
+    def bar_cells(self, part, bar):
+        if not any(p["id"] == part for p in self.parts) or not 0 <= bar < len(self.bars):
+            raise ProjectError("Unknown part or bar")
+        return self.cells_by_bar.get((part, bar), [])
+
+    def cursor(self):
+        cursor = self.log["cursor"]
+        if cursor:
+            for c in self.cells:
+                if ref(c) == cursor["cell"]:
+                    anchor = cursor["part_anchor"]
+                    owner = next((p["id"] for p in self.parts if p["anchor"] == anchor), c["part"])
+                    return dict(part=owner, bar=c["bar"], order=cursor["order"])
+        return None
+
+    @cached_property
+    def structure(self):
+        from scorista.service.structure import structure_view
+
+        return structure_view(self)
+
+    @property
+    def questions(self):
+        return len(self.structure["questions"])
+
+    def document(self, classes):
+        def label(stack):
+            return {"label": stack[-1]["label"]} if stack else None
+
+        return dict(
+            revision=self.revision,
+            title=self.title,
+            settings=self.settings,
+            undo=label(self.log["transactions"]),
+            redo=label(self.log["undone"]),
+            parts=self.parts,
+            bars=self.bars,
+            cells=self.cells,
+            progress={"checked": sum(c["checked"] for c in self.cells), "total": len(self.cells)},
+            questions=self.questions,
+            structure_first=bool(self.questions),
+            classes=classes,
+            cursor=self.cursor(),
+        )
+
+    def summary(self):
+        parts, manifest = [], {}
+        for p in self.parts:
+            groups = {"checked": [], "unchecked": [], "doubtful": [], "edited": []}
+            for bar in self.bars:
+                cells = self.bar_cells(p["id"], bar["index"])
+                if not cells:
+                    continue
+                index = bar["index"]
+                groups["checked" if all(c["checked"] for c in cells) else "unchecked"].append(index)
+                if any(c["reasons"] and not c["checked"] for c in cells):
+                    groups["doubtful"].append(index)
+                if any(c["edited"] for c in cells):
+                    groups["edited"].append(index)
+            printed = {}
+            manifest[p["id"]] = {}
+            for key, indices in groups.items():
+                spans = _ranges(indices)
+                manifest[p["id"]][key] = [[a + 1, b + 1] for a, b in spans]
+                if key != "edited":
+                    printed[key] = [
+                        self.bars[a]["number"]
+                        if a == b
+                        else f"{self.bars[a]['number']}–{self.bars[b]['number']}"
+                        for a, b in spans
+                    ]
+            parts.append(dict(id=p["id"], name=p["name"], **printed))
+        summary = dict(
+            revision=self.revision,
+            checked=sum(c["checked"] for c in self.cells),
+            total=len(self.cells),
+            doubtful=sum(bool(c["reasons"]) and not c["checked"] for c in self.cells),
+            edited=sum(c["edited"] for c in self.cells),
+            questions=self.questions,
+            parts=parts,
+        )
+        # The export identifies the active history tip. Undo and redo restore its bytes.
+        tip = self.log["transactions"][-1:] or [{"id": "t0"}]
+        return summary, dict(
+            version=1,
+            revision=int(tip[0]["id"][1:]),
+            goal="notes",
+            parts=manifest,
+            questions_open=self.questions,
+        )
