@@ -1,0 +1,23 @@
+install from the clone: exit 0 after 111 s
+Info.plist entries=33
+TeamIdentifier=not set
+Sealed Resources version=2 rules=13 files=2282
+Internal requirements count=0 size=12
+== done (at 111 s)
+CHECK packaging/build-mac.sh installed the app
+CHECK the installed app records the clone and commit 3c5eacc9eb2e4dfed754bec73ad416e9b6ad202c
+scripted update: exit 0 after 122 s
+{"state":"idle","check":{"state":"available","current":"3c5eacc","latest":"ba05384","changes":["CI update test"]}}
+{"state":"ready","commit":"ba05384"}
+packaging/smoke/mac.sh: line 59: 46948 Terminated: 15          ( sleep "$seconds"; kill -9 "$pid" ) > /dev/null 2>&1
+CHECK the scripted update exited with 0
+CHECK the check listed the new commit
+CHECK the installed app is now the build of ba053849285416c338e5cebf74fad471136889f8
+Scorista.app
+CHECK no copy left next to the app
+CHECK the updated app verifies
+CHECK the rebuild reused the engine
+CHECK the updated app opened again
+screenshot /Users/runner/work/scorista/scorista/build/results/update/reopened.png
+packaging/smoke/mac.sh: line 50: 29481 Terminated: 15          ( sleep "$seconds"; kill -9 "$pid" ) > /dev/null 2>&1
+CHECK no engine process after quit
