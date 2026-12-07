@@ -5,7 +5,11 @@ from scorista import structure
 
 def structure_view(service) -> dict:
     return structure.structure_view(
-        service.stitched(), service.effective_pages(), service.settings, service.revision
+        service.stitched(),
+        service.effective_pages(),
+        service.settings,
+        service.revision,
+        pixels_of=lambda pid: service.pixels(pid)[0],
     )
 
 
