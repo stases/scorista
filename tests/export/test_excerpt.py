@@ -111,8 +111,8 @@ def test_digest_changes_only_for_notes_layer():
     ("value", "words"),
     [
         ("1", "Fits the bar · 4 of 4 beats"),
-        ("7/8", "3½ of 4 beats · an eighth short"),
-        ("5/4", "5 of 4 beats · a quarter over"),
+        ("7/8", "3½ of 4 beats · This bar is an eighth note short."),
+        ("5/4", "5 of 4 beats · This bar is a quarter note too long."),
     ],
 )
 def test_duration_words(value, words):
@@ -123,13 +123,13 @@ def test_duration_words(value, words):
 
 
 def test_unknown_meter_is_distinct_from_export_fallback():
-    score = synthetic(dict(signs=[TREBLE], events=[note("a", 0, "3/4", 0)]))
+    score = synthetic(dict(signs=[TREBLE], events=[note("a", 0, "1", 0)]))
     assert duration_words(score, "P1", 0, 1) == dict(
-        total="3/4",
+        total="1",
         expected=None,
         meter=None,
         source="unknown",
-        words="3 quarter-note beats · Time unknown",
+        words="4 quarter beats. The app found no time signature.",
     )
 
 

@@ -95,7 +95,8 @@ def _meter(score, part, bar, staff):
     return value, "printed" if at == bar else "carried"
 
 
-def duration_words(score, part, bar, staff):
+def bar_duration(score, part, bar, staff):
+    """The beat count and its review reason, both from the effective staff meter."""
     events = _measure(score, part, bar)["events"]
     total = max(
         (
@@ -106,9 +107,11 @@ def duration_words(score, part, bar, staff):
         default=Fraction(0),
     )
     meter, source = _meter(score, part, bar, staff)
-    expected = None
+    expected = reason = None
     if meter is None:
-        words = f"{beat_count(total, None)} · Time unknown"
+        quarters = total * 4
+        noun = "beat" if quarters == 1 else "beats"
+        words = f"{beat_number(quarters)} quarter {noun}. The app found no time signature."
     else:
         beats, denominator = meter["beats"], meter["beat_type"]
         expected = Fraction(beats, denominator)
@@ -117,12 +120,15 @@ def duration_words(score, part, bar, staff):
         diff = abs(expected - total)
         if diff:
             value = {
-                Fraction(1, 2): "a half",
-                Fraction(1, 4): "a quarter",
-                Fraction(1, 8): "an eighth",
-                Fraction(1, 16): "a sixteenth",
+                Fraction(1, 2): "a half note",
+                Fraction(1, 4): "a quarter note",
+                Fraction(1, 8): "an eighth note",
+                Fraction(1, 16): "a sixteenth note",
             }.get(diff, beat_count(diff, unit))
-            words = f"{count} · {value} {'short' if total < expected else 'over'}"
+            if diff / unit == Fraction(3, 4):
+                value = "three quarters of a beat"
+            reason = f"This bar is {value} {'short' if total < expected else 'too long'}."
+            words = f"{count} · {reason}"
         else:
             words = f"Fits the bar · {count}"
     return dict(
@@ -131,7 +137,11 @@ def duration_words(score, part, bar, staff):
         meter=meter,
         source=source,
         words=words,
-    )
+    ), reason
+
+
+def duration_words(score, part, bar, staff):
+    return bar_duration(score, part, bar, staff)[0]
 
 
 # Metronome marks in text.json can contain Unicode notes or SMuFL metNote glyphs.

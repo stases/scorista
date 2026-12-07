@@ -9,6 +9,7 @@ from scorista.service.project import ProjectError
 
 from . import score as engine
 from .operations import TYPES
+from .reasons import EMPTY, unique_reasons
 
 SEMITONES = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
 
@@ -74,7 +75,7 @@ def _contents(view, part, bar, context, staff):
     indices = {}
     for i, nid in enumerate(order):
         indices.setdefault(nid, i)
-    clef, key, time = engine.signs(score, part, bar, staff or 1)
+    clef, key, _ = engine.signs(score, part, bar, staff or 1)
     count = len(clef)
     measure = next(m for m in score["measures"] if m["part"] == part and m["bar"] == bar)
     voices = defaultdict(list)
@@ -150,11 +151,22 @@ def _contents(view, part, bar, context, staff):
                 xml_index=index,
             )
         )
-    lengths = [engine.helpers().duration_words(score, part, bar, st) for st in range(1, count + 1)]
-    duration = (
-        lengths[min(staff, count) - 1]
-        if staff
-        else max(lengths, key=lambda x: Fraction(x["total"]))
+    shown = [c for c in cells if not staff or c["staff"] == min(staff, count)]
+    # Only an entirely empty part-bar gets the empty reason in the combined view.
+    populated = [c for c in shown if not any(r["text"] == EMPTY for r in c["reasons"])]
+    shown = populated or shown
+    lengths = {
+        st: engine.helpers().bar_duration(score, part, bar, st)
+        for st in sorted({c["staff"] for c in shown} or {min(staff or 1, count)})
+    }
+    duration, length_reason = max(lengths.values(), key=lambda item: Fraction(item[0]["total"]))
+    reasons = unique_reasons(
+        r
+        for c in shown
+        for r in c["reasons"]
+        if r["kind"] != "bar_duration"
+        or r["text"] != lengths[c["staff"]][1]
+        or r["text"] == length_reason
     )
     unresolved = []
     for pid in dict.fromkeys(c["page"] for c in cells):
@@ -173,7 +185,7 @@ def _contents(view, part, bar, context, staff):
         previous=first < bar,
         clef=clef,
         key=key,
-        time=time if duration["source"] != "unknown" else None,
+        time=duration["meter"],
         meter_source=duration["source"],
         total=duration["total"],
         expected=duration["expected"],
@@ -196,7 +208,7 @@ def _contents(view, part, bar, context, staff):
             )
             for (st, v), events in sorted(voices.items())
         ],
-        reasons=[why for c in cells for why in c["reasons"]],
+        reasons=reasons,
         review=dict(
             checked=bool(cells) and all(c["checked"] for c in cells),
             expired=any(c["expired"] for c in cells),
