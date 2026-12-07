@@ -85,6 +85,14 @@ export function Structure(p: Props) {
     return name?.op === 'part.name' ? { ...part, name:name.value } : part;
   }) ?? [];
   const systems = view?.systems.filter((s) => s.page === page?.id) ?? [];
+  // Every resulting system carries the same report for its split.
+  const systemNotes = new Map<string, string>();
+  for (const { joined } of systems) {
+    if (!joined || systemNotes.has(joined.text)) continue;
+    const reading = joined.kind === 'joined' ? 'these staves as one system' :
+      count(systems.filter((s) => s.joined?.text === joined.text).length, 'system') + ' here';
+    systemNotes.set(joined.text, `Page ${index+1}: the app reads ${reading}.`);
+  }
   const displaySystems = pendingRows.length ? systems.map((sys) => ({ ...sys, staves:sys.staves.map((staff) => {
     const row = pendingRows.find((r) => r.page === sys.page && r.staff === staff.staff_id);
     const part = row && displayParts.find((p) => p.anchor.page === row.part_of.page && p.anchor.staff === row.part_of.staff);
@@ -293,7 +301,7 @@ export function Structure(p: Props) {
               <button key={a.q.id} className="answer-line" title={location(a.q)+' · '+a.text} disabled={!!match} onClick={() => show(a.q.id,view,a.q)}>
                 <i /><span>{location(a.q)} · {a.text}</span><small>Change</small></button>)}
           </>}
-          {[...new Set(systems.flatMap((s) => s.joined ? [s.joined.text] : []))].map((text) => <p key={text} className="joined-note">{text} It is listed in the export.</p>)}
+          {[...systemNotes].map(([report, text]) => <p key={report} className="joined-note">{text}</p>)}
         </fieldset>
         {(done || automatic || (!match && !q && !proposal)) && <div className="panel-foot">{doneButton}
           {done && <button className="quiet" onClick={() => show(PROPOSAL,view)}>Look again</button>}</div>}

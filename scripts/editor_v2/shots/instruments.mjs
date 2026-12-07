@@ -93,19 +93,28 @@ async function walk(size, theme, score) {
       await take('proposal');
       await primary.click();
       await page.getByRole('heading', { name:'What does this label say?' }).waitFor();
+      if (score === 'beethoven') {
+        const woodwinds = page.locator('.staff-group').filter({ hasText:'Woodwinds' });
+        assert.equal(await woodwinds.count(), 1);
+        const group = await woodwinds.boundingBox();
+        const chip = await page.locator('.staff-chip.unsure').boundingBox();
+        assert.ok(group.y < chip.y && group.y + group.height > chip.y + chip.height);
+      }
       await take('unread-label');
       await page.locator('.staff-chip.unsure').first().click();
       const names = page.getByRole('dialog', { name:'Name instruments' });
       await names.waitFor();
       const choices = names.locator('.name-choices');
+      assert.deepEqual((await choices.getByRole('button').allTextContents()).sort(),
+        view.parts.flatMap(p => p.name ? [p.name] : []).sort());
       assert.equal(await choices.evaluate(el => el.clientHeight % el.firstElementChild.offsetHeight), 0);
       assert.equal(await names.locator('form').evaluate(el => getComputedStyle(el, '::before').top), '-12px');
       await take('chip-menu');
       await page.keyboard.press('Escape');
       await names.waitFor({ state:'detached' });
       if (score === 'haydn') {
-        await page.locator('.system-sign[title=Split]').first().waitFor();
-        assert.match(await page.locator('.joined-note').first().innerText(), /listed in the export/);
+        assert.equal(await page.getByTitle('The app split this system', { exact:true }).count(), 3);
+        assert.deepEqual(await page.locator('.joined-note').allTextContents(), ['Page 2: the app reads 3 systems here.']);
       }
       await click('Not sure');
       await waiting.waitFor();

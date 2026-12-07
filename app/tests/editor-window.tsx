@@ -16,7 +16,7 @@ if (params.has('nine')) {
     fixture.parts.push({ id,name:null,staves:1,anchor:{ page:full.page,staff } });
     full.staves.push({ ...full.staves[0],staff_id:staff,part:id,label:null,box:[80,i*12,400,i*12+6] });
   }
-  const short = fixture.systems[2];
+  const short = fixture.systems.find((s) => s.page === fixture.questions[2].page)!;
   short.staves = full.staves.slice(0,9);
   fixture.questions = [{ ...fixture.questions[2],staves:short.staves.map((s) => s.staff_id) }];
 }

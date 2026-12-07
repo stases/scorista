@@ -8,9 +8,16 @@ const rows: StructureStaff[] = parts.map((p,i) => ({ staff_id:p.anchor.staff, pa
   box:[80,30+i*30,400,40+i*30], label:{ block:'t'+i, box:[15,30+i*30,65,40+i*30], text:p.name } }));
 export const sampleView: StructureView = {
   revision:3,settings:{ instrument_rows:'ask' },parts,
-  systems:['0001','0002','0003'].map((page,i) => ({ page,system:'sy1',box:[80,30,400,i === 0 ? 250 : 100],
-    joined:i === 1 ? { kind:'split',layout_systems:['s2'],text:'Page 2: one system read as two.' } : null,
-    staves:i === 0 ? rows : rows.slice(0,3) })),
+  systems:[
+    { page:'0001',system:'sy1',box:[80,30,400,250],joined:null,staves:rows },
+    { page:'0002',system:'sy1',box:[80,30,400,100],staves:rows.slice(0,3),
+      joined:{ kind:'split',layout_systems:['s2'],text:'Page 2: one system read as two.' } },
+    { page:'0002',system:'sy2',box:[80,150,400,220],staves:rows.slice(4,7).map((row,i) =>
+      ({ ...row,part:[parts[0],parts[5],parts[1]][i].id,label:null })),
+      joined:{ kind:'split',layout_systems:['s2'],text:'Page 2: one system read as two.' } },
+    { page:'0003',system:'sy1',box:[80,30,400,100],staves:rows.slice(0,3),
+      joined:{ kind:'joined',layout_systems:['s1','s2'],text:'Page 3: two systems read as one.' } },
+  ],
   questions:[
     { id:'label',kind:'unread_label',page:'0001',system:'sy1',text:'Unread label',sub:'',systems:[],staves:['st1'],options:[] },
     { id:'pairs',kind:'two_fits',page:'0002',system:'sy1',text:'Two fits',sub:'',systems:[],staves:['st1','st2'],options:[['p0','p1'],['p1','p2']] },
