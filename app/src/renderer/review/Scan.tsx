@@ -55,7 +55,7 @@ export function Overview({
     <svg
       className="rv-overview"
       aria-label="Printed system"
-      preserveAspectRatio="xMidYMid meet"
+      preserveAspectRatio="xMidYMin meet"
       viewBox={[x - margin, y - 5 * s, r - x + 2 * margin, b - y + 8 * s].join(' ')}
     >
       <defs>
@@ -107,6 +107,7 @@ export function Ghost({
   fifths,
   value,
   rest,
+  showChip,
   right,
 }: {
   place: Place;
@@ -116,6 +117,7 @@ export function Ghost({
   fifths: number;
   value: Value;
   rest: boolean;
+  showChip: boolean;
   right: number;
 }) {
   const { x, position } = place,
@@ -145,11 +147,16 @@ export function Ghost({
     direction = Math.sign(position);
   if (ladder.length && ladder.length < 8) ladder.push(ladder.at(-1)! + direction * 2);
   const w = (2.7 + pitchName.length * 0.5 + suffix.length * 0.46) * chip;
-  const left = Math.max(lines[0][0][0], Math.min(right - w, x - w / 2));
-  const top =
-    position < -4
-      ? y(ladder.at(-1) ?? position) + 0.42 * chip
-      : Math.min(y(position) - 2.5 * s, y(ladder.at(-1) ?? position) - 1.9 * chip);
+  // At ledger pitches keep the chip beside the ladder and inside the 21-space reading.
+  const side = x + s + 32 * unit;
+  const left = Math.max(lines[0][0][0], Math.min(right - w, Math.abs(position) > 4
+    ? (side + w <= right ? side : x - w - s) : x - w / 2));
+  const top = Math.abs(position) > 4
+    ? y(position) - (position < 0 ? 1.4 : 0.2) * chip
+    : y(position) - Math.max(2.5 * s, 1.9 * chip);
+  const stemDown = position > 0;
+  const stemX = x + (stemDown ? -1 : 1) * s * 0.58;
+  const stemEnd = y(position) + (stemDown ? 1 : -1) * s * 2.35;
   return (
     <g
       ref={group}
@@ -180,21 +187,23 @@ export function Ghost({
           {valueIndex >= 3 && (
             <use
               href={'#rv-E24' + (valueIndex - 3) * 2}
-              transform={`translate(${x + s * 0.58} ${y(position) - s * 2.35}) scale(${s / 250})`}
+              transform={`translate(${stemX} ${stemEnd}) scale(${s / 250} ${(stemDown ? -1 : 1) * s / 250})`}
             />
           )}
           {value.type !== 'whole' && (
-            <line x1={x + s * 0.58} x2={x + s * 0.58} y1={y(position)} y2={y(position) - s * 2.35} />
+            <line x1={stemX} x2={stemX} y1={y(position)} y2={stemEnd} />
           )}
         </>
       )}
-      <foreignObject x={left} y={top} width={w + chip * 2} height={chip * 1.8}>
-        <div style={{ transform: `scale(${unit})`, transformOrigin: 'top left' }} className="rv-ghost-chip">
-          {pitchName}
-          <ValueSign value={value} rest={rest} />
-          {suffix && <span>{suffix}</span>}
-        </div>
-      </foreignObject>
+      {showChip && (
+        <foreignObject x={left} y={top} width={w + chip * 2} height={chip * 1.8}>
+          <div style={{ transform: `scale(${unit})`, transformOrigin: 'top left' }} className="rv-ghost-chip">
+            {pitchName}
+            <ValueSign value={value} rest={rest} />
+            {suffix && <span>{suffix}</span>}
+          </div>
+        </foreignObject>
+      )}
     </g>
   );
 }
@@ -213,6 +222,7 @@ interface Props {
   tool: Tool;
   place: Place | null;
   followGhost: boolean;
+  showChip: boolean;
   clef: Clef;
   fifths: number;
   value: Value;
@@ -256,10 +266,24 @@ export function Scan(p: Props) {
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
-  const scale = Math.min(size.width / w, size.height / (clipBox[3] - clipBox[1])) * Math.max(1, p.zoom);
+  const middle = (y + b) / 2;
+  const contentHeight = 2 * Math.max(middle - inkTop, clipBox[3] - middle);
+  const scale = Math.min(size.width / w, size.height / contentHeight) * Math.max(1, p.zoom);
+  useLayoutEffect(() => {
+    // At Fit, the reading and scan share their left and right margins.
+    if (p.zoom === 1) pane.current?.parentElement?.style.setProperty(
+      '--bar-inset', Math.min(size.width * 0.15, (size.width - (r - x) * scale) / 2) + 'px',
+    );
+  }, [p.zoom, size.width, r, x, scale]);
   const baseHeight = size.height / scale;
-  const baseTop = (clipBox[1] + clipBox[3] - baseHeight) / 2;
+  const baseTop = middle - baseHeight / 2;
   const [padding, pad] = useState({ above: 0, below: 0 });
+  const lastAbove = useRef(0);
+  useLayoutEffect(() => {
+    // When paper is added above, keep the same printed point beneath the pointer.
+    if (scroll.current) scroll.current.scrollTop += (padding.above - lastAbove.current) * s * scale;
+    lastAbove.current = padding.above;
+  }, [padding.above, s, scale]);
   const top = baseTop - padding.above * s;
   const height = baseHeight + (padding.above + padding.below) * s;
   // Mirror a pitch chosen on the other staff or with the arrow keys inside this pane.
@@ -474,6 +498,7 @@ export function Scan(p: Props) {
                   fifths={p.fifths}
                   value={p.value}
                   rest={p.tool === 'rest'}
+                  showChip={p.showChip}
                   right={left + w}
                 />
               )}

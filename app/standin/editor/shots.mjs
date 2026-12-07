@@ -131,7 +131,6 @@ try {
       await ready();
       assert.equal((await sent()).at(-1).ops[0].op, 'note.add');
       await shot('chord');
-      await click('More note tools');
       await shot('more');
       await click('Make rest');
       await shot('rest');

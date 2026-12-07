@@ -14,7 +14,7 @@ import type {
 import type { Box, Polyline } from '../../shared/stage';
 import { rawPosition } from '../../shared/geometry';
 import { keyAlter, pitchAt } from '../edit/bar';
-import { fraction, written } from '../../shared/notes';
+import { fraction, mul, parseFraction, written } from '../../shared/notes';
 
 export const values = ['whole', 'half', 'quarter', 'eighth', '16th', '32nd'] as const;
 export type Value = { type: NoteType; dots: number };
@@ -22,6 +22,18 @@ export const numberOf = (s: string) => {
   const [n, d = 1] = s.split('/').map(Number);
   return n / d;
 };
+const beatGlyphs: Record<string, string> = {
+  '1/2': '½', '1/3': '⅓', '2/3': '⅔', '1/4': '¼', '3/4': '¾',
+  '1/8': '⅛', '3/8': '⅜', '5/8': '⅝', '7/8': '⅞',
+};
+export function beatCount(duration: string, beatType: number, compound: boolean) {
+  const { n, d } = mul(parseFraction(duration), fraction(beatType, compound ? 3 : 1));
+  const whole = Math.floor(n / d);
+  const rest = n % d;
+  if (!rest) return String(whole);
+  const ratio = rest + '/' + d;
+  return (whole || '') + (beatGlyphs[ratio] ?? ((whole ? ' ' : '') + ratio));
+}
 export const duration = ({ type, dots }: Value) => (2 - 2 ** -dots) / 2 ** [...values, '64th'].indexOf(type);
 export function pitch(n: Pick<NoteView, 'step' | 'alter' | 'octave'>) {
   return n.step + (['𝄫', '♭', '', '♯', '𝄪'][n.alter + 2] ?? '') + n.octave;

@@ -4,6 +4,7 @@ import { positionY } from '../src/shared/geometry';
 import type { BarView, CellInfo, EventView, Op } from '../src/shared/editor';
 import {
   anchors,
+  beatCount,
   cellId,
   insertValue,
   insertion,
@@ -20,6 +21,7 @@ import {
   step,
   xmlKeys,
 } from '../src/renderer/review/music';
+import { failedChange } from '../src/renderer/review/useReview';
 import { schedule } from '../src/renderer/review/play';
 import { StandinEditor, type Fixture } from '../standin/editor/client';
 
@@ -32,6 +34,26 @@ const trio = fixture('trio'),
   voice = bar.voices[0],
   e = voice.events[0],
   n = e.notes[0];
+it('prints exact beat counts in simple and compound meters', () => {
+  expect(beatCount('7/8', 4, false)).toBe('3½');
+  expect(beatCount('9/16', 4, false)).toBe('2¼');
+  expect(beatCount('1/8', 8, true)).toBe('⅓');
+  expect(beatCount('3/10', 4, false)).toBe('1 1/5');
+});
+it('names the failed change and its original note', () => {
+  const name = pitchHere(bar.clef[0], bar.key.fifths, n.position);
+  for (const [key, label, what] of [
+    ['.', 'Change augmentation dot', 'dot on'],
+    ['4', 'Set value to sixteenth', 'value of'],
+    ['s', 'Change staccato', 'staccato on'],
+    ['ArrowUp', 'Raise pitch', 'pitch of'],
+    ['t', 'Change tie', 'tie on'],
+  ]) {
+    const op = noteOp(key, cell.page, e, n)!;
+    expect(failedChange({ request: 'retry', base_revision: 0, label, ops: [op] }, bar))
+      .toBe('Change: ' + what + ' ' + name + '.');
+  }
+});
 describe('Review order', () => {
   it('steps one part through a system break and stops at both ends', () => {
     const cells = ordered(doc, 'P1', 'part');

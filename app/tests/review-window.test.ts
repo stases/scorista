@@ -81,14 +81,56 @@ describe.skipIf(!process.env.DISPLAY && process.platform === 'linux')('notes win
     expect(await page.locator('.rv-scan [data-note]').count()).toBe(0);
     expect(await page.locator('.rv-verovio g.staff').count()).toBeGreaterThan(0);
     await page.keyboard.up('Space');
-    const size = await page
-      .locator('.rv-verovio g.staff')
-      .first()
-      .evaluate((staff) => {
-        const lines = staff.querySelectorAll(':scope > path');
-        return lines[1].getBoundingClientRect().top - lines[0].getBoundingClientRect().top;
-      });
-    expect(size).toBeCloseTo(17, 1);
+  });
+  it('keeps the staff, extreme ghost pitches and their rhythm chips aligned', async () => {
+    const paper = page.locator('.rv-engraved');
+    const scanChip = page.locator('.rv-scan .rv-ghost-chip');
+    const readingChip = paper.locator('.rv-ghost-chip');
+    const bounds = (await paper.boundingBox())!;
+    const staff = await paper.locator('g.staff').first().evaluate((el) =>
+      [...el.querySelectorAll(':scope > path')].map((p) => p.getBoundingClientRect().top));
+    const space = (staff[4] - staff[0]) / 4;
+    expect(space).toBeCloseTo(bounds.height / 21, 1);
+    expect(staff[2]).toBeCloseTo(bounds.y + bounds.height / 2, 0);
+    const centers = await paper.locator('g[data-key] .notehead').evaluateAll((els) =>
+      els.map((el) => { const r = el.getBoundingClientRect(); return r.x + r.width / 2; }));
+    const chips = await page.locator('.rv-rhythm button').evaluateAll((els) =>
+      els.map((el) => { const r = el.getBoundingClientRect(); return r.x + r.width / 2; }));
+    expect(centers.length).toBeGreaterThan(1);
+    centers.forEach((x, i) => {
+      expect(chips[i]).toBeCloseTo(x, 0);
+      if (i) expect(x - centers[i - 1]).toBeGreaterThanOrEqual(40);
+    });
+    await surface().press('n');
+    expect(await scanChip.isVisible()).toBe(true);
+    for (const [position, y] of [[20, 2], [-20, bounds.height - 2]]) {
+      await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + y);
+      expect(await paper.locator('.rv-ghost').getAttribute('data-position')).toBe(String(position));
+      expect(await scanChip.count()).toBe(0);
+      const label = (await readingChip.boundingBox())!;
+      expect(label.y).toBeGreaterThanOrEqual(bounds.y);
+      expect(label.y + label.height).toBeLessThanOrEqual(bounds.y + bounds.height);
+      expect(await paper.boundingBox()).toEqual(bounds);
+    }
+    await surface().press('ArrowUp');
+    expect(await scanChip.isVisible()).toBe(true);
+    expect(await readingChip.count()).toBe(0);
+  });
+  it('keeps the previewed pitch under the pointer when the upper scan margin expands', async () => {
+    await surface().press('n');
+    const scan = page.getByLabel('Enlarged staff');
+    const before = await scan.getAttribute('viewBox');
+    const bounds = (await page.locator('.rv-scan-window').boundingBox())!;
+    const x = bounds.x + bounds.width * 0.9, y = bounds.y + 4;
+    await page.mouse.move(x, y);
+    const ghost = scan.locator('.rv-ghost');
+    const position = Number(await ghost.getAttribute('data-position'));
+    await expect.poll(() => scan.getAttribute('viewBox')).not.toBe(before);
+    await page.mouse.click(x, y);
+    await expect.poll(async () => (await commands()).length).toBe(1);
+    expect((await commands())[0].ops[0]).toMatchObject({
+      op: 'event.insert', value: { notes: [{ position }] },
+    });
   });
   it('applies the preceding key from the reading with Return', async () => {
     await page.getByRole('button', { name: /Clef, key, time/ }).click();
