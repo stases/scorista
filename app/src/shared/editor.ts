@@ -2,6 +2,8 @@
 // Types only, plus the route check the main process applies. The engine's side is src/scorista/service; the window's
 // side is renderer/review (the notes pass) and renderer/editor (the structure step and the frame around both).
 
+import type { Barline, Box, Polyline } from './stage';
+
 /** A note of one page: `h:<head mark id>` for a note read from a notehead, `u:<id>` for a note the user added. */
 export type NoteKey = string;
 /** An event (note, chord or rest) of one page: `h:<a head mark id of it>`, `r:<rest mark id>`, or `u:<id>` (user). */
@@ -65,7 +67,7 @@ export interface DocumentModel {
   cursor: Cursor | null;
 }
 
-export interface Cursor { part: string; bar: number; order: 'part' | 'system' }
+export interface Cursor { part: string; bar: number; order: 'part' | 'system'; staff?: 1 | 2 }
 
 export interface NoteView {
   key: NoteKey;
@@ -109,7 +111,19 @@ export interface BarView {
   part: string;
   bar: number;
   number: string;
-  cells: (CellRef & { staff: 1 | 2; staff_id: string; box: [number, number, number, number] })[];
+  cells: (CellRef & {
+    staff: 1 | 2;
+    staff_id: string;
+    box: [number, number, number, number];
+    /** The five fitted staff lines of this staff, page coordinates, top line first. */
+    lines: Polyline[];
+    /** The marks of this cell on the scan, for Show marks; `by` user for a mark the user drew or changed. */
+    marks: { id: string; cls: string; box: Box; by: Author }[];
+    /** The barlines at the cell's two edges (null at an unprinted edge). */
+    edges: { left: Barline | null; right: Barline | null };
+  })[];
+  /** Per kind, the bar index of the next printed change of that kind on this part's staff after this bar, or null. */
+  next_change: { clef: number | null; key: number | null; time: number | null };
   /** MusicXML of this part for the bar (and the bar before it when asked), with clef, key and time in force. */
   musicxml: string;
   /** The excerpt starts with the bar before (`context=1`). */
