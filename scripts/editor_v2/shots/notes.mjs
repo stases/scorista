@@ -1,6 +1,7 @@
 // From the worktree root, after npm ci in app and uv sync --locked --group infer:
 // mkdir -p logs
-// sbatch -o logs/shots2-%j.log scripts/editor_v2/shots/run.sbatch logs/shots2
+// Set E2E_NODE_BIN and E2E_X11_ROOT as for jobs/app_e2e.sbatch.
+// sbatch -o logs/shots3-%j.log scripts/editor_v2/shots/run.sbatch logs/shots3
 // With a built app on delta under Xvfb: node scripts/editor_v2/shots/notes.mjs OUTPUT [trio|orchestra|dense|partial] [1440x900|1100x700] [light|dark]
 // SCORISTA_DATA supplies the model bundle and rendered page. SCORISTA_MODELS and SCORISTA_ELECTRON override their locations.
 // Edits, exports and history use the desktop app. It answers file pickers and induces save, engraving and audio failures.
@@ -149,6 +150,7 @@ async function walk(score, size, theme) {
     if (!(await surface.isVisible())) await proceed.first().click();
     await settled();
     if (!(await page.locator('.rv.t-' + theme).count())) await click('Switch between light and dark');
+    await page.mouse.move(2, 2);
     const href = await page.locator('.rv-scan image').first().getAttribute('href');
     id = new URL(href).pathname.split('/')[2];
     await page.waitForFunction(async () => {
@@ -163,6 +165,59 @@ async function walk(score, size, theme) {
     const start = await barAt(cell);
     await page.locator('.rv-verovio g.staff').first().waitFor();
     console.log(score, doc.parts.length, 'parts,', doc.cells.length, 'staff-bars');
+    const point = async (pos, chord, targetCell = cell) =>
+      page.locator('.rv-scan').evaluate(
+        (svg, { box, pos, chord }) => {
+          const [x, t, r, b] = box;
+          const head = svg.querySelector('[data-note]');
+          const px = chord && head ? head.getBBox().x + head.getBBox().width / 2 : x + (r - x) * 0.1;
+          const local = new DOMPoint(px, (b + t) / 2 - (pos * (b - t)) / 8).matrixTransform(svg.getScreenCTM());
+          return [local.x, local.y];
+        },
+        { box: targetCell.box, pos, chord },
+      );
+    // Reach ledger positions through the same expanding paper and scroll area as the musician.
+    const aim = async (position, chord, targetCell = cell) => {
+      const scroller = page.locator('.rv-scan-scroll');
+      for (let i = 0; i < 12; i++) {
+        const [px, py] = await point(position, chord, targetCell);
+        const box = await scroller.evaluate((el) => {
+          const { x, y } = el.getBoundingClientRect();
+          return { x, y, width: el.clientWidth, height: el.clientHeight };
+        });
+        const top = box.y + 3,
+          bottom = box.y + box.height - 4;
+        const margin = 36;
+        if (py > top + margin && py < bottom - margin) {
+          await page.mouse.move(px, py);
+          await page.evaluate(() => new Promise(requestAnimationFrame));
+          const [x, y] = await point(position, chord, targetCell);
+          if (Math.abs(y - py) < 1) return [x, y];
+          continue;
+        }
+        // Move to the edge first to reveal four more spaces, even if the head
+        // itself is already visible but its chip would be above the paper.
+        await page.mouse.move(px, py < top + margin ? top : bottom);
+        await page.evaluate(() => new Promise(requestAnimationFrame));
+        const [, y] = await point(position, chord, targetCell);
+        await page.mouse.wheel(0, y - box.y - box.height / 2);
+        await delay(55);
+      }
+      throw Error(
+        'Could not point at staff position ' +
+          position +
+          ' ' +
+          JSON.stringify(
+            await scroller.evaluate((el) => ({
+              frame: el.getBoundingClientRect().toJSON(),
+              top: el.scrollTop,
+              height: el.scrollHeight,
+              paper: el.querySelector('svg').getAttribute('viewBox'),
+              ghost: el.querySelector('.rv-ghost')?.getAttribute('data-position'),
+            })),
+          ),
+      );
+    };
     if (score === 'partial') {
       for (let i = 0; i <= doc.bars.length; i++) {
         await click('Next bar');
@@ -186,7 +241,7 @@ async function walk(score, size, theme) {
       await click('Previous bar');
       await page.getByText('The app cannot match this system to its reading.').waitFor();
       await shot('system-mismatch-injected');
-      await click('Move bar lines');
+      await page.locator('.rv-under').getByRole('button', { name: 'Move bar lines' }).click();
       await page.locator('.rv-grip').first().waitFor();
       return;
     }
@@ -203,10 +258,12 @@ async function walk(score, size, theme) {
           await settled();
           await shot('dense-strings');
         }
+        const scanCell = await page.locator('.rv-scan').getAttribute('data-cell');
         await key('n');
-        for (let i = 0; i < 6; i++) await key('Shift+ArrowUp');
+        const denseCell = doc.cells.find((c) => c.cell === scanCell && c.page === '0001');
+        await aim(20, false, denseCell);
         await shot('dense-insert-high');
-        for (let i = 0; i < 6; i++) await key('Shift+ArrowDown');
+        await aim(-20, false, denseCell);
         await shot('dense-insert-low');
         await key('Escape');
         if (await btn('Move bar lines').count()) {
@@ -393,29 +450,27 @@ async function walk(score, size, theme) {
     await click('Try again');
     await page.locator('.rv-verovio g.staff').first().waitFor();
     await shot('drawing-retried');
+    if (size === '1100x700' && theme === 'light') {
+      assert.ok(
+        await btn(/^Add note/).evaluate((el) => {
+          const r = el.getBoundingClientRect();
+          return el.contains(document.elementFromPoint(r.left + 8, r.bottom - 2));
+        }),
+        'Add note must be visible without scrolling the inspector',
+      );
+      await shot('doubtful-add-note');
+    }
     await click('Keys');
     await shot('keys');
     await page.keyboard.press('Escape');
     await key('n');
     await shot('add-note');
-    const point = async (pos, chord) =>
-      page.locator('.rv-scan').evaluate(
-        (svg, { box, pos, chord }) => {
-          const [x, t, r, b] = box;
-          const head = svg.querySelector('[data-note]');
-          const px = chord && head ? head.getBBox().x + head.getBBox().width / 2 : x + (r - x) * 0.1;
-          const local = new DOMPoint(px, (b + t) / 2 - (pos * (b - t)) / 8).matrixTransform(svg.getScreenCTM());
-          return [local.x, local.y];
-        },
-        { box: cell.box, pos, chord },
-      );
-    await page.mouse.move(...(await point(20, false)));
+    await aim(20, false);
     await shot('insert-high');
     await revise(() => key('Enter'));
     await shot('inserted');
     await key('n');
-    const onHead = await point(-19, true);
-    await page.mouse.move(...onHead);
+    const onHead = await aim(-19, true);
     await shot('insert-low');
     await page.locator('.rv-scan .rv-ghost[data-chord="true"]').waitFor({ state: 'attached' });
     await shot('insert-chord');
@@ -468,14 +523,18 @@ async function walk(score, size, theme) {
     await shot('key');
     await revise(() => click(/^Apply/));
     await shot('applied');
-    const moreReasons = btn(/^\d+ more$/);
-    if (await moreReasons.count()) {
+    let capturedReasons = false;
+    const captureReasons = async () => {
+      const moreReasons = btn(/^\d+ more$/);
+      if (capturedReasons || !(await moreReasons.count())) return;
       await shot('reasons');
       await moreReasons.click();
       await shot('reasons-expanded');
       await page.locator('.rv-reason').last().click();
       await shot('reason-selected');
-    }
+      capturedReasons = true;
+    };
+    await captureReasons();
     await click('Show marks');
     await shot('marks');
     if (await page.locator('.rv-mark').count()) {
@@ -490,6 +549,7 @@ async function walk(score, size, theme) {
       await shot('draw');
       await revise(() => page.mouse.up());
       await shot('mark-added');
+      await captureReasons();
       await key('Escape');
       await click('Show marks');
       await page.locator('.rv-mark.user').last().click({ force: true });
@@ -500,6 +560,7 @@ async function walk(score, size, theme) {
       await revise(() => click('Delete mark'));
       await shot('mark-deleted');
     } else missing.add('Mark editing requires BarView.cells[].marks.');
+    assert.ok(capturedReasons, 'The walkthrough must capture the expanded reasons and a selected reason.');
     await key('Escape');
     await key('c');
     await settled();
@@ -508,6 +569,15 @@ async function walk(score, size, theme) {
     await shot('reopened');
     await click('More note tools');
     await shot('more');
+    const restAction = btn('Make rest');
+    assert.ok(
+      await restAction.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        return [r.top + 1, r.bottom - 1].every((y) => el.contains(document.elementFromPoint(r.left + 12, y)));
+      }),
+      'More menu must be visible above the panel foot',
+    );
+    if (size === '1440x900' && theme === 'light') await shot('more-open');
     await revise(() => click('Make rest'));
     await shot('made-rest');
     await page.locator('.rv-part').click();
@@ -527,6 +597,7 @@ async function walk(score, size, theme) {
     await revise(() => key('Enter'));
     await shot('step');
     if (await btn(/Next doubtful/).isEnabled()) {
+      await page.mouse.move(2, 2);
       await key('d');
       await settled();
       await shot('doubtful');

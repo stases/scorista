@@ -1,0 +1,115 @@
+import { fileURLToPath } from 'node:url';
+import { chromium, type Browser, type Page } from 'playwright';
+import { createServer, type ViteDevServer } from 'vite';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import type { StandinEditor } from '../standin/editor/client';
+
+describe.skipIf(!process.env.DISPLAY && process.platform === 'linux')('notes window gestures', () => {
+  let vite: ViteDevServer, browser: Browser, page: Page;
+  beforeAll(async () => {
+    vite = await createServer({
+      root: fileURLToPath(new URL('../', import.meta.url)),
+      cacheDir: '.cache/review-window',
+      server: { host: '127.0.0.1', port: 0 },
+      logLevel: 'error',
+    });
+    await vite.listen();
+    browser = await chromium.launch();
+  }, 60000);
+  beforeEach(async () => {
+    page = await browser.newPage({ viewport: { width: 1100, height: 700 } });
+    await page.goto(vite.resolvedUrls!.local[0] + 'standin/editor/index.html');
+    await page.locator('.rv-verovio g.staff').first().waitFor();
+  }, 60000);
+  afterEach(async () => {
+    await page?.close();
+  });
+  afterAll(async () => {
+    await browser?.close();
+    await vite?.close();
+  });
+  const commands = () =>
+    page.evaluate(() => (window as unknown as { reviewFixture: { client: StandinEditor } }).reviewFixture.client.sent);
+  const surface = () => page.getByLabel('Score surface');
+  it('cancels a mark drag on Escape and commits one translated box on release', async () => {
+    await page.getByRole('button', { name: 'Show marks' }).click();
+    expect(await page.getByLabel('Musical sign').count()).toBe(0);
+    const mark = page.locator('.rv-mark[data-mark]').first();
+    await mark.click();
+    const id = await mark.getAttribute('data-mark');
+    const before = await mark.evaluate((el) => {
+      const { x, y, width, height } = (el as SVGGraphicsElement).getBBox();
+      return { x, y, width, height };
+    });
+    const box = (await mark.boundingBox())!;
+    const start = () => page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    for (const cancel of [true, false]) {
+      await start();
+      await page.mouse.down();
+      await page.mouse.move(box.x + box.width / 2 + 11, box.y + box.height / 2 - 4, { steps: 4 });
+      expect(await commands()).toEqual([]);
+      if (cancel) await page.keyboard.press('Escape');
+      await page.mouse.up();
+      if (cancel) expect(await commands()).toEqual([]);
+    }
+    await expect.poll(async () => (await commands()).length).toBe(1);
+    const ops = (await commands())[0].ops;
+    expect(ops).toHaveLength(1);
+    expect(ops[0]).toMatchObject({ op: 'mark.move', target: id });
+    if (ops[0].op !== 'mark.move') throw Error('Expected the translated box');
+    const [left, top, right, bottom] = ops[0].value.box;
+    expect(left).toBeGreaterThan(before.x);
+    expect(top).toBeLessThan(before.y);
+    expect(right - left).toBeCloseTo(before.width);
+    expect(bottom - top).toBeCloseTo(before.height);
+  });
+  it('keeps the card, scan and reading still on Add note and on Space', async () => {
+    const bounds = () =>
+      page.evaluate(() =>
+        ['.rv-card', '.rv-scan-window', '.rv-reading'].map((sel) => {
+          const { x, y, width, height } = document.querySelector(sel)!.getBoundingClientRect();
+          return [x, y, width, height];
+        }),
+      );
+    const before = await bounds();
+    await surface().press('n');
+    expect(await bounds()).toEqual(before);
+    await surface().press('Escape');
+    await surface().focus();
+    await page.keyboard.down('Space');
+    expect(await bounds()).toEqual(before);
+    expect(await page.locator('.rv-scan [data-note]').count()).toBe(0);
+    expect(await page.locator('.rv-verovio g.staff').count()).toBeGreaterThan(0);
+    await page.keyboard.up('Space');
+    const size = await page
+      .locator('.rv-verovio g.staff')
+      .first()
+      .evaluate((staff) => {
+        const lines = staff.querySelectorAll(':scope > path');
+        return lines[1].getBoundingClientRect().top - lines[0].getBoundingClientRect().top;
+      });
+    expect(size).toBeCloseTo(17, 1);
+  });
+  it('applies the preceding key from the reading with Return', async () => {
+    await page.getByRole('button', { name: /Clef, key, time/ }).click();
+    await page.getByRole('button', { name: 'Key', exact: true }).click();
+    await page.getByLabel('Key signature').selectOption('-2');
+    await page.getByRole('button', { name: /^Apply/ }).click();
+    await page.getByText(/^Key changed in/).waitFor();
+    await page.getByRole('button', { name: 'Next bar' }).click();
+    await page.getByRole('heading', { name: 'Bar 2', exact: true }).waitFor();
+    // Give this bar a different key from the preceding one.
+    await page.getByRole('button', { name: /Clef, key, time/ }).click();
+    await page.getByRole('button', { name: 'Key', exact: true }).click();
+    await page.getByLabel('Key signature').selectOption('0');
+    await page.getByRole('button', { name: /^Apply/ }).click();
+    await page.getByText(/^Key changed in/).waitFor();
+    await page.getByRole('button', { name: 'Use the previous key from here' }).click();
+    expect(await page.getByLabel('Key signature').inputValue()).toBe('-2');
+    await page.keyboard.press('Enter');
+    await page.getByText(/^Key changed in/).waitFor();
+    expect((await commands()).at(-1)?.ops).toMatchObject([
+      { op: 'score.change', value: { kind: 'key', value: { fifths: -2 }, through: 'next' } },
+    ]);
+  });
+});

@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { BarView, CellInfo, Clef, DocumentModel, Op } from '../../shared/editor';
 import { Engraving } from '../edit/Engraving';
-import { pitchAt, keyAlter } from '../edit/bar';
 
 export type Change = Extract<Op, { op: 'score.change' }>['value'];
 export function Sheet({ title, close, children }: { title: string; close(): void; children: ReactNode }) {
@@ -49,66 +48,21 @@ const clefs: { name: string; value: Clef }[] = [
   { name: 'Tenor', value: { sign: 'C', line: 4, octave: 0 } },
   { name: 'Treble, octave lower', value: { sign: 'G', line: 2, octave: -1 } },
 ];
-const accidentalAlter = { sharp: 1, flat: -1, natural: 0, 'double-sharp': 2, 'flat-flat': -2 };
-function child(el: Element, tag: string, text?: string) {
-  let n = el.querySelector(':scope > ' + tag);
-  if (!n) {
-    n = el.ownerDocument.createElement(tag);
-    el.append(n);
-  }
-  if (text !== undefined) n.textContent = text;
-  return n;
-}
-/** Only the local preview is rewritten. Apply sends the musical change, and the engine supplies the resulting excerpt. */
-function previewXml(bar: BarView, staff: number, change: Change) {
-  const doc = new DOMParser().parseFromString(bar.musicxml, 'application/xml');
-  const measure = doc.querySelector('part > measure:last-of-type');
-  if (!measure) return bar.musicxml;
-  const attr = child(measure, 'attributes');
-  const sign =
-    change.kind === 'clef'
-      ? ([...attr.querySelectorAll('clef')].find((s, i) => Number(s.getAttribute('number') ?? i + 1) === staff) ??
-        child(attr, 'clef'))
-      : child(attr, change.kind);
-  if (change.kind === 'clef') {
-    child(sign, 'sign', change.value.sign);
-    child(sign, 'line', String(change.value.line));
-    child(sign, 'clef-octave-change', String(change.value.octave));
-  } else if (change.kind === 'key') child(sign, 'fifths', String(change.value.fifths));
-  else {
-    child(sign, 'beats', String(change.value.beats));
-    child(sign, 'beat-type', String(change.value.beat_type));
-  }
-  const els = doc.querySelectorAll('part > measure > note');
-  if (change.kind !== 'time') {
-    const memory = new Map<string, number>();
-    for (const voice of bar.voices)
-      for (const e of voice.events)
-        e.notes.forEach((note, i) => {
-          if (change.kind === 'clef' && voice.staff !== staff) return;
-          const n = els[e.xml_index + i],
-            xml = n?.querySelector('pitch');
-          if (!xml) return;
-          const clef = change.kind === 'clef' ? change.value : bar.clef[voice.staff - 1];
-          if (!clef) return;
-          const { step, octave } = pitchAt(clef, note.position);
-          const id = voice.staff + '/' + step + octave;
-          const alter = note.accidental
-            ? accidentalAlter[note.accidental]
-            : (memory.get(id) ?? keyAlter(step, change.kind === 'key' ? change.value.fifths : bar.key.fifths));
-          memory.set(id, alter);
-          child(xml, 'step', step);
-          child(xml, 'octave', String(octave));
-          child(xml, 'alter', String(alter));
-        });
-  }
-  return new XMLSerializer().serializeToString(doc);
+function signatureXml(clef: Clef, fifths: number, time: BarView['time']) {
+  const meter = time ? `<time><beats>${time.beats}</beats><beat-type>${time.beat_type}</beat-type></time>` : '';
+  return `<score-partwise version="4.0"><part-list><score-part id="P1"><part-name/></score-part></part-list>
+    <part id="P1"><measure number="1"><attributes><divisions>1</divisions><key><fifths>${fifths}</fifths></key>
+    ${meter}<clef><sign>${clef.sign}</sign><line>${clef.line}</line>
+    <clef-octave-change>${clef.octave}</clef-octave-change></clef></attributes>
+    <note print-object="no"><rest/><duration>1</duration><type>quarter</type></note>
+    </measure></part></score-partwise>`;
 }
 export function RangeSheet({
   bar,
   cell,
   doc,
   initial,
+  carriedKey,
   close,
   apply,
 }: {
@@ -116,6 +70,7 @@ export function RangeSheet({
   cell: CellInfo;
   doc: DocumentModel;
   initial: Change['kind'];
+  carriedKey?: number;
   close(): void;
   apply(change: Change): void;
 }) {
@@ -130,7 +85,7 @@ export function RangeSheet({
       ),
     ),
   );
-  const [fifths, key] = useState(bar.key.fifths),
+  const [fifths, key] = useState(carriedKey ?? bar.key.fifths),
     [beats, setBeats] = useState(bar.time?.beats ?? 4),
     [unit, setUnit] = useState(bar.time?.beat_type ?? 4);
   const change = useMemo<Change>(
@@ -142,7 +97,12 @@ export function RangeSheet({
           : { kind, value: { beats, beat_type: unit }, through },
     [kind, fifths, ci, beats, unit, through],
   );
-  const after = useMemo(() => previewXml(bar, cell.staff, change), [bar, cell.staff, change]);
+  const before = signatureXml(clef, bar.key.fifths, bar.time);
+  const after = signatureXml(
+    change.kind === 'clef' ? change.value : clef,
+    change.kind === 'key' ? change.value.fifths : bar.key.fifths,
+    change.kind === 'time' ? change.value : bar.time,
+  );
   const next = bar.next_change?.[kind],
     known = through === 'end' || next !== undefined;
   const bars = [
@@ -217,7 +177,7 @@ export function RangeSheet({
       </div>
       <div className="rv-before-after">
         {[
-          ['Before', bar.musicxml],
+          ['Before', before],
           ['After', after],
         ].map(([label, xml]) => (
           <div key={label}>
@@ -243,6 +203,7 @@ export function RangeSheet({
       <footer>
         <button onClick={close}>Cancel</button>
         <button
+          data-initial={carriedKey !== undefined && !unchanged ? true : undefined}
           className="rv-primary"
           disabled={unchanged || !Number.isInteger(beats) || beats < 1 || beats > 64}
           onClick={() => apply(change)}

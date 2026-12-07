@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState, type PointerEvent } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type PointerEvent } from 'react';
 import { positionY } from '../../shared/geometry';
 import type { BarView, CellInfo, Clef, DocumentModel, EventView, Op } from '../../shared/editor';
 import type { Box, Point, Polyline } from '../../shared/stage';
@@ -55,7 +55,7 @@ export function Overview({
     <svg
       className="rv-overview"
       aria-label="Printed system"
-      preserveAspectRatio="xMidYMin meet"
+      preserveAspectRatio="xMidYMid meet"
       viewBox={[x - margin, y - 5 * s, r - x + 2 * margin, b - y + 8 * s].join(' ')}
     >
       <defs>
@@ -188,35 +188,20 @@ export function Ghost({
           )}
         </>
       )}
-      <rect x={left} y={top} width={w} height={chip * 1.6} rx={chip * 0.28} />
-      <text className="rv-ghost-label" x={left + chip * 0.45} y={top + chip * 1.08} fontSize={chip * 0.79}>
-        {pitchName}
-      </text>
-      <svg
-        x={left + chip * (0.7 + pitchName.length * 0.47)}
-        y={top + chip * 0.12}
-        width={chip}
-        height={chip * 1.37}
-        viewBox="0 0 22 28"
-      >
-        <ValueSign value={value} rest={rest} />
-      </svg>
-      {suffix && (
-        <text
-          className="rv-ghost-label"
-          x={left + w - chip * 0.34}
-          y={top + chip * 1.05}
-          textAnchor="end"
-          fontSize={chip * 0.65}
-        >
-          {suffix}
-        </text>
-      )}
+      <foreignObject x={left} y={top} width={w + chip * 2} height={chip * 1.8}>
+        <div style={{ transform: `scale(${unit})`, transformOrigin: 'top left' }} className="rv-ghost-chip">
+          {pitchName}
+          <ValueSign value={value} rest={rest} />
+          {suffix && <span>{suffix}</span>}
+        </div>
+      </foreignObject>
     </g>
   );
 }
 
 interface Props {
+  systemTop: number;
+  systemBottom: number;
   url: string;
   cell: CellInfo;
   detail?: BarView['cells'][number];
@@ -227,6 +212,7 @@ interface Props {
   clean: boolean;
   tool: Tool;
   place: Place | null;
+  followGhost: boolean;
   clef: Clef;
   fifths: number;
   value: Value;
@@ -244,27 +230,88 @@ export function Scan(p: Props) {
     box = p.cell.box,
     [x, y, r, b] = box,
     s = Math.max(0.5, (b - y) / 4),
-    mid = (y + b) / 2;
+    ink = p.detail?.marks ?? [];
   const lines = linesOf(box, p.detail),
     xs = anchors(p.events, box);
   const adding = p.tool === 'note' || p.tool === 'rest',
     w = (r - x + 4 * s) / Math.min(1, p.zoom);
-  const left = (x + r - w) / 2,
-    h = (s * (adding ? 28 : 12)) / (adding ? Math.min(1, p.zoom) : p.zoom);
-  const [drag, setDrag] = useState<{ a: Point; b: Point } | null>(null);
-  const pointer = useRef<number | null>(null);
+  const left = (x + r - w) / 2;
+  const clipBox: Box = [
+    x,
+    Math.min(y - 3 * s, ...ink.map((m) => m.box[1] - s)),
+    r,
+    Math.max(b + 3 * s, ...ink.map((m) => m.box[3] + s)),
+  ];
+  // Leave room for a printed direction above high ledger notes on the first staff.
+  const inkTop = y <= p.systemTop + s && clipBox[1] < y - 5 * s ? clipBox[1] - 2.5 * s : clipBox[1];
+  const pane = useRef<HTMLDivElement>(null);
+  const scroll = useRef<HTMLDivElement>(null);
+  const horizontal = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState({ width: 1, height: 1 });
+  useLayoutEffect(() => {
+    const el = pane.current!;
+    const measure = () => setSize({ width: el.clientWidth, height: el.clientHeight });
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  const scale = Math.min(size.width / w, size.height / (clipBox[3] - clipBox[1])) * Math.max(1, p.zoom);
+  const baseHeight = size.height / scale;
+  const baseTop = (clipBox[1] + clipBox[3] - baseHeight) / 2;
+  const [padding, pad] = useState({ above: 0, below: 0 });
+  const top = baseTop - padding.above * s;
+  const height = baseHeight + (padding.above + padding.below) * s;
+  // Mirror a pitch chosen on the other staff or with the arrow keys inside this pane.
+  useLayoutEffect(() => {
+    if (!adding || !p.place || !p.followGhost || !scroll.current) return;
+    const py = positionY({ lines }, p.place.x, p.place.position);
+    if (py < top + 2 * s && top > y - 12 * s) pad({ ...padding, above: padding.above + 4 });
+    else if (py > top + height - 2 * s && top + height < b + 12 * s) pad({ ...padding, below: padding.below + 4 });
+    else {
+      const cy = (py - top) * scale,
+        el = scroll.current;
+      if (cy < el.scrollTop + 26) el.scrollTop = cy - 34;
+      if (cy > el.scrollTop + el.clientHeight - 26) el.scrollTop = cy - el.clientHeight + 34;
+    }
+  }, [adding, p.place, p.followGhost, top, height, scale]);
+  const dragStart = useRef<{ pointer: number; a: Point; mark?: (typeof ink)[number] } | null>(null);
+  const [dragPoint, setDragPoint] = useState<Point | null>(null);
+  const cancel = () => {
+    dragStart.current = null;
+    setDragPoint(null);
+  };
+  const drag = dragStart.current;
+  const movedBox = (box: Box, a: Point, b: Point): Box => [
+    box[0] + b[0] - a[0],
+    box[1] + b[1] - a[1],
+    box[2] + b[0] - a[0],
+    box[3] + b[1] - a[1],
+  ];
   const update = (e: PointerEvent<SVGSVGElement>) => {
     const [px, py] = point(e),
       ax = Math.min(r - 0.01, Math.max(x + 0.01, px));
     return placeAt(p.events, xs, ax, staffPosition(lines, ax, py), s, p.tool === 'rest');
   };
   const end = (e: PointerEvent<SVGSVGElement>) => {
-    if (pointer.current !== e.pointerId || !drag) return;
-    pointer.current = null;
-    setDrag(null);
+    const drag = dragStart.current;
+    if (!drag || drag.pointer !== e.pointerId) return;
+    cancel();
     const [ex, ey] = point(e),
       [sx, sy] = drag.a;
-    if (p.tool === 'draw' && Math.abs(ex - sx) > 1 && Math.abs(ey - sy) > 1) {
+    if (drag.mark && Math.hypot(ex - sx, ey - sy) * scale >= 3) {
+      p.commit(
+        [
+          {
+            op: 'mark.move',
+            page: p.cell.page,
+            target: drag.mark.id,
+            value: { box: movedBox(drag.mark.box, drag.a, [ex, ey]) },
+          },
+        ],
+        'Move mark',
+      );
+    } else if (p.tool === 'draw' && Math.abs(ex - sx) > 1 && Math.abs(ey - sy) > 1) {
       p.commit(
         [
           {
@@ -289,120 +336,163 @@ export function Scan(p: Props) {
       if (px >= x && px <= r) p.insert(update(e));
       return;
     }
-    if (p.tool === 'draw') {
-      e.currentTarget.setPointerCapture(e.pointerId);
-      pointer.current = e.pointerId;
-      setDrag({ a: [px, py], b: [px, py] });
-      return;
-    }
     const target = (e.target as Element).closest('[data-note],[data-mark]');
-    if (target?.hasAttribute('data-mark')) p.selectMark(target.getAttribute('data-mark')!);
-    else if (target?.hasAttribute('data-note')) p.select(target.getAttribute('data-note')!);
+    const mark = ink.find((m) => m.id === target?.getAttribute('data-mark'));
+    if (p.tool === 'draw' || (p.tool === 'marks' && mark)) {
+      if (p.tool === 'marks' && mark) p.selectMark(mark.id);
+      e.currentTarget.setPointerCapture(e.pointerId);
+      dragStart.current = { pointer: e.pointerId, a: [px, py], mark: p.tool === 'marks' ? mark : undefined };
+      setDragPoint([px, py]);
+    } else if (target?.hasAttribute('data-note')) p.select(target.getAttribute('data-note')!);
     else if (!p.tool) p.select(null);
   };
-  const clipBox: Box = [x, y - 2.8 * s, r, b + 2.8 * s];
+
+  useEffect(() => {
+    const escape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && dragStart.current) {
+        e.stopPropagation();
+        cancel();
+      }
+    };
+    window.addEventListener('keydown', escape, true);
+    return () => window.removeEventListener('keydown', escape, true);
+  }, []);
+  const paperWidth = p.zoom > 1 ? Math.max(size.width, w * scale) : size.width;
   const markMode = p.tool === 'marks' || p.tool === 'draw';
   return (
-    <div className={'rv-scan-window' + (adding ? ' inserting' : '')}>
-      <svg
-        className={'rv-scan' + (adding || p.tool === 'draw' ? ' cross' : '')}
-        aria-label="Enlarged staff"
-        data-cell={p.cell.cell}
-        style={{
-          width: Math.max(100, 100 * p.zoom) + '%',
-          minWidth: adding ? ((14 * w) / s) * Math.max(1, p.zoom) : undefined,
-          minHeight: adding ? 392 * Math.max(1, p.zoom) : undefined,
-        }}
-        viewBox={[left, mid - h / 2, w, h].join(' ')}
-        onPointerDown={start}
-        onPointerUp={end}
-        onPointerCancel={() => {
-          setDrag(null);
-          pointer.current = null;
-        }}
-        onPointerMove={(e) => {
-          if (drag) setDrag({ ...drag, b: point(e) });
-          else if (adding && !p.clean) p.hover(update(e));
+    <div ref={pane} className={'rv-scan-window' + (adding ? ' inserting' : '')}>
+      <div
+        className="rv-scan-scroll"
+        ref={scroll}
+        onScroll={(e) => {
+          if (horizontal.current) horizontal.current.scrollLeft = e.currentTarget.scrollLeft;
         }}
       >
-        <defs>
-          <clipPath id={id + '-surround'}>
-            <rect {...rect([left, y - 5.0 * s, left + w, b + 6.6 * s])} />
-          </clipPath>
-          <clipPath id={id}>
-            <rect {...rect(clipBox)} />
-          </clipPath>
-        </defs>
-        <image href={p.url} opacity={p.clean ? 1 : 0.35} clipPath={p.clean ? undefined : 'url(#' + id + '-surround)'} />
-        <image href={p.url} clipPath={'url(#' + id + ')'} />
-        {!p.clean && (
-          <>
-            <path
-              className="rv-bracket"
-              d={`M${x + s * 0.6} ${y - s * 0.65}h${-s * 0.6}v${b - y + s * 1.3}h${s * 0.6} M${r - s * 0.6} ${y - s * 0.65}h${s * 0.6}v${b - y + s * 1.3}h${-s * 0.6}`}
-            />
-            {!markMode &&
-              p.events.flatMap((e, i) =>
-                (e.notes.length ? e.notes : [null]).map((n) => {
-                  const k = n?.key ?? e.key,
-                    px = xs[i],
-                    py = positionY({ lines }, px, n?.position ?? 0);
-                  const hit = n?.box ??
-                    (e.kind === 'rest' ? e.box : null) ?? [px - s * 0.6, py - s * 0.5, px + s * 0.6, py + s * 0.5];
-                  return (
-                    <g key={k}>
-                      <rect
-                        data-note={k}
-                        className={'rv-hit' + (p.selected === k ? ' selected' : '')}
-                        rx={s * 0.18}
-                        {...rect([hit[0] - s * 0.18, hit[1] - s * 0.18, hit[2] + s * 0.18, hit[3] + s * 0.18])}
-                      />
-                      {p.sounding.includes(k) && (
-                        <line className="rv-play-line" x1={px} x2={px} y1={y - 2 * s} y2={b + 2 * s} />
-                      )}
-                    </g>
-                  );
-                }),
-              )}
-            {!markMode &&
-              p.detail?.marks
-                ?.filter((m) => p.reasonMarks?.includes(m.id))
-                .map((m) => <rect key={m.id} className="rv-reason-box" {...rect(m.box)} />)}
-            {markMode &&
-              p.detail?.marks?.map((m) => (
-                <rect
-                  key={m.id}
-                  data-mark={m.id}
-                  className={'rv-mark ' + m.by + (m.id === p.mark ? ' chosen' : '')}
-                  {...rect(m.box)}
-                />
-              ))}
-            {drag && (
+        <svg
+          className={'rv-scan' + (adding || p.tool === 'draw' ? ' cross' : '')}
+          aria-label="Enlarged staff"
+          data-cell={p.cell.cell}
+          style={{
+            width: paperWidth > size.width ? paperWidth : '100%',
+            height: Math.floor(height * scale),
+          }}
+          viewBox={[left, top, w, height].join(' ')}
+          onPointerDown={start}
+          onPointerUp={end}
+          onPointerCancel={cancel}
+          onLostPointerCapture={cancel}
+          onPointerMove={(e) => {
+            if (drag && drag.pointer === e.pointerId) setDragPoint(point(e));
+            else if (adding && !p.clean) {
+              const [, py] = point(e);
+              p.hover(update(e));
+              if (py < top + 2 * s && top > y - 12 * s) pad({ ...padding, above: padding.above + 4 });
+              else if (py > top + height - 2 * s && top + height < b + 12 * s)
+                pad({ ...padding, below: padding.below + 4 });
+            }
+          }}
+        >
+          <defs>
+            <clipPath id={id}>
+              <rect {...rect([x, inkTop, r, clipBox[3]])} />
+            </clipPath>
+            <clipPath id={id + '-context'}>
               <rect
-                className="rv-mark user"
-                {...rect(
-                  bounds([
-                    [...drag.a, ...drag.a],
-                    [...drag.b, ...drag.b],
-                  ]),
+                {...rect([
+                  left,
+                  Math.min(inkTop, p.systemTop - 3 * s),
+                  left + w,
+                  Math.max(clipBox[3], p.systemBottom + 3 * s),
+                ])}
+              />
+            </clipPath>
+          </defs>
+          <image href={p.url} opacity={p.clean ? 1 : 0.35} clipPath={'url(#' + id + '-context)'} />
+          <image href={p.url} clipPath={'url(#' + id + ')'} />
+          {!p.clean && (
+            <>
+              <path
+                className="rv-bracket"
+                d={`M${x + s * 0.6} ${y - s * 0.65}h${-s * 0.6}v${b - y + s * 1.3}h${s * 0.6} M${r - s * 0.6} ${y - s * 0.65}h${s * 0.6}v${b - y + s * 1.3}h${-s * 0.6}`}
+              />
+              {!markMode &&
+                p.events.flatMap((e, i) =>
+                  (e.notes.length ? e.notes : [null]).map((n) => {
+                    const k = n?.key ?? e.key,
+                      px = xs[i],
+                      hit = n?.box ?? (e.kind === 'rest' && e.key.startsWith('r:') ? e.box : null);
+                    return (
+                      <g key={k}>
+                        {hit && (
+                          <rect
+                            data-note={k}
+                            className={'rv-hit' + (p.selected === k ? ' selected' : '')}
+                            rx={s * 0.18}
+                            {...rect([hit[0] - s * 0.18, hit[1] - s * 0.18, hit[2] + s * 0.18, hit[3] + s * 0.18])}
+                          />
+                        )}
+                        {p.sounding.includes(k) && (
+                          <line className="rv-play-line" x1={px} x2={px} y1={y - 2 * s} y2={b + 2 * s} />
+                        )}
+                      </g>
+                    );
+                  }),
                 )}
-              />
-            )}
-            {adding && p.place && (
-              <Ghost
-                place={p.place}
-                lines={lines}
-                space={s}
-                clef={p.clef}
-                fifths={p.fifths}
-                value={p.value}
-                rest={p.tool === 'rest'}
-                right={left + w}
-              />
-            )}
-          </>
-        )}
-      </svg>
+              {!markMode &&
+                p.detail?.marks
+                  ?.filter((m) => p.reasonMarks?.includes(m.id))
+                  .map((m) => <rect key={m.id} className="rv-reason-box" {...rect(m.box)} />)}
+              {markMode &&
+                p.detail?.marks?.map((m) => (
+                  <rect
+                    key={m.id}
+                    data-mark={m.id}
+                    className={'rv-mark ' + m.by + (m.id === p.mark ? ' chosen' : '')}
+                    {...rect(m.box)}
+                  />
+                ))}
+              {drag && dragPoint && (
+                <rect
+                  className="rv-mark user"
+                  pointerEvents="none"
+                  {...rect(
+                    drag.mark
+                      ? movedBox(drag.mark.box, drag.a, dragPoint)
+                      : bounds([
+                          [...drag.a, ...drag.a],
+                          [...dragPoint, ...dragPoint],
+                        ]),
+                  )}
+                />
+              )}
+              {adding && p.place && (
+                <Ghost
+                  place={p.place}
+                  lines={lines}
+                  space={s}
+                  clef={p.clef}
+                  fifths={p.fifths}
+                  value={p.value}
+                  rest={p.tool === 'rest'}
+                  right={left + w}
+                />
+              )}
+            </>
+          )}
+        </svg>
+      </div>
+      {paperWidth > size.width && (
+        <div
+          ref={horizontal}
+          className="rv-horizontal-scroll"
+          aria-label="Scroll scan horizontally"
+          onScroll={(e) => {
+            if (scroll.current) scroll.current.scrollLeft = e.currentTarget.scrollLeft;
+          }}
+        >
+          <div style={{ width: paperWidth }} />
+        </div>
+      )}
     </div>
   );
 }

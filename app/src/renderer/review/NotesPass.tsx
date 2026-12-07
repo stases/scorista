@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import type { BarView, CellInfo, EditorClient, EventView, Op } from '../../shared/editor';
 import type { EngineState } from '../../shared/flow';
 import { EngineBanner } from '../flow/Sheets';
+import { familyOf } from '../editor/structure/instruments';
 import { ThemeButton } from '../Toolbar';
 import { BarLines } from './BarLines';
 import { Reading } from './Reading';
@@ -53,6 +54,17 @@ const findEvent = (bar: BarView, key: string) =>
 const firstKey = (e?: EventView) => e?.notes[0]?.key ?? e?.key ?? '';
 const systemOrdinal = (v: OpenBar) =>
   [...new Set(v.doc.bars.filter((b) => b.page === v.cell.page).map((b) => b.system))].indexOf(v.cell.system_id) + 1;
+function partFamily(name: string | null | undefined) {
+  if (!name) return undefined;
+  const fullName = familyOf(name);
+  if (fullName) return fullName;
+  // Short printed labels from the score can carry a number or a transposition.
+  if (/\b(fl|picc|ob|cl|clar|bsn|fg|cbsn)\b/i.test(name)) return 'Woodwinds';
+  if (/\b(hn|tpt|tbn|trb)\b/i.test(name)) return 'Brass';
+  if (/\btimp\b/i.test(name)) return 'Percussion';
+  if (/\b(vln|vn|vl|vla|va|vc|vlc|cb|db)\b/i.test(name)) return 'Strings';
+  return undefined;
+}
 function ReviewEngineBanner() {
   const flow = window.scorista?.flow;
   const [engine, setEngine] = useState<EngineState>({ state: 'ready' });
@@ -87,6 +99,15 @@ export function NotesPass(p: NotesPassProps) {
   const [selection, select] = useState<string | null>(''),
     [tool, setTool] = useState<Tool>(null),
     [place, setPlace] = useState<Place | null>(null);
+  const [inputPane, setInputPane] = useState<'scan' | 'reading' | 'keyboard' | null>(null);
+  const [short, setShort] = useState(() => matchMedia('(height < 760px)').matches);
+  useEffect(() => {
+    const query = matchMedia('(height < 760px)');
+    const update = () => setShort(query.matches);
+    query.addEventListener('change', update);
+    return () => query.removeEventListener('change', update);
+  }, []);
+  const [moreAbove, setMoreAbove] = useState(false);
   const [override, setOverride] = useState<Value | null>(null),
     [multiple, setMultiple] = useState(false),
     [zoom, setZoom] = useState(1);
@@ -100,7 +121,7 @@ export function NotesPass(p: NotesPassProps) {
   const [pop, menu] = useState<'parts' | 'play' | 'more' | 'progress' | null>(null),
     [renaming, rename] = useState(false),
     [name, setName] = useState('');
-  const [range, setRange] = useState<Change['kind'] | null>(null);
+  const [range, setRange] = useState<{ kind: Change['kind']; carriedKey?: number } | null>(null);
   const [playing, setPlaying] = useState(false),
     [sounding, light] = useState<string[]>([]),
     [tempo, setTempo] = useState('');
@@ -172,6 +193,7 @@ export function NotesPass(p: NotesPassProps) {
     expand(false);
     setReasonIndex(null);
     setMark('');
+    setRange(null);
     setPreview(null);
     setZoom(1);
     setTempo('');
@@ -342,6 +364,7 @@ export function NotesPass(p: NotesPassProps) {
     setEnd(false);
     setTool(tool === kind ? null : kind);
     setMultiple(repeat);
+    setInputPane(null);
     setOverride(null);
     const es = voice?.events ?? [],
       xs = anchors(es, cell.box),
@@ -445,6 +468,11 @@ export function NotesPass(p: NotesPassProps) {
       focus();
       return;
     }
+    if (e.key === ' ' && (target === surface.current || target.closest('.rv-line-tool > svg'))) {
+      e.preventDefault();
+      setClean(true);
+      return;
+    }
     if (target !== surface.current) return;
     const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
     if (e.metaKey || e.ctrlKey) {
@@ -468,7 +496,6 @@ export function NotesPass(p: NotesPassProps) {
         'Enter',
         'Delete',
         'Backspace',
-        ' ',
         'j',
         'k',
         'n',
@@ -486,10 +513,6 @@ export function NotesPass(p: NotesPassProps) {
       return;
     e.preventDefault();
     if (e.repeat && ['Enter', 'c', 'd', 'n', 'r', 't', 's', 'p', 'l', '.', 'Delete', 'Backspace'].includes(key)) return;
-    if (key === ' ') {
-      setClean(true);
-      return;
-    }
     if (clean || (original && !['ArrowLeft', 'ArrowRight', 'j', 'k'].includes(key))) return;
     if ((tool === 'draw' || tool === 'marks') && (key === 'Delete' || key === 'Backspace')) {
       if (chosen && tool === 'marks') send([{ op: 'mark.delete', page: cell.page, target: chosen.id }], 'Delete mark');
@@ -497,6 +520,7 @@ export function NotesPass(p: NotesPassProps) {
     }
     if (adding && ['Delete', 'Backspace', 's', 't'].includes(key)) return;
     if (adding && place) {
+      if (key.startsWith('Arrow')) setInputPane('keyboard');
       if (key === 'Enter') {
         insert(place);
         return;
@@ -561,7 +585,17 @@ export function NotesPass(p: NotesPassProps) {
   const openRange = (kind: Change['kind']) => {
     stop();
     menu(null);
-    if (!original) setRange(kind);
+    if (original) return;
+    if (kind === 'key' && cell.bar > 0) {
+      state.run(async (current) => {
+        if (!sameCell(current.cell, cell)) return;
+        const previous = await p.client.bar(cell.part, cell.bar - 1, 0);
+        const last = printedSigns(previous.musicxml)
+          .filter((s) => s.key && (!s.staff || s.staff === cell.staff))
+          .at(-1);
+        setRange({ kind, carriedKey: last?.key?.fifths ?? previous.key.fifths });
+      });
+    } else setRange({ kind });
   };
   const openMarks = () => {
     stop();
@@ -579,17 +613,15 @@ export function NotesPass(p: NotesPassProps) {
     setReasonIndex(index === reasonIndex ? null : index);
     focus();
   };
-  const beatWords = bar.words.split(' · ').find((s) => / of .*beat/.test(s)) ?? bar.words;
-  const rhythmWords = bar.words.split(' · ').find((s) => / (short|over)$/.test(s));
-  const reasonText = (r: (typeof reasons)[number]) => {
-    if (r.kind === 'empty')
-      return bar.changed && !original ? 'This bar has no notes or rests.' : 'The app read no notes in this bar.';
-    if (r.kind === 'bar_duration' && rhythmWords && !r.text.startsWith('Voice')) {
-      const match = /^(a half|a quarter|an eighth|a sixteenth) (short|over)$/.exec(rhythmWords);
-      if (match) return 'This bar is ' + match[1] + ' note ' + (match[2] === 'over' ? 'too long.' : 'short.');
-    }
-    return r.text;
-  };
+  const systemCells = doc.cells.filter((c) => c.page === cell.page && c.system_id === cell.system_id);
+  const limit = short ? 1 : 3;
+  const compound = bar.time && bar.time.beats > 3 && bar.time.beats % 3 === 0;
+  const unit = (bar.time?.beat_type ?? 4) / (compound ? 3 : 1);
+  const expected = bar.expected === null ? null : numberOf(bar.expected) * unit;
+  const totals = staffVoices.length
+    ? staffVoices.map((v) => ({ voice: v.voice, beats: numberOf(v.total) * unit }))
+    : [{ voice: 1, beats: 0 }];
+  const restTitle = valueWords(v).replace(/^./, (c) => c.toUpperCase()) + ' rest';
   const saveName = () => {
     const text = name.trim();
     if (text && text !== partName)
@@ -628,7 +660,7 @@ export function NotesPass(p: NotesPassProps) {
       tabIndex={0}
       className={'rv t-' + (p.dark ? 'dark' : 'light')}
       aria-label="Score surface"
-      onClickCapture={(e) => {
+      onPointerDownCapture={(e) => {
         if (state.message && !(e.target as Element).closest('.rv-notice')) notice('');
       }}
       onKeyDown={keyDown}
@@ -730,6 +762,8 @@ export function NotesPass(p: NotesPassProps) {
                   <Scan
                     key={location + String(tool)}
                     url={p.pageImage(page)}
+                    systemTop={Math.min(...systemCells.map((c) => c.box[1]))}
+                    systemBottom={Math.max(...systemCells.map((c) => c.box[3]))}
                     cell={cell}
                     detail={detail}
                     events={voice?.events ?? []}
@@ -746,7 +780,11 @@ export function NotesPass(p: NotesPassProps) {
                     reasonMarks={reason?.marks}
                     cls={cls}
                     select={pick}
-                    hover={setPlace}
+                    hover={(where) => {
+                      setInputPane('scan');
+                      setPlace(where);
+                    }}
+                    followGhost={inputPane === 'reading' || inputPane === 'keyboard'}
                     insert={insert}
                     selectMark={(id) => {
                       setMark(id);
@@ -754,85 +792,78 @@ export function NotesPass(p: NotesPassProps) {
                     }}
                     commit={send}
                   />
-                  {!clean && (
-                    <>
-                      <div className="rv-reading-head rv-spread">
-                        <strong>Reading</strong>
-                        {view.bar.changed && (
-                          <div className="rv-segment">
-                            {['Current', 'Original'].map((l, i) => (
-                              <button
-                                key={l}
-                                aria-pressed={!!original === !!i}
-                                onClick={() => {
-                                  stopTools();
-                                  stop();
-                                  state.run(async (v) =>
-                                    showOriginal(
-                                      i
-                                        ? { current: v.bar, reading: await p.client.bar(v.cell.part, v.cell.bar, 0, 1) }
-                                        : null,
-                                    ),
-                                  );
-                                }}
-                              >
-                                {l}
-                              </button>
-                            ))}
-                          </div>
-                        )}
-                        <span className="rv-flex" />
-                        <div className="rv-group rv-menu-anchor">
-                          {button(
-                            playing ? '■  Stop' : '▷  Play bar',
-                            'P',
-                            () => void play('bar'),
-                            undefined,
-                            !!original,
-                          )}
-                          <button disabled={!!original} aria-label="Playback options" onClick={() => scoreMenu('play')}>
-                            ⌄
+                  <div className="rv-reading-head rv-spread">
+                    <strong>Reading</strong>
+                    {view.bar.changed && (
+                      <div className="rv-segment">
+                        {['Current', 'Original'].map((l, i) => (
+                          <button
+                            key={l}
+                            aria-pressed={!!original === !!i}
+                            onClick={() => {
+                              stopTools();
+                              stop();
+                              state.run(async (v) =>
+                                showOriginal(
+                                  i
+                                    ? { current: v.bar, reading: await p.client.bar(v.cell.part, v.cell.bar, 0, 1) }
+                                    : null,
+                                ),
+                              );
+                            }}
+                          >
+                            {l}
                           </button>
-                          {pop === 'play' && (
-                            <div className="rv-pop right">
-                              {button('This bar', 'P', () => void play('bar'))}
-                              {button('With the bar before', 'L', () => void play('previous'))}
-                              {button('All parts', '⇧P', () => void play('all'))}
-                              <small>{tempo || 'Written pitch'}</small>
-                            </div>
-                          )}
-                        </div>
+                        ))}
                       </div>
-                      {!detail ? (
-                        <p>
-                          The app cannot match this system to its reading.{' '}
-                          <button onClick={() => setTool('lines')}>Move bar lines</button>
-                        </p>
-                      ) : (
-                        <Reading
-                          bar={bar}
-                          clef={inForce.clef}
-                          fifths={inForce.key.fifths}
-                          cell={cell}
-                          selected={selected}
-                          sounding={sounding}
-                          voice={voice}
-                          kind={adding ? tool : null}
-                          place={place}
-                          value={v}
-                          hover={setPlace}
-                          insert={insert}
-                          select={pick}
-                          onSign={openRange}
-                          preview={
-                            shownValue && event && voice
-                              ? { key: event.key, value: shownValue, onsets: reflow(voice.events, event, shownValue) }
-                              : undefined
-                          }
-                          clean={clean}
-                        />
+                    )}
+                    <span className="rv-flex" />
+                    <div className="rv-group rv-menu-anchor">
+                      {button(playing ? '■  Stop' : '▷  Play bar', 'P', () => void play('bar'), undefined, !!original)}
+                      <button disabled={!!original} aria-label="Playback options" onClick={() => scoreMenu('play')}>
+                        ⌄
+                      </button>
+                      {pop === 'play' && (
+                        <div className="rv-pop right">
+                          {button('This bar', 'P', () => void play('bar'))}
+                          {button('With the bar before', 'L', () => void play('previous'))}
+                          {button('All parts', '⇧P', () => void play('all'))}
+                          <small>{tempo || 'Written pitch'}</small>
+                        </div>
                       )}
-                    </>
+                    </div>
+                  </div>
+                  {!detail ? (
+                    <p className="rv-mismatch">
+                      The app cannot match this system to its reading.{' '}
+                      <button onClick={() => setTool('lines')}>Move bar lines</button>
+                    </p>
+                  ) : (
+                    <Reading
+                      bar={bar}
+                      clef={inForce.clef}
+                      fifths={inForce.key.fifths}
+                      cell={cell}
+                      selected={selected}
+                      sounding={sounding}
+                      voice={voice}
+                      kind={adding ? tool : null}
+                      place={place}
+                      value={v}
+                      hover={(where) => {
+                        setInputPane('reading');
+                        setPlace(where);
+                      }}
+                      followGhost={inputPane === 'scan' || inputPane === 'keyboard'}
+                      insert={insert}
+                      select={pick}
+                      onSign={openRange}
+                      preview={
+                        shownValue && event && voice
+                          ? { key: event.key, value: shownValue, onsets: reflow(voice.events, event, shownValue) }
+                          : undefined
+                      }
+                    />
                   )}
                 </div>
               </div>
@@ -842,19 +873,16 @@ export function NotesPass(p: NotesPassProps) {
             <button disabled={!!original} aria-pressed={tool === 'marks' || tool === 'draw'} onClick={openMarks}>
               Show marks
             </button>
-            {detail?.edges && (
-              <button
-                disabled={!!original}
-                aria-pressed={tool === 'lines'}
-                onClick={() => setTool(tool === 'lines' ? null : 'lines')}
-              >
-                Move bar lines
-              </button>
-            )}
+            <button
+              disabled={!!original}
+              aria-pressed={tool === 'lines'}
+              onClick={() => setTool(tool === 'lines' ? null : 'lines')}
+            >
+              Move bar lines
+            </button>
             <button disabled={!!original} onClick={() => openRange('clef')}>
               Clef, key, time…
             </button>
-            <span>{tempo}</span>
           </div>
           {state.message && (
             <div className="rv-notice" role="status">
@@ -885,38 +913,46 @@ export function NotesPass(p: NotesPassProps) {
             <div className="rv-spread">
               <div className="rv-menu-anchor">
                 <button className="rv-part" aria-expanded={pop === 'parts'} onClick={() => scoreMenu('parts')}>
-                  {partName} ﹀
+                  {partName}{' '}
+                  <svg width="10" height="8" viewBox="0 0 10 8" aria-hidden="true">
+                    <path d="m1 2.5 4 3.5 4-3.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
+                  </svg>
                 </button>
                 {pop === 'parts' && (
                   <div className="rv-pop rv-parts">
                     {doc.parts.map((a, i) => (
-                      <div className="rv-spread" key={a.id}>
-                        <button
-                          aria-current={a.id === part.id ? 'true' : undefined}
-                          onClick={() => {
-                            const cells = ordered(doc, a.id, 'part'),
-                              dest =
-                                cells.find((c) => c.bar <= cell.bar && c.bar + c.bars > cell.bar) ??
-                                cells.find((c) => c.bar >= cell.bar) ??
-                                cells.at(-1);
-                            if (dest) changeCell(dest);
-                          }}
-                        >
-                          {a.name || 'Part ' + (i + 1)}
-                        </button>
-                        {a.id === part.id && (
+                      <Fragment key={a.id}>
+                        {doc.parts.length > 6 && partFamily(a.name) !== partFamily(doc.parts[i - 1]?.name) && (
+                          <small className="rv-family">{partFamily(a.name)}</small>
+                        )}
+                        <div className="rv-spread">
                           <button
-                            aria-label="Rename part"
+                            aria-current={a.id === part.id ? 'true' : undefined}
                             onClick={() => {
-                              setName(partName);
-                              rename(true);
-                              menu(null);
+                              const cells = ordered(doc, a.id, 'part'),
+                                dest =
+                                  cells.find((c) => c.bar <= cell.bar && c.bar + c.bars > cell.bar) ??
+                                  cells.find((c) => c.bar >= cell.bar) ??
+                                  cells.at(-1);
+                              if (dest) changeCell(dest);
                             }}
                           >
-                            ✎
+                            {a.name || 'Part ' + (i + 1)}
                           </button>
-                        )}
-                      </div>
+                          {a.id === part.id && (
+                            <button
+                              aria-label="Rename part"
+                              onClick={() => {
+                                setName(partName);
+                                rename(true);
+                                menu(null);
+                              }}
+                            >
+                              ✎
+                            </button>
+                          )}
+                        </div>
+                      </Fragment>
                     ))}
                   </div>
                 )}
@@ -1000,51 +1036,50 @@ export function NotesPass(p: NotesPassProps) {
                 )}
               </div>
               <div className={cell.checked ? 'rv-muted' : ''}>
-                {!reasons.length && bar.expected && bar.expected === bar.total && <p>The rhythm fits the bar.</p>}
-                {(expanded ? reasons : reasons.slice(0, 3)).map((r, i) => (
+                {(expanded ? reasons : reasons.slice(0, limit)).map((r, i) => (
                   <button
                     className="rv-reason"
                     key={i}
                     aria-pressed={reasonIndex === i}
                     onClick={() => selectReason(i)}
                   >
-                    {reasonText(r)}
+                    {r.text}
                   </button>
                 ))}
-                {reasons.length > 3 && (
+                {reasons.length > limit && (
                   <button className="rv-quiet" onClick={() => expand(!expanded)}>
-                    {expanded ? 'Show fewer' : reasons.length - 3 + ' more'}
+                    {expanded ? 'Show fewer' : reasons.length - limit + ' more'}
                   </button>
                 )}
               </div>
-              {bar.time &&
-                staffVoices.map((voice) => (
-                  <div key={voice.voice} className="rv-beat-row">
-                    {staffVoices.length > 1 && (
-                      <small>
-                        Voice {voice.voice} · {Number((numberOf(voice.total) * bar.time!.beat_type).toFixed(2))} of{' '}
-                        {bar.time!.beats} beats
-                      </small>
-                    )}
-                    <div
-                      className={
-                        'rv-beats' + (numberOf(voice.total) * bar.time!.beat_type > bar.time!.beats ? ' overfull' : '')
-                      }
-                    >
-                      {Array.from({ length: Math.min(32, bar.time!.beats) }, (_, i) => (
-                        <i key={i}>
-                          <b
-                            style={{
-                              width:
-                                Math.min(1, Math.max(0, numberOf(voice.total) * bar.time!.beat_type - i)) * 100 + '%',
-                            }}
-                          />
-                        </i>
-                      ))}
+              {totals.map(({ voice, beats }) => (
+                <div key={voice} className="rv-beat-row">
+                  {expected !== null && (
+                    <div className="rv-beats">
+                      {Array.from({ length: Math.min(64, Math.ceil(expected)) }, (_, i) => {
+                        const span = Math.min(1, expected - i);
+                        return (
+                          <i key={i} style={{ flexGrow: span }}>
+                            <b
+                              style={{
+                                width: Math.min(1, Math.max(0, (beats - i) / span)) * 100 + '%',
+                              }}
+                            />
+                          </i>
+                        );
+                      })}
+                      {beats > expected && <i className="rv-excess" style={{ flexGrow: beats - expected }} />}
                     </div>
-                  </div>
-                ))}
-              <small>{!all.length && bar.expected ? beatWords.replace(/^.*? of /, '0 of ') : beatWords}</small>
+                  )}
+                  <small>
+                    {totals.length > 1 && 'Voice ' + voice + ' · '}
+                    {Number(beats.toFixed(2))}
+                    {expected === null
+                      ? ' quarter beats. The app found no time signature.'
+                      : ' of ' + Number(expected.toFixed(2)) + ' beats'}
+                  </small>
+                </div>
+              ))}
               {bar.unresolved.map((u, i) => (
                 <p key={i}>{u.text}</p>
               ))}
@@ -1117,17 +1152,19 @@ export function NotesPass(p: NotesPassProps) {
                         )}
                       </div>
                     )}
-                    <label>
-                      This is a
-                      <select aria-label="Musical sign" value={cls} onChange={(e) => setCls(e.target.value)}>
-                        {doc.classes.map((c) => (
-                          <option key={c.cls} value={c.cls}>
-                            {c.name}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <div className="rv-row">
+                    {(chosen || tool === 'draw') && (
+                      <label>
+                        This is a
+                        <select aria-label="Musical sign" value={cls} onChange={(e) => setCls(e.target.value)}>
+                          {doc.classes.map((c) => (
+                            <option key={c.cls} value={c.cls}>
+                              {c.name}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
+                    <div className="rv-row rv-mark-actions">
                       {chosen && tool === 'marks' && (
                         <>
                           <button
@@ -1198,17 +1235,15 @@ export function NotesPass(p: NotesPassProps) {
                     </div>
                     <h3>
                       {adding
-                        ? (tool === 'rest'
-                            ? 'Rest'
-                            : place
-                              ? pitchHere(inForce.clef, inForce.key.fifths, place.position)
-                              : 'Note') +
-                          ' · ' +
-                          valueWords(v)
+                        ? tool === 'rest'
+                          ? restTitle
+                          : (place ? pitchHere(inForce.clef, inForce.key.fifths, place.position) : 'Note') +
+                            ' · ' +
+                            valueWords(v)
                         : event
                           ? note
                             ? pitch(note) + ' · ' + valueWords(v)
-                            : valueWords(v) + ' rest'
+                            : restTitle
                           : 'Add a note or rest'}
                     </h3>
                     {event && event.notes.length > 1 && !adding && (
@@ -1277,6 +1312,7 @@ export function NotesPass(p: NotesPassProps) {
                       <div className="rv-row">
                         {(['flat', 'natural', 'sharp'] as const).map((a, i) => (
                           <button
+                            className="rv-accidental"
                             key={a}
                             aria-label={a}
                             title={a}
@@ -1349,11 +1385,21 @@ export function NotesPass(p: NotesPassProps) {
                 )}
                 {!adding && event && (
                   <div className="rv-menu-anchor">
-                    <button className="rv-quiet" aria-label="More note tools" onClick={() => scoreMenu('more')}>
+                    <button
+                      className="rv-quiet"
+                      aria-label="More note tools"
+                      onClick={(e) => {
+                        const foot = e.currentTarget.closest('.rv-inspector')!.querySelector('.rv-check-area')!;
+                        setMoreAbove(
+                          foot.getBoundingClientRect().top - e.currentTarget.getBoundingClientRect().bottom < 120,
+                        );
+                        scoreMenu('more');
+                      }}
+                    >
                       More…
                     </button>
                     {pop === 'more' && (
-                      <div className="rv-pop">
+                      <div className={'rv-pop' + (moreAbove ? ' above' : '')}>
                         <button
                           disabled={!note}
                           onClick={() => {
@@ -1447,7 +1493,7 @@ export function NotesPass(p: NotesPassProps) {
               ['Previous / next note', 'J  K'],
               ['Pitch down / up', '↓  ↑'],
               ['Octave down / up', '⇧↓  ⇧↑'],
-              ['Whole to thirty-second', '0–5'],
+              ['Value: whole to thirty-second', '0–5'],
               ['Dot', '.'],
               ['Staccato / tie', 'S  T'],
               ['Add note / rest', 'N  R'],
@@ -1473,7 +1519,8 @@ export function NotesPass(p: NotesPassProps) {
       )}
       {range && (
         <RangeSheet
-          initial={range}
+          initial={range.kind}
+          carriedKey={range.carriedKey}
           cell={cell}
           bar={view.bar}
           doc={doc}
