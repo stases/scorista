@@ -1,0 +1,4 @@
+packaging/smoke/mac.sh: line 40: 66273 Terminated: 15          ( sleep "$seconds"; kill -9 "$pid" ) > /dev/null 2>&1
+open exit 0
+app processes: 66292
+engine processes of this copy: 66306
