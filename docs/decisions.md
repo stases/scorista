@@ -111,3 +111,7 @@ Open, 2026-12-07: the branch `night/orch-parts` (parts across pages of an orches
 The owner decided: the project stays private for now. The text-recognition model for printed instrument names (Latin PP-OCRv5 as the third-party ONNX conversion, Apache 2.0) is bundled as it is; the branch with the parts across pages is merged. If the app is published later, the licence notes of that day apply: PyMuPDF and the Ultralytics-trained models are AGPL, so a permissive release needs replacements.
 
 The owner decided (2026-12-07): the first user of the correcting editor is a player who wants the right notes. Notes, rhythm and playback come first; edition-quality signs (every articulation, slur and text) and training-data export are later steps. Design: `docs/app/editor-v2/README.md` on branch `night/editor-v2`.
+
+## 2026-12-07, generality
+
+The owner does not want rules fitted to single examples; the Shostakovich excerpt he supplied is a check only and is never tuned on. He will supply public-domain scans for a real test across kinds; the orchestrating session gives him the links. Parked by him, to be raised again later: the small step "laws of notation and abstaining" (refuse an invalid time signature; keep the page order and ask when the mapping of staves to instruments is uncertain). The joined study is `docs/general/README.md` on branch `night/general`.
