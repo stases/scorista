@@ -9,7 +9,7 @@ from xml.etree import ElementTree as ET
 import pytest
 
 from scorista.export import musicxml
-from scorista.export.excerpt import digest, duration_words, excerpt, play
+from scorista.export.excerpt import digest, duration_words, excerpt, next_change, play
 from scorista.stitch import build_score
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -164,3 +164,33 @@ def test_octave_line_continues_at_excerpt_start():
     m = ET.fromstring(xml).find("part/measure")
     assert [line.get("type") for line in m.iter("octave-shift")] == ["down", "stop"]
     assert m.findtext("note/pitch/octave") == "5"
+
+
+def test_next_change_follows_the_ink_on_each_piano_staff_across_pages():
+    from test_parts import ALTO, BASS
+
+    def row(prefix, signs):
+        return {
+            "cells": [
+                dict(events=[note(prefix + str(i), 0, 1, 0)], signs=value)
+                for i, value in enumerate(signs)
+            ]
+        }
+
+    def piano(k, upper, lower):
+        return page([[row("u", upper), row("l", lower)]], k=k, groups={0: [("brace", [0, 1])]})
+
+    pages = [
+        piano(0, [[TREBLE], [], [key(-1)]], [[BASS], [ALTO], []]),
+        piano(1, [[TREBLE], [time(3, 4)], []], [[BASS], [], [key(0)]]),
+    ]
+    # An edit introduces an earlier time and hides the later printed time in the export.
+    edit = dict(
+        page=0, cell="p0c0.0.1", kind="time", value=dict(beats=2, beat_type=4), through="end"
+    )
+    for score in [build_score(pages), build_score(pages, overrides={"changes": [edit]})]:
+        assert len(score["parts"]) == 1
+        assert next_change(score, "P1", 0, 1) == dict(clef=3, key=2, time=4)
+        assert next_change(score, "P1", 0, 2) == dict(clef=1, key=5, time=None)
+        assert next_change(score, "P1", 2, 1) == dict(clef=3, key=None, time=4)
+        assert next_change(score, "P1", 5, 2) == dict(clef=None, key=None, time=None)

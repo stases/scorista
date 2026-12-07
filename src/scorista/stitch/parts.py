@@ -29,8 +29,9 @@ alone pass 409 pairs of different systems; docs/stitch-parts.md has the rest.
 
 from __future__ import annotations
 
+from collections import Counter
 from functools import lru_cache
-from itertools import pairwise
+from itertools import groupby, pairwise
 
 from ..formats import geometry as geo
 
@@ -188,6 +189,90 @@ def join_split(systems: list, gap_limit, onset_x, allowed, resting) -> list:
                 continue
         out.append((s, [s["id"]]))
     return out
+
+
+# form_systems stores the same break flag on both resulting systems. Older saved
+# layouts have the original wording. General doubts about grouping prove no change.
+_LAYOUT_BREAKS = {
+    "A divider suggests these staves belong to separate systems.",
+    "Check the system break. These staves have barlines that do not line up.",
+    "Check the system break. The left line stops here and the gap widens.",
+    "the layout model joined two systems; a system divider stands between them",
+    "the layout model joined staves that no line joins and whose barlines do not align; split",
+    "the left line stops between these staves and the gap is wider than inside the system; "
+    "the layout model joined two systems; split",
+}
+_LAYOUT_JOINS = {
+    "Check the system grouping. A line or bracket joins these staves.",
+    "the layout model split a system that a line or bracket joins",
+}
+
+
+def _layout_changes(layouts, number):
+    """Report the layout reader's recorded decisions using its surviving system IDs."""
+    changes = {}
+    breaks = []
+    for i, system in enumerate(layouts, 1):
+        flags = system.get("flags", ())
+        if _LAYOUT_JOINS.intersection(flags):
+            sid = system["id"]
+            changes[sid] = dict(
+                kind="joined",
+                layout_systems=[sid],
+                text=f"On page {number}, the app joined separate system boxes "
+                f"at the line or bracket in system {i}.",
+            )
+        breaks.append(Counter(f for f in flags if f in _LAYOUT_BREAKS))
+    start = 0
+    for i in range(len(layouts)):
+        common = breaks[i] & breaks[i + 1] if i + 1 < len(layouts) else {}
+        if common:
+            breaks[i + 1].subtract(common)
+            continue
+        if start < i:
+            ids = [s["id"] for s in layouts[start : i + 1]]
+            change = dict(
+                kind="split",
+                layout_systems=ids,
+                text=f"On page {number}, the page reader split one system into "
+                f"systems {start + 1} to {i + 1}.",
+            )
+            changes.update(dict.fromkeys(ids, change))
+        start = i + 1
+    return changes
+
+
+def system_changes(systems):
+    """Compare final staff membership to the saved layout, after all joins and splits."""
+    changes = {}
+    for page, entries in groupby(systems, key=lambda ps: ps[0]):
+        layouts = page.layout["systems"]
+        number = page.k + 1
+        layout_changes = _layout_changes(layouts, number)
+        positions = {s["id"]: i for i, s in enumerate(layouts, 1)}
+        origins = {
+            s["id"]: list(dict.fromkeys(page.idx.staff_system[st["id"]] for st in s["staves"]))
+            for _, s in entries
+        }
+        counts = Counter(sid for ids in origins.values() for sid in ids)
+        for sid, ids in origins.items():
+            divided = [src for src in ids if counts[src] > 1]
+            if divided:
+                src = divided[0]
+                text = (
+                    f"On page {number}, the app reads system {positions[src]} "
+                    f"as {counts[src]} systems."
+                )
+                change = dict(kind="split", layout_systems=ids, text=text)
+            elif len(ids) > 1:
+                first, last = positions[ids[0]], positions[ids[-1]]
+                text = f"On page {number}, the app reads systems {first} to {last} as one."
+                change = dict(kind="joined", layout_systems=ids, text=text)
+            else:
+                change = layout_changes.get(ids[0]) if ids else None
+            if change:
+                changes[page.k, sid] = change
+    return changes
 
 
 def braced_pairs(system: dict, clefs: list, name_boxes: set) -> list[int]:
