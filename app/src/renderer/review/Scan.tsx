@@ -16,6 +16,7 @@ import {
   type Value,
 } from './music';
 import { ValueSign } from './Values';
+import { scanInk } from './scanInk';
 export type Tool = 'note' | 'rest' | 'marks' | 'draw' | 'lines' | null;
 
 function rect([x, y, r, b]: Box) {
@@ -109,6 +110,7 @@ export function Ghost({
   rest,
   showChip,
   right,
+  hasInk,
 }: {
   place: Place;
   lines: Polyline[];
@@ -119,6 +121,7 @@ export function Ghost({
   rest: boolean;
   showChip: boolean;
   right: number;
+  hasInk?: (box: Box) => boolean;
 }) {
   const { x, position } = place,
     y = (p: number) => positionY({ lines }, x, p),
@@ -149,11 +152,22 @@ export function Ghost({
   const w = (2.7 + pitchName.length * 0.5 + suffix.length * 0.46) * chip;
   // At ledger pitches keep the chip beside the ladder and inside the 21-space reading.
   const side = x + s + 32 * unit;
-  const left = Math.max(lines[0][0][0], Math.min(right - w, Math.abs(position) > 4
+  const above = Math.abs(position) <= 4;
+  const left = Math.max(lines[0][0][0], Math.min(right - w, !above
     ? (side + w <= right ? side : x - w - s) : x - w / 2));
   const top = Math.abs(position) > 4
     ? y(position) - (position < 0 ? 1.4 : 0.2) * chip
     : y(position) - Math.max(2.5 * s, 1.9 * chip);
+  const chipRef = useRef<HTMLDivElement>(null);
+  const [beside, setBeside] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    const el = chipRef.current;
+    if (!el || !above || !hasInk) return setBeside(null);
+    const width = el.offsetWidth * unit;
+    const overlaps = hasInk([left, top, left + width, top + el.offsetHeight * unit]);
+    const gap = 14 * unit;
+    setBeside(overlaps ? (x + gap + width <= right ? x + gap : Math.max(lines[0][0][0], x - gap - width)) : null);
+  }, [hasInk, above, left, top, unit, x, right, lines, label, value.dots, showChip]);
   const stemDown = position > 0;
   const stemX = x + (stemDown ? -1 : 1) * s * 0.58;
   const stemEnd = y(position) + (stemDown ? 1 : -1) * s * 2.35;
@@ -196,8 +210,8 @@ export function Ghost({
         </>
       )}
       {showChip && (
-        <foreignObject x={left} y={top} width={w + chip * 2} height={chip * 1.8}>
-          <div style={{ transform: `scale(${unit})`, transformOrigin: 'top left' }} className="rv-ghost-chip">
+        <foreignObject x={beside ?? left} y={beside === null ? top : y(position) - 12 * unit} width={w + chip * 2} height={chip * 1.8}>
+          <div ref={chipRef} style={{ transform: `scale(${unit})`, transformOrigin: 'top left' }} className="rv-ghost-chip">
             {pitchName}
             <ValueSign value={value} rest={rest} />
             {suffix && <span>{suffix}</span>}
@@ -254,6 +268,17 @@ export function Scan(p: Props) {
   ];
   // Leave room for a printed direction above high ledger notes on the first staff.
   const inkTop = y <= p.systemTop + s && clipBox[1] < y - 5 * s ? clipBox[1] - 2.5 * s : clipBox[1];
+  const [hasInk, setHasInk] = useState<(box: Box) => boolean>();
+  const inkBottom = clipBox[3];
+  useEffect(() => {
+    if (!adding) return;
+    let active = true;
+    scanInk(p.url, [x, inkTop, r, inkBottom]).then(
+      (check) => { if (active) setHasInk(() => check); },
+      () => { if (active) setHasInk(undefined); },
+    );
+    return () => { active = false; };
+  }, [adding, p.url, x, inkTop, r, inkBottom]);
   const pane = useRef<HTMLDivElement>(null);
   const scroll = useRef<HTMLDivElement>(null);
   const horizontal = useRef<HTMLDivElement>(null);
@@ -268,36 +293,66 @@ export function Scan(p: Props) {
   }, []);
   const middle = (y + b) / 2;
   const contentHeight = 2 * Math.max(middle - inkTop, clipBox[3] - middle);
-  const scale = Math.min(size.width / w, size.height / contentHeight) * Math.max(1, p.zoom);
+  const [padding, pad] = useState({ above: 0, below: 0 });
+  const fitScale = Math.min(size.width / w, size.height / contentHeight);
+  // Reduce Fit only if the ghost and the opposite staff line cannot fit together.
+  const headMargin = Math.max(10, 0.7 * s * fitScale + 2);
+  const ghostY = adding && p.place ? positionY({ lines }, p.place.x, p.place.position) : middle;
+  const span = Math.max(b, ghostY) - Math.min(y, ghostY);
+  const scale = (adding && p.zoom <= 1
+    ? Math.min(fitScale, Math.max(1, size.height - headMargin - 3) / span)
+    : fitScale) * Math.max(1, p.zoom);
   useLayoutEffect(() => {
     // At Fit, the reading and scan share their left and right margins.
     if (p.zoom === 1) pane.current?.parentElement?.style.setProperty(
-      '--bar-inset', Math.min(size.width * 0.15, (size.width - (r - x) * scale) / 2) + 'px',
+      '--bar-inset', Math.min(size.width * 0.15, (size.width - (r - x) * fitScale) / 2) + 'px',
     );
-  }, [p.zoom, size.width, r, x, scale]);
+  }, [p.zoom, size.width, r, x, fitScale]);
   const baseHeight = size.height / scale;
   const baseTop = middle - baseHeight / 2;
-  const [padding, pad] = useState({ above: 0, below: 0 });
-  const lastAbove = useRef(0);
+  const scrollAnchor = useRef<{ pageY: number; screenY: number } | null>(null);
   useLayoutEffect(() => {
-    // When paper is added above, keep the same printed point beneath the pointer.
-    if (scroll.current) scroll.current.scrollTop += (padding.above - lastAbove.current) * s * scale;
-    lastAbove.current = padding.above;
-  }, [padding.above, s, scale]);
+    // Growing the paper can change its scale and introduce a scrollbar.
+    const anchor = scrollAnchor.current, el = scroll.current;
+    const matrix = el?.querySelector('svg')?.getScreenCTM();
+    if (anchor && el && matrix) el.scrollTop += anchor.pageY * matrix.d + matrix.f - anchor.screenY;
+    scrollAnchor.current = null;
+  }, [padding]);
   const top = baseTop - padding.above * s;
   const height = baseHeight + (padding.above + padding.below) * s;
-  // Mirror a pitch chosen on the other staff or with the arrow keys inside this pane.
-  useLayoutEffect(() => {
-    if (!adding || !p.place || !p.followGhost || !scroll.current) return;
-    const py = positionY({ lines }, p.place.x, p.place.position);
-    if (py < top + 2 * s && top > y - 12 * s) pad({ ...padding, above: padding.above + 4 });
-    else if (py > top + height - 2 * s && top + height < b + 12 * s) pad({ ...padding, below: padding.below + 4 });
-    else {
-      const cy = (py - top) * scale,
-        el = scroll.current;
-      if (cy < el.scrollTop + 26) el.scrollTop = cy - 34;
-      if (cy > el.scrollTop + el.clientHeight - 26) el.scrollTop = cy - el.clientHeight + 34;
+  // Limit both wheel travel and automatic scrolling to the paper the ladder needs.
+  const growAt = (px: number, py: number) => {
+    const margin = headMargin / scale;
+    const staffMargin = 2 / scale;
+    let next;
+    if (py < top + 2 * s) {
+      let limit = positionY({ lines }, px, 20) - margin;
+      if (p.zoom <= 1) limit = Math.max(limit, b + staffMargin - baseHeight);
+      const above = Math.min(padding.above + 4, (baseTop - limit) / s);
+      if (above > padding.above) next = { ...padding, above };
+    } else if (py > top + height - 2 * s) {
+      let limit = positionY({ lines }, px, -20) + margin;
+      if (p.zoom <= 1) limit = Math.min(limit, y - staffMargin + baseHeight);
+      const below = Math.min(padding.below + 4, (limit - baseTop - baseHeight) / s);
+      if (below > padding.below) next = { ...padding, below };
     }
+    if (!next) return false;
+    const matrix = scroll.current?.querySelector('svg')?.getScreenCTM();
+    if (matrix) scrollAnchor.current = { pageY: py, screenY: py * matrix.d + matrix.f };
+    pad(next);
+    return true;
+  };
+  // Follow the reading or keys. At the pitch stops the scan can also reveal
+  // the whole head without changing which pitch is under the pointer.
+  useLayoutEffect(() => {
+    const el = scroll.current;
+    if (!adding || !p.place || !el || (!p.followGhost && Math.abs(p.place.position) < 20)) return;
+    if (growAt(p.place.x, ghostY)) return;
+    const matrix = el.querySelector('svg')?.getScreenCTM();
+    if (!matrix) return;
+    const cy = ghostY * matrix.d + matrix.f - el.getBoundingClientRect().top;
+    if (cy < headMargin) el.scrollTop += cy - headMargin;
+    else if (cy > el.clientHeight - headMargin) el.scrollTop += cy + headMargin - el.clientHeight;
   }, [adding, p.place, p.followGhost, top, height, scale]);
   const dragStart = useRef<{ pointer: number; a: Point; mark?: (typeof ink)[number] } | null>(null);
   const [dragPoint, setDragPoint] = useState<Point | null>(null);
@@ -408,11 +463,9 @@ export function Scan(p: Props) {
           onPointerMove={(e) => {
             if (drag && drag.pointer === e.pointerId) setDragPoint(point(e));
             else if (adding && !p.clean) {
-              const [, py] = point(e);
+              const [px, py] = point(e);
               p.hover(update(e));
-              if (py < top + 2 * s && top > y - 12 * s) pad({ ...padding, above: padding.above + 4 });
-              else if (py > top + height - 2 * s && top + height < b + 12 * s)
-                pad({ ...padding, below: padding.below + 4 });
+              growAt(px, py);
             }
           }}
         >
@@ -499,6 +552,7 @@ export function Scan(p: Props) {
                   value={p.value}
                   rest={p.tool === 'rest'}
                   showChip={p.showChip}
+                  hasInk={hasInk}
                   right={left + w}
                 />
               )}
