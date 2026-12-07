@@ -126,6 +126,8 @@ export interface BarView {
   voices: VoiceView[];
   reasons: Reason[];
   review: ReviewState;
+  /** This bar differs from the app's original reading (the window then offers Current / Original). */
+  changed: boolean;
   /** Corrections that no longer find their note (a mark they were keyed on was deleted). */
   unresolved: { transaction: string; op: number; text: string }[];
 }
@@ -145,7 +147,11 @@ export type Op =
   | { op: 'event.articulation'; page: string; target: EventKey; value: { name: string; on: boolean } }
   | { op: 'event.rest'; page: string; target: EventKey }
   | { op: 'event.insert'; page: string; value: { id: string; cell: string; voice: number; before: EventKey | null; kind: 'note' | 'rest';
-      type: NoteType; dots: number; notes: { id: string; position: number; accidental: Accidental | null }[] } }
+      type: NoteType; dots: number; notes: { id: string; position: number; accidental: Accidental | null }[];
+      /** A rest that fills the whole bar (whole-bar rest), whatever the time signature: `type` is then ignored. */
+      whole_bar?: boolean } }
+  /** Releases every correction of the user in this cell (notes and events); later corrections apply as usual. */
+  | { op: 'cell.restore'; page: string; target: string }
   | { op: 'event.delete'; page: string; target: EventKey }
   | { op: 'mark.add'; page: string; value: { id: string; staff: string; cls: string; box: [number, number, number, number] } }
   | { op: 'mark.class'; page: string; target: string; value: string }
@@ -224,7 +230,8 @@ export interface ExportSummary {
 /** What the notes pass and the structure step ask of the engine, for one document. */
 export interface EditorClient {
   document(): Promise<DocumentModel>;
-  bar(part: string, bar: number, context: 0 | 1): Promise<BarView>;
+  /** `original` 1: the bar as the app read it, before any correction of the user (read-only). */
+  bar(part: string, bar: number, context: 0 | 1, original?: 0 | 1): Promise<BarView>;
   play(part: string | 'all', first: number, last: number): Promise<PlayView>;
   command(request: CommandRequest): Promise<CommandResult>;
   undo(baseRevision: number): Promise<StepResult>;
@@ -250,7 +257,7 @@ export class EditorError extends Error {
 /** Routes of the editor that the main process passes to the engine; every other route is refused. */
 export const EDITOR_ROUTES: readonly { method: 'GET' | 'POST' | 'PUT'; path: RegExp }[] = [
   { method: 'GET', path: /^\/editor\/(document|structure|export-summary)$/ },
-  { method: 'GET', path: /^\/editor\/bar\?part=[\w-]+&bar=\d+&context=[01]$/ },
+  { method: 'GET', path: /^\/editor\/bar\?part=[\w-]+&bar=\d+&context=[01](&original=[01])?$/ },
   { method: 'GET', path: /^\/editor\/play\?part=[\w-]+&first=\d+&last=\d+$/ },
   { method: 'POST', path: /^\/editor\/(commands|undo|redo|structure\/match)$/ },
   { method: 'PUT', path: /^\/editor\/(settings|cursor)$/ },
