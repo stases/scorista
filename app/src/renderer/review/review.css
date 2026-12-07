@@ -1,4 +1,6 @@
 .rv {
+  --accent: var(--ink);
+  accent-color: var(--ink);
   --doubt: #885600;
   --checked: #176447;
   --user: #883475;
@@ -91,18 +93,23 @@
 .rv button:focus-visible,
 .rv select:focus-visible,
 .rv input:focus-visible {
-  outline: 2px solid currentColor;
+  outline: 2px solid var(--ink);
   outline-offset: 2px;
 }
-.rv button[aria-pressed='true'],
+.rv .rv-values button[aria-pressed='true'],
 .rv .rv-primary {
   background: var(--ink);
   color: var(--bg);
   border-color: var(--ink);
 }
-.rv button[aria-pressed='true']:hover,
+.rv .rv-values button[aria-pressed='true']:hover,
 .rv .rv-primary:hover:enabled {
   background: color-mix(in srgb, var(--ink) 88%, var(--bg));
+}
+.rv button[aria-pressed='true'] {
+  background: var(--hover);
+  color: var(--ink);
+  border: 1.5px solid var(--ink);
 }
 .rv button[aria-pressed='true'] kbd,
 .rv-primary kbd {
@@ -179,15 +186,22 @@
   background: var(--desk);
   padding: 24px;
   min-width: 0;
-  overflow: auto;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
 }
 .rv-card {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
   background: var(--bg);
   border: 1px solid var(--line);
   border-radius: 8px;
   overflow: hidden;
 }
 .rv-card > header {
+  flex: none;
   height: 44px;
   padding: 0 16px;
 }
@@ -228,7 +242,10 @@
   margin-left: -1px;
 }
 .rv-pages {
+  flex: 1;
+  min-height: 0;
   display: grid;
+  grid-template-rows: minmax(0, 1fr);
   grid-template-columns: minmax(160px, 34%) minmax(0, 1fr);
 }
 .rv-context {
@@ -271,25 +288,25 @@
   stroke-width: 1.5px;
 }
 .rv-detail {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
   min-width: 0;
 }
 .rv-scan-window {
   background: var(--paper);
-  overflow-x: auto;
-  overflow-y: hidden;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
   position: relative;
 }
 .rv-scan {
   width: 100%;
-  height: clamp(195px, 28vh, 285px);
   display: block;
   touch-action: none;
 }
 .rv-scan.cross {
   cursor: crosshair;
-}
-.rv-scan-window.inserting .rv-scan {
-  height: clamp(336px, 41vh, 410px);
 }
 .rv-bracket,
 .rv-play-line,
@@ -340,17 +357,6 @@
   stroke-width: 2px;
   stroke-linejoin: round;
 }
-.rv-ghost rect {
-  fill: #fff;
-  stroke: #8d949e;
-  stroke-width: 1px;
-  vector-effect: non-scaling-stroke;
-}
-.rv-ghost text.rv-ghost-label {
-  fill: #352231;
-  stroke: none;
-  font-weight: 600;
-}
 .rv-ghost line.rv-caret {
   stroke: #37383a;
   opacity: 0.45;
@@ -363,17 +369,18 @@
   background: var(--paper);
   color: #17191c;
   padding: 0 16px 12px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.rv-reading-paper {
+  width: max-content;
+  min-width: 100%;
 }
 .rv-engraved {
   position: relative;
   display: grid;
   align-items: center;
-  min-height: 138px;
-  height: clamp(138px, 18vh, 182px);
-}
-.rv-engraved.inserting {
-  height: 290px;
-  cursor: crosshair;
+  min-height: 100%;
 }
 .rv-verovio {
   width: 100%;
@@ -384,9 +391,10 @@
 }
 .rv-verovio > svg {
   display: block;
-  width: 100%;
-  height: unset;
-  max-height: 160px;
+  width: 300px;
+  height: auto;
+  max-width: none;
+  flex: none;
 }
 .rv-verovio g[data-key],
 .rv-verovio .clef,
@@ -467,16 +475,22 @@
   display: flex;
   align-items: center;
   gap: 4px;
-  margin-top: 8px;
+  margin-top: 16px;
+  flex: none;
 }
 .rv-under button,
-.rv-under span,
 .rv-notice {
   font-size: 12px;
 }
-.rv-under span {
-  margin-left: auto;
-  color: var(--muted);
+.rv-desk > .rv-notice {
+  position: absolute;
+  right: 24px;
+  bottom: 20px;
+  max-width: 48%;
+  background: var(--desk);
+}
+.rv-desk {
+  position: relative;
 }
 .rv-notice {
   padding: 8px;
@@ -779,13 +793,13 @@
 }
 .rv-before-after .engraving svg {
   width: 100%;
-  max-height: 100px;
+  max-height: 142px;
 }
 .rv-sheet p {
   margin: 10px 0;
 }
 .rv-key-list {
-  width: min(348px, 70vw);
+  width: 100%;
 }
 .rv-key-list div {
   display: flex;
@@ -831,12 +845,7 @@
   .rv-card > header {
     height: 38px;
   }
-  .rv-scan {
-    height: 195px;
-  }
-  .rv-engraved {
-    height: 138px;
-  }
+
   .rv-status {
     margin-bottom: 12px;
     padding-bottom: 12px;
@@ -865,6 +874,10 @@
   padding-left: 84px;
 }
 .rv-line-tool {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
   position: relative;
   border-top: 1px solid var(--line);
 }
@@ -885,7 +898,8 @@
 .rv-line-tool > svg {
   display: block;
   width: 100%;
-  height: min(68vh, 660px);
+  flex: 1;
+  min-height: 0;
   background: var(--paper);
   touch-action: none;
   outline: none;
@@ -894,18 +908,21 @@
   mix-blend-mode: multiply;
   pointer-events: none;
 }
-.rv-line-tool polyline {
+.rv-line-tool [data-edge] {
   fill: none;
   stroke: #313943;
   stroke-width: 1px;
   vector-effect: non-scaling-stroke;
   cursor: ew-resize;
 }
-.rv-line-tool polyline.prior {
+.rv-line-tool [data-edge].prior,
+.rv-old-line {
+  stroke: #313943;
+  vector-effect: non-scaling-stroke;
   stroke-dasharray: 3 3;
 }
 .rv-line-tool .rv-grip {
-  fill: #883475;
+  fill: #313943;
   cursor: ew-resize;
 }
 .rv-line-tool text {
@@ -937,13 +954,8 @@
 .rv-scan .rv-ghost ellipse {
   stroke-width: 2px;
 }
-.rv .rv-engraved.inserting {
-  height: clamp(300px, 38vh, 372px);
-}
-.rv .rv-scan-window.inserting .rv-scan {
-  height: clamp(350px, 43vh, 428px);
-}
 .rv .rv-before-after .engraving {
+  box-shadow: none;
   border: 0;
   padding: 0;
 }
@@ -951,14 +963,11 @@
   color: inherit;
 }
 
-.rv-beats.overfull i:last-child b {
+.rv-beats i.rv-excess {
   background: var(--doubt);
 }
-.rv-line-tool polyline:hover {
+.rv-line-tool [data-edge]:hover {
   stroke-width: 3px;
-}
-.rv-line-tool .rv-grip {
-  fill: #313943;
 }
 .rv-line-tool .rv-grip.dragging {
   fill: #883475;
@@ -966,16 +975,41 @@
 .rv-line-tool .rv-edge.snapped {
   stroke-dasharray: none;
 }
+.rv-lens,
 .rv-line-label {
+  pointer-events: none;
+  position: absolute;
+}
+.rv-lens {
+  width: 180px;
+  height: 120px;
+  border: 1px solid var(--control);
+  border-radius: 8px;
+  box-shadow: 0 3px 12px #0004;
+  overflow: hidden;
+  background: var(--paper);
+}
+.rv-lens svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.rv-line-label {
+  white-space: nowrap;
+  font-size: 12px;
+  line-height: 20px;
+  height: 22px;
+  padding: 0 6px;
   background: var(--bg);
   color: var(--ink);
   border: 1px solid var(--line);
   border-radius: 5px;
 }
 
-.rv-detail.reason-selected .rv-engraved {
-  outline: 1px solid #554f45;
-  outline-offset: -2px;
+.rv-engraved :focus:not(button),
+.rv-engraved:focus,
+.rv-reading:focus {
+  outline: none;
 }
 .rv-detail.reason-selected .rv-bracket,
 .rv-reason-box {
@@ -986,6 +1020,10 @@
   pointer-events: none;
 }
 .rv .rv-reason[aria-pressed='true'] {
+  border: 0;
+  border-left: 2px solid var(--ink);
+  padding-left: 6px;
+  border-radius: 0;
   background: var(--hover);
   color: var(--ink);
 }
@@ -997,4 +1035,146 @@
 }
 .rv .rv-engraved button {
   color: var(--ink);
+}
+
+.rv .rv-accidental {
+  color: var(--ink);
+  font-size: 18px;
+}
+.rv .rv-footer > button:not(:hover),
+.rv .rv-toolbar .tb:not(:hover) {
+  background: transparent;
+}
+.rv .rv-mark-actions {
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+.rv-mark-actions button {
+  white-space: nowrap;
+}
+.rv-family {
+  font-size: 11px;
+}
+.rv-detail > .rv-mismatch {
+  height: 200px;
+  padding: 16px;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 8px;
+  text-align: center;
+}
+.rv-note-tools .rv-pop.above {
+  left: 0;
+}
+.rv-verovio .mNum,
+.rv-before-after .mNum {
+  display: none;
+}
+.rv .rv-key-hit {
+  position: absolute;
+  min-height: 0;
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  background: transparent;
+}
+.rv .rv-key-hit.empty {
+  color: #525961;
+  font-size: 11px;
+}
+.rv-ghost-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 6px;
+  white-space: nowrap;
+  background: #fff;
+  color: #352231;
+  border: 1px solid #8d949e;
+  border-radius: 6px;
+  font: 600 13px system-ui;
+  box-shadow: 0 2px 6px #0002;
+}
+.rv-ghost-chip .rv-sign {
+  flex: none;
+  width: 16px;
+  height: 22px;
+}
+.rv-ghost-chip span {
+  font-size: 12px;
+  font-weight: 400;
+  color: #5e6570;
+}
+.rv-horizontal-scroll::-webkit-scrollbar,
+.rv-scan-scroll::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+.rv-horizontal-scroll::-webkit-scrollbar-thumb,
+.rv-scan-scroll::-webkit-scrollbar-thumb {
+  background: #8d949e88;
+  border-radius: 4px;
+}
+.sv:has(.rv) .editor-export {
+  --accent: var(--ink);
+}
+@media (max-height: 759px) {
+  .rv-scroll {
+    padding-top: 8px;
+  }
+  .rv-bar-title {
+    margin: 6px 0;
+  }
+  .rv-check-area {
+    padding-block: 6px;
+  }
+  .rv-note-tools {
+    gap: 6px;
+  }
+  .rv-status {
+    padding-bottom: 8px;
+    margin-bottom: 8px;
+  }
+}
+
+.rv-scan-scroll {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.rv-engraving-window {
+  height: clamp(208px, var(--reading-height, 160px), min(38vh, 370px));
+  overflow-y: auto;
+}
+.rv-engraved.inserting {
+  cursor: crosshair;
+}
+.rv .rv-engraved .rv-key-hit:not(.empty):not(:focus-visible):not(:hover) {
+  background: transparent;
+}
+.rv-scan-scroll:not(:hover) .rv-ghost-chip,
+.rv-reading:not(:hover) .rv-ghost-chip {
+  visibility: hidden;
+}
+
+.rv-card.clean .rv-line-tool > svg > :not(defs, image),
+.rv-card.clean :is(.rv-lens, .rv-line-label) {
+  visibility: hidden;
+}
+
+.rv-scan-scroll::-webkit-scrollbar:horizontal {
+  height: 0;
+}
+.rv-horizontal-scroll {
+  position: absolute;
+  inset: auto 0 0;
+  height: 8px;
+  overflow-x: scroll;
+  overflow-y: hidden;
+}
+.rv-horizontal-scroll > div {
+  height: 1px;
 }

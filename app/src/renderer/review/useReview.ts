@@ -10,6 +10,42 @@ import {
 } from '../../shared/editor';
 import { cellId, ordered, sameCell, valueWords } from './music';
 
+const actions: Record<string, string> = {
+  'Set instruments': 'instruments set',
+  'Delete note': 'note deleted',
+  'Delete rest': 'rest deleted',
+  'Make rest': 'changed to a rest',
+  'Add chord tone': 'chord tone added',
+  'Insert note': 'note added',
+  'Insert rest': 'rest added',
+  'Add whole-bar rest': 'whole-bar rest added',
+  'Raise pitch': 'pitch raised',
+  'Lower pitch': 'pitch lowered',
+  'Change augmentation dot': 'dot changed',
+  'Change staccato': 'staccato changed',
+  'Change tie': 'tie changed',
+  'Change printed accidental': 'accidental changed',
+  'Draw a mark': 'mark added',
+  'Delete mark': 'mark deleted',
+  'Relabel mark': 'mark relabelled',
+  'Move mark': 'mark moved',
+  'Move bar line': 'bar line moved',
+  'Redraw bar': 'bar redrawn',
+  'Restore this bar': 'bar restored',
+};
+export function historyAction(label: string) {
+  return (
+    actions[label] ??
+    label
+      .replace(/^Set value to /, 'value set to ')
+      .replace(/^Rename part to /, 'part renamed to ')
+      .replace(/^Change (clef|key|time) from /, '$1 changed from ')
+      .replace(/^Check (.+)/, '$1 checked')
+      .replace(/^Reopen (.+)/, '$1 reopened')
+      .replace(/^Name (.+)/, '$1 named')
+      .replace(/^Set instrument to /, 'instrument set to ')
+  );
+}
 export interface OpenBar {
   doc: DocumentModel;
   cell: CellInfo;
@@ -141,11 +177,6 @@ export function useReview(client: EditorClient) {
     const announcements: Partial<Record<Op['op'], string>> = {
       'note.add': 'Chord tone added.',
       'note.delete': 'Note deleted.',
-      'note.position': 'Pitch changed.',
-      'note.tie': 'Tie changed.',
-      'note.accidental': 'Accidental changed.',
-      'event.duration': 'Value changed.',
-      'event.articulation': 'Articulation changed.',
       'event.delete': 'Rest deleted.',
       'event.rest': 'Changed to a rest.',
       'barline.move': 'Bar line moved.',
@@ -172,7 +203,7 @@ export function useReview(client: EditorClient) {
           (last === v.bar.number ? 'bar ' + last : 'bars ' + v.bar.number + '–' + last) +
           '.';
       }
-      notice(text ?? 'Change saved.', true);
+      if (text) notice(text, true);
     } else if (!result.transaction) {
       const value = op.op === 'event.duration' && valueWords(op.value);
       notice(
@@ -210,7 +241,7 @@ export function useReview(client: EditorClient) {
       ensureCurrent();
       await refresh(v);
       ensureCurrent();
-      notice((dir === 'undo' ? 'Undid ' : 'Redid ') + res.label + '.');
+      notice((dir === 'undo' ? 'Undone: ' : 'Done again: ') + historyAction(res.label) + '.');
     });
   return {
     view,

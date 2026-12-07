@@ -231,6 +231,11 @@ export function BarLines(p: Props) {
       : 'New bar ' + p.doc.bars[drag.cell.bar]?.number + ' · ' + scope) +
       (drag.snapped ? ' · On the printed line' : '') +
       (reopened.size ? ' · ' + reopened.size + (reopened.size === 1 ? ' check reopens' : ' checks reopen') : '');
+  const screen = svg.current?.getScreenCTM();
+  const frame = svg.current?.getBoundingClientRect();
+  const cursor = drag && screen && frame && new DOMPoint(...drag.point).matrixTransform(screen);
+  const px = cursor && frame ? cursor.x - frame.left : 0;
+  const py = cursor && frame ? cursor.y - frame.top : 0;
   return (
     <div className="rv-line-tool">
       <svg
@@ -286,21 +291,16 @@ export function BarLines(p: Props) {
             </text>
           ))}
         {[...unique.values()].map((edge) => {
-          const points = edge.crossings.flatMap((cr) => {
+          const segments = edge.crossings.flatMap((cr) => {
             const c = list.find((c) => c.staff_id === cr.staff);
-            return c
-              ? [
-                  [cr.x, c.box[1]],
-                  [cr.x, c.box[3]],
-                ]
-              : [];
+            return c ? [`M${cr.x} ${c.box[1]}V${c.box[3]}`] : [];
           });
           return (
-            <polyline
+            <path
               key={edge.id}
               data-edge={edge.id}
               className={drag?.edge?.id === edge.id ? 'prior' : ''}
-              points={points.map((p) => p.join(',')).join(' ')}
+              d={segments.join(' ')}
             />
           );
         })}
@@ -358,60 +358,62 @@ export function BarLines(p: Props) {
                 ry={(m.box[3] - m.box[1]) / 2 + 3 / scale}
               />
             ))}
-            <svg
-              x={Math.min(left + width - 180 / scale, Math.max(left, drag.point[0] - 90 / scale))}
-              y={drag.point[1] - y > 150 / scale ? drag.point[1] - 140 / scale : drag.point[1] + 20 / scale}
-              width={180 / scale}
-              height={120 / scale}
-              viewBox={[drag.point[0] - 30 / scale, drag.point[1] - 20 / scale, 60 / scale, 40 / scale].join(' ')}
-            >
-              <rect
-                x={drag.point[0] - 30 / scale}
-                y={drag.point[1] - 20 / scale}
-                width={60 / scale}
-                height={40 / scale}
-                fill="white"
-              />
+          </>
+        )}
+      </svg>
+      {drag && frame && (
+        <>
+          <div
+            className="rv-lens"
+            style={{ left: Math.max(0, Math.min(frame.width - 180, px - 90)), top: py >= 140 ? py - 140 : py + 20 }}
+          >
+            <svg viewBox={[drag.point[0] - 30 / scale, drag.point[1] - 20 / scale, 60 / scale, 40 / scale].join(' ')}>
               <image href={p.url} />
-              <rect
-                x={drag.point[0] - 30 / scale}
-                y={drag.point[1] - 20 / scale}
-                width={60 / scale}
-                height={40 / scale}
-                fill="none"
-                stroke="#525961"
-                vectorEffect="non-scaling-stroke"
-              />
+              {oldX !== undefined && (
+                <line
+                  className="rv-old-line"
+                  x1={oldX}
+                  x2={oldX}
+                  y1={drag.point[1] - 20 / scale}
+                  y2={drag.point[1] + 20 / scale}
+                />
+              )}
               <line
+                className="rv-edge moving"
                 x1={drag.point[0]}
                 x2={drag.point[0]}
                 y1={drag.point[1] - 20 / scale}
                 y2={drag.point[1] + 20 / scale}
-                className="rv-edge moving"
               />
             </svg>
-            {label && (
-              <foreignObject
-                x={Math.min(left + width - 210 / scale, drag.point[0] + 12 / scale)}
-                y={drag.point[1] - 14 / scale}
-                width={210 / scale}
-                height={50 / scale}
-              >
-                <span className="rv-line-label" style={{ fontSize: 12 / scale, padding: 4 / scale }}>
-                  {label}
-                </span>
-              </foreignObject>
-            )}
-          </>
-        )}
-      </svg>
-      {pageSize && <div className="rv-line-locator" aria-label="System on the page">
-        <svg viewBox={'0 0 ' + pageSize.join(' ')}>
-          <image href={p.url} width={pageSize[0]} height={pageSize[1]} />
-          <rect x={Math.max(0, left)} y={Math.max(0, y)} width={width} height={height}
-            fill="none" stroke="#313943" vectorEffect="non-scaling-stroke" />
-        </svg>
-      </div>}
+          </div>
+          <span
+            className="rv-line-label"
+            style={{
+              [px > frame.width / 2 ? 'right' : 'left']: px > frame.width / 2 ? frame.width - px + 12 : px + 12,
+              top: py - 11,
+            }}
+          >
+            {label}
+          </span>
+        </>
+      )}
+      {pageSize && (
+        <div className="rv-line-locator" aria-label="System on the page">
+          <svg viewBox={'0 0 ' + pageSize.join(' ')}>
+            <image href={p.url} width={pageSize[0]} height={pageSize[1]} />
+            <rect
+              x={Math.max(0, left)}
+              y={Math.max(0, y)}
+              width={width}
+              height={height}
+              fill="none"
+              stroke="#313943"
+              vectorEffect="non-scaling-stroke"
+            />
+          </svg>
+        </div>
+      )}
       <div className="rv-line-actions">
         <small>{label || error || 'Drag a line, or drag across the width of a bar.'}</small>
         <button onClick={() => nudge(-1)} aria-label="Move line left">
