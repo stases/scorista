@@ -43,7 +43,7 @@ Each decision closes a point the design left open. My reading unless marked othe
 24. Primary buttons in the editor are ink, not blue: blue means "read by the app". The rest of the app keeps its blue button; the owner decides whether the whole app follows (spec, open point).
 25. The designer's inspection asks for a Join or Split button beside a system the app joined or split. Not built: hand split and join are cut from this version by the owner; the sign carries a tooltip and the sentence says the place is listed in the export.
 26. The reason texts of the editor are the designer's sentences, mapped in the editor's engine layer (`src/scorista/edits/`); the chain's own flags keep their words, so its files do not change.
-27. Instrument names keep the score step's form ("A Clarinet 2", "D Horn 1"), because the same names go into the exported MusicXML and the smoke references must not change. The designer proposes "Clarinet 2 in A"; the owner decides, since it changes the export.
+27. The editor shows an instrument name with its key after the name, as the designer asks: "Clarinet 2 in A", "Horn 1 in D", and no key for an instrument in C ("Clarinet 1"). The export keeps the score step's part names as printed ("A Clarinet 2"), so the smoke references do not change. The mapping is display only, in one place (`app/src/renderer/editor/names.ts`, applied to the engine's replies in `client.ts`); a name the user types goes to the export as typed. Whether the export follows the display form is the owner's decision; he has not been asked yet.
 
 ## The project on disk
 
