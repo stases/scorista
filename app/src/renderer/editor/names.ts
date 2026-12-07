@@ -17,6 +17,6 @@ export function shownName(name: string | null) {
 const shownParts = <T extends { name: string | null }>(parts: T[]) =>
   parts.map((part) => ({ ...part, name: shownName(part.name) }));
 
-export const shownDocument = (doc: DocumentModel): DocumentModel => ({ ...doc, parts: shownParts(doc.parts) });
-export const shownStructure = (view: StructureView): StructureView => ({ ...view, parts: shownParts(view.parts) });
-export const shownSummary = (summary: ExportSummary): ExportSummary => ({ ...summary, parts: shownParts(summary.parts) });
+export const shownDocument = (doc: DocumentModel): DocumentModel => ({ ...doc, parts: doc.parts && shownParts(doc.parts) });
+export const shownStructure = (view: StructureView): StructureView => ({ ...view, parts: view.parts && shownParts(view.parts) });
+export const shownSummary = (summary: ExportSummary): ExportSummary => ({ ...summary, parts: summary.parts && shownParts(summary.parts) });
