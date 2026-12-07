@@ -13,7 +13,10 @@ import { cellBox, indexLayout } from '../../shared/geometry';
 import { ScanView } from './ScanView';
 import { Score, useEngraving, type CheckPlace } from './Score';
 import { Editor } from '../editor/Editor';
-import { exportScore } from '../editor/Export';
+import { makeEditorClient } from '../editor/client';
+import { InstrumentSettings } from '../editor/Settings';
+import type { DocumentModel } from '../../shared/editor';
+import { EditorExport, exportScore } from '../editor/Export';
 import { ExportSheet } from './Sheets';
 
 interface PageData {
@@ -62,18 +65,33 @@ interface PreviewPosition { page: number; view: 'notes' | 'boxes'; zoom: number 
 
 export function DocumentView(p: Props) {
   const position = useRef<PreviewPosition>({ page: 0, view: 'notes', zoom: 1 });
-  const [review, setReview] = useState<Project['pages'] | null>(null);
-  if (review && !active(p.reading)) {
-    return <Editor api={p.api} flow={p.flow} document={p.doc.id} title={p.doc.name} pages={review}
-      dark={p.dark} onTheme={p.onTheme} onBack={() => setReview(null)} />;
-  }
-  return <Preview {...p} initial={position.current} onReview={(pages, at) => {
-    position.current = at;
-    setReview(pages);
-  }} />;
+  const [review, setReview] = useState<{ pages:Project['pages']; instruments:boolean } | null>(null);
+  const client = useMemo(() => makeEditorClient(p.flow,p.doc.id),[p.flow,p.doc.id]);
+  const [settings,setSettings] = useState(false);
+  const [version,setVersion] = useState(0);
+  const [skipped,setSkipped] = useState(() => sessionStorage.getItem('instrument-skip/'+p.doc.id) === 'yes');
+  const skip = (value: boolean) => {
+    setSkipped(value);
+    if (value) sessionStorage.setItem('instrument-skip/'+p.doc.id,'yes');
+    else sessionStorage.removeItem('instrument-skip/'+p.doc.id);
+  };
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key === ',' && p.flow.editor && !active(p.reading) &&
+        !document.querySelector('[role=dialog]')) { e.preventDefault(); setSettings(true); }
+    };
+    window.addEventListener('keydown',key); return () => window.removeEventListener('keydown',key);
+  },[p.flow,p.reading]);
+  return <><div className="document-content" inert={settings}>
+    {review && !active(p.reading) ? <Editor api={p.api} flow={p.flow} document={p.doc.id} title={p.doc.name} pages={review.pages} instruments={review.instruments}
+      dark={p.dark} onTheme={p.onTheme} onBack={() => setReview(null)} skipped={skipped} onSkip={() => skip(true)} settingsVersion={version} /> :
+      <Preview {...p} initial={position.current} skippedInstruments={skipped} onSkip={() => skip(true)} settingsVersion={version}
+        onReview={(pages,at,answer) => { if (answer) skip(false); position.current = at; setReview({ pages, instruments:!!answer }); }} />}
+    </div>{settings && <InstrumentSettings client={client} onChange={() => { skip(false); setVersion((v) => v+1); }} onClose={() => setSettings(false)} />}</>;
 }
 
-function Preview(p: Props & { initial: PreviewPosition; onReview(pages: Project['pages'], at: PreviewPosition): void }) {
+function Preview(p: Props & { initial: PreviewPosition; skippedInstruments: boolean; onSkip(): void; settingsVersion: number;
+  onReview(pages: Project['pages'], at: PreviewPosition, answer?: boolean): void }) {
   const { flow, doc } = p;
   const [project, setProject] = useState<Project | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -154,6 +172,15 @@ function Preview(p: Props & { initial: PreviewPosition; onReview(pages: Project[
 
   const engraving = useEngraving(xml.text);
   const summaries = project?.pages ?? [];
+  const hasScore = !reading && summaries.some(hasReading);
+  const editorClient = useMemo(() => makeEditorClient(flow,doc.id),[flow,doc.id]);
+  const [editorDoc,setEditorDoc] = useState<DocumentModel | null>(null);
+  useEffect(() => {
+    let current = true;
+    setEditorDoc(null);
+    if (flow.editor && hasScore) editorClient.document().then((model) => current && setEditorDoc(model), () => {});
+    return () => { current = false; };
+  },[flow,editorClient,hasScore,p.settingsVersion,count,p.engine.state,p.othersReading]);
   const pageId = summaries[Math.min(selected, summaries.length - 1)]?.id;
   const summary = summaries.find((s) => s.id === pageId);
   const data = pageId ? pages.get(pageId) : undefined;
@@ -342,6 +369,12 @@ function Preview(p: Props & { initial: PreviewPosition; onReview(pages: Project[
         <button className="tb text" disabled={!count || !!reading} onClick={() => setExporting({ busy: false, error: null })}>Export…</button>
         <ThemeButton dark={p.dark} onTheme={p.onTheme} />
       </div>
+      {editorDoc && editorDoc.questions > 0 && editorDoc.settings.instrument_rows === 'ask' && hasScore &&
+        <div className="instrument-banner"><span>{p.skippedInstruments ? 'Instruments not checked' :
+          `${editorDoc.questions} ${editorDoc.questions === 1 ? 'question' : 'questions'} about the instruments`}</span>
+          <button className="tb text outlined" onClick={() => p.onReview(summaries,{ page:selected, view, zoom },true)}>{p.skippedInstruments ? 'Check' : 'Answer'}</button>
+          {!p.skippedInstruments && <button className="quiet" onClick={p.onSkip}>Skip</button>}
+        </div>}
       {p.banner}
       <div className="body doc">
         <aside className="strip">
@@ -389,7 +422,7 @@ function Preview(p: Props & { initial: PreviewPosition; onReview(pages: Project[
           </div>
         )}
       </div>
-      {exporting && (
+      {exporting && (editorDoc && p.skippedInstruments ? <EditorExport client={editorClient} flow={flow} document={doc.id} skipped={p.skippedInstruments} onClose={() => setExporting(null)} /> :
         <ExportSheet busy={exporting.busy} error={exporting.error} engraved={!!engraving && !('error' in engraving)}
           onExport={(f) => void doExport(f)} onClose={() => setExporting(null)} />
       )}

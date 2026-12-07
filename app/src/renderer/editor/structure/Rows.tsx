@@ -1,64 +1,161 @@
-import type { CSSProperties } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
+import { createPortal } from 'react-dom';
 import type { PartInfo, StructureStaff, StructureSystem } from '../../../shared/editor';
 import type { PageSummary } from '../../../shared/stage';
-import { icon } from '../../Toolbar';
+import { families, familyNames, familyOf, groupNames, likelyParts, partName, type Family, type Naming } from './instruments';
 
 export type PageSize = Pick<PageSummary, 'id' | 'width' | 'height'>;
 export type Box = StructureStaff['box'];
-export type Assignment = { page: string; staff: string; part_of: PartInfo['anchor'] };
+const center = (b: Box) => (b[1] + b[3]) / 2;
 
-export const partName = (part: PartInfo, parts: PartInfo[]) => part.name || `Part ${parts.indexOf(part) + 1}`;
-
-export function Crop({ image, page, box, label }: { image: string; page: PageSize; box: Box; label: string }) {
+export function Crop({ image, page, box, label, bracket, outline, fadeAbove, align }: {
+  image: string; page: PageSize; box: Box; label: string; bracket?: Box; outline?: Box; fadeAbove?: number; align?: string;
+}) {
   const [x, y, right, bottom] = box;
-  return <svg className="row-crop" viewBox={`${x - 3} ${y - 3} ${right - x + 6} ${bottom - y + 6}`} role="img" aria-label={label}>
-    <svg x={x - 3} y={y - 3} width={right - x + 6} height={bottom - y + 6} overflow="hidden">
-      <image href={image} x={3 - x} y={3 - y} width={page.width} height={page.height} />
+  return <svg className="row-crop" preserveAspectRatio={align} viewBox={`${x} ${y} ${Math.max(1, right-x)} ${Math.max(1, bottom-y)}`} role="img" aria-label={label}>
+    <svg x={x} y={y} width={right-x} height={bottom-y} viewBox={`${x} ${y} ${right-x} ${bottom-y}`} overflow="hidden">
+      <image href={image} width={page.width} height={page.height} />
+      {fadeAbove !== undefined && <rect x={x} y={y} width={right-x} height={Math.max(0, fadeAbove-y)} fill="white" opacity=".6" />}
+      {outline && <rect x={outline[0]} y={outline[1]} width={outline[2]-outline[0]} height={outline[3]-outline[1]} fill="none"
+        stroke="#885600" rx="3" vectorEffect="non-scaling-stroke" strokeWidth="1.5" />}
+      {bracket && <path d={`M${bracket[0]+5} ${bracket[1]}h-5V${bracket[3]}h5`} fill="none" stroke="#885600" strokeWidth="2" vectorEffect="non-scaling-stroke" />}
     </svg>
   </svg>;
 }
 
-export function Picker({ parts, value, label, onChange, disabled }: {
-  parts: PartInfo[]; value: string; label: string; onChange(part: PartInfo): void; disabled?: boolean;
+type Selection = { system: StructureSystem; start: number; end: number; x: number; y: number };
+function chosen(s: Selection) { return s.system.staves.slice(Math.min(s.start,s.end), Math.max(s.start,s.end)+1); }
+
+function NameMenu({ selection, parts, onName, close }: {
+  selection: Selection; parts: PartInfo[]; onName(choices: Naming[], group?: Family): void; close(): void;
 }) {
-  return <select value={value} aria-label={label} disabled={disabled} onChange={(e) => {
-    const part = parts.find((p) => p.id === e.target.value);
-    if (part) onChange(part);
-  }}>{parts.map((p) => <option key={p.id} value={p.id}>{partName(p, parts)}</option>)}</select>;
+  const menu = useRef<HTMLDivElement>(null);
+  const [position, setPosition] = useState({ left: selection.x, top: selection.y });
+  const rows = chosen(selection);
+  function instruments(family: Family) {
+    const known = parts.flatMap((p) => p.name && familyOf(p.name) === family ? [p.name] : []);
+    if (family !== 'Strings' && known.length >= rows.length) return [...new Set(known)];
+    const list = [...families[family]];
+    if (list.length >= rows.length) return list;
+    // Give repeated desks separate names when this score has a larger section.
+    return list.flatMap((name) => Array.from({ length: Math.ceil(rows.length/list.length) },(_,i) => name+' '+(i+1)));
+  }
+  const [mode, setMode] = useState<'groups' | 'one' | Family>(rows.length === 1 ? 'one' : 'groups');
+  const [names, setNames] = useState<string[]>([]);
+  const [typed, setTyped] = useState('');
+  useLayoutEffect(() => {
+    const rect = menu.current!.getBoundingClientRect();
+    setPosition({ left: Math.max(8, Math.min(selection.x, window.innerWidth - rect.width - 8)),
+      top: Math.max(8, Math.min(selection.y, window.innerHeight - rect.height - 8)) });
+    menu.current!.focus();
+  }, [selection, mode]);
+  useEffect(() => {
+    const dismiss = (e: globalThis.PointerEvent) => { if (!menu.current?.contains(e.target as Node)) close(); };
+    document.addEventListener('pointerdown', dismiss);
+    return () => document.removeEventListener('pointerdown', dismiss);
+  }, [close]);
+  function useFamily(family: Family, selected: string[]) {
+    onName(groupNames(rows, selected, parts), family);
+  }
+  function useOne(part: PartInfo, name?: string) { onName(rows.map((staff) => ({ staff, part, name }))); }
+  return createPortal(<div ref={menu} className="name-menu" role="dialog" aria-label="Name instruments" tabIndex={-1} style={position}
+    onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); }
+      if (e.key === 'Enter' && mode !== 'one' && mode !== 'groups' && e.target === menu.current && names.length === rows.length) {
+        e.preventDefault(); useFamily(mode, instruments(mode).filter((n) => names.includes(n)));
+      } }}>
+    {mode === 'groups' && <>
+      {[...familyNames].sort((a,b) => Number(instruments(b).length === rows.length)-Number(instruments(a).length === rows.length))
+        .map((family) => <button key={family} disabled={rows.length > parts.length}
+          onClick={() => {
+            if (rows.length === instruments(family).length) useFamily(family, instruments(family));
+            else { setMode(family); setNames(instruments(family).slice(0, rows.length)); }
+          }}>{family}{instruments(family).length === rows.length && <small>{rows.length}</small>}</button>)}
+      <button onClick={() => setMode('one')}>One instrument…</button>
+    </>}
+    {mode === 'one' ? <>
+      {likelyParts(rows[0], parts).map((part) => <button key={part.id} onClick={() => useOne(part)}>{partName(part, parts)}</button>)}
+      <form onSubmit={(e) => { e.preventDefault(); if (typed.trim()) useOne(parts.find((p) => p.name?.toLowerCase() === typed.trim().toLowerCase()) ?? likelyParts(rows[0], parts)[0], typed.trim()); }}>
+        <input aria-label="Type a name" placeholder="Type a name" value={typed} onChange={(e) => setTyped(e.target.value)} />
+      </form>
+    </> : mode !== 'groups' && <>
+      {instruments(mode).map((name) => <label key={name}><input type="checkbox" checked={names.includes(name)} onChange={() =>
+        setNames(names.includes(name) ? names.filter((n) => n !== name) : [...names, name])} />{name}</label>)}
+      <button className="solid" disabled={names.length !== rows.length} onClick={() => useFamily(mode, instruments(mode).filter((n) => names.includes(n)))}>Use ↵</button>
+    </>}
+  </div>, document.querySelector('.instruments')!);
 }
 
-export function Rows({ page, systems, parts, image, unsure, disabled, automatic, onPick, onName }: {
+export function Rows({ page, systems, parts, image, unsure, disabled, onName, onSystem }: {
   page: PageSize; systems: StructureSystem[]; parts: PartInfo[]; image: string; unsure: Set<string>; disabled: boolean;
-  automatic: boolean; onPick(system: StructureSystem, staff: StructureStaff, part: PartInfo): void; onName(part: PartInfo): void;
+  onName(system: StructureSystem, choices: Naming[], group?: Family): void; onSystem(system: string): void;
 }) {
-  const middle = (box: Box) => (box[1] + box[3]) / 2;
-  const centers = systems.flatMap((sys) => sys.staves.map((staff) => middle(staff.box))).sort((a, b) => a - b);
-  const gaps = centers.slice(1).map((y, i) => y - centers[i]).filter((gap) => gap > 0);
-  // Dense systems scroll with their names, keeping each control at the height of its own staff.
-  const minHeight = gaps.length ? Math.ceil(page.height * 22 / Math.min(...gaps)) : 300;
-  return <div className="row-desk"><div className="row-spread">
-    <div className="row-page" style={{ '--ratio': page.width / page.height, '--min-height': `${minHeight}px` } as CSSProperties}>
+  const paper = useRef<HTMLDivElement>(null);
+  const [drag, setDrag] = useState<Selection | null>(null);
+  const [menu, setMenu] = useState<Selection | null>(null);
+  const pct = (y: number) => `${100*y/page.height}%`;
+  function yAt(clientY: number) {
+    const rect = paper.current!.getBoundingClientRect();
+    return (clientY-rect.top)*page.height/rect.height;
+  }
+  function nearest(sys: StructureSystem, y: number) {
+    return sys.staves.reduce((best, row, i) => Math.abs(center(row.box)-y) < Math.abs(center(sys.staves[best].box)-y) ? i : best, 0);
+  }
+  function start(e: PointerEvent<HTMLDivElement>) {
+    if (disabled || menu || e.button !== 0 || (e.target as Element).closest('.system-sign')) return;
+    const y = yAt(e.clientY);
+    const system = systems.find((s) => y >= s.box[1]-(s.staves[0]?.box[3]-s.box[1]) && y <= s.box[3]+(s.box[3]-s.staves.at(-1)!.box[1]));
+    if (!system?.staves.length) return;
+    const index = nearest(system,y);
+    onSystem(system.system);
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setDrag({ system, start: index, end: index, x: e.clientX, y: e.clientY });
+  }
+  function move(e: PointerEvent<HTMLDivElement>, ended = false) {
+    if (!drag) return;
+    const next = { ...drag, end: nearest(drag.system,yAt(e.clientY)), x: e.clientX, y: e.clientY };
+    if (ended) { setDrag(null); setMenu(next); } else setDrag(next);
+  }
+  const selection = menu ?? drag;
+  const band = selection && chosen(selection);
+  return <div className="row-desk"><div className="row-spread" onPointerDown={start} onPointerMove={(e) => move(e)}
+    onPointerUp={(e) => move(e,true)} onPointerCancel={() => setDrag(null)}>
+    <div className="row-page" ref={paper} style={{ '--ratio': page.width/page.height } as CSSProperties}>
       <img src={image} alt="Printed score" draggable={false} />
-      {systems.map((sys, index) => <div key={sys.system}>
-        <div className="system-bracket" style={{ top: `${100 * sys.box[1] / page.height}%`,
-          height: `${100 * (sys.box[3] - sys.box[1]) / page.height}%` }} title={`System ${index + 1}`}><span>{index + 1}</span></div>
-        {sys.staves.map((staff, i) => {
-          const part = parts.find((p) => p.id === staff.part);
-          const doubtful = unsure.has(staff.staff_id) && staff.decided !== 'label' && staff.decided !== 'user';
-          return <div className="staff-row" key={staff.staff_id} style={{ top: `${100 * middle(staff.box) / page.height}%` }}>
-            <div className={`staff-choice ${doubtful ? 'unsure' : staff.decided}`}>
-              {doubtful && <span aria-label="Doubtful">?</span>}
-              <Picker parts={parts} value={staff.part} label={`System ${index + 1}, staff ${i + 1}`}
-                onChange={(p) => onPick(sys, staff, p)} disabled={disabled || automatic} />
-              {part && <button className="row-pencil" title={`Rename ${partName(part, parts)}`} disabled={disabled}
-                onClick={() => onName(part)}><svg {...icon} width="12" height="12" viewBox="0 0 16 16" strokeWidth="1.5">
-                  <path d="m3 10 7.8-7.8 3 3L6 13l-3.8.8z M9.5 3.5l3 3" /></svg></button>}
-            </div>
-            <div className="staff-label">{staff.label && <Crop image={image} page={page} box={staff.label.box}
-              label={staff.label.text || 'Printed label'} />}</div>
-          </div>;
-        })}
-      </div>)}
+      {systems.filter(s => s.staves.length).map((sys, index) => {
+        const first = sys.staves[0].box, last = sys.staves.at(-1)!.box;
+        const groups: { name: Family; top: number; bottom: number }[] = [];
+        let previous: Family | undefined;
+        for (const row of sys.staves) {
+          const name = familyOf(parts.find((p) => p.id === row.part)?.name ?? row.label?.text ?? '');
+          if (name && name === previous) groups.at(-1)!.bottom = row.box[3];
+          else if (name) groups.push({ name, top: row.box[1], bottom: row.box[3] });
+          previous = name;
+        }
+        return <div key={sys.system}>
+          <div className="system-bracket" style={{ top:pct(first[1]), height:pct(last[3]-first[1]) }}>
+            <span>{index+1}</span>{sys.joined && <button className="system-sign" title={sys.joined.text} aria-label={sys.joined.text}
+              onClick={() => onSystem(sys.system)}><svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"
+                style={{ transform: sys.joined.kind === 'split' ? 'rotate(180deg)' : undefined }}>
+                <path d="M2 3h3l4 5h5 M2 13h3l4-5" fill="none" stroke="currentColor" strokeWidth="1.5" /></svg></button>}</div>
+          {groups.map((g,i) => <div key={i} className="staff-group" style={{ top:pct(g.top),height:pct(g.bottom-g.top) }}><span>{g.name}</span></div>)}
+          {sys.staves.map((staff,i) => {
+            const part = parts.find((p) => p.id === staff.part);
+            const unsureRow = unsure.has(staff.staff_id) && staff.decided !== 'user' && staff.decided !== 'label';
+            const name = part && partName(part, parts);
+            return <button key={staff.staff_id} className={`staff-chip ${unsureRow ? 'unsure' : staff.decided}`}
+              style={{ top:pct(center(staff.box)) }} aria-label={`System ${index+1}, staff ${i+1}: ${name ?? '?'}`}
+              title={staff.decided === 'user' ? 'Set by you' : name} disabled={disabled}
+              onClick={(e) => { if (e.detail !== 0) return;
+                const r = e.currentTarget.getBoundingClientRect(); onSystem(sys.system);
+                setMenu({ system:sys, start:i, end:i, x:r.left, y:r.bottom }); }}>
+              {unsureRow ? (part?.name ? name+' ?' : '?') : name ?? '?'}</button>;
+          })}
+        </div>;
+      })}
+      {band && selection && band.length > 1 && <div className="staff-band" style={{ top:pct(band[0].box[1]),height:pct(band.at(-1)!.box[3]-band[0].box[1]) }}>
+        {createPortal(<span className="band-count" style={{ left:Math.max(8,Math.min(window.innerWidth-86,selection.x+8)), top:Math.max(4,(menu && paper.current ? paper.current.getBoundingClientRect().top + band[0].box[1]*paper.current.clientHeight/page.height : selection.y)-30) }}>{band.length} staves</span>, document.querySelector('.instruments')!)}</div>}
     </div>
-  </div></div>;
+  </div>{menu && <NameMenu selection={menu} parts={parts} close={() => setMenu(null)} onName={(choices, family) => {
+    setMenu(null); onName(menu.system, choices, family);
+  }} />}</div>;
 }

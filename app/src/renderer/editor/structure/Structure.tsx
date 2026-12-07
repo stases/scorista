@@ -1,171 +1,304 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { EditorError, type DocumentModel, type EditorClient, type Op, type PartInfo, type StructureStaff,
-  type StructureSystem, type StructureView } from '../../../shared/editor';
-import { ThemeButton } from '../../Toolbar';
-import { Sheet } from '../../flow/Sheets';
+import { EditorError, type DocumentModel, type EditorClient, type Op, type Question, type StructureSystem, type StructureView } from '../../../shared/editor';
+import { icon, ThemeButton } from '../../Toolbar';
 import type { Commands, EditorCommand } from '../Editor';
-import { Crop, partName, Rows, type Assignment, type PageSize } from './Rows';
-import { MatchCard, QuestionCard, type MatchProposal } from './Questions';
+import { Rows, type PageSize } from './Rows';
+import { MatchCard, QuestionCard, questionTitle, unsureStaves, type MatchProposal } from './Questions';
+import { namingOps, partName, type Assignment, type Family, type Naming } from './instruments';
 import './structure.css';
 
 interface Props {
   client: EditorClient; title: string; pages: PageSize[]; pageImage(page: string): string;
-  dark: boolean; inset: boolean; onTheme(): void; onContinue(): void; onBack(): void; onExport(): Promise<void>; commands: Commands;
+  dark: boolean; inset: boolean; onTheme(): void; onContinue(): void; onSkip(): void; onBack(): void; onExport(): Promise<void>;
+  commands: Commands; settingsVersion?: number;
 }
+type Data = { view: StructureView; doc: DocumentModel };
+type Answer = { q: Question; text: string };
+type Draft = { ops: Op[]; saved: boolean };
+type MatchStep = { cards: MatchProposal[]; ops: Op[]; label: string; source?: Question; answer: string };
+const PROPOSAL = 'proposal';
+const count = (n: number, singular: string, plural = singular+'s') => `${n} ${n === 1 ? singular : plural}`;
 
 export function Structure(p: Props) {
   const { client } = p;
-  const [data, setData] = useState<{ view: StructureView; doc: DocumentModel } | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [data,setData] = useState<Data | null>(null);
+  const [busy,setBusy] = useState(false);
   const locked = useRef(false);
-  const [error, setError] = useState('');
-  const [status, setStatus] = useState('');
-  const [index, setIndex] = useState(0);
-  const [active, setActive] = useState<string | null>(null);
-  const [matches, setMatches] = useState<MatchProposal | null>(null);
-  const [rename, setRename] = useState<PartInfo | null>(null);
-  const [name, setName] = useState('');
-  const load = useCallback(async () => {
-    const [view, doc] = await Promise.all([client.structure(), client.document()]);
+  const [error,setError] = useState('');
+  const retry = useRef<(() => Promise<void>) | null>(null);
+  const [draft,setDraft] = useState<Draft | null>(null);
+  const [status,setStatus] = useState('');
+  const [index,setIndex] = useState(0);
+  const [systemId,setSystemId] = useState('');
+  const [active,setActive] = useState<string | null>(PROPOSAL);
+  const [approved,approve] = useState(false);
+  const [answers,setAnswers] = useState<Answer[]>([]);
+  const [deferred,defer] = useState<Record<string,string>>({});
+  const [match,setMatch] = useState<MatchStep | null>(null);
+  const [menu,setMenu] = useState(false);
+  const [restAutomatic,setRestAutomatic] = useState(false);
+  const tabbed = useRef(false);
+  const panel = useRef<HTMLElement>(null);
+
+  const read = useCallback(async () => {
+    const [view, doc] = await Promise.all([client.structure(),client.document()]);
     return { view, doc };
-  }, [client]);
+  },[client]);
+  const fullest = (v: StructureView) => v.systems.reduce<StructureSystem | undefined>((a,b) => !a || b.staves.length>a.staves.length ? b : a, undefined);
+  const pageIndex = (id: string) => p.pages.findIndex((pg) => pg.id === id);
+  function show(id: string | null, v: StructureView, question?: Question) {
+    setActive(id);
+    const target = id === PROPOSAL ? fullest(v) : question ?? v.questions.find((item) => item.id === id);
+    if (target) { setIndex(Math.max(0,pageIndex(target.page))); setSystemId(target.system); }
+  }
   useEffect(() => {
     let current = true;
-    load().then((next) => current && setData(next), (e: Error) => current && setError(e.message));
+    const init = async () => {
+      const next = await read();
+      if (!current) return;
+      setData(next); setMatch(null); setDraft(null); setMenu(false); setRestAutomatic(false); setError('');
+      show(next.view.questions.length ? PROPOSAL : null,next.view);
+    };
+    retry.current = init;
+    init().catch((e: Error) => current && setError(e.message));
     return () => { current = false; };
-  }, [load]);
+  },[read,p.settingsVersion]);
 
-  // One gesture at a time, including the refresh of its revision. Discard a stale proposal on conflict.
   async function run(action: () => Promise<void>) {
     if (locked.current) return;
-    locked.current = true;
-    setBusy(true);
-    setError('');
-    try {
-      await action();
-    } catch (e) {
+    locked.current = true; setBusy(true); setError(''); retry.current = action;
+    try { await action(); }
+    catch (e) {
       if (e instanceof EditorError && e.status === 409) {
-        setMatches(null);
-        setRename(null);
-        setData(null);
-        try {
-          setData(await load());
-          setStatus('The score changed. The instrument rows are up to date.');
-        } catch (reloadError) { setError(String(reloadError)); }
+        setMatch(null); setDraft(null); setAnswers([]); defer({}); approve(false);
+        try { const next = await read(); setData(next); show(PROPOSAL,next.view); setStatus('The score changed. The instruments are up to date.'); }
+        catch (err) { setError(String(err)); }
       } else setError(e instanceof Error ? e.message : String(e));
     } finally { locked.current = false; setBusy(false); }
   }
-  async function refresh(message: string) {
-    setMatches(null);
-    setRename(null);
-    try { setData(await load()); }
-    catch (e) { setData(null); throw e; }
-    setStatus(message);
-  }
-  async function commit(label: string, op: Op) {
-    if (!data) return;
-    const result = await client.command({ request: crypto.randomUUID(), base_revision: data.view.revision, label, ops: [op] });
-    await refresh(result.transaction ? 'Saved' : 'Already set');
-  }
-  function assign(staves: Assignment[]) {
-    const label = staves.length === 1 ? 'Set instrument row' : `Set ${staves.length} instrument rows`;
-    void run(() => commit(label, { op: 'structure.assign', value: { staves } }));
-  }
-  function pick(system: StructureSystem, staff: StructureStaff, part: PartInfo) {
-    const source = { page: system.page, staff: staff.staff_id, part_of: part.anchor };
-    const label = staff.label;
-    if (!label) return assign([source]);
-    void run(async () => {
-      const found = await client.match(system.page, label.block);
-      setMatches({ source, name: partName(part, data!.view.parts), matches: found });
-    });
-  }
-  const action = (c: EditorCommand) => {
-    if (!data || locked.current || rename) return;
-    if (c === 'export') { void p.onExport(); return; }
-    if (data.doc[c]) void run(async () => {
-      const step = await client[c](data.view.revision);
-      await refresh(`${c === 'undo' ? 'Undid' : 'Redid'}: ${step.label}`);
-    });
-  };
-  useEffect(() => p.commands.on(action));
 
-  const page = p.pages[index];
   const view = data?.view;
+  const page = p.pages[index];
+  const pendingRows = draft?.ops.flatMap((op) => op.op === 'structure.assign' ? op.value.staves : []) ?? [];
+  const displayParts = view?.parts.map((part) => {
+    const name = draft?.ops.find((op) => op.op === 'part.name' && op.target.page === part.anchor.page && op.target.staff === part.anchor.staff);
+    return name?.op === 'part.name' ? { ...part, name:name.value } : part;
+  }) ?? [];
   const systems = view?.systems.filter((s) => s.page === page?.id) ?? [];
+  const displaySystems = pendingRows.length ? systems.map((sys) => ({ ...sys, staves:sys.staves.map((staff) => {
+    const row = pendingRows.find((r) => r.page === sys.page && r.staff === staff.staff_id);
+    const part = row && displayParts.find((p) => p.anchor.page === row.part_of.page && p.anchor.staff === row.part_of.staff);
+    return part ? { ...staff, part:part.id, decided:'user' as const } : staff;
+  }) })) : systems;
   const automatic = view?.settings.instrument_rows === 'auto';
-  const allQuestions = automatic ? [] : view?.questions ?? [];
-  const questions = allQuestions.filter((q) => q.page === page?.id);
-  const q = questions.find((item) => item.id === active) ?? (active === '' ? undefined : questions[0]);
-  const system = q && systems.find((s) => s.system === q.system);
-  const go = (i: number) => {
-    setIndex(i); setMatches(null); setActive(null);
+  const questions = automatic || restAutomatic ? [] : view?.questions ?? [];
+  const full = view && fullest(view);
+  const q = questions.find((item) => item.id === active) ?? answers.find((a) => a.q.id === active)?.q;
+  const system = q && systems.find((s) => s.system === q.system && s.page === q.page);
+  const proposal = !!full && active === PROPOSAL && !automatic && !restAutomatic;
+  const done = !restAutomatic && !automatic && !proposal && !q && !match && !questions.length;
+  const location = (item: Question) => {
+    const sys = view!.systems.filter((s) => s.page === item.page);
+    const n = sys.findIndex((s) => s.system === item.system);
+    return `Page ${pageIndex(item.page)+1}, ` + (item.kind === 'unread_label' ?
+      `staff ${(sys[n]?.staves.findIndex((s) => s.staff_id === item.staves[0]) ?? -1)+1}` : `system ${n+1}`);
   };
-  const reference = (part: PartInfo) => {
-    const pg = p.pages.find((pg) => pg.id === part.anchor.page);
-    const staff = view?.systems.filter((s) => s.page === pg?.id).flatMap((s) => s.staves).find((s) => s.staff_id === part.anchor.staff);
-    return pg && staff?.label ? <Crop image={p.pageImage(pg.id)} page={pg} box={staff.label.box} label="Printed part name" /> : null;
+  function advance(v: StructureView, skip = deferred) {
+    show(v.questions.find((item) => !skip[item.id])?.id ?? null,v);
+  }
+  function finishProposal() { approve(true); advance(view!); }
+
+  function write(ops: Op[], label: string, source?: Question, answer = label, message = '') {
+    // Reuse the request ID if the response or subsequent refresh fails.
+    const request = { request:crypto.randomUUID(), base_revision:view!.revision, ops,label };
+    let saved = false;
+    return async () => {
+      let next: Data;
+      try {
+        if (!saved) { await client.command(request); saved = true; }
+        next = await read();
+      } catch (e) {
+        if (!(e instanceof EditorError && e.status === 409)) setDraft({ ops, saved });
+        throw e;
+      }
+      setDraft(null);
+      const resolved = questions.filter((item) => !next.view.questions.some((current) => current.id === item.id));
+      if (source && !resolved.some((item) => item.id === source.id)) resolved.push(source);
+      const records = resolved.map((item) => {
+        const sys = next.view.systems.find((s) => s.system === item.system && s.page === item.page);
+        const names = sys?.staves.filter((s) => item.staves.includes(s.staff_id)).map((s) => {
+          const part = next.view.parts.find((p) => p.id === s.part); return part && partName(part,next.view.parts);
+        }).filter(Boolean);
+        return { q:item, text:item.id === source?.id ? answer : names?.join(', ') || answer };
+      });
+      setAnswers((old) => [...old.filter((a) => !records.some((r) => a.q.id === r.q.id)), ...records]);
+      setData(next); setStatus(message); setMatch(null);
+      if (active !== PROPOSAL || approved) advance(next.view);
+    };
+  }
+  function assign(rows: Assignment[], answer: string) {
+    const staves = [...rows];
+    let systemsUsed = 1;
+    // Carry a choice only across consecutive systems with the same unresolved alternative and score order.
+    if (q && q.kind !== 'unread_label' && system && view) {
+      for (const later of view.systems.slice(view.systems.indexOf(system)+1)) {
+        const other = questions.find((item) => item.page === later.page && item.system === later.system && item.kind === q.kind);
+        if (!other || later.staves.length !== system.staves.length || JSON.stringify(other.options) !== JSON.stringify(q.options) ||
+          later.staves.some((r,i) => r.part !== system.staves[i].part || r.decided !== system.staves[i].decided) ||
+          other.staves.length !== q.staves.length || q.staves.some((id,i) =>
+            later.staves[system.staves.findIndex((r) => r.staff_id === id)]?.staff_id !== other.staves[i])) break;
+        staves.push(...rows.map((r) => ({ ...r, page:later.page, staff:later.staves[system.staves.findIndex((s) => s.staff_id === r.staff)].staff_id })));
+        systemsUsed++;
+      }
+    }
+    void run(write([{ op:'structure.assign',value:{ staves } }], 'Set instruments',q,
+      answer+(systemsUsed>1 ? ` · used for ${systemsUsed} systems` : '')));
+  }
+  function name(sys: StructureSystem, choices: Naming[], family?: Family, source?: Question) {
+    const ops = namingOps(sys, choices);
+    const first = choices[0];
+    const answer = first.name || partName(first.part,view!.parts);
+    const label = family ? `Name ${family.toLowerCase()}` : `Set instrument to ${answer}`;
+    const group = choices.length > 1;
+    const save = write(ops,label,source,answer,family ? `${family} set on page ${pageIndex(sys.page)+1}.` : '');
+    void run(async () => {
+      if (group) await save();
+      const lists = await Promise.all(choices.map(async (c) => ({
+        name:c.name || partName(c.part,view!.parts), anchor:c.part.anchor,
+        matches:c.staff.label ? await client.match(sys.page,c.staff.label.block) : [],
+      })));
+      const cards = lists.filter((card) => card.matches.length);
+      if (!group && !cards.length) await save();
+      if (cards.length) setMatch({ cards,ops:group ? [] : ops,label,source:group ? undefined : source,answer });
+    });
+  }
+  function finishMatches(rows: Assignment[]) {
+    if (!match) return;
+    const ops = [...match.ops];
+    if (rows.length) {
+      const assignment = ops.find((op) => op.op === 'structure.assign');
+      if (assignment) ops[ops.indexOf(assignment)] = { op:'structure.assign', value:{ staves:[...assignment.value.staves,...rows] } };
+      else ops.unshift({ op:'structure.assign', value:{ staves:rows } });
+    }
+    const save = ops.length && write(ops,match.label,match.source,match.answer);
+    void run(async () => {
+      if (save) await save();
+      setMatch(match.cards.length > 1 ? { ...match,cards:match.cards.slice(1),ops:[],source:undefined } : null);
+    });
+  }
+  function skipQuestion(text = 'Not sure') {
+    if (!q || !view) return;
+    const next = { ...deferred,[q.id]:text }; defer(next); advance(view,next);
+  }
+  function history(cmd: EditorCommand) {
+    if (document.querySelector('[role=dialog]')) return;
+    if (cmd === 'export') { void p.onExport(); return; }
+    if (!data?.doc[cmd] || draft) return;
+    let step: Awaited<ReturnType<EditorClient['undo']>> | undefined;
+    void run(async () => {
+      step ??= await client[cmd](data.view.revision);
+      const next = await read(); setData(next); setMatch(null); defer({});
+      if (approved) advance(next.view); else show(PROPOSAL,next.view);
+      setStatus(`${cmd === 'undo' ? 'Undid' : 'Redid'}: ${step.label}`);
+    });
+  }
+  useEffect(() => p.commands.on(history));
+  useEffect(() => {
+    function key(e: KeyboardEvent) {
+      if (busy || draft || e.defaultPrevented || e.repeat || e.metaKey || e.ctrlKey || e.altKey || document.querySelector('[role=dialog]') ||
+          (e.target as Element)?.closest?.('input,textarea,select')) return;
+      if (menu) { if (e.key === 'Escape') setMenu(false); return; }
+      if (e.key === 'Tab') tabbed.current = true;
+      if (!['Enter','1','2','3'].includes(e.key)) return;
+      // Preserve keyboard activation of a deliberately focused control.
+      if (e.key === 'Enter' && tabbed.current && (e.target as Element)?.closest?.('button')) return;
+      const button = panel.current?.querySelector<HTMLButtonElement>(`[data-key="${e.key}"]`);
+      if (button && !button.disabled) { e.preventDefault(); button.click(); }
+    }
+    window.addEventListener('keydown',key); return () => window.removeEventListener('keydown',key);
+  });
+  const switchSetting = () => {
+    setMenu(false);
+    if (!view) return;
+    void run(async () => {
+      await client.settings({ instrument_rows:automatic ? 'ask' : 'auto' },view.revision);
+      const next = await read(); setData(next); setMatch(null); setRestAutomatic(false); show(PROPOSAL,next.view);
+      setStatus(automatic ? '' : 'The app decides the instrument rows. Change this in Settings.');
+    });
   };
-  return <div className="instruments">
+  function go(i: number) {
+    const question = questions.find((item) => item.page === p.pages[i].id);
+    setIndex(i); setSystemId(''); setMatch(null);
+    setActive(!approved && p.pages[i].id === full?.page ? PROPOSAL : question?.id ?? null);
+  }
+  const skip = () => { p.onSkip(); p.onContinue(); };
+  const doneButton = <button className="solid" data-key="Enter" onClick={restAutomatic || (questions.length && !q && !proposal) ? skip : p.onContinue}>Correct the notes <kbd>↵</kbd></button>;
+  const fault = error && <div className="instrument-error" role="alert" title={error}>
+      {draft ? <><strong>{draft.saved ? 'Saved.' : 'Not saved.'}</strong> {draft.saved ? 'The drawing is not ready.' : 'Your change is still on screen.'}</> : error}
+      <button onClick={() => retry.current && void run(retry.current)}>Try again</button>
+      {draft && !draft.saved && <button onClick={() => { setError(''); setDraft(null); setMatch(null); }}>Discard</button>}</div>;
+  return <div className="instruments" onPointerDownCapture={() => { tabbed.current = false; }}>
     <header className={p.inset ? 'toolbar inset' : 'toolbar'}>
-      <button className="tb text" onClick={p.onBack} disabled={busy}>Back to preview</button>
-      <div className="title"><span className="name">{p.title}</span></div><div className="spacer" />
-      {(['undo', 'redo'] as const).map((cmd) => <button key={cmd} className="tb text" disabled={busy || !data?.doc[cmd]}
-        title={data?.doc[cmd]?.label} onClick={() => action(cmd)}>{cmd === 'undo' ? 'Undo' : 'Redo'}</button>)}
-      <ThemeButton dark={p.dark} onTheme={p.onTheme} />
-      <button className="tb text" disabled={busy} onClick={() => action('export')}>Export…</button>
+      <button className="tb" aria-label="Back to preview" title="Back to preview" onClick={p.onBack} disabled={busy || !!draft}>
+        <svg {...icon} width="16" height="16" viewBox="0 0 16 16" strokeWidth="1.5"><path d="m10 2-6 6 6 6" /></svg></button>
+      <div className="title"><span className="name">{p.title}</span><span className="toolbar-location muted">
+        <select aria-label="Score page" value={index} disabled={busy || !!draft || !!match} onChange={(e) => go(Number(e.target.value))}>
+          {p.pages.map((pg,i) => <option value={i} key={pg.id}>Page {i+1}</option>)}</select>
+        <span>Page {index+1}{systems.length > 0 && ` · System ${Math.max(0,systems.findIndex((s) => s.system === systemId))+1}`}</span></span></div>
+      <div className="spacer" /><small role="status">{busy ? 'Saving' : error ? '' : 'Saved'}</small>
+      {(['undo','redo'] as const).map((cmd) => <button key={cmd} className="tb" aria-label={cmd === 'undo' ? 'Undo' : 'Redo'}
+        title={cmd === 'undo' ? 'Undo  ⌘Z' : 'Redo  ⇧⌘Z'} disabled={busy || !!draft || !data?.doc[cmd]} onClick={() => history(cmd)}>
+        <svg {...icon} width="16" height="16" viewBox="0 0 16 16" strokeWidth="1.5" style={{ transform:cmd === 'redo' ? 'scaleX(-1)' : undefined }}>
+          <path d="M2 5v4h4 M2 9c2-7 11-7 12 0" /></svg></button>)}
+      <span title={p.dark ? 'Use light theme' : 'Use dark theme'}><ThemeButton dark={p.dark} onTheme={p.onTheme} /></span><button className="tb text outlined" onClick={p.onExport}>Export…</button>
     </header>
-    <div className="instrument-heading"><h1>Instrument rows</h1>
-      {view && <div className="segmented" role="group" aria-label="Instrument rows">
-        {(['ask', 'auto'] as const).map((setting) => <button key={setting} className="seg"
-          disabled={busy} aria-pressed={view.settings.instrument_rows === setting}
-          onClick={() => { if (view.settings.instrument_rows !== setting) void run(async () => {
-            await client.settings({ instrument_rows: setting }, view.revision);
-            await refresh(setting === 'auto' ? 'The app decides the instrument rows.' : 'The app asks when unsure.');
-          }); }}>{setting === 'ask' ? 'Ask when unsure' : 'Decide automatically'}</button>)}
-      </div>}
-      <button className="solid" disabled={busy} onClick={p.onContinue}>Continue to notes</button>
-    </div>
-    {error && <div className="instrument-error" role="alert">{error} <button onClick={() => void run(() => refresh(''))}>Try again</button></div>}
-    {!data && !error && <div className="empty" role="status">Opening the instrument rows…</div>}
+    {!view && fault}
+    {!data && !error && <div className="empty" role="status">Opening the instruments…</div>}
     {view && page && <div className="instrument-body">
-      <nav className="instrument-pages" aria-label="Score pages">{p.pages.map((pg, i) =>
-        <button key={pg.id} aria-current={index === i ? 'page' : undefined} onClick={() => go(i)} disabled={busy}>
-          <img loading="lazy" src={p.pageImage(pg.id)} width={pg.width} height={pg.height} alt="" />
-          <span>Page {i + 1}{allQuestions.some((q) => q.page === pg.id) && <b title="Open questions"> ?</b>}</span>
+      <nav className="instrument-pages" aria-label="Score pages">{p.pages.map((pg,i) =>
+        <button key={pg.id} aria-label={`Page ${i+1}`} aria-current={index === i ? 'page' : undefined} onClick={() => go(i)} disabled={busy || !!draft || !!match}>
+          <img loading="lazy" src={p.pageImage(pg.id)} width={pg.width} height={pg.height} alt="" /><span>{i+1}
+          {questions.some((item) => item.page === pg.id) && <i className="doubt-dot" title="Open questions" />}</span>
         </button>)}</nav>
-      <Rows page={page} systems={systems} image={p.pageImage(page.id)} parts={view.parts} disabled={busy} automatic={automatic}
-        unsure={new Set(questions.flatMap((q) => q.staves))} onPick={pick} onName={(part) => { setRename(part); setName(part.name || ''); }} />
-      <aside className="question-panel">
-        <h2>{questions.length ? `${questions.length} ${questions.length === 1 ? 'question' : 'questions'}` : 'Instruments'}</h2>
-        <div className="question-location">Page {index + 1}{system ? ` · System ${systems.indexOf(system) + 1}` :
-          ` · ${systems.length} ${systems.length === 1 ? 'system' : 'systems'}`}</div>
-        <fieldset disabled={busy}>
-          {matches ? <MatchCard key={matches.source.page + matches.source.staff + matches.source.part_of.page + matches.source.part_of.staff} proposal={matches} pages={p.pages} pageImage={p.pageImage} onCancel={() => setMatches(null)} onConfirm={assign} />
-            : <>
-              {q && system && <QuestionCard key={q.id + '/' + view.revision} q={q} page={page} system={system} parts={view.parts}
-                image={p.pageImage(page.id)} onAssign={assign} onLabel={(staff, part) => pick(system, staff, part)} reference={reference}
-                onSkip={() => setActive(questions[questions.indexOf(q) + 1]?.id ?? '')} />}
-              {questions.filter((item) => item !== q).map((item) =>
-                <button key={item.id} className="waiting-question" onClick={() => setActive(item.id)}>{item.text}</button>)}
-              {!questions.length && <div className="instrument-card"><h3>{automatic ? 'The app decides the instrument rows.' : 'No questions on this page.'}</h3>
-                <p>{view.parts.length} instruments · {systems.reduce((n, s) => n + s.staves.length, 0)} staves</p>
-                {allQuestions.length > 0 && <button onClick={() => go(p.pages.findIndex((pg) => pg.id === allQuestions[0].page))}>Next question</button>}
-              </div>}
-            </>}
+      <Rows key={page.id+'/'+view.revision} page={page} systems={displaySystems} image={p.pageImage(page.id)} parts={displayParts} disabled={busy || !!draft || automatic || restAutomatic || !!match}
+        unsure={new Set(questions.filter((item) => item.page === page.id).flatMap(unsureStaves))} onName={name} onSystem={setSystemId} />
+      <aside className="question-panel" ref={panel}>
+        {fault}
+        <div className="panel-title"><h1>Instruments</h1><button className="quiet" disabled={busy || !!draft} onClick={skip}>Skip</button>
+          <button className="quiet more" title="Instrument options" aria-label="Instrument options" aria-expanded={menu} disabled={busy || !!draft} onClick={() => setMenu(!menu)}>…</button>
+          {menu && <><div className="menu-dismiss" onClick={() => setMenu(false)} /><div className="instrument-options">
+            <button onClick={switchSetting}>{automatic ? 'Ask when unsure' : 'Decide automatically from now on'}</button>
+            {!automatic && !restAutomatic && <button onClick={() => { setMenu(false); p.onSkip(); setRestAutomatic(true); setMatch(null); setActive(null);
+              setStatus('The app decides the instrument rows. Change this in Settings.'); }}>Decide the rest automatically</button>}</div></>}
+        </div>
+        {!done && <p className="question-count">{count(questions.length,'question')}</p>}
+        <fieldset disabled={busy || !!draft}>
+          {match ? <MatchCard key={match.cards[0].name+'/'+match.cards[0].matches[0].block} proposal={match.cards[0]} pages={p.pages} pageImage={p.pageImage}
+            confirm={finishMatches} skip={() => finishMatches([])} /> : proposal ? <section className="instrument-card proposal">
+            <h3>Is page {pageIndex(full.page)+1} right?</h3><p>{count(full.staves.length,'staff','staves')} · {count(systems.length,'system')}</p>
+            <p>Click a name to change it.<br />Drag over staves to name a group.</p>
+            <button className="solid" data-key="Enter" onClick={finishProposal}>Yes <kbd>↵</kbd></button>
+          </section> : q && system ? <QuestionCard key={q.id+'/'+view.revision} {...{ q,system,view,location:location(q),pages:p.pages,pageImage:p.pageImage }}
+            cells={data!.doc.cells} onAssign={assign} onLabel={(choice) => name(system,[choice],undefined,q)} onSkip={skipQuestion} /> : done ?
+            <div className="done-message"><h3>✓ &nbsp;All instruments are set.</h3><p>{count(view.parts.length,'instrument')} · {count(p.pages.length,'page')}</p></div> :
+            (automatic || restAutomatic) && <p>The app decides the instrument rows. Change this in Settings.</p>}
+          {!automatic && !restAutomatic && <>
+            {!proposal && full && <button className={approved ? 'answer-line' : 'waiting-question'} onClick={() => show(PROPOSAL,view)} disabled={!!match}>
+              <i />{approved ? `Page ${pageIndex(full.page)+1} · Looks right` : `Is page ${pageIndex(full.page)+1} right?`}<small>{approved ? 'Change' : ''}</small></button>}
+            {questions.filter((item) => item.id !== q?.id || !!match).map((item) =>
+              <button key={item.id} className="waiting-question" title={questionTitle(item)} disabled={!!match} onClick={() => show(item.id,view,item)}>
+                <i className="doubt-dot" /><span>{questionTitle(item)}</span><small>{deferred[item.id] || `Page ${pageIndex(item.page)+1}`}</small></button>)}
+            {answers.filter((a) => a.q.id !== q?.id && !questions.some((item) => item.id === a.q.id)).map((a) =>
+              <button key={a.q.id} className="answer-line" title={location(a.q)+' · '+a.text} disabled={!!match} onClick={() => show(a.q.id,view,a.q)}>
+                <i /><span>{location(a.q)} · {a.text}</span><small>Change</small></button>)}
+          </>}
+          {systems.filter((s) => s.joined).map((s) => <p key={s.system} className="joined-note">{s.joined!.text}</p>)}
         </fieldset>
+        {(done || automatic || (!match && !q && !proposal)) && <div className="panel-foot">{doneButton}
+          {done && <button className="quiet" onClick={() => show(PROPOSAL,view)}>Look again</button>}</div>}
       </aside>
     </div>}
-    <footer><span>Page {index + 1} of {p.pages.length}</span><span>{allQuestions.length} open {allQuestions.length === 1 ? 'question' : 'questions'}</span>
-      <span role="status">{busy ? 'Working…' : status}</span></footer>
-    {rename && view && <Sheet label="Rename instrument" onClose={() => setRename(null)}>
-      <form className="instrument-rename" onSubmit={(e) => {
-        e.preventDefault();
-        if (name.trim()) void run(() => commit(`Name instrument ${name.trim()}`, { op: 'part.name', target: rename.anchor, value: name.trim() }));
-      }}>
-        <label>Instrument name<input autoFocus placeholder={partName(rename, view.parts)} value={name} onChange={(e) => setName(e.target.value)} /></label>
-        <div className="card-actions"><button type="button" onClick={() => setRename(null)}>Cancel</button>
-          <button className="solid" disabled={busy || !name.trim()}>Save name</button></div>
-      </form></Sheet>}
+    <footer><span>{count(questions.length,'question')} · {count(p.pages.length,'page')}</span>
+      <span role="status">{status}</span>{status.includes(' set on page ') && <button className="quiet" onClick={() => history('undo')}>Undo</button>}</footer>
   </div>;
 }

@@ -18,7 +18,7 @@ export function makeEditorClient(flow: Pick<FlowApi, 'editor'>, document: string
     call<Awaited<ReturnType<EditorClient['undo']>>>('POST', route, { request: crypto.randomUUID(), base_revision: revision });
   return {
     document: () => call('GET', 'document'),
-    bar: (part, bar, context) => call('GET', `bar?part=${encodeURIComponent(part)}&bar=${bar}&context=${context}`),
+    bar: (part, bar, context, original) => call('GET', `bar?part=${encodeURIComponent(part)}&bar=${bar}&context=${context}${original === undefined ? '' : `&original=${original}`}`),
     play: (part, first, last) => call('GET', `play?part=${encodeURIComponent(part)}&first=${first}&last=${last}`),
     command: (request) => call('POST', 'commands', request),
     undo: (revision) => step('undo', revision),

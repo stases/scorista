@@ -1,5 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import { makeEditorClient } from '../src/renderer/editor/client';
+import { questionTitle, unsureStaves } from '../src/renderer/editor/structure/Questions';
 import { EditorError, isEditorRoute } from '../src/shared/editor';
 
 const response = (status: number, data: unknown) =>
@@ -25,4 +26,17 @@ it('scopes every editor request to its document and sends distinct undo and redo
   const requests = editor.mock.calls.slice(8, 10).map((args) => args[3] as { request: string; base_revision: number });
   expect(requests.map((r) => r.base_revision)).toEqual([2, 3]);
   expect(new Set(requests.map((r) => r.request)).size).toBe(2);
+});
+
+it('passes the requested original bar through the editor bridge', async () => {
+  const editor = vi.fn(async () => response(200, {}));
+  await makeEditorClient({ editor }, 'd123456').bar('P1', 4, 1, 1);
+  expect(editor).toHaveBeenCalledWith('d123456', 'GET', '/editor/bar?part=P1&bar=4&context=1&original=1', undefined);
+});
+
+it('shows only the differing staves when two fits carry the whole system', () => {
+  const q = { id:'pair',kind:'two_fits' as const,page:'p',system:'s',text:'',staves:['a','b','c','d'],
+    options:[['Flute','Horn 1','Horn 2','Bass'],['Flute','Trumpet 1','Trumpet 2','Bass']] };
+  expect(unsureStaves(q)).toEqual(['b','c']);
+  expect(questionTitle(q)).toBe('Which instruments are these 2 staves?');
 });

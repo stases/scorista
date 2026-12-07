@@ -5,10 +5,22 @@ import type { Reading } from '../src/shared/flow';
 import type { Settings } from '../src/shared/editor';
 import { DocumentView } from '../src/renderer/flow/DocumentView';
 import '../src/renderer/styles.css';
-import { structureClient } from './editor-standin';
+import { sampleView, structureClient } from './editor-standin';
 
 const params = new URLSearchParams(location.search);
-const { client, writes, lookups, history } = structureClient(undefined, undefined, !params.has('notes'));
+const fixture = structuredClone(sampleView);
+if (params.has('nine')) {
+  const full = fixture.systems[0];
+  for (let i=full.staves.length; i<18; i++) {
+    const staff = 'st'+(i+1), id = 'p'+i;
+    fixture.parts.push({ id,name:null,staves:1,anchor:{ page:full.page,staff } });
+    full.staves.push({ ...full.staves[0],staff_id:staff,part:id,label:null,box:[80,i*12,400,i*12+6] });
+  }
+  const short = fixture.systems[2];
+  short.staves = full.staves.slice(0,9);
+  fixture.questions = [{ ...fixture.questions[2],staves:short.staves.map((s) => s.staff_id) }];
+}
+const { client, writes, lookups, history } = structureClient(fixture, undefined, !params.has('notes'));
 Object.assign(window, { writes, lookups, historyCalls: history });
 const api = {
   platform: 'linux',
@@ -21,11 +33,14 @@ const api = {
 const reply = (data: unknown, status = 200) =>
   ({ type: 'application/json', status, body: new TextEncoder().encode(JSON.stringify(data)).buffer });
 const pages = ['0001', '0002', '0003'].map((id) => ({ id, page: id, width: 420, height: 300, state: 'read' }));
+if (params.has('later-full')) pages.reverse();
 const flow = {
+  export: async (_id,format) => { Object.assign(window,{ exported:format }); return { ok:true }; },
   get: async (_id, route) => route === '/project' ? reply({ pages }) : route.endsWith('/layout') ?
     reply({ systems: [], text_blocks: [], cells: [] }) : route.endsWith('/flags') ? reply({ flags: [] }) : reply({}, 404),
   editor: async (_id, _method, route, body) => {
     switch (route) {
+      case '/editor/export-summary': return reply(await client.exportSummary());
       case '/editor/document': return reply(await client.document());
       case '/editor/structure': return reply(await client.structure());
       case '/editor/structure/match': {
@@ -36,7 +51,10 @@ const flow = {
         const { settings, base_revision } = body as { settings: Settings; base_revision: number };
         return reply(await client.settings(settings, base_revision));
       }
-      case '/editor/commands': return reply(await client.command(body as Parameters<typeof client.command>[0]));
+      case '/editor/commands':
+        if (params.has('refuse-once')) { params.delete('refuse-once'); return reply({ error:'Could not write changes.' },500); }
+        return reply(await client.command(body as Parameters<typeof client.command>[0]));
+      case '/editor/redo': return reply(await client.redo((body as { base_revision: number }).base_revision));
       case '/editor/undo': return reply(await client.undo((body as { base_revision: number }).base_revision));
       default: throw new Error(route);
     }
