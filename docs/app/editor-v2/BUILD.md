@@ -33,7 +33,7 @@ Each decision closes a point the design left open. My reading unless marked othe
 14. The structure step asks only for a document whose fullest system has at least 5 staves (`TRANSPOSING_ENSEMBLE`). Quartets, piano music and songs never see it. Reason: the owner's rule; 5 is the stitcher's existing ensemble size, not a new tuned number.
 15. "Ask when unsure" is the default for new and old projects. With no answers yet it changes nothing in the output. "Decide automatically" ignores every stored answer, so its output is exactly today's. The setting is stored per project and is not part of undo. Reason: the owner's decision of 2026-12-07; the answers stay for a switch back.
 16. Label matching uses the label crops as pictures and a mutual-best rule: a label on another system matches when each is the other's most similar crop among the answered labels and that system's labels. No threshold and no word list. The user confirms or unticks every match. Reason: the owner's "no tuned numbers, no language" rule.
-17. The structure step shows the systems as the app reads them but cannot split or join a system in this version. Reason: none of the three unsure cases concerns system membership; a wrong system is a later step. Cut list below.
+17. The structure step shows the systems as the app reads them, marks every place where the app joined two systems of the layout into one or split one, and the review summary of the export lists those places. It cannot split or join a system by hand in this version. Reason: none of the three unsure cases concerns system membership, but a wrongly split system was a real failure on the owner's orchestral scan, so the user must at least see it. Hand split and join come first in the next version.
 18. A re-read is not in this version and has no control in the app. Reason: the joined design (`README.md`, decision 3) and the owner's taste against dead controls.
 19. Legacy M2 editor calls (`PUT /pages/<id>/layout|symbols|events`, `/reread`, `/accept`, `/right`, `/undo`, `/redo`) stay for the old editor and answer 409 on a project that has `corrections.json` transactions. Reason: two undo stacks on one page would contradict each other.
 20. Pace: "About N min left" after five checks, from the mean time of the last 20 completed cells, paused after 60 s without input. Session only, not saved. Reason: `01-flow.md`; a stored pace from other sessions is not measured.
@@ -156,7 +156,7 @@ Latency targets on a cluster compute CPU, warm engine, measured end to end over 
 
 Entry: the document view of 0.1.4 gets one button, "Review notes", once a document is read. It opens the editor on the saved cursor or on the first bar of the top part. For an ensemble with open questions and the setting on "ask", the structure step opens first; "Instrument rows…" in the editor's toolbar reopens it at any time. "Back to preview" returns to the document view.
 
-The notes pass looks and behaves like the mockup (`mockup/`, screenshots in the design branch's `logs/mockup2/`), with the changes of the visual designer's `visual-spec.md`. The layout: a toolbar (title, Undo, Redo, theme, Export…); the scan of the system with the selected staff-bar bracketed and the enlarged staff beside it; the current reading engraved below, with one rhythm row per voice; the inspector on the right (part, bar, review state and reasons, the selected note with its tools, Check and next, Next doubtful); a footer with progress and pace.
+The notes pass looks and behaves like the mockup (`mockup/`, screenshots in the design branch's `logs/mockup2/`), with the changes of the visual designer's spec, which binds round 2 of every screen unless it contradicts an owner decision; deviations are listed under Status. The layout: a toolbar (title, Undo, Redo, theme, Export…); the scan of the system with the selected staff-bar bracketed and the enlarged staff beside it; the current reading engraved below, with one rhythm row per voice; the inspector on the right (part, bar, review state and reasons, the selected note with its tools, Check and next, Next doubtful); a footer with progress and pace.
 
 Keys with the score in focus, as in the mockup's README: ← → previous and next bar of the same part; J K previous and next note; ↑ ↓ pitch by one staff position; 0–5 whole to thirty-second; period dot; S staccato; T tie; N add a note (then a click on the enlarged scan); Delete removes the selected note or rest; P play the bar, L with the bar before, Shift+P all parts; Return check and next; C check or uncheck here; D next doubtful; hold Space for the clean scan; Escape leaves a tool or sheet; ⌘Z and ⇧⌘Z undo and redo; ⌘E export. The menu's Undo, Redo and Export go through one dispatcher.
 
@@ -199,11 +199,14 @@ Two more checks run with every e2e round: the smoke references of `packaging/smo
 
 Python suite and app unit tests green through Slurm; e2e green three times in a row; the inputs per frequent correction measured against the design's three or four; note-correction latency measured against 500 ms; undo restores bytes; smoke references identical; no tuning on sealed works or on the owner's own score.
 
+## Next version, first items
+
+1. Split or join systems by hand in the structure step.
+
 ## Cut, in this order, if the scope is too large
 
 1. Show marks: drawing and relabelling marks (after note tools).
 2. Playback quality beyond one plain sound.
-3. System split and join in the structure step (already cut, decision 17).
 
 Never cut: undo, saving and reopening, the "decide automatically" switch, inserting a note at a clicked height.
 
