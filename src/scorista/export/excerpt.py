@@ -3,6 +3,7 @@
 import hashlib
 import json
 import re
+from bisect import bisect_right
 from fractions import Fraction
 
 from scorista.checks.rhythm import beat_count, beat_number
@@ -28,6 +29,16 @@ def _measure(score, part, bar):
     if hasattr(score, "_measures"):
         return score._measures[part, bar]
     return next(m for m in score["measures"] if m["part"] == part and m["bar"] == bar)
+
+
+def next_change(score, part, bar, staff):
+    """Next bar with each sign printed on this staff, using the stitched page evidence."""
+    result = {}
+    for kind in ("clef", "key", "time"):
+        bars = score._printed_changes.get((part, staff, kind), ())
+        i = bisect_right(bars, bar)
+        result[kind] = bars[i] if i < len(bars) else None
+    return result
 
 
 def digest(score, part, bar, staff):

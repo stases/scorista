@@ -318,3 +318,134 @@ def test_saved_assignment_can_point_to_a_later_full_system():
         ("P2", "user"),
         ("P3", "clefs"),
     ]
+
+
+def test_one_point_lead_does_not_offer_two_instrument_orders():
+    # The second opening staff has a matching key (one point). The first has no sign.
+    full = page([[{"cells": [{"events": [], "signs": signs}]} for signs in ([], [key(0)])]])
+    short = page([[{"cells": [{"events": [], "signs": [key(0)]}]}]], k=1)
+    system = build_score([full, short]).systems[1]
+    assert system["options"] == []
+    assert system["staves"][0]["part"] == "P1"  # the conservative automatic choice
+
+
+def test_answer_uses_a_later_observed_staff_of_a_resting_instrument():
+    def system(k, names):
+        return page(
+            [
+                [
+                    {
+                        "name": name,
+                        "cells": [{"events": [note(f"n{i}", 0, 1, 0)], "signs": [TREBLE]}],
+                    }
+                    for i, name in enumerate(names)
+                ]
+            ],
+            k=k,
+        )
+
+    docs = [
+        system(0, ["Flute", "Oboe", "Cello"]),
+        system(1, [None]),
+        system(2, ["Trombone", "Cello"]),
+    ]
+    base = build_score(docs)
+    trombone = next(p["id"] for p in base["parts"] if p["name"] == "Trombone")
+    assert trombone not in {r["part"] for r in base.systems[0]["staves"]}
+    observed = base.systems[2]["staves"][0]
+    assert observed["part"] == trombone != base.systems[1]["staves"][0]["part"]
+    score = build_score(
+        docs,
+        overrides={
+            "staff_map": [
+                dict(page=1, staff="p1st0.0", part_of=dict(page=2, staff=observed["staff_id"]))
+            ]
+        },
+    )
+    assert score.systems[1]["staves"] == [dict(staff_id="p1st0.0", part=trombone, decided="user")]
+    assert score.cells[1, "p1c0.0.0"][0] == trombone
+
+
+@pytest.mark.parametrize("known", [True, False], ids=["known-parts", "inferred-rows"])
+@pytest.mark.parametrize("count", [2, 3], ids=["reduced", "full"])
+def test_answer_out_of_printed_order_keeps_automatic_mapping_and_exports(known, count):
+    def system(k, size):
+        return page(
+            [
+                [
+                    {
+                        "part": f"P{i + 1}" if known else None,
+                        "cells": [{"events": [note(f"n{i}", 0, 1, i)], "signs": [TREBLE]}],
+                    }
+                    for i in range(size)
+                ]
+            ],
+            k=k,
+        )
+
+    docs = [system(0, 3), system(1, count), system(2, 1)]
+    auto = build_score(docs)
+
+    def answer(k, i, j):
+        return dict(page=k, staff=f"p{k}st0.{i}", part_of=dict(page=0, staff=f"p0st0.{j}"))
+
+    good = answer(2, 0, 1)
+    score = build_score(docs, overrides={"staff_map": [answer(1, 0, 1), answer(1, 1, 0), good]})
+    assert score.systems[1] == auto.systems[1]
+    assert score.systems[2]["staves"][0]["decided"] == "user"
+    assert score.cells[2, "p2c0.0.0"][0] == "P2"
+    assert any(
+        f["kind"] == "parts" and f["bar"] == 1 and "use your answer" in f["detail"]
+        for f in score["flags"]
+    )
+    assert musicxml(score) == musicxml(build_score(docs, overrides={"staff_map": [good]}))
+
+
+def test_editor_reports_actual_joins_and_splits_with_layout_ids():
+    from test_parts import staff
+
+    names = ("Flute", "Cello")
+
+    def rows(tag):
+        return [staff("GF", i, tag, name=name) for i, name in enumerate(names)]
+
+    full = page([rows("a")])
+    fragments = page([[r] for r in rows("b")], k=1)
+    oversized = page([rows("c") + rows("d")], k=2)
+    score = build_score([full, fragments, oversized])
+    ordinary, joined, first, second = [s["joined"] for s in score.systems]
+    assert ordinary is None
+    assert joined == dict(
+        kind="joined",
+        layout_systems=["p1sy0", "p1sy1"],
+        text="On page 2, the app reads systems 1 to 2 as one.",
+    )
+    assert (
+        first
+        == second
+        == dict(
+            kind="split",
+            layout_systems=["p2sy0"],
+            text="On page 3, the app reads system 1 as 2 systems.",
+        )
+    )
+
+
+def test_editor_reports_the_layout_readers_recorded_grouping_decisions():
+    from scorista.pipeline.layout import same_system
+
+    evidence = dict(
+        box=1, line=False, group=False, divider=False, aligned=True, elsewhere=True, wide=False
+    )
+    _, uncertain = same_system(evidence)
+    _, split = same_system(dict(evidence, divider=True))
+    _, joined = same_system(dict(evidence, box=-1, line=True))
+    staff = {"part": "P1", "cells": [{"events": [], "signs": [TREBLE]}]}
+    data = page([[staff]] * 4)
+    for system, flag in zip(data[0]["systems"], [uncertain, split, split, joined], strict=True):
+        system["flags"] = [flag]
+    ordinary, first, second, last = [s["joined"] for s in build_score([data]).systems]
+    assert ordinary is None
+    assert first == second
+    assert (first["kind"], first["layout_systems"]) == ("split", ["p0sy1", "p0sy2"])
+    assert (last["kind"], last["layout_systems"]) == ("joined", ["p0sy3"])

@@ -188,7 +188,8 @@ class StitchedScore(dict):
     part_groups: list
     cells: dict  # (page, cell) -> (score part, staff number, first bar, bar count)
     sources: dict  # score event/note id -> (page, original id)
-    systems: list  # {page, system, staves: [{staff_id, part, decided}], options}
+    systems: list  # {page, system, staves: [{staff_id, part, decided}], options, joined}
+    _printed_changes: dict  # (score part, staff number, kind) -> sorted bars with a printed sign
 
 
 class _Builder:
@@ -201,6 +202,7 @@ class _Builder:
         self.decisions = {}
         self.options = {}
         self.meters = {}
+        self.printed_bars = {}
         self.printed_clef = {}
         self.first_printed = {}
         self.local_time_bars = {}
@@ -365,7 +367,12 @@ class _Builder:
             (self.score_part[row], b, self.score_staff[row]): value
             for (row, b), value in self.meters.items()
         }
+        score._printed_changes = {
+            (self.score_part[row], self.score_staff[row], kind): sorted(bars)
+            for (row, kind), bars in self.printed_bars.items()
+        }
         score.systems = []
+        grouping = pt.system_changes(self.systems)
         for page, system in self.systems:
             rows = []
             for st in system["staves"]:
@@ -381,8 +388,16 @@ class _Builder:
                 [self.score_part[p] for p in path]
                 for path in self.options.get((page.k, system["id"]), ())
             ]
+            if len(options) == 2 and options[0] == options[1]:
+                options = []  # Both paths assign the same two-staff instrument.
             score.systems.append(
-                dict(page=page.k, system=system["id"], staves=rows, options=options)
+                dict(
+                    page=page.k,
+                    system=system["id"],
+                    staves=rows,
+                    options=options,
+                    joined=grouping.get((page.k, system["id"])),
+                )
             )
 
     def _part_groups(self, parts):
@@ -505,8 +520,6 @@ class _Builder:
         if not self.systems:
             return
         if known:
-            page, fullest = max(self.systems, key=lambda ps: len(ps[1]["staves"]))
-            self.reference_rows = {(page.k, st["id"]): st["part"] for st in fullest["staves"]}
             if self.overrides.get("staff_map"):
                 for p, system in self.systems:
                     self._known_parts(p, system)
@@ -527,7 +540,6 @@ class _Builder:
             self.mapping_names[pid] = page.mapping_names.get(st["id"])
             if j - 1 in pairs and not self.mapping_names[pid]:
                 self.mapping_names[pid] = self.mapping_names[self.parts[j - 1]["id"]]
-            self.reference_rows[page.k, st["id"]] = pid
             self.template_clefs[pid] = self._start_clef(page, st)
             self.template_keys[pid] = self._start_key(page, st)
         # An anonymous box larger than the opening can contain two successive systems.
@@ -1071,6 +1083,9 @@ class _Builder:
             )
             evs = [self._rest(part, bar, None, page.k, staff["id"], cid)]
         signs = self._signs(page, staff, cid, evs)
+        for _, _, kind, value in signs:
+            if value is not None:
+                self.printed_bars.setdefault((part, kind), set()).add(bar)
         implicit_key = False
         if system_start:
             if not any(s[2] == "clef" and s[0] == 0 for s in signs):
@@ -1332,38 +1347,47 @@ class _Builder:
 
     # ---- parts --------------------------------------------------------------------------------
     def _resolve_reference_rows(self):
-        """A saved reference row can precede or outlive the system that seeded the roster."""
-        missing = {
+        """Recover the automatic part of each observed staff used as an answer's anchor."""
+        requested = {
             (ref["page"], ref["staff"])
             for choice in self.overrides.get("staff_map", ())
             for ref in [choice["part_of"]]
-        } - self.reference_rows.keys()
-        if not missing:
+        }
+        if not requested:
             return
+        missing = set()
         for p, system in self.systems:
             for i, st in enumerate(system["staves"]):
                 key = p.k, st["id"]
-                if key not in missing:
+                if key not in requested:
                     continue
                 if not self.template_clefs:
                     self.reference_rows[key] = st["part"]
                 elif len(system["staves"]) == len(self.parts):
                     self.reference_rows[key] = self.parts[i]["id"]
-        missing -= self.reference_rows.keys()
-        if not any(k == p.k and sid in p.idx.staves for k, sid in missing for p in self.pages):
+                else:
+                    missing.add(key)
+        if not missing:
             return
-        # A newly added, fuller page made the old template a reduction. Resolve its
-        # reference staff with the same automatic mapping that a fresh reading gets.
-        auto = _Builder(self.pages, self.score_id)
+        # An entrant can rest throughout the fullest system. Resolve its observed staff
+        # from the automatic reading, even if the answer precedes its first appearance.
+        auto = _Builder(
+            [Page(p.k, p.layout, p.events, p.text, p.symbols) for p in self.pages], self.score_id
+        )
         auto._document_systems()
         auto._number_bars()
         for p, system in auto.systems:
             auto._read_system(p, system)
-        self.reference_rows.update(
-            {key: auto.staff_part[key] for key in missing & auto.staff_part.keys()}
-        )
+            for st in system["staves"]:
+                key = p.k, st["id"]
+                if key in missing:
+                    self.reference_rows[key] = auto.staff_part[key]
+                    missing.remove(key)
+            if not missing:
+                break
 
-    def _fixed_rows(self, page, staves, ids):
+    def _fixed_rows(self, page, system, ids):
+        staves = system["staves"]
         fixed = {}
         for choice in self.overrides.get("staff_map", ()):
             target = choice["part_of"]
@@ -1378,6 +1402,23 @@ class _Builder:
                             fixed[i] = (j - 1, j)
                         else:
                             fixed[i] = (j,)
+        if fixed:
+            # Taking the earliest allowed slot leaves the most room for later rows.
+            slot = -1
+            for i, st in enumerate(staves):
+                slot += 1
+                if i in fixed:
+                    slot = next((j for j in fixed[i] if j >= slot), len(ids))
+                if slot >= len(ids):
+                    first = page.idx.staff_cells.get(st["id"], [])
+                    bar = self.cell_bar[page.k, first[0]][0] if first else None
+                    self.flag(
+                        "parts",
+                        f"On page {page.k + 1}, the app could not use your answer "
+                        "because the instruments would be out of printed order.",
+                        bar=bar,
+                    )
+                    return {}
         return fixed
 
     def _known_parts(self, page: Page, system: dict) -> None:
@@ -1398,7 +1439,7 @@ class _Builder:
         for st in system["staves"]:
             self.staff_part[page.k, st["id"]] = st["part"]
         roster = [p["id"] for p in self.parts]
-        fixed = self._fixed_rows(page, system["staves"], roster)
+        fixed = self._fixed_rows(page, system, roster)
         if fixed:
             ranked = pt.align(
                 len(known),
@@ -1408,8 +1449,6 @@ class _Builder:
                 set(),
                 fixed,
             )
-            if not ranked:
-                raise StitchError("The chosen staves cannot be assigned in printed order")
             for i, j in enumerate(ranked[0][1]):
                 anchor = page.k, system["staves"][i]["id"]
                 self.staff_part[anchor] = roster[j]
@@ -1424,7 +1463,7 @@ class _Builder:
         names = self._names(page, system)
         doubts = []
         disputed = set()
-        fixed = self._fixed_rows(page, staves, [p["id"] for p in self.parts])
+        fixed = self._fixed_rows(page, system, [p["id"] for p in self.parts])
 
         def told(i: int, j: int) -> int:  # what names and known part ids say
             st, pid = staves[i], self.parts[j]["id"]
@@ -1432,8 +1471,6 @@ class _Builder:
             return known + self._name_score(page.mapping_names.get(st["id"]), j)
 
         if len(staves) == n:
-            if any(i not in slots for i, slots in fixed.items()):
-                raise StitchError("The chosen staves cannot be assigned in printed order")
             match = list(range(n))
             disputed.update(i for i in range(n) if told(i, i) < 0)
             if disputed:
@@ -1469,8 +1506,6 @@ class _Builder:
                 pairs = set()
                 ranked = pt.align(len(staves), n, score, pairs, self.template_pairs, fixed)
                 doubts.append("its braces fit no part of two staves")
-            if not ranked:
-                raise StitchError("The chosen staves cannot be assigned in printed order")
             match = ranked[0][1]
             close = len(ranked) == 2 and ranked[0][0] - ranked[1][0] <= pt.CLOSE_MARGIN
             if close:
