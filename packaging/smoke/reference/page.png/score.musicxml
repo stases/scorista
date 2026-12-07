@@ -7,6 +7,9 @@
   </encoding>
  </identification>
  <part-list>
+  <part-group type="start" number="1">
+   <group-symbol>bracket</group-symbol>
+  </part-group>
   <score-part id="P1">
    <part-name>Part 1</part-name>
   </score-part>
@@ -16,6 +19,7 @@
   <score-part id="P3">
    <part-name>Part 3</part-name>
   </score-part>
+  <part-group type="stop" number="1" />
  </part-list>
  <part id="P1">
   <measure number="1">

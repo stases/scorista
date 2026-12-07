@@ -29,7 +29,13 @@ from ..formats import LayoutIndex
 from ..formats.schema import family
 from . import marks as mk
 from . import parts as pt
-from .instruments import LABEL_MODEL, READABLE_LABEL_VERSIONS, confirmed_transpositions, instrument
+from .instruments import (
+    CROOK_CONFIDENCE,
+    LABEL_MODEL,
+    READABLE_LABEL_VERSIONS,
+    confirmed_transpositions,
+    instrument,
+)
 from .names import is_transposing, name_key
 from .pitch import (
     CLEF_PITCH,
@@ -41,7 +47,7 @@ from .pitch import (
     step_octave,
 )
 
-PRODUCER = {"kind": "rule", "name": "scorista.stitch", "version": "1"}
+PRODUCER = {"kind": "rule", "name": "scorista.stitch", "version": "2"}
 # an ensemble of this many parts or more may hold transposing instruments (a quartet, a song
 # or a piano trio does not; a wind quintet does)
 TRANSPOSING_ENSEMBLE = 5
@@ -140,6 +146,20 @@ class Page:
                 blocks = [b for b in blocks if b["block"] not in automatic]
         roles = {b["block"]: (b["string"], b["role"]) for b in blocks}
         self.blocks = [(t, *roles[t["id"]]) for t in self.layout["text_blocks"] if t["id"] in roles]
+        confidence = {
+            b["block"]: (b.get("score") or 0)
+            if b.get("by") == "model" or b["block"] in automatic
+            else 1
+            for b in blocks
+        }
+        self.crook_labels = [
+            (t["owner"], label, confidence[t["id"]])
+            for t, string, role in self.blocks
+            if role == "instrument_name"
+            and (label := instrument(string))
+            and label.family in ("horn", "trumpet")
+            and label.key
+        ]
         # A person's correction or supplied reference text can identify a row directly.
         self.mapping_names = {}
         self.automatic_names = {}
@@ -158,6 +178,13 @@ def build_score(pages, score_id: str = "document") -> dict:
     if len({p.symbols is None for p in pages}) > 1:
         raise StitchError("some pages come with their symbols and some without")
     return _Builder(pages, score_id).run()
+
+
+class StitchedScore(dict):
+    """The score stage plus export evidence available when stitching the saved pages."""
+
+    repeated_crooks: dict
+    part_groups: list
 
 
 class _Builder:
@@ -253,7 +280,9 @@ class _Builder:
                 f"page {k + 1}: {n} notes have no notehead mark; "
                 "their pitch is taken from the events",
             )
-        score = self._output()
+        score = StitchedScore(self._output())
+        score.part_groups = self._part_groups(score["parts"])
+        score.repeated_crooks = self._repeated_crooks()
         self._drop_conflicting_names(score["parts"])
         unnamed = [p for p in score["parts"] if not p["name"]]
         if unnamed and len(score["parts"]) >= TRANSPOSING_ENSEMBLE:
@@ -273,6 +302,46 @@ class _Builder:
                     p["id"],
                 )
         return score
+
+    def _part_groups(self, parts):
+        """Project the fullest observed brackets onto score parts, including hidden rows."""
+        position = {p["id"]: i for i, p in enumerate(parts)}
+        found = set()
+        for page, system in sorted(self.systems, key=lambda ps: -len(ps[1]["staves"])):
+            mapped = [
+                position[self.score_part[self.staff_part[page.k, st["id"]]]]
+                for st in system["staves"]
+            ]
+            groups = set()
+            for kind, members in pt.group_rows(system):
+                rows = [mapped[i] for i in members]
+                if not rows or rows != sorted(rows) or rows[0] == rows[-1]:
+                    continue  # MusicXML already braces both staves of a multi-staff part.
+                span = (rows[0], rows[-1], kind)
+                if not any(a <= span[0] and span[1] <= b and k == kind for a, b, k in found):
+                    groups.add(span)
+            found.update(groups)
+        return sorted(found, key=lambda span: (span[0], -span[1], span[2]))
+
+    def _repeated_crooks(self):
+        readings = {}
+        for page, system in self.systems:
+            ids = {st["id"] for st in system["staves"]}
+            for sid, label, confidence in page.crook_labels:
+                if sid in ids:
+                    pid = self.staff_part[page.k, sid]
+                    votes = readings.setdefault(pid, {}).setdefault(
+                        (label.family, label.key), set()
+                    )
+                    if confidence >= CROOK_CONFIDENCE:
+                        votes.add((page.k, system["id"]))
+        return {
+            pid: kind
+            for pid, kinds in readings.items()
+            if len(kinds) == 1
+            for kind, votes in kinds.items()
+            if len(votes) >= 2
+        }
 
     def _drop_conflicting_names(self, parts):
         # A cropped number or a different keyed instrument on a later system can
@@ -298,7 +367,7 @@ class _Builder:
     # ---- systems and the score's rows ---------------------------------------------------------
     def _document_systems(self) -> None:
         """The systems in reading order. Where the staves' parts are not all known (a
-        prediction), the score's rows are the staves of its fullest system, and systems the
+        prediction), the fullest system seeds the roster. Other labels extend it. Systems the
         layout split are joined first (`parts.join_split`, `_against_join`), each join
         flagged, and so is a neighbour that looks like part of the system above but is not
         joined."""
@@ -394,7 +463,125 @@ class _Builder:
                     if not self.mapping_names[pid]:
                         self.mapping_names[pid] = names[fullest["staves"][j]["id"]]
 
+        self._identify_shared_labels()
+        self._extend_roster()
         self._check_template(page, fullest)
+
+    def _identify_shared_labels(self):
+        """A bare 'a 2' can inherit a family only from a single ordered pair of players."""
+        reference = [instrument(p["name"]) for p in self.parts]
+        for page, system in self.systems:
+            strings = self._row_labels(page, system)
+            if not any((instrument(s) or (None,))[0] == "players" for s in strings):
+                continue
+            anchors = self._anchors(reference, strings)
+            for i, st in enumerate(system["staves"]):
+                label = instrument(strings[i])
+                if not label or label.family != "players":
+                    continue
+                lo = max((j + 1 for k, j in anchors if k < i), default=0)
+                hi = min((j for k, j in anchors if k > i), default=len(reference))
+                pairs = [
+                    a
+                    for a, b in itertools.pairwise(reference[lo:hi])
+                    if a
+                    and b
+                    and (a.number, b.number) == (1, 2)
+                    and a.family == b.family
+                    and a.key == b.key
+                ]
+                if len(pairs) == 1:
+                    # Preserve an explicit crook if both separate parts carry it.
+                    a = pairs[0]
+                    name = a.family.title() + (" in " + a.key.upper() if a.key else "") + " a 2"
+                    page.mapping_names[st["id"]] = name
+                    page.blocks = [
+                        (
+                            t,
+                            name if t["owner"] == st["id"] and role == "instrument_name" else text,
+                            role,
+                        )
+                        for t, text, role in page.blocks
+                    ]
+
+    def _extend_roster(self):
+        """Merge named entries absent from the seed system, between their visible neighbours."""
+        for page, system in self.systems:
+            strings = self._row_labels(page, system)
+            labels = list(map(instrument, strings))
+            if not any(labels):
+                continue
+            reference = [instrument(p["name"]) for p in self.parts]
+            anchors = dict(self._anchors(reference, strings))
+            if any(a >= b for a, b in itertools.pairwise(anchors.values())):
+                continue  # conflicting order cannot establish a new roster slot
+            for i, (st, label) in enumerate(zip(system["staves"], labels, strict=True)):
+                if not label or any(ref and ref.agrees_with(label) for ref in reference):
+                    continue
+                if label.key and any(
+                    ref
+                    and ref.family == label.family
+                    and ref.number == label.number
+                    and ref.key
+                    and ref not in labels
+                    for ref in reference
+                ):
+                    continue  # a change of crook alone cannot establish another player
+                # One conflicting OCR crop at a fixed row is insufficient. Independent
+                # ordered neighbours can confirm the crop even on its first appearance.
+                if not label.shared and st["id"] not in page.mapping_names and len(anchors) < 2:
+                    continue
+                lo = max((j + 1 for k, j in anchors.items() if k < i), default=0)
+                hi = min((j for k, j in anchors.items() if k > i), default=len(reference))
+                if not label.shared and None in reference[lo:hi]:
+                    continue  # this can be an already counted but unread staff
+                # Another system can show this entrant together with a neighbour
+                # that rests here. Use those order constraints before breaking a tie.
+                for other_page, other_system in self.systems:
+                    if system is other_system:
+                        continue
+                    others = self._row_labels(other_page, other_system)
+                    same = [k for k, text in enumerate(others) if instrument(text) == label]
+                    if len(same) == 1:
+                        for k, j in self._anchors(reference, others):
+                            if k < same[0]:
+                                lo = max(lo, j + 1)
+                            elif k > same[0]:
+                                hi = min(hi, j)
+                # A bracket with an anchored neighbour can further bound the insertion.
+                groups = pt.group_rows(system)
+                for kind, members in groups:
+                    if i not in members:
+                        continue
+                    peers = [anchors[k] for k in members if k in anchors]
+                    candidates = [
+                        g
+                        for t, g in self.template_groups
+                        if t == kind and peers and all(j in g for j in peers)
+                    ]
+                    if len(candidates) == 1:
+                        lo = max(lo, candidates[0][0])
+                        hi = min(hi, candidates[0][-1] + 1)
+                if lo > hi or hi - 1 in self.template_pairs:
+                    continue
+                at = hi
+                ids = [p["id"] for p in self.parts]
+                pid = st["part"] or _new_part_id(ids)
+                if pid in ids:
+                    continue
+                self.parts.insert(at, {"id": pid, "name": strings[i]})
+                reference.insert(at, label)
+                anchors = {k: j + (j >= at) for k, j in anchors.items()}
+                anchors[i] = at
+                page.mapping_names[st["id"]] = self.mapping_names[pid] = strings[i]
+                self.template_keys[pid] = self._start_key(page, st)
+                self.template_clefs[pid] = self._start_clef(page, st)
+                self.template_pairs = {j + (j >= at) for j in self.template_pairs}
+                self.template_groups = [
+                    (kind, tuple(range(g[0] + (g[0] >= at), g[-1] + (g[-1] >= at) + 1)))
+                    for kind, g in self.template_groups
+                    if g
+                ]
 
     def _row_labels(self, page, system):
         labels = self._names(page, system)
@@ -419,6 +606,14 @@ class _Builder:
         the opening's printed order to restart, with independent labels on both sides."""
         page, opening = self.systems[0]
         reference = list(map(instrument, self._row_labels(page, opening)))
+
+        def clefs(p, sy):
+            return [
+                (c["sign"], c["line"], c["octave"]) if (c := self._start_clef(p, st)) else None
+                for st in sy["staves"]
+            ]
+
+        opening_clefs = clefs(page, opening)
         systems = []
         for page, system in self.systems:
             rows = system["staves"]
@@ -427,6 +622,10 @@ class _Builder:
                 continue
             anchors = self._anchors(reference, self._row_labels(page, system))
             cuts = pt.roster_cuts(system, anchors, len(reference))
+            evidence = "printed part order"
+            if not cuts and not any(reference) and not any(self._row_labels(page, system)):
+                cuts = pt.repeated_end_group(opening_clefs, opening, clefs(page, system), system)
+                evidence = "closing bracket and clefs"
             if cuts:
                 for start, end in itertools.pairwise([0, *cuts, len(rows)]):
                     half = rows[start:end]
@@ -442,8 +641,8 @@ class _Builder:
                     systems.append((page, piece))
                 self.flag(
                     "layout",
-                    f"page {page.k + 1} system {system['id']}: printed part "
-                    f"order restarts at staves {[i + 1 for i in cuts]}",
+                    f"page {page.k + 1} system {system['id']}: {evidence} restarts "
+                    f"at staves {[i + 1 for i in cuts]}",
                 )
                 continue
             systems.append((page, system))
@@ -1012,10 +1211,11 @@ class _Builder:
         names = self._names(page, system)
         ids = [p["id"] for p in self.parts]
         known = [st["part"] for st in system["staves"]]
-        for st in system["staves"]:
+        for i, st in enumerate(system["staves"]):
             if st["part"] not in ids:  # a part first shown after the first system
-                self.parts.append({"id": st["part"], "name": names.get(st["id"])})
-                ids.append(st["part"])
+                at = next((ids.index(pid) for pid in known[i + 1 :] if pid in ids), len(ids))
+                self.parts.insert(at, {"id": st["part"], "name": names.get(st["id"])})
+                ids.insert(at, st["part"])
             self.staff_part[(page.k, st["id"])] = st["part"]
         if [ids.index(p) for p in known] != sorted(ids.index(p) for p in known):
             self.flag("parts", f"page {page.k + 1} system {system['id']}: parts out of order")
@@ -1026,6 +1226,7 @@ class _Builder:
         staves, n = system["staves"], len(self.parts)
         names = self._names(page, system)
         doubts = []
+        disputed = set()
 
         def told(i: int, j: int) -> int:  # what names and known part ids say
             st, pid = staves[i], self.parts[j]["id"]
@@ -1034,7 +1235,8 @@ class _Builder:
 
         if len(staves) == n:
             match = list(range(n))
-            if any(told(i, i) < 0 for i in range(n)):
+            disputed.update(i for i in range(n) if told(i, i) < 0)
+            if disputed:
                 doubts.append("a printed name or part id contradicts the part in order")
             certain = not doubts
         else:
@@ -1064,21 +1266,35 @@ class _Builder:
                     doubts.append("a printed name or part id conflicts with its brace")
             ranked = pt.align(len(staves), n, score, pairs, self.template_pairs)
             if not ranked:
-                ranked = pt.align(len(staves), n, score, set(), self.template_pairs)
+                pairs = set()
+                ranked = pt.align(len(staves), n, score, pairs, self.template_pairs)
                 doubts.append("its braces fit no part of two staves")
             match = ranked[0][1]
             close = len(ranked) == 2 and ranked[0][0] - ranked[1][0] <= pt.CLOSE_MARGIN
             if close:
                 # Preserve the higher rows when moving music down has only marginal support.
                 match = min(match, ranked[1][1])
+                weights = [[score(i, j) for j in range(n)] for i in range(len(staves))]
+                disputed.update(
+                    pt.disputed_slots(
+                        weights, match, pairs, self.template_pairs, ranked[0][0] - pt.CLOSE_MARGIN
+                    )
+                )
                 doubts.append("the observations fit 2 ways with equal or close scores")
-            if any(told(i, j) < 0 or score(i, j) < 0 for i, j in enumerate(match)):
+            contradictions = {j for i, j in enumerate(match) if told(i, j) < 0 or score(i, j) < 0}
+            disputed.update(contradictions)
+            if contradictions:
                 doubts.append("a staff sign, printed name or part id contradicts the part")
             certain = not close and not doubts
             if len(staves) == 1 and n >= 3:
                 doubts.append("one staff in a score of many is more likely a misread layout")
             if system is self.systems[0][1]:
-                doubts.append("the score's first system shows fewer staves than a later one")
+                doubts.append("the score's first system shows only part of the roster")
+        for i, j in enumerate(match):
+            if told(i, j) < 0:
+                # The observed label contradicts this slot and calls the labelled
+                # player's own slot into question, even with equal staff counts.
+                disputed.update(k for k in range(n) if told(i, k) > 0)
         ids = [self.parts[j]["id"] for j in match]
         for st, pid in zip(staves, ids, strict=True):
             self.staff_part[(page.k, st["id"])] = pid
@@ -1109,6 +1325,10 @@ class _Builder:
             if doubts:
                 detail = f"{where}; {'; '.join(doubts)}; read as {', '.join(ids)}"
                 self.flag("parts", detail, bar=first)
+                for j in sorted(disputed):
+                    self.flag(
+                        "parts", "Staff assignment is uncertain here.", self.parts[j]["id"], first
+                    )
             else:
                 resting = [p["id"] for p in self.parts if p["id"] not in ids]
                 by = (

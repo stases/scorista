@@ -163,12 +163,21 @@ def accept(string, confidence, box, staff, system, crop, limits=LIMITS):
     if not near_owner(box, label, staff, system):
         return False
     words = [word.rstrip(".") for word in string.casefold().split()]
-    enclosed = f"({label.key})" in words
-    if label.key == "b" and not (enclosed or ("klarinette" in words and "in" in words)):
-        return False
-    if label.key and len(label.key) == 1 and "la" not in words:
-        token = f"({label.key})" if enclosed else label.key
-        return token in words and single_pitch_letter(crop, words, words.index(token), enclosed)
+    # Verify the original printed pitch token. The normalized key can be a
+    # different letter (German B), or a syllable (Fa, Sol, La).
+    if label.key:
+        tokens = [(i, w.strip("()"), w.startswith("(")) for i, w in enumerate(words)]
+        for i, letter, enclosed in tokens:
+            if len(letter) != 1 or letter not in "abcdefgh":
+                continue
+            if letter == "b" and label.key == "b":
+                return False
+            if i and words[i - 1] in ("mi", "si"):  # the flat in fixed-do notation
+                continue
+            if i + 1 < len(words) and words[i + 1] == "flat":
+                continue
+            if not single_pitch_letter(crop, words, i, enclosed):
+                return False
     return True
 
 

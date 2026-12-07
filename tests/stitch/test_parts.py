@@ -332,15 +332,14 @@ def test_one_system_holding_two_quartet_systems_is_flagged():
     assert "repeat the clefs of 4 staves 2 times" in flag["detail"]
 
 
-def test_violins_in_turn_on_systems_of_equal_size_are_flagged():
-    """Systems of three staves show Violin I, then Violin II, above viola and cello: in order
-    the second would go into Violin I's part; the names say otherwise, which is flagged."""
+def test_violins_in_turn_on_equal_size_systems_have_distinct_parts():
     clefs, names = "GGCF", ["Violin I", "Violin II", "Viola", "Cello"]
     first = [[staff(clefs, r, "a", first=True, name=names[r]) for r in (0, 2, 3)]]
     second = [[staff(clefs, r, "b", name=names[r]) for r in (1, 2, 3)]]
     score = build_score([other(first + second)])
-    flag = next(f for f in score["flags"] if f["kind"] == "parts")
-    assert "contradicts the part in order" in flag["detail"] and flag["bar"] == 3
+    assert [p["name"] for p in score["parts"]] == names
+    one, two = [played(score)[p["id"]] for p in score["parts"][:2]]
+    assert one[3:] == two[:3] == ["-"] * 3 and "-" not in one[:3] + two[3:]
 
 
 def test_partly_known_part_ids_are_matched_quickly():

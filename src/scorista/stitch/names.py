@@ -54,7 +54,9 @@ def is_transposing(name: str | None) -> bool:
     """The name reads as an instrument whose sound is not its written pitch."""
     if not name:
         return False
-    if (label := instrument(name)) and label.family in TRANSPOSING:
+    if (label := instrument(name)) and label.family in (
+        TRANSPOSING | {"englishhorn", "altoflute", "bassclarinet"}
+    ):
         return True
     text = tokens(name)
     return (

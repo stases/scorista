@@ -126,6 +126,7 @@ class _Writer:
         self.bars = score["bars"]
         self.parts = score["parts"]
         self.transpositions = confirmed_transpositions(score)
+        self.active_transpose = {}
         self.staves = {p["id"]: p.get("staves", 1) for p in self.parts}
         self.measures = {(m["part"], m["bar"]): m for m in score["measures"]}
         self.divisions = self._divisions()
@@ -276,13 +277,22 @@ class _Writer:
         _sub(_sub(ident, "encoding"), "software", "scorista")
         plist = _sub(root, "part-list")
         self.ids = {}
+        starts, stops = {}, {}
+        for number, (a, b, symbol) in enumerate(getattr(self.score, "part_groups", ()), 1):
+            starts.setdefault(a, []).append((number, symbol))
+            stops.setdefault(b, []).append(number)
         for k, p in enumerate(self.parts):
             pid = p["id"] if NCNAME.fullmatch(p["id"]) else f"P{k + 1}"
             while pid in self.ids.values():  # unique XML ids, also for ids such as "1", "P1"
                 pid = f"{pid}_{k + 1}"
             self.ids[p["id"]] = pid
+            for number, symbol in starts.get(k, []):
+                group = _sub(plist, "part-group", type="start", number=number)
+                _sub(group, "group-symbol", symbol)
             sp = _sub(plist, "score-part", id=pid)
             _sub(sp, "part-name", p["name"] or f"Part {k + 1}")
+            for number in reversed(stops.get(k, [])):
+                _sub(plist, "part-group", type="stop", number=number)
         endings = self._endings()
         for p in self.parts:
             part = _sub(root, "part", id=self.ids[p["id"]])
@@ -459,8 +469,16 @@ class _Measure:
             _sub(el, "line", v["line"])
             if v["octave"]:
                 _sub(el, "clef-octave-change", v["octave"])
-        if first and self.part in self.w.transpositions:
-            diatonic, chromatic, octaves = self.w.transpositions[self.part]
+        interval = self.w.transpositions.get(self.part)
+        clef = next((c["value"] for c in changes if c["kind"] == "clef"), None)
+        if interval and interval[:2] == (0, 0) and clef:
+            # The pitch reader has already included an explicit octave clef.
+            interval = (0, 0, interval[2] - clef["octave"])
+        elif not first:
+            interval = None
+        if interval and interval != self.w.active_transpose.get(self.part, (0, 0, 0)):
+            self.w.active_transpose[self.part] = interval
+            diatonic, chromatic, octaves = interval
             transpose = _sub(at, "transpose")
             _sub(transpose, "diatonic", diatonic)
             _sub(transpose, "chromatic", chromatic)

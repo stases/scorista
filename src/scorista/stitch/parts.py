@@ -1,6 +1,6 @@
 """Which part each staff row of each system plays, for any ensemble (docs/stitch-parts.md).
 
-The score's rows come from its fullest system: the one with the most staves. A brace over
+The fullest system seeds the rows. Later named entries extend the ordered roster. A brace over
 exactly two staves of it makes one part of two staves (piano, harp) when the names or the
 clefs say it is one instrument (`braced_pairs`); every other staff is a part of its own. A
 system with as many staves is read in order from the top. A system with fewer staves is either
@@ -240,6 +240,48 @@ def roster_cuts(system, anchors, size):
     return cuts[1:] if len(rows) - cuts[-1] <= size else []
 
 
+def repeated_end_group(reference, opening, signs, system):
+    """Boundaries certified by repeated copies of the opening's last bracketed section."""
+    groups = group_rows(system)
+    for kind, members in group_rows(opening):
+        if not members or members[0] == 0 or members[-1] != len(reference) - 1:
+            continue
+        signature = tuple(reference[i] for i in members)
+        if None in signature or len(set(signature)) < 2:
+            continue  # a row of identical treble clefs is not a distinctive section
+        if sum(k == kind for k, g in group_rows(opening) if g) != 1:
+            continue  # another family with this same symbol could end inside one system
+        ends = set()
+        for k, g in groups:
+            if k != kind or len(g) < 2:
+                continue
+            observed = [signs[i] for i in g]
+            if None in observed or len(set(observed)) < 2:
+                continue
+            # A reduction can omit bracket members. Bass instruments can switch to
+            # tenor clef. For a partial match also require a visible inter-system gap.
+            remaining = iter(signature)
+            if not all(
+                any(c == sign or (sign == ("C", 4, 0) and c == ("F", 4, 0)) for c in remaining)
+                for sign in observed
+            ):
+                continue
+            end = g[-1] + 1
+            if end < len(signs) and tuple(observed) != signature:
+                st = system["staves"]
+                if gap(st[end - 1], st[end]) <= max(gap(st[i], st[j]) for i, j in pairwise(g)):
+                    continue
+            ends.add(end)
+        ends = sorted(ends)
+        if len(ends) < 2 or ends[-1] != len(signs):
+            continue
+        if any(b - a > len(reference) for a, b in pairwise([0, *ends])):
+            continue
+        if not any(g[0] < end <= g[-1] for end in ends[:-1] for _, g in groups if g):
+            return ends[:-1]
+    return []
+
+
 def align(n_rows: int, n_template: int, score, pairs: set, template_pairs: set) -> list:
     """The two highest-scoring distinct ordered assignments. Ties take the higher rows.
 
@@ -262,6 +304,43 @@ def align(n_rows: int, n_template: int, score, pairs: set, template_pairs: set) 
         return sorted(options, key=lambda a: (-a[0], a[1]))[:2]
 
     return best(0, 0)
+
+
+def disputed_slots(weights, match, pairs, template_pairs, cutoff):
+    """Slots whose occupant or absence differs on any path scoring at least cutoff."""
+    rows, slots = len(match), len(weights[0])
+
+    def edges(i, j):
+        if j >= slots or slots - j < rows - i:
+            return
+        yield i, j + 1, 0
+        width = 2 if i in pairs else 1
+        if i < rows and j + width <= slots and (width == 1 or j in template_pairs):
+            yield i + width, j + width, sum(weights[i + k][j + k] for k in range(width))
+
+    @lru_cache(None)
+    def suffix(i, j):
+        if i == rows:
+            return 0
+        return max((w + suffix(a, b) for a, b, w in edges(i, j)), default=float("-inf"))
+
+    occupied = {j: i for i, j in enumerate(match)}
+    disputed = set()
+    prefix = {(0, 0): 0}
+    for j in range(slots):
+        for i in range(rows + 1):
+            if (i, j) not in prefix:
+                continue
+            for a, b, w in edges(i, j):
+                total = prefix[i, j] + w
+                if total + suffix(a, b) < cutoff:
+                    continue
+                prefix[a, b] = max(prefix.get((a, b), float("-inf")), total)
+                for k in range(b - j):
+                    occupant = i + k if a > i else None
+                    if occupied.get(j + k) != occupant:
+                        disputed.add(j + k)
+    return disputed
 
 
 def group_rows(system):

@@ -20,13 +20,13 @@ from test_parts import other, played, staff  # noqa: E402
     ("name", "identity"),
     [
         ("Fl.", ("flute", None, None)),
-        ("Ob. à 2", ("oboe", None, None)),
-        ("Cl. (B)", ("clarinet", None, "b")),
+        ("Ob. à 2", ("oboe", (1, 2), None)),
+        ("Cl. (B)", ("clarinet", None, "bb")),
         ("Cor.", ("horn", None, None)),
         ("Vl. I", ("violin", 1, None)),
         ("Vc. e Cb.", ("cello+bass", None, None)),
         ("Klarinette in A 2", ("clarinet", 2, "a")),
-        ("Corni a 2", ("horn", None, None)),
+        ("Corni a 2", ("horn", (1, 2), None)),
         ("Contrebasson", ("contrabassoon", None, None)),
     ],
 )

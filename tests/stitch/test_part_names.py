@@ -21,13 +21,13 @@ from mini import TREBLE, key, note, page, time  # noqa: E402
         ("Flöte 2", ("flute", 2, None)),
         ("Clarinette en si bémol", ("clarinet", None, "bb")),
         ("B♭ Cl. 2", ("clarinet", 2, "bb")),
-        ("Klarinette in B", ("clarinet", None, "b")),
+        ("Klarinette in B", ("clarinet", None, "bb")),
         ("Clarinetto in A", ("clarinet", None, "a")),
         ("Violino I / II", None),
         ("Clarinet solo", None),
         ("II", None),
         ("V.", None),
-        ("B♭ Bass Clarinet", None),
+        ("B♭ Bass Clarinet", ("bassclarinet", None, "bb")),
     ],
 )
 def test_exact_vocabulary(name, expected):
