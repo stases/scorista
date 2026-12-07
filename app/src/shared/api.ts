@@ -2,7 +2,7 @@
 
 import type { LoadResult } from './bundle';
 import type { AboutInfo, DocumentInfo, EngineState, ExportFormat, Reading } from './flow';
-import type { ServiceResponse, Transport } from './service';
+import type { ServiceRequest, ServiceResponse, Transport } from './service';
 import type { UpdatesApi } from './update';
 
 /** Menu commands. The editor's carry their shortcut in the menu, but the window reads the keys itself. */
@@ -29,6 +29,8 @@ export interface FlowApi {
   drop(files: File[]): void;
   /** A GET of the calls of docs/editor/service.md on a document's project. */
   get(document: string, route: string): Promise<ServiceResponse>;
+  /** The correcting editor, in the Electron host. The browser preview host has no editor. */
+  editor?(document: string, method: ServiceRequest['method'], route: string, body?: unknown): Promise<ServiceResponse>;
   stop(document: string): Promise<void>;
   rename(document: string, name: string): Promise<void>;
   remove(document: string): Promise<void>;
@@ -46,7 +48,7 @@ export interface FlowApi {
   onRefused(listener: (files: string[]) => void): () => void;
 }
 
-export type Mode = 'flow' | 'view' | 'edit';
+export type Mode = 'flow' | 'view' | 'edit' | 'review';
 
 export interface ScoristaApi {
   /** Tells the host what the window shows, so that the menu holds its commands; absent in the browser entry. */
@@ -94,6 +96,7 @@ export const CHANNELS = {
   flowOpen: 'flow:open',
   flowDrop: 'flow:drop',
   flowGet: 'flow:get',
+  flowEditor: 'flow:editor',
   flowStop: 'flow:stop',
   flowRename: 'flow:rename',
   flowRemove: 'flow:remove',

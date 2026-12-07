@@ -38,6 +38,7 @@ const api: ScoristaApi = {
       if (paths.length) ipcRenderer.send(CHANNELS.flowDrop, paths);
     },
     get: (document, route) => ipcRenderer.invoke(CHANNELS.flowGet, document, route),
+    editor: (document, method, route, body) => ipcRenderer.invoke(CHANNELS.flowEditor, document, method, route, body),
     stop: (document) => ipcRenderer.invoke(CHANNELS.flowStop, document),
     rename: (document, name) => ipcRenderer.invoke(CHANNELS.flowRename, document, name),
     remove: (document) => ipcRenderer.invoke(CHANNELS.flowRemove, document),

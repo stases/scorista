@@ -10,6 +10,7 @@
 // again when the reading ends. Kept free of Electron so that the tests can run it.
 
 import { readFile, stat } from 'node:fs/promises';
+import { isEditorRoute } from '../shared/editor';
 import type { Engine } from './engine';
 import type { Library } from './library';
 import { active, baseName, contentType, groupFiles, pageOfJob, secondsLeft, type DocumentInfo, type Reading } from '../shared/flow';
@@ -271,6 +272,15 @@ export class Host {
 
   /** Whether a document is being read or waits to be. */
   busy = (id: string) => active(this.readings.get(id));
+
+  async editor(id: string, method: unknown, route: unknown, body?: unknown): Promise<ServiceResponse> {
+    if ((method !== 'GET' && method !== 'POST' && method !== 'PUT') || typeof route !== 'string' || !isEditorRoute(method, route)) {
+      throw new Error('Not a route of the editor.');
+    }
+    this.library.folder(id);
+    return this.request(id, { method, path: route,
+      ...(body === undefined ? {} : { type: 'application/json', body: JSON.stringify(body) }) });
+  }
 
   /** A GET of the window on a document's project: a route of the preview only. The page count of the list is set
    * from the project whenever the window reads it (it may lag after a quit in the middle of a reading). */

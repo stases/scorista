@@ -90,6 +90,13 @@ function serve(request: Request): Promise<Response> | Response {
     if (!target.startsWith(dist + path.sep) || !type) return new Response('Not found', { status: 404 });
     return file(target, type);
   }
+  const page = url.host === 'page' && /^\/document\/([\w-]+)\/(\d{4})$/.exec(url.pathname);
+  if (page && request.method === 'GET') {
+    return host.get(page[1], `/pages/${page[2]}/image`).then(
+      (r) => new Response(r.body, { status: r.status, headers: { 'content-type': 'image/png' } }),
+      () => new Response('Page unavailable', { status: 404 }),
+    );
+  }
   const match = url.host === 'page' && /^\/(\d+)\/(\d+)$/.exec(url.pathname);
   const image = match && Number(match[1]) === shown.request ? shown.images[Number(match[2])] : undefined;
   return image ? file(image, 'image/png') : new Response('Not found', { status: 404 });
@@ -362,7 +369,7 @@ function setMenu() {
       label: 'Edit',
       submenu: [
         // The editor's undo is the service's; elsewhere the fields' own.
-        ...(mode === 'edit'
+        ...(mode === 'edit' || mode === 'review'
           ? [{ label: 'Undo', accelerator: 'CmdOrCtrl+Z', click: command('undo') }, { label: 'Redo', accelerator: 'Shift+CmdOrCtrl+Z', click: command('redo') }]
           : [{ role: 'undo' }, { role: 'redo' }]) as MenuItemConstructorOptions[],
         { type: 'separator' },
@@ -444,6 +451,16 @@ function createWindow() {
     },
   });
   const current = win;
+  // Consume the accelerator before either Chromium or the native menu handles the same key.
+  win.webContents.on('before-input-event', (event, input) => {
+    if (mode !== 'review' || input.type !== 'keyDown' || input.alt || input.isComposing
+      || !(mac ? input.meta && !input.control : input.control && !input.meta)) return;
+    const key = input.key.toLowerCase();
+    const name = key === 'z' ? (input.shift ? 'redo' : 'undo') : key === 'e' && !input.shift ? 'export' : null;
+    if (!name) return;
+    event.preventDefault();
+    if (!input.isAutoRepeat) command(name)();
+  });
   win.once('ready-to-show', () => {
     if (!smoke || smoke.show) current.show();
   });
@@ -495,7 +512,7 @@ function ipc() {
     return { documents: await host.list(), readings: host.currentReadings(), engine: engine.state, show: shown };
   });
   ipcMain.on(CHANNELS.mode, (event, value: unknown) => {
-    if (!trusted(event) || (value !== 'flow' && value !== 'view' && value !== 'edit') || value === mode) return;
+    if (!trusted(event) || (value !== 'flow' && value !== 'view' && value !== 'edit' && value !== 'review') || value === mode) return;
     mode = value;
     setMenu();
   });
@@ -509,6 +526,7 @@ function ipc() {
     if (typeof route !== 'string' || !route.startsWith('/')) throw new Error('Not a route');
     return host.get(id(doc), route);
   });
+  handle(CHANNELS.flowEditor, (doc, method, route, body) => host.editor(id(doc), method, route, body));
   handle(CHANNELS.flowStop, (doc) => host.stop(id(doc)));
   handle(CHANNELS.flowRename, (doc, name) => host.rename(id(doc), String(name)));
   handle(CHANNELS.flowRemove, (doc) => host.remove(id(doc)));
