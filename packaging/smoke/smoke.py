@@ -6,7 +6,8 @@ Runs where the bundle was built: on macOS in the CI job, and on Linux to write t
 values and the reference reading (--write-expected), committed next to this file. Standard
 library only, so any python3 can run it. For each input (page.png, pages.pdf,
 title-and-music.pdf, orchestra.png) one engine with a fresh project root and a fresh HOME
-reads it with the CPU provider. Checked: the MusicXML's parts, bars and notes, the pages
+reads it with the CPU provider. Checked: one note edit and its undo through the editor's calls (the MusicXML
+changes, then comes back byte for byte); the MusicXML's parts, bars and notes, the pages
 without music and the kinds of the stitcher's flags against expected.json; the marks and
 MusicXML against the Linux reference (parity: marks matched by class and box, not by order;
 the MusicXML note for note); the token; no connection other than to 127.0.0.1 while it runs
@@ -200,6 +201,7 @@ def read_input(engine_dir: Path, models: Path, name: str, out: Path, provider: s
                 json.dumps(call(port, token, "GET", f"/pages/{pid}/symbols"), indent=1).encode()
             )
         xml = call(port, token, "GET", "/musicxml")
+        editor = editor_round_trip(port, token, xml)
         score_flags = call(port, token, "GET", "/project")["score_flags"] or []
         # the parent goes: the engine must stop by itself
         engine.proc.kill()
@@ -234,6 +236,42 @@ def read_input(engine_dir: Path, models: Path, name: str, out: Path, provider: s
         "outward_connections": sorted(engine.outward) if LSOF else "not checked (no lsof)",
         "files_under_home": home_files,
         "musicxml": musicxml_counts(xml),
+        "editor": editor,
+    }
+
+
+def editor_round_trip(port: int, token: str, xml: bytes) -> dict:
+    """One note one staff position higher through the editor's calls, then undo: the MusicXML
+    must change and come back byte for byte."""
+    doc = call(port, token, "GET", "/editor/document")
+    part = doc["parts"][0]["id"]
+    for index in range(len(doc["bars"])):
+        bar = call(port, token, "GET", f"/editor/bar?part={part}&bar={index}&context=0")
+        notes = [n for v in bar["voices"] for e in v["events"] for n in e["notes"]]
+        if notes:
+            break
+    else:
+        return {"checked": False, "why": "no note in the first part"}
+    note, page = notes[0], bar["cells"][0]["page"]
+    op = {"op": "note.position", "page": page, "target": note["key"], "value": note["position"] + 1}
+    t0 = time.monotonic()
+    done = call(
+        port,
+        token,
+        "POST",
+        "/editor/commands",
+        {"request": "smoke-1", "base_revision": doc["revision"], "label": "smoke", "ops": [op]},
+    )
+    saved = time.monotonic() - t0
+    edited = call(port, token, "GET", "/musicxml")
+    undo = {"request": "smoke-2", "base_revision": done["revision"]}
+    call(port, token, "POST", "/editor/undo", undo)
+    back = call(port, token, "GET", "/musicxml")
+    return {
+        "checked": True,
+        "save_seconds": round(saved, 3),
+        "changed": edited != xml,
+        "restored": back == xml,
     }
 
 
@@ -408,6 +446,9 @@ def checks(name: str, r: dict) -> list[str]:
         failures.append(f"{name}: the engine did not stop within 30 s after its parent ended")
     if r["outward_connections"] and isinstance(r["outward_connections"], list):
         failures.append(f"{name}: connections other than 127.0.0.1: {r['outward_connections']}")
+    editor = r.get("editor", {})
+    if not (editor.get("checked") and editor["changed"] and editor["restored"]):
+        failures.append(f"{name}: an edit and its undo through the editor's calls: {editor}")
     if r["files_under_home"]:
         failures.append(f"{name}: files written under HOME: {r['files_under_home'][:10]}")
     return failures
