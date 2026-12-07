@@ -463,6 +463,14 @@ html, body, #root { margin: 0; height: 100%; }
 .banner .link:hover { color: var(--ink); text-decoration: underline; }
 .banner .spacer { flex: 1 1 auto; }
 
+/* Check for Updates: a quiet line under the toolbar, and its sheet */
+.update-line { display: flex; align-items: center; gap: 12px; min-height: 30px; padding: 0 16px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 12.5px; }
+.update-line .link { border: 0; padding: 0; background: none; color: var(--accent); cursor: pointer; font-size: 12.5px; }
+.update-line .link:hover { text-decoration: underline; }
+.keys .sheet.updates { width: 460px; padding: 18px 20px 16px; display: flex; flex-direction: column; gap: 12px; }
+.update-changes { margin: 0; padding: 0 0 0 18px; max-height: 180px; overflow: auto; font-size: 12.5px; line-height: 1.5; }
+.update-log { margin: 0; height: 160px; overflow: auto; padding: 8px 10px; border-radius: 6px; background: var(--hover); color: var(--muted); font-family: var(--mono); font-size: 11px; line-height: 1.45; white-space: pre-wrap; word-break: break-all; }
+
 /* A document */
 
 .body.doc { flex-wrap: nowrap; }

@@ -8,6 +8,12 @@
 #                                              exports MusicXML (compared with the Linux
 #                                              reference); then a plain start, a screenshot, quit,
 #                                              and no engine process left
+#   packaging/smoke/mac.sh update RESULTS      install from a checkout and the app's own update: a
+#                                              clone of this commit whose remote has one commit more
+#                                              is installed with packaging/build-mac.sh; the installed
+#                                              app's scripted update (--smoke-update) pulls, builds
+#                                              and quits; the new app must then be in place, signed,
+#                                              carry the new commit and be open again
 #   packaging/smoke/mac.sh gatekeeper RESULTS  what Gatekeeper says and does with the app as a
 #                                              user gets it: from the .dmg with the quarantine
 #                                              attribute, then with the attribute removed
@@ -184,8 +190,68 @@ gatekeeper)
   [[ -z $left ]] && check "no engine process after quit" || bad "engine left after quit: $left"
   ;;
 
+update)
+  t="$root/build/update-test"
+  rm -rf "$t"
+  mkdir -p "$t"
+  sha=$(git -C "$root" rev-parse HEAD)
+  # The remote of the clone: this commit (the checkout is shallow, hence shallowUpdate), the models branch, and one
+  # more commit with the same files, so that the rebuild reuses the engine of the first build.
+  git init -q --bare -b main "$t/origin.git"
+  git -C "$t/origin.git" config receive.shallowUpdate true
+  git -C "$root" push -q "$t/origin.git" "$sha:refs/heads/main"
+  git -C "$root" push -q "$t/origin.git" refs/remotes/origin/models:refs/heads/models
+  new=$(git -C "$t/origin.git" -c user.name=ci -c user.email=ci@localhost commit-tree "$sha^{tree}" -p "$sha" -m "CI update test")
+  git -C "$t/origin.git" update-ref refs/heads/main "$new"
+  git clone -q "file://$t/origin.git" "$t/source"
+  git -C "$t/source" reset -q --hard "$sha"
+  export SCORISTA_ENGINE_CACHE="$root/build/engine"
+  installed=/Applications/Scorista.app
+  commit_of() { jq -r .commit "$1/Contents/Resources/install.json" 2> /dev/null; }
+
+  start=$(date +%s)
+  (cd "$t/source" && packaging/build-mac.sh) > "$results/install.log" 2>&1
+  status=$?
+  echo "install from the clone: exit $status after $(($(date +%s) - start)) s"
+  tail -5 "$results/install.log"
+  [[ $status == 0 ]] && check "packaging/build-mac.sh installed the app" || bad "packaging/build-mac.sh exited with $status"
+  [[ -d $installed ]] || installed="$HOME/Applications/Scorista.app"  # where npm run app goes when /Applications is closed
+  cp "$installed/Contents/Resources/install.json" "$results/install-before.json" 2> /dev/null
+  [[ $(commit_of "$installed") == "$sha" ]] && check "the installed app records the clone and commit $sha" \
+    || bad "the installed app has no install record of commit $sha"
+
+  start=$(date +%s)
+  limit 1500 "$installed/Contents/MacOS/Scorista" --smoke-update > "$results/session.log" 2>&1
+  status=$?
+  echo "scripted update: exit $status after $(($(date +%s) - start)) s"
+  tail -c 3000 "$results/session.log"
+  [[ $status == 0 ]] && check "the scripted update exited with 0" || bad "the scripted update exited with $status"
+  grep -q '"changes":\["CI update test"\]' "$results/session.log" && check "the check listed the new commit" \
+    || bad "the check did not list the new commit"
+  for _ in $(seq 60); do [[ $(commit_of "$installed") == "$new" ]] && break; sleep 1; done
+  [[ $(commit_of "$installed") == "$new" ]] && check "the installed app is now the build of $new" \
+    || bad "the installed app was not replaced (commit $(commit_of "$installed"))"
+  ls -a "$(dirname "$installed")" | grep -i scorista | tee "$results/applications.txt"
+  [[ $(grep -c . "$results/applications.txt") == 1 ]] && check "no copy left next to the app" || bad "copies left next to the app"
+  codesign --verify --deep --strict "$installed" > "$results/codesign-updated.txt" 2>&1 \
+    && check "the updated app verifies" || bad "the updated app does not verify"
+  log="$HOME/Library/Application Support/Scorista/logs/update.log"
+  cp "$log" "$results/update.log" 2> /dev/null
+  grep -q "inputs unchanged, reusing" "$results/update.log" && check "the rebuild reused the engine" \
+    || echo "the rebuild built the engine again"
+  pids=""
+  for _ in $(seq 30); do pids=$(pgrep -f "$installed/Contents/MacOS/Scorista" || true); [[ -n $pids ]] && break; sleep 1; done
+  [[ -n $pids ]] && check "the updated app opened again" || bad "the updated app did not open again"
+  sleep 5
+  screenshot "$results/reopened.png"
+  for p in $pids; do quit_app "$p"; done
+  sleep 3
+  left=$(engine_left)
+  [[ -z $left ]] && check "no engine process after quit" || bad "engine left after quit: $left"
+  ;;
+
 *)
-  echo "usage: packaging/smoke/mac.sh engine|app|gatekeeper RESULTS" >&2
+  echo "usage: packaging/smoke/mac.sh engine|app|gatekeeper|update RESULTS" >&2
   exit 2
   ;;
 esac

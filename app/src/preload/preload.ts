@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'ele
 import { CHANNELS, type Command, type ScoristaApi } from '../shared/api';
 import type { LoadResult } from '../shared/bundle';
 import type { DocumentInfo, EngineState, Reading } from '../shared/flow';
+import type { UpdateStatus } from '../shared/update';
 
 function subscribe<T>(channel: string, listener: (value: T) => void): () => void {
   const handler = (_event: IpcRendererEvent, value: T) => listener(value);
@@ -49,6 +50,14 @@ const api: ScoristaApi = {
     onEngine: (listener) => subscribe<EngineState>(CHANNELS.flowEngine, listener),
     onShow: (listener) => subscribe<string>(CHANNELS.flowShow, listener),
     onRefused: (listener) => subscribe<string[]>(CHANNELS.flowRefused, listener),
+  },
+  updates: {
+    status: () => ipcRenderer.invoke(CHANNELS.updateStatus),
+    check: () => ipcRenderer.invoke(CHANNELS.updateCheck),
+    update: () => ipcRenderer.invoke(CHANNELS.updateRun),
+    restart: () => ipcRenderer.send(CHANNELS.updateRestart),
+    showLog: () => ipcRenderer.send(CHANNELS.updateLog),
+    onStatus: (listener) => subscribe<UpdateStatus>(CHANNELS.updateChanged, listener),
   },
 };
 

@@ -15,6 +15,7 @@ import { Host } from './host';
 import { Library } from './library';
 import { mxl } from './mxl';
 import { smokeArgs, smokeSession } from './smoke';
+import { bundleOf, readInstall, swapAfterExit, Updates } from './update';
 
 // The page is served from scorista://app/ and the open bundle's page images from scorista://page/<n>/<index>, so
 // the renderer reaches no file on disk except the checked images of the bundle it was given. One window is the
@@ -26,6 +27,7 @@ const dist = path.join(root, 'dist');
 // Whatever bundles app/sample/ holds at build time; the app starts with the first folder by name.
 const samples = app.isPackaged ? path.join(process.resourcesPath, 'sample') : path.join(root, 'sample');
 const recentsFile = () => path.join(app.getPath('userData'), 'recent-bundles.json');
+const updateLog = () => path.join(app.getPath('userData'), 'logs', 'update.log');
 const MAX_RECENTS = 10;
 const mac = process.platform === 'darwin';
 const smoke = smokeArgs(process.argv);
@@ -37,8 +39,16 @@ const models = modelsFolder(where);
 let library: Library;
 let engine: Engine;
 let host: Host;
+let updates: Updates;
+/** Quit to put the new version in place and open it (Restart after an update). */
+let reopen = false;
+// Updates exist for an app built from a checkout on a Mac (src/main/update.ts); checked at start and every six hours.
+const CHECK_EVERY = 6 * 3600 * 1000;
 
-if (!smoke && !app.requestSingleInstanceLock()) app.exit(0);
+// The CI test of an update from a checkout (packaging/smoke/mac.sh update): check, update, quit and reopen.
+const smokeUpdate = process.argv.includes('--smoke-update');
+
+if (!smoke && !smokeUpdate && !app.requestSingleInstanceLock()) app.exit(0);
 
 let win: BrowserWindow | null = null;
 let recents: string[] = [];
@@ -327,6 +337,7 @@ function setMenu() {
       label: app.name,
       submenu: [
         { label: `About ${app.name}`, click: command('about') },
+        { label: 'Check for Updates…', click: command('updates') },
         { type: 'separator' }, { role: 'services' }, { type: 'separator' }, { role: 'hide' }, { role: 'hideOthers' },
         { role: 'unhide' }, { type: 'separator' }, { role: 'quit' },
       ],
@@ -505,13 +516,26 @@ function ipc() {
   handle(CHANNELS.flowAbout, async (): Promise<AboutInfo> => ({ version: app.getVersion(), models: await readManifest() }));
   handle(CHANNELS.flowLog, () => shell.openPath(engineLog()));
   handle(CHANNELS.flowRestart, () => engine.restart().catch(() => {}));
+
+  handle(CHANNELS.updateStatus, () => updates.status);
+  handle(CHANNELS.updateCheck, () => updates.check());
+  handle(CHANNELS.updateRun, () => updates.update());
+  ipcMain.on(CHANNELS.updateRestart, (event) => {
+    if (!trusted(event) || updates.status.state !== 'ready') return;
+    reopen = true;
+    app.quit();
+  });
+  ipcMain.on(CHANNELS.updateLog, (event) => {
+    if (trusted(event)) void shell.openPath(updateLog());
+  });
 }
 
 app.whenReady().then(async () => {
   protocol.handle(SCHEME, serve);
   // The windows reach nothing on the network: only the app's own pages, the page images it hands them, and data the
-  // window made itself. (The main process talks to the engine on 127.0.0.1 only; the app has no updater, crash
-  // reporter or spell-check dictionary to download.)
+  // window made itself. (The main process talks to the engine on 127.0.0.1 only; it has no crash reporter or
+  // spell-check dictionary to download; an app built from a checkout runs git fetch and pull in that checkout, to its
+  // own remote, and nothing else.)
   // Chromium's spell checker would download its dictionaries (measured on Linux: redirector.gvt1.com at start).
   session.defaultSession.setSpellCheckerEnabled(false);
   if (!mac) session.defaultSession.setSpellCheckerLanguages([]);
@@ -522,6 +546,9 @@ app.whenReady().then(async () => {
   });
   const data = app.getPath('userData');
   library = new Library(data);
+  const bundle = mac && app.isPackaged ? bundleOf(app.getPath('exe')) : null;
+  updates = new Updates(app.isPackaged ? readInstall(process.resourcesPath) : null, bundle, updateLog(),
+    (status) => send(CHANNELS.updateChanged, status));
   engine = new Engine((token) => engineCommand(where, { projects: library.projects, models }, token, process.pid),
     path.join(data, 'logs', 'engine-process.log'));
   host = new Host(library, engine, {
@@ -538,6 +565,21 @@ app.whenReady().then(async () => {
   recents = await readRecents();
   ipc();
   setMenu();
+  if (smokeUpdate) {
+    await updates.check();
+    console.log(JSON.stringify(updates.status));
+    if (updates.status.state === 'idle' && updates.status.check?.state === 'available') await updates.update();
+    const done = updates.status;
+    console.log(JSON.stringify(done.state === 'failed' ? { ...done, log: done.log.slice(-30) } : done));
+    if (done.state !== 'ready') {
+      await engine.stop();
+      app.exit(1);
+      return;
+    }
+    reopen = true;
+    app.quit();
+    return;
+  }
   if (smoke) {
     const code = await smokeSession(smoke, {
       host, engine, createWindow, showDocument,
@@ -550,6 +592,10 @@ app.whenReady().then(async () => {
     return;
   }
   createWindow();
+  if (updates.status.state !== 'off') {
+    setTimeout(() => void updates.check(true), 10_000);
+    setInterval(() => void updates.check(true), CHECK_EVERY);
+  }
   // Files given at launch: by the system before ready (macOS), or as arguments (Open With on other systems).
   const given = [...arriving, ...fileArgs(process.argv)];
   arriving = [];
@@ -567,6 +613,13 @@ app.on('before-quit', (event) => {
   quitting = true;
   event.preventDefault();
   void engine.stop().finally(() => app.quit());
+});
+// A prepared update takes the installed app's place once this one has exited: opened again after Restart, else at the
+// next start.
+app.on('will-quit', () => {
+  const staged = updates?.staged;
+  const bundle = mac && app.isPackaged ? bundleOf(app.getPath('exe')) : null;
+  if (staged && bundle) swapAfterExit(process.pid, staged, bundle, reopen);
 });
 process.on('exit', () => engine?.killNow());
 for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) {

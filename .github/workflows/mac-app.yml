@@ -1,7 +1,8 @@
 # Builds Scorista.app on a macOS arm64 runner with packaging/build-mac.sh, tests the packaged app
-# (packaging/smoke/), uploads the .dmg, and on a tag app-v* or a manual request publishes it as a
-# GitHub release. The outcome of every run is pushed to the branch ci-results as
-# <run number>-<short sha>/, so that it can be read with git alone.
+# (packaging/smoke/), installs it from a clone and lets it update itself (packaging/smoke/mac.sh
+# update), uploads the .dmg, and on a tag app-v* or a manual request publishes it as a GitHub
+# release. The outcome of every run is pushed to the branch ci-results as <run number>-<short sha>/,
+# so that it can be read with git alone.
 name: Mac app
 
 on:
@@ -88,6 +89,11 @@ jobs:
         continue-on-error: true
         run: packaging/ci/step.sh gatekeeper packaging/smoke/mac.sh gatekeeper "$RESULTS"
 
+      - id: update
+        timeout-minutes: 20
+        if: ${{ !cancelled() && steps.app.outcome == 'success' }}
+        run: packaging/ci/step.sh update packaging/smoke/mac.sh update "$RESULTS"
+
       - id: artifact
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         uses: actions/upload-artifact@v7
@@ -97,7 +103,7 @@ jobs:
           retention-days: 30
 
       - id: release
-        if: ${{ steps.engine.outcome == 'success' && steps.app.outcome == 'success' && (startsWith(github.ref, 'refs/tags/app-v') || (github.event_name == 'workflow_dispatch' && inputs.release != '')) }}
+        if: ${{ steps.engine.outcome == 'success' && steps.app.outcome == 'success' && steps.update.outcome == 'success' && (startsWith(github.ref, 'refs/tags/app-v') || (github.event_name == 'workflow_dispatch' && inputs.release != '')) }}
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

@@ -8,37 +8,37 @@
  </identification>
  <part-list>
   <score-part id="P1">
-   <part-name>Part 1</part-name>
+   <part-name>Fl 1</part-name>
   </score-part>
   <score-part id="P2">
-   <part-name>Part 2</part-name>
+   <part-name>Ob 1</part-name>
   </score-part>
   <score-part id="P3">
-   <part-name>Part 3</part-name>
+   <part-name>Cl 1</part-name>
   </score-part>
   <score-part id="P4">
-   <part-name>Part 4</part-name>
+   <part-name>Bsn 1</part-name>
   </score-part>
   <score-part id="P5">
-   <part-name>Part 5</part-name>
+   <part-name>Hn 1</part-name>
   </score-part>
   <score-part id="P6">
-   <part-name>Part 6</part-name>
+   <part-name>Hn 2</part-name>
   </score-part>
   <score-part id="P7">
-   <part-name>Part 7</part-name>
+   <part-name>Vln 1</part-name>
   </score-part>
   <score-part id="P8">
-   <part-name>Part 8</part-name>
+   <part-name>Vln 2</part-name>
   </score-part>
   <score-part id="P9">
-   <part-name>Part 9</part-name>
+   <part-name>Vla</part-name>
   </score-part>
   <score-part id="P10">
-   <part-name>Part 10</part-name>
+   <part-name>Vc</part-name>
   </score-part>
   <score-part id="P11">
-   <part-name>Part 11</part-name>
+   <part-name>Cb</part-name>
   </score-part>
  </part-list>
  <part id="P1">
@@ -6022,6 +6022,11 @@
      <sign>F</sign>
      <line>4</line>
     </clef>
+    <transpose>
+     <diatonic>0</diatonic>
+     <chromatic>0</chromatic>
+     <octave-change>-1</octave-change>
+    </transpose>
    </attributes>
    <note>
     <pitch>
