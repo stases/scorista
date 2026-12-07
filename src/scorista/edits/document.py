@@ -10,6 +10,7 @@ from scorista.service.project import ProjectError
 
 from . import score as engine
 from .operations import digest
+from .reasons import TIE, cell_reasons, score_reason
 from .replay import Reading
 
 CHECK_KINDS = {
@@ -244,6 +245,19 @@ class Snapshot:
         changes = defaultdict(list)
         for change in self.overrides.get("changes", []):
             changes[change["page"], change["cell"]].append(change)
+        # Score note ids are global, but noteheads and the input note ids belong to one page.
+        unresolved = {
+            score.sources[n["id"]]
+            for m in score["measures"]
+            for e in m["events"]
+            for n in e["notes"]
+            if n["tie_to"] == "unresolved" and n["id"] in score.sources
+        }
+        score_flags = [
+            (flag, reason)
+            for flag in score["flags"]
+            if flag["kind"] in SCORE_REASONS and (reason := score_reason(flag))
+        ]
         active = defaultdict(dict)
         result = []
         for k, (pid, f) in enumerate(self.effective.items()):
@@ -251,7 +265,7 @@ class Snapshot:
             reasons = defaultdict(list)
             for flag in (f["flags"] or {}).get("flags", []):
                 if flag["kind"] in CHECK_KINDS:
-                    reasons[flag["cell"]].append({n: flag[n] for n in ("kind", "text", "marks")})
+                    reasons[flag["cell"]].append(flag)
             for cid, c in r.idx.cells.items():
                 if (k, cid) not in score.cells:
                     continue
@@ -271,14 +285,21 @@ class Snapshot:
                         scope.pop(sign["kind"])
                 digest = self.reviews.get((pid, cid))
                 checked = bool(digest and self.cell_digest(pid, cid) == digest)
-                why = list(reasons[cid])
-                for flag in score.get("flags", []):
-                    if (
-                        flag["kind"] in SCORE_REASONS
-                        and flag["part"] in (None, part)
-                        and (flag["bar"] is None or bar <= flag["bar"] < bar + count)
-                    ):
-                        why.append({"kind": flag["kind"], "text": flag["detail"], "marks": []})
+                events = r.cells.get(cid, {}).get("events", [])
+                ties = []
+                for e in events:
+                    for n in e["notes"]:
+                        if (k, n["id"]) in unresolved:
+                            head = n.get("head") or r.links.get(n["id"], {}).get("head")
+                            ties.append(dict(kind="tie", text=TIE, marks=[head] if head else []))
+                related = [
+                    reason
+                    for flag, reason in score_flags
+                    if flag["part"] in (None, part)
+                    and (flag["bar"] is None or bar <= flag["bar"] < bar + count)
+                ]
+                _, length_reason = engine.helpers().bar_duration(score, part, bar, staff)
+                why = cell_reasons(events, reasons[cid], length_reason, ties, related)
                 xs, ys = zip(*r.idx.cell_region(cid), strict=True)
                 result.append(
                     dict(

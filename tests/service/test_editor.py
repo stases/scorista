@@ -870,3 +870,36 @@ def test_moving_a_head_after_restore_keeps_its_old_pitch_correction_released(ser
     cid, _, note = r.keys[pitch["target"]]
     assert cid == "c2" and note["position"] == r.marks[mid]["position"]
     assert "pitch" not in r.fields.get(note["id"], ())
+
+
+def test_trio_tie_reason_belongs_to_the_source_note(served):
+    client, _ = served()
+    op = next(op for op in _examples(client.service) if op["op"] == "note.tie")
+    # Put the opening note above every later note so the tie has no destination.
+    _save(client, 0, [{**op, "op": "note.position", "value": 20}, op])
+    score = client.service.snapshot().stitched()
+    assert any(f["detail"] == "note n1 is tied to nothing found" for f in score["flags"])
+    cells = _get(client, "/editor/document")["cells"]
+    ties = [(c["cell"], r) for c in cells for r in c["reasons"] if r["kind"] == "tie"]
+    reason = dict(
+        kind="tie", marks=[op["target"][2:]], text="A tie from this note ends at no note."
+    )
+    assert ties == [("c1", reason)]
+    bar = _get(client, "/editor/bar?part=P1&bar=0&context=0")
+    assert reason in bar["reasons"]
+
+
+def test_trio_meter_change_updates_reason_without_new_page_flags(served):
+    client, _ = served()
+    change = dict(
+        op="score.change",
+        target=CELL,
+        value=dict(kind="time", value=dict(beats=4, beat_type=4), through="next"),
+    )
+    _save(client, 0, [change])
+    bar = _get(client, "/editor/bar?part=P1&bar=0&context=0")
+    cell = next(c for c in _get(client, "/editor/document")["cells"] if c["cell"] == "c1")
+    text = "This bar is a quarter note short."
+    assert (bar["total"], bar["expected"], bar["words"]) == ("3/4", "1", f"3 of 4 beats · {text}")
+    assert [r["text"] for r in cell["reasons"] if r["kind"] == "bar_duration"] == [text]
+    assert bar["reasons"] == cell["reasons"]
