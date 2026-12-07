@@ -24,6 +24,10 @@ export function MatchCard({ proposal, pages, pageImage, confirm, skip }: {
 }) {
   const [omitted, setOmitted] = useState(new Set<number>());
   const matches = proposal.matches;
+  const frame: [number, number] = [
+    Math.max(1, ...matches.map(({ box }) => box[2]-box[0])),
+    Math.max(1, ...matches.map(({ box }) => box[3]-box[1])),
+  ];
   return <section className="instrument-card">
     <h3>The same label in {matches.length} more {matches.length === 1 ? 'place' : 'places'}</h3>
     <p>All become {proposal.name}.</p>
@@ -32,7 +36,7 @@ export function MatchCard({ proposal, pages, pageImage, confirm, skip }: {
       const label = `Page ${index+1}, label ${i+1}`;
       return <button key={m.page+'/'+m.block} aria-pressed={!omitted.has(i)} aria-label={label} title={label} onClick={() => {
         const next = new Set(omitted); if (!next.delete(i)) next.add(i); setOmitted(next);
-      }}>{pages[index] && <Crop page={pages[index]} image={pageImage(m.page)} box={m.box} label={label} />}</button>;
+      }}>{pages[index] && <Crop page={pages[index]} image={pageImage(m.page)} box={m.box} frame={frame} label={label} />}</button>;
     })}</div>
     <p>Click a picture that is different.</p>
     <button className="solid" data-key="Enter" onClick={() => confirm(matches.flatMap((m,i) =>
@@ -129,7 +133,7 @@ export function QuestionCard({ q, system, view, pages, pageImage, location, onAs
     picture[2] = bars[Math.min(1,bars.length-1)]?.box[2] ?? Math.min(first.box[2], picture[0]+(picture[3]-picture[1])*2.24);
   }
   return <section className="instrument-card">
-    <h3>{questionTitle(q)}</h3>
+    <h3>{another ? 'Which instruments play here?' : questionTitle(q)}</h3>
     <p>{location}{q.kind === 'fewer_staves' && ` shows ${system.staves.length} of ${Math.max(...view.systems.map((s) => s.staves.length))} staves.`}</p>
     {q.kind === 'fewer_staves' || another ? <Mapping {...{ system, parts, view, pages, pageImage }} confirm={assign} /> : <>
       <div className="question-picture"><Crop image={pageImage(page.id)} page={page} box={picture} label="Staves in question"
