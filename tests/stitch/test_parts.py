@@ -6,6 +6,7 @@ import sys
 import time as clock
 from pathlib import Path
 
+import pytest
 from lxml import etree
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -331,15 +332,14 @@ def test_one_system_holding_two_quartet_systems_is_flagged():
     assert "repeat the clefs of 4 staves 2 times" in flag["detail"]
 
 
-def test_violins_in_turn_on_systems_of_equal_size_are_flagged():
-    """Systems of three staves show Violin I, then Violin II, above viola and cello: in order
-    the second would go into Violin I's part; the names say otherwise, which is flagged."""
+def test_violins_in_turn_on_equal_size_systems_have_distinct_parts():
     clefs, names = "GGCF", ["Violin I", "Violin II", "Viola", "Cello"]
     first = [[staff(clefs, r, "a", first=True, name=names[r]) for r in (0, 2, 3)]]
     second = [[staff(clefs, r, "b", name=names[r]) for r in (1, 2, 3)]]
     score = build_score([other(first + second)])
-    flag = next(f for f in score["flags"] if f["kind"] == "parts")
-    assert "contradicts the part in order" in flag["detail"] and flag["bar"] == 3
+    assert [p["name"] for p in score["parts"]] == names
+    one, two = [played(score)[p["id"]] for p in score["parts"][:2]]
+    assert one[3:] == two[:3] == ["-"] * 3 and "-" not in one[:3] + two[3:]
 
 
 def test_partly_known_part_ids_are_matched_quickly():
@@ -472,3 +472,39 @@ def test_systems_each_with_its_own_left_line_are_not_joined():
     assert len(build_score([(layout, events, text)])["bars"]) == 9
     layout["systems"][1]["left_line"]["below"] = True  # the line runs on into the next one
     assert len(build_score([(layout, events, text)])["bars"]) == 6
+
+
+@pytest.mark.parametrize("repetitions", [1, 2])
+def test_ocr_needs_two_systems_of_each_size_to_change_the_row(repetitions):
+    from scorista.stitch.instruments import LABEL_MODEL, LABEL_VERSION
+
+    names = ("Flute", "Oboe", "Cello")
+    clefs = "GGF"
+    full = [staff(clefs, i, "full", first=True, name=n) for i, n in enumerate(names)]
+    # Only the first treble and the bass are playing. A lone "Oboe" would move
+    # the first staff's music to P2, even though its notes are still the flute's.
+    short = [staff(clefs, 0, "short", name="Oboe"), staff(clefs, 2, "short", name="Cello")]
+    docs = [page([system], k=i) for i, system in enumerate([full, full, *([short] * repetitions)])]
+    for _, _, text in docs:
+        text["producer"] = {"name": LABEL_MODEL, "version": LABEL_VERSION}
+    rows = played(build_score(docs))
+    if repetitions == 1:
+        assert rows["P1"][-3:] == rows["P1"][:3] and rows["P2"][-3:] == ["-"] * 3
+    else:
+        assert rows["P2"][-6:] == rows["P1"][:3] * 2 and rows["P1"][-6:] == ["-"] * 6
+
+
+def test_one_wrong_ocr_name_cannot_override_a_unique_clef_match():
+    from scorista.stitch.instruments import LABEL_MODEL, LABEL_VERSION
+
+    names = ("Flute", "Viola", "Cello")
+    clefs = "GCF"
+    full = [staff(clefs, i, "full", first=True, name=n) for i, n in enumerate(names)]
+    short = [staff(clefs, 1, "short", name="Flute"), staff(clefs, 2, "short", name="Cello")]
+    docs = [page([system], k=i) for i, system in enumerate([full, full, short])]
+    for _, _, text in docs:
+        text["producer"] = {"name": LABEL_MODEL, "version": LABEL_VERSION}
+    score = build_score(docs)
+    rows = played(score)
+    assert rows["P1"][-3:] == ["-"] * 3 and rows["P2"][-3:] == rows["P2"][:3]
+    assert score["parts"][1]["name"] is None

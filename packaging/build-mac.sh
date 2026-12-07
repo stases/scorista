@@ -56,6 +56,8 @@ for (const kind of ["layout", "reader"]) {
   console.log(`${kind}: ${m.name} ${m.version}, ${m.file} matches its sha256`);
 }' "$out/models"
 
+bash "$root/packaging/part-names.sh" "$out/models"
+
 stage "engine: packaging/engine/build.sh"
 "$root/packaging/engine/build.sh" "$out/engine" --platform macos-arm64
 

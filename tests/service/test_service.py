@@ -9,6 +9,8 @@ import http.client
 import json
 import threading
 
+import pytest
+
 from scorista import formats
 from scorista.formats import geometry as geo
 from scorista.service.fake import FakeModels
@@ -430,3 +432,69 @@ def test_musicxml_through_the_real_stages(served):
     assert status == 200 and b"<score-partwise" in xml
     flags = c.json("GET", "/project")[1]["score_flags"]
     assert isinstance(flags, list) and (root / "score.json").exists()
+
+
+def test_moved_instrument_box_discards_previous_model_name(served, kit):
+    from scorista.stitch.instruments import LABEL_MODEL
+
+    c, root = served(kit.NoModels())
+    folder = root / "pages" / "0001"
+    lay = c.json("GET", "/pages/0001/layout")[1]
+    name = next(t for t in lay["text_blocks"] if t["role"] == "instrument_name")
+    text = formats.load(folder / "text.json")
+    text["producer"]["name"] = LABEL_MODEL
+    read = next(b for b in text["blocks"] if b["block"] == name["id"])
+    text["blocks"] = [read]
+    formats.dump(text, folder / "text.json")
+    name["box"][0] += 1
+    c.finish(c.json("PUT", "/pages/0001/layout", lay))
+    assert c.json("GET", "/pages/0001/text")[1]["blocks"] == []
+
+
+def test_export_names_an_older_project_without_a_text_stage(served, kit):
+    from xml.etree import ElementTree as ET
+
+    class LabelReader:
+        def read(self, crop):
+            return "Flûte", 0.999
+
+    models = kit.NoModels()
+    models.label_reader = LabelReader()
+    c, root = served(models)
+    (root / "pages" / "0001" / "text.json").unlink()
+    status, _, xml = c.call("GET", "/musicxml")
+    assert status == 200
+    assert "Flûte" in [n.text for n in ET.fromstring(xml).findall(".//part-name")]
+
+
+@pytest.mark.parametrize("with_reader", [False, True])
+@pytest.mark.parametrize("saved_version", ["614ffc2d6d39", "614ffc2d6d39.2"])
+def test_export_rechecks_old_model_names_and_keeps_corrections(
+    served, kit, with_reader, saved_version
+):
+    from xml.etree import ElementTree as ET
+
+    from scorista.stitch.instruments import LABEL_MODEL
+
+    class Reader:
+        def read(self, crop):
+            return "Viola", 0.999
+
+    models = kit.NoModels()
+    if with_reader:
+        models.label_reader = Reader()
+    c, root = served(models)
+    folder = root / "pages" / "0001"
+    text = formats.load(folder / "text.json")
+    text["producer"].update(name=LABEL_MODEL, version=saved_version)
+    text["blocks"] = [b for b in text["blocks"] if b["role"] == "instrument_name"]
+    for b in text["blocks"]:
+        b.update(string="Violon", by="model", score=0.9999)
+    text["blocks"][0].update(string="Bassoon", by="person", score=None)
+    formats.dump(text, folder / "text.json")
+    status, _, xml = c.call("GET", "/musicxml")
+    assert status == 200
+    parts = [n.text for n in ET.fromstring(xml).findall(".//part-name")]
+    assert "Bassoon" in parts
+    assert ("Violon" in parts) == (saved_version == "614ffc2d6d39.2" and not with_reader)
+    assert ("Viola" in parts) == with_reader

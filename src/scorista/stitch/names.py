@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import re
 
+from .instruments import instrument
+
 FAMILY_NAMES = {  # instrument name tokens (lower case, without dots) -> instrument
     "violin": "violin", "violino": "violin", "violine": "violin", "vl": "violin",
     "vln": "violin", "vn": "violin", "viol": "violin", "v": "violin", "viola": "viola",
@@ -17,7 +19,8 @@ TRANSPOSING = {
     "clarinet", "clarinets", "clarinetto", "clarinetti", "klarinette", "klarinetten", "cl",
     "clar", "horn", "horns", "hn", "hr", "cor", "corno", "corni", "trumpet", "trumpets", "tpt",
     "tr", "tromba", "trombe", "trompete", "cornet", "cornetto", "sax", "saxophone", "piccolo",
-    "picc", "anglais", "englischhorn", "contrabass", "contrabasso", "kontrabass", "cb", "db",
+    "picc", "contrabassoon", "anglais", "englischhorn", "contrabass", "contrabasso", "kontrabass",
+    "cb", "db",
     "guitar", "gtr", "chitarra", "celesta", "glockenspiel", "glock", "xylophone",
 }  # fmt: skip
 TRANSPOSING_PHRASES = ("english horn", "double bass", "alto flute", "bass flute", "bass clarinet")
@@ -36,6 +39,8 @@ def name_key(name: str | None) -> tuple | None:
     number is None when the name has none."""
     if not name:
         return None
+    if label := instrument(name):
+        return label.family, label.number
     words = tokens(name).split()
     if not words:
         return None
@@ -49,6 +54,10 @@ def is_transposing(name: str | None) -> bool:
     """The name reads as an instrument whose sound is not its written pitch."""
     if not name:
         return False
+    if (label := instrument(name)) and label.family in (
+        TRANSPOSING | {"englishhorn", "altoflute", "bassclarinet"}
+    ):
+        return True
     text = tokens(name)
     return (
         bool(set(text.split()) & TRANSPOSING)

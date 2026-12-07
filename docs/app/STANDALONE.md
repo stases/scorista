@@ -9,6 +9,8 @@ Scorista.app
   Electron shell (app/)                 window, file dialogs, preview, export
   Resources/engine/                     a private Python with the scorista package and its few dependencies
   Resources/models/                     manifest.json + layout.onnx + reader.onnx (the model versions of this build)
+                                        + latin-v5/ (optional instrument-name recognizer, 7.9 MB, outside the manifest;
+                                        docs/stitch-part-names.md; without it or with a bad checksum, parts are "Part N")
 
  the shell starts the engine as a child process:  engine --project-root <folder> --models <folder> --port 0 --token <random> --parent-pid <pid>
  the engine is the existing local service (src/scorista/service) with the existing pipeline;
