@@ -57,7 +57,7 @@ export function Structure(p: Props) {
       const next = await read();
       if (!current) return;
       setData(next); setMatch(null); setDraft(null); setMenu(false); setRestAutomatic(false); setError('');
-      show(next.view.questions.length ? PROPOSAL : null,next.view);
+      show(PROPOSAL,next.view);
     };
     retry.current = init;
     init().catch((e: Error) => current && setError(e.message));
@@ -92,6 +92,7 @@ export function Structure(p: Props) {
   }) })) : systems;
   const automatic = view?.settings.instrument_rows === 'auto';
   const questions = automatic || restAutomatic ? [] : view?.questions ?? [];
+  const questionCount = questions.length ? count(questions.length,'question') : 'No questions';
   const full = view && fullest(view);
   const q = questions.find((item) => item.id === active) ?? answers.find((a) => a.q.id === active)?.q;
   const system = q && systems.find((s) => s.system === q.system && s.page === q.page);
@@ -271,7 +272,7 @@ export function Structure(p: Props) {
             {!automatic && !restAutomatic && <button onClick={() => { setMenu(false); p.onSkip(); setRestAutomatic(true); setMatch(null); setActive(null);
               setStatus(''); }}>Decide the rest automatically</button>}</div></>}
         </div>
-        {!done && <p className="question-count">{count(questions.length,'question')}</p>}
+        <p className="question-count">{questionCount}</p>
         <fieldset disabled={busy || !!draft}>
           {match ? <MatchCard key={match.cards[0].name+'/'+match.cards[0].matches[0].block} proposal={match.cards[0]} pages={p.pages} pageImage={p.pageImage}
             confirm={finishMatches} skip={() => finishMatches([])} /> : proposal ? <section className="instrument-card proposal">
@@ -283,8 +284,6 @@ export function Structure(p: Props) {
             <div className="done-message"><h3>✓ &nbsp;All instruments are set.</h3><p>{count(view.parts.length,'instrument')} · {count(p.pages.length,'page')}</p></div> :
             (automatic || restAutomatic) && <p>The app decides the instrument rows. Change this in Settings.</p>}
           {!automatic && !restAutomatic && <>
-            {!proposal && full && !approved && <button className="waiting-question" onClick={() => show(PROPOSAL,view)} disabled={!!match}>
-              <i /><span>Is page {pageIndex(full.page)+1} right?</span></button>}
             {questions.filter((item) => item.id !== q?.id || !!match).map((item) =>
               <button key={item.id} className="waiting-question" title={questionTitle(item)} disabled={!!match} onClick={() => show(item.id,view,item)}>
                 <i className="doubt-dot" /><span>{questionTitle(item)}</span><small>{deferred[item.id] || `Page ${pageIndex(item.page)+1}`}</small></button>)}
@@ -300,7 +299,7 @@ export function Structure(p: Props) {
           {done && <button className="quiet" onClick={() => show(PROPOSAL,view)}>Look again</button>}</div>}
       </aside>
     </div>}
-    <footer><span>{count(questions.length,'question')} · {count(p.pages.length,'page')}</span>
+    <footer><span>{questionCount} · {count(p.pages.length,'page')}</span>
       <span role="status">{status}</span>{status.includes(' set on page ') && <button className="quiet" onClick={() => history('undo')}>Undo</button>}</footer>
   </div>;
 }

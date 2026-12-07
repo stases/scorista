@@ -1,5 +1,5 @@
 // On delta under Xvfb, from a built checkout:
-// node scripts/editor_v2/shots/instruments.mjs logs/shots3 [1440x900|1100x700] [light|dark]
+// node scripts/editor_v2/shots/instruments.mjs logs/shots4 [1440x900|1100x700] [light|dark] [original|haydn|beethoven]
 import assert from 'node:assert/strict';
 import { chmod, copyFile, mkdir, mkdtemp, rm, stat } from 'node:fs/promises';
 import { createRequire } from 'node:module';
@@ -12,16 +12,22 @@ const appPath = join(root, 'app');
 const requireApp = createRequire(join(appPath, 'package.json'));
 const { _electron } = requireApp('playwright');
 const data = process.env.SCORISTA_DATA;
-const [output, onlySize, onlyTheme] = process.argv.slice(2);
+const [output, onlySize, onlyTheme, onlyScore] = process.argv.slice(2);
 const sizes = ['1440x900', '1100x700'], themes = ['light', 'dark'];
 assert.ok(output && data && (!onlySize || sizes.includes(onlySize)) && (!onlyTheme || themes.includes(onlyTheme)), 'See usage above.');
 const dest = resolve(output);
 await mkdir(dest, { recursive: true });
-const inputs = ['beethoven21_1/clean/pages/0001', 'beethoven21_1h/clean/pages/0002', 'beethoven21_1h/clean/pages/0003']
-  .map(dir => join(data, 'tmp/orch/rendered/a4', dir, 'page.png'));
+const rendered = (score, n) => join(data, 'tmp/orch/rendered/a4', score, 'clean/pages', String(n).padStart(4,'0'), 'page.png');
+const scores = {
+  original: { inputs:[rendered('beethoven21_1',1), rendered('beethoven21_1h',2), rendered('beethoven21_1h',3)], staves:[18,18,18] },
+  haydn: { inputs:[1,3,5].map(n => rendered('haydn104_1',n)), staves:[18,13,6,5,18], answer:'A Clarinet 2', matches:1 },
+  beethoven: { inputs:[2,3,6].map(n => rendered('beethoven21_1h',n)), staves:[18,18,15], answer:'Clarinet 2', matches:2 },
+};
+assert.ok(!onlyScore || Object.hasOwn(scores, onlyScore), 'Unknown score.');
 const labels = ['full', 'later-1', 'later-2'];
 
-async function walk(size, theme) {
+async function walk(size, theme, score) {
+  const { inputs, staves, answer, matches } = scores[score];
   const config = await mkdtemp(join(tmpdir(), 'scorista-instruments-'));
   const [width, height] = size.split('x').map(Number);
   const app = await _electron.launch({
@@ -63,8 +69,8 @@ async function walk(size, theme) {
     const view = await structure();
     console.log('Systems', view.systems.map(s => [s.page,s.staves.length,s.staves.filter(r=>r.label).length,s.joined?.kind]));
     console.log('Questions', view.questions.map(q=>[q.page,q.kind,q.staves.length]));
-    assert.deepEqual(view.systems.map(s => s.staves.length), [18,18,18]);
-    assert.deepEqual(view.questions, [], 'These pages now have questions. Include their cards in the walk.');
+    assert.deepEqual(view.systems.map(s => s.staves.length), staves);
+    assert.deepEqual(view.questions.map(q => q.kind), answer ? ['unread_label'] : []);
     const shot = async name => {
       await page.evaluate(async () => {
         await Promise.all([...document.images].filter(img => img.getClientRects().length && img.src).map(img => img.decode()));
@@ -76,6 +82,63 @@ async function walk(size, theme) {
       await page.screenshot({ path:join(dest,file) });
       console.log(file);
     };
+    if (answer) {
+      const take = state => shot(score+'-'+state);
+      const primary = page.locator('.question-panel [data-key="Enter"]');
+      const waiting = page.locator('.waiting-question');
+      await btn('Answer').waitFor();
+      await take('preview-questions');
+      await click('Answer');
+      await page.locator('.proposal').waitFor();
+      await take('proposal');
+      await primary.click();
+      await page.getByRole('heading', { name:'What does this label say?' }).waitFor();
+      await take('unread-label');
+      await page.locator('.staff-chip.unsure').first().click();
+      const names = page.getByRole('dialog', { name:'Name instruments' });
+      await names.waitFor();
+      const choices = names.locator('.name-choices');
+      assert.equal(await choices.evaluate(el => el.clientHeight % el.firstElementChild.offsetHeight), 0);
+      assert.equal(await names.locator('form').evaluate(el => getComputedStyle(el, '::before').top), '-12px');
+      await take('chip-menu');
+      await page.keyboard.press('Escape');
+      await names.waitFor({ state:'detached' });
+      if (score === 'haydn') {
+        await page.locator('.system-sign[title=Split]').first().waitFor();
+        assert.match(await page.locator('.joined-note').first().innerText(), /listed in the export/);
+      }
+      await click('Not sure');
+      await waiting.waitFor();
+      assert.equal(await page.locator('.done-message, .answer-line ~ .waiting-question').count(), 0);
+      assert.equal(await page.locator('.waiting-question + .answer-line').evaluate(el => getComputedStyle(el).borderTopWidth), '1px');
+      if (width === 1100) assert.equal(await waiting.locator('span').evaluate(el => getComputedStyle(el).whiteSpace), 'normal');
+      await take('waiting-and-answered');
+      await waiting.click();
+      const field = page.getByRole('textbox', { name:'Type a name' });
+      await field.fill(answer);
+      await take('answer');
+      await field.press('Enter');
+      const pictures = page.locator('.match-grid button');
+      await pictures.first().waitFor();
+      assert.equal(await pictures.count(), matches);
+      await take('same-label');
+      for (const picture of await pictures.all()) await picture.click();
+      assert.match(await primary.innerText(), /^None of them\s+↵$/);
+      await take('none-of-them');
+      for (const picture of await pictures.all()) await picture.click();
+      await primary.click();
+      await page.locator('.done-message').waitFor();
+      const saved = await structure();
+      assert.deepEqual(saved.questions, []);
+      assert.equal(saved.revision, view.revision+1);
+      const assigned = saved.systems.flatMap(s => s.staves).filter(row => row.decided === 'user');
+      assert.equal(assigned.length, 1 + matches);
+      assert.ok(assigned.every(row => saved.parts.find(part => part.id === row.part)?.name === answer));
+      assert.ok(await page.locator('.answer-line').filter({ hasText:answer }).count());
+      assert.equal(await waiting.count(), 0);
+      await take('done');
+      return;
+    }
     const settings = name => page.getByRole('radio', { name, exact:true });
     await click('Boxes');
     for (const [i,label] of labels.entries()) {
@@ -115,12 +178,13 @@ async function walk(size, theme) {
       await openInstruments();
       const take = state => shot(label+'-'+state);
       if (i === 0) {
-        await click('Look again');
         await page.locator('.proposal').waitFor();
         await take('proposal');
         await page.locator('.proposal .solid').click();
       } else await go(i);
       await page.locator('.done-message').waitFor();
+      assert.equal(await page.locator('.waiting-question').count(), 0);
+      assert.equal(await page.locator('.answer-line').filter({ hasText:'Looks right' }).count(), i === 0 ? 1 : 0);
       await take('done');
 
       const drag = async (rows, capture) => {
@@ -177,7 +241,7 @@ async function walk(size, theme) {
       const before = (await structure()).revision;
       await chmod(project, 0o500);
       try {
-        await click(/^Yes, all /);
+        await page.locator('.instrument-card [data-key=Enter]').click();
         await page.getByText('Not saved.', { exact:true }).waitFor();
         await take('save-failed');
         assert.equal((await structure()).revision, before);
@@ -228,7 +292,26 @@ async function walk(size, theme) {
       await click('Export…');
       await page.locator('.export-parts').waitFor();
       await page.getByRole('radio', { name:/uncompressed/i }).click();
+      const groups = page.locator('.export-parts summary');
+      assert.deepEqual(await groups.locator('span').allTextContents(), ['Woodwinds','Brass','Percussion','Strings']);
+      const sheet = page.locator('.editor-export');
+      const checkSheet = async () => {
+        const box = await sheet.boundingBox();
+        assert.ok(box.y >= 24 && box.y + box.height <= height - 24);
+        for (const button of ['Cancel','Export']) {
+          const action = await sheet.getByRole('button', { name:button, exact:true }).boundingBox();
+          assert.ok(action.y >= box.y && action.y + action.height <= box.y + box.height);
+        }
+      };
+      await checkSheet();
       await take('export');
+      if (i === 0) {
+        for (const group of await groups.all()) await group.click();
+        await checkSheet();
+        assert.equal(await sheet.locator('details[open] div.export-row').count(), 18);
+        if (height === 700) assert.ok(await sheet.locator('.export-list').evaluate(el => el.scrollHeight > el.clientHeight));
+        await take('export-expanded');
+      }
       await click('Cancel');
       await click('Instrument options');
       await take('options');
@@ -258,4 +341,4 @@ async function walk(size, theme) {
 }
 for (const size of onlySize ? [onlySize] : sizes)
   for (const theme of onlyTheme ? [onlyTheme] : themes)
-    await walk(size, theme);
+    for (const score of onlyScore ? [onlyScore] : Object.keys(scores)) await walk(size, theme, score);

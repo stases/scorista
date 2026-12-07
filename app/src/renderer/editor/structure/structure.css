@@ -122,10 +122,16 @@
 .instrument-settings .choices-list, .editor-export .choices-list { box-shadow: 0 0 0 1px var(--control-line); flex: none; }
 .instrument-settings .choices-list { margin: 12px 0; }
 .sv :is(.instrument-settings,.export) .choice[aria-checked=true] .radio { border-color: var(--ink); }
-.keys .sheet.editor-export { max-height: 85vh; overflow-y: auto; }
+.keys .sheet.editor-export { max-height: calc(100dvh - 48px); box-sizing: border-box; }
+.editor-export .export-list { min-height: 0; overflow-y: auto; }
+.editor-export .buttons { flex: none; }
 .sv .export .choice .ext { font-family: inherit; color: var(--muted); }
-.export-parts > div { display: grid; grid-template-columns: minmax(0,1fr) 72px 52px; align-items: center; gap: 8px; min-height: 26px; }
-.export-parts small { text-align: right; }
+.export-parts .export-row { display: grid; grid-template-columns: minmax(0,1fr) 60px 9ch; align-items: center; gap: 8px; min-height: 26px; }
+.export-parts summary { cursor: pointer; font-weight: 600; }
+.export-parts summary span::before { content: '▸'; display: inline-block; margin-right: 6px; }
+.export-parts details[open] summary span::before { transform: rotate(90deg); }
+.export-parts details .export-row:not(summary) { padding-left: 14px; }
+.export-parts small { text-align: right; font-weight: normal; }
 .export-parts progress { width: 100%; height: 3px; appearance: none; }
 .export-parts progress::-webkit-progress-bar { background: var(--line); border-radius: 2px; }
 .export-parts progress::-webkit-progress-value { background: var(--checked-row); }

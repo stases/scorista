@@ -4,6 +4,7 @@ import type { EditorClient, ExportSummary } from '../../shared/editor';
 import { EXPORTS, type ExportFormat } from '../../shared/flow';
 import { useEngraving, type Engraving } from '../flow/Score';
 import { Sheet } from '../flow/Sheets';
+import { familyOf } from './structure/instruments';
 
 export async function exportScore(flow: FlowApi, document: string, format: ExportFormat, engraving: Engraving) {
   let payload: string | string[] | undefined;
@@ -52,22 +53,48 @@ export function EditorExport({ client, flow, document, skipped, onClose }: {
         disabled={busy || (!engraved && (f.format === 'midi' || f.format === 'pdf'))} onClick={() => setFormat(f.format)}>
         <span className="radio" />{f.label}<small className="ext">.{f.extension}</small></button>)}</div>
     {summary && <>
-      <div className="export-parts">{summary.parts.map((part,i) => {
-        const checked = rangeCount(part.checked), total = checked+rangeCount(part.unchecked);
-        return <div key={part.id} title={part.name ?? undefined}><span>{part.name || `Part ${i+1}`}</span>
-          <progress aria-label={`Bars checked for ${part.name || 'part '+(i+1)}`} value={checked} max={total || 1} />
-          <small>{checked} of {total}</small></div>;
-      })}</div>
+      <div className="export-list">
+        <ExportParts parts={summary.parts} />
+        {summary.systems_joined?.map((line,i) => <p key={i}>{line}</p>)}
+      </div>
       <p>{summary.total === summary.checked ? 'All bars are checked.' :
         `${summary.total-summary.checked} of ${summary.total} bars are not checked. The file lists them.`}</p>
       {summary.questions > 0 && <p>{skipped ? 'Instruments not checked' :
         `${summary.questions} ${summary.questions === 1 ? 'question' : 'questions'} about the instruments`}</p>}
-      {summary.systems_joined?.map((line,i) => <p key={i}>{line}</p>)}
     </>}
     {error && <p role="alert" className="sheet-error">{error}</p>}
     <div className="buttons"><button className="tb text" disabled={busy} onClick={onClose}>Cancel</button>
       <button className="tb text solid" autoFocus disabled={busy} onClick={() => void save(format)}>{busy ? 'Exporting' : 'Export'}</button></div>
   </Sheet>;
+}
+
+function BarCount({ name, checked, total }: { name: string; checked: number; total: number }) {
+  return <><progress aria-label={`Bars checked for ${name}`} value={checked} max={total || 1} />
+    <small>{checked} of {total}</small></>;
+}
+
+function ExportParts({ parts }: Pick<ExportSummary, 'parts'>) {
+  const rows = parts.map((part, i) => {
+    const checked = rangeCount(part.checked);
+    return { id:part.id, name:part.name || `Part ${i+1}`, checked, total:checked + rangeCount(part.unchecked) };
+  });
+  const partRow = (row: typeof rows[number]) => <div className="export-row" key={row.id}>
+    <span>{row.name}</span><BarCount {...row} /></div>;
+  if (rows.length <= 8) return <div className="export-parts">{rows.map(partRow)}</div>;
+
+  const groups = new Map<string, typeof rows>();
+  for (const row of rows) {
+    const family = familyOf(row.name) ?? 'Other parts';
+    const group = groups.get(family);
+    if (group) group.push(row);
+    else groups.set(family, [row]);
+  }
+  return <div className="export-parts">{Array.from(groups, ([name, group]) =>
+    <details key={name}>
+      <summary className="export-row"><span>{name}</span>
+        <BarCount name={name} checked={group.reduce((n, r) => n + r.checked, 0)} total={group.reduce((n, r) => n + r.total, 0)} /></summary>
+      {group.map(partRow)}
+    </details>)}</div>;
 }
 
 /** Each entry is one printed bar number or an inclusive range, such as 14–17. */
