@@ -117,10 +117,27 @@ describe('bars of the scan and of the engraving', () => {
     expect(plainError('no page could be read: RuntimeError: x')).toBe('No page of this file could be read.');
   });
 
-  it('marks to check only the kinds that say the rhythm does not work', () => {
+  it('counts each preview finding once per cell and leaves other findings in the editor', () => {
     const flag = (cell: string, kind: string) => ({ cell, kind, marks: [], text: '' });
     expect([...cellsToCheck([flag('c1', 'bar_duration'), flag('c2', 'overlap'), flag('c3', 'empty'), flag('c4', 'low_score'),
-      flag('c5', 'unattached'), flag('c6', 'no_stem'), flag('c7', 'position')])]).toEqual(['c1', 'c2', 'c3']);
+      flag('c5', 'unattached'), flag('c6', 'no_stem'), flag('c7', 'position'), flag('c6', 'no_head'),
+      flag('c8', 'repaired'), flag('c9', 'staff_onset'), flag('c10', 'unused_note_mark'),
+      flag('c11', 'weak_notehead'), flag('c12', 'weak_beam')]).keys()]).toEqual(['c1', 'c2', 'c3', 'c6', 'c8', 'c9', 'c10', 'c11', 'c12']);
+  });
+
+  it('tints saved findings from older projects and shows the first preview reason for that staff and bar', () => {
+    const flag = (cell: string | null, kind: string, text: string) => ({ cell, kind, marks: [], text });
+    const tips = cellsToCheck([
+      flag('c1', 'unattached', 'Unused dot'), flag('c1', 'repaired', 'Read as triplets'),
+      flag('c1', 'no_stem', 'Missing stem'), flag('c2', 'no_head', 'Missing head'),
+      flag('c3', 'no_stem', 'Missing stem'), flag(null, 'empty', 'Outside the bars'),
+      flag('c5', 'weak_beam', 'The reader scored this beam 0.30.'),
+    ]);
+    expect([...tips]).toEqual([
+      ['c1', 'Check this bar. Read as triplets'], ['c2', 'Check this bar. Missing head'],
+      ['c3', 'Check this bar. Missing stem'], ['c5', 'Check this bar. Check the number of beams here.'],
+    ]);
+    expect(tips.get('c4')).toBeUndefined();
   });
 
   it('lets a multi-bar rest stand for its bars', () => {

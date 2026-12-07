@@ -21,6 +21,7 @@ import {
   setTextRole, stepPosition, tiltStaff, type Doc, type Ref,
 } from './ops';
 import { ClassPicker, Panel, roleName } from './Panel';
+import { editorFindings, nextFinding } from './flags';
 import { Sidebar } from './Sidebar';
 
 type Action =
@@ -298,7 +299,16 @@ export function EditApp({ api, dark, onTheme, onView, service: address, attempt,
   const pageNumber = project?.pages.findIndex((s) => s.id === pageId) ?? -1;
   const summary = project?.pages[pageNumber];
   // A bar the person marked right shows no flags.
-  const flags = useMemo(() => files?.flags?.filter((f) => f.cell === null || !summary?.right.includes(f.cell)), [files, summary]);
+  const flags = useMemo(() => files?.flags && editorFindings(files.flags.filter((f) => f.cell === null || !summary?.right.includes(f.cell))), [files, summary]);
+  // Reloading after an edit creates new row objects. Keep the same finding selected if it survived.
+  const selectedFlag = useMemo(() => {
+    if (!currentFlag || !flags) return null;
+    if (flags.includes(currentFlag)) return currentFlag;
+    return flags.find((f) =>
+      f.cell === currentFlag.cell && f.kind === currentFlag.kind && f.text === currentFlag.text &&
+      f.marks.length === currentFlag.marks.length && f.marks.every((id, i) => id === currentFlag.marks[i])
+    ) ?? null;
+  }, [flags, currentFlag]);
   const cells = useMemo(() => new Map<string, EventCell>(files?.events?.cells.map((c) => [c.cell, c]) ?? []), [files]);
   const flaggedCells = useMemo(() => new Set((flags ?? []).flatMap((f) => (f.cell ? [f.cell] : []))), [flags]);
   const flaggedMarks = useMemo(() => new Set((flags ?? []).flatMap((f) => f.marks)), [flags]);
@@ -335,11 +345,9 @@ export function EditApp({ api, dark, onTheme, onView, service: address, attempt,
   }, []);
 
   const stepFlag = useCallback((step: 1 | -1) => {
-    const list = state.current.files?.flags ?? [];
-    if (!list.length) return;
-    const at = currentFlag ? list.findIndex((f) => f.cell === currentFlag.cell && f.text === currentFlag.text) : -1;
-    showFlag(list[(at + step + list.length) % list.length] ?? list[0]);
-  }, [showFlag, currentFlag]);
+    const next = nextFinding(flags ?? [], selectedFlag, step);
+    if (next) showFlag(next);
+  }, [flags, showFlag, selectedFlag]);
 
   const markRight = useCallback((cell: string | null = state.current.focus) => {
     const page = state.current.project?.pages.find((s) => s.id === state.current.pageId);
@@ -535,7 +543,7 @@ export function EditApp({ api, dark, onTheme, onView, service: address, attempt,
   const sidebar = project && (
     <Sidebar
       pages={project.pages} page={pageId} onPage={goTo} adding={adding ? job : null} busy={adding} onAdd={addPages}
-      flags={flags ?? null} current={currentFlag} where={where} onFlag={showFlag} onStep={stepFlag}
+      flags={flags ?? null} current={selectedFlag} where={where} onFlag={showFlag} onStep={stepFlag}
       accepted={summary?.state === 'accepted'} canAccept={!!summary} onAccept={accept} onExport={exportXml}
       service={address} onService={onService}
     />

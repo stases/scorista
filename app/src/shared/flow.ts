@@ -4,7 +4,7 @@
 // of the scan are which bars of the engraving.
 
 import { cellBox, indexLayout } from './geometry';
-import type { Box, Flag, Job, Layout, ScoreFlag } from './stage';
+import { flagSentence, type Box, type Flag, type Job, type Layout, type ScoreFlag } from './stage';
 
 /** A document: the pages read from one PDF, or from images opened together. */
 export interface DocumentInfo {
@@ -215,14 +215,11 @@ export function scanColumns(layout: Layout): Column[][] {
   return out;
 }
 
-/**
- * The kinds of flags (scorista.checks) the preview tints and counts as "to check": those that say the bar's rhythm does
- * not work. A bar with too much or too little time, voices that overlap, or no notes and rests at all (`empty` is never
- * a whole-bar rest, which has its rest). The other kinds (low_score, unattached, repaired, ambiguous, position, no_stem,
- * no_head, unknown) depend on the models' scores and on how marks attach; they fire on many bars that are read right,
- * and stay for the editor.
- */
-export const CHECK_KINDS: ReadonlySet<string> = new Set(['bar_duration', 'overlap', 'empty']);
+/** Cell findings shown as “to check” in the preview. Calibrated on quartets (docs/editor/flags.md). */
+export const CHECK_KINDS: ReadonlySet<string> = new Set([
+  'bar_duration', 'overlap', 'empty', 'repaired', 'no_head', 'no_stem',
+  'staff_onset', 'unused_note_mark', 'weak_notehead', 'weak_beam',
+]);
 
 /**
  * The parts to check, when the stitcher could not tell which instrument each staff is on some systems (score flags of
@@ -239,8 +236,16 @@ export function partsToCheck(flags: ScoreFlag[] | null | undefined, musicxml: st
   return { bars };
 }
 
-/** The cells the preview marks to check: those with a flag of a kind in CHECK_KINDS. */
-export const cellsToCheck = (flags: Flag[]) => new Set(flags.flatMap((f) => (f.cell && CHECK_KINDS.has(f.kind) ? [f.cell] : [])));
+/** Each tinted cell and its tooltip, in the order findings were stored on the page. */
+export function cellsToCheck(flags: Flag[]): Map<string, string> {
+  const tips = new Map<string, string>();
+  for (const f of flags) {
+    if (f.cell && CHECK_KINDS.has(f.kind) && !tips.has(f.cell)) {
+      tips.set(f.cell, f.text ? `Check this bar. ${flagSentence(f)}` : 'Check this bar');
+    }
+  }
+  return tips;
+}
 
 /**
  * Which engraved bar is which bar of the scan, on one page: `measures[s]` is the number of bars Verovio drew in system

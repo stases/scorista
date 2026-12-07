@@ -342,9 +342,10 @@ def test_two_systems_apart_and_one_box_over_both_is_split_with_a_flag():
     models.shift = {2: MOVE}
     layout = read_page(page, models, "synthetic/0001", 1)["layout.json"]
     assert systems_of(layout) == [2, 1]
+    percent = round(100 * (FALSE_STEM + 1) / page.width)
     # the only doubt: the stub's barline box on a stem of staff 0, voted out on 1 of 2 staves
     assert [s.get("flags") for s in layout["systems"]] == [
-        [f"a barline at x {FALSE_STEM + 1} is seen on 1 of 2 staves only; not used"],
+        [f"Check for a missing barline {percent}% across the page. It was seen on 1 of 2 staves."],
         None,
     ]
     assert layout["systems"][1]["by"] == "model"
@@ -361,7 +362,7 @@ def test_a_system_split_by_the_model_is_joined_by_its_start_line_with_a_flag():
         "layout.json"
     ]
     assert systems_of(layout) == [3]
-    assert "split a system" in layout["systems"][0]["flags"][0]
+    assert "A line or bracket joins" in layout["systems"][0]["flags"][0]
 
 
 def test_staves_in_no_system_box_are_joined_by_aligned_barlines_and_flagged():
@@ -403,7 +404,7 @@ def test_a_staff_without_a_box_is_found_from_its_lines_and_an_unread_box_is_flag
     assert systems_of(layout) == [3]
     (system,) = layout["systems"]
     assert [st["by"] for st in system["staves"]] == ["model", "rule", "model"]
-    assert any("found from their lines" in f for f in system["flags"])
+    assert any("identified from the staff lines" in f for f in system["flags"])
     assert any("no five-line staff" in f for f in system["flags"])
     idx = formats.LayoutIndex(layout)
     assert all(len(idx.staff_cells[st["id"]]) == 3 for st in system["staves"])

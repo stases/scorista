@@ -110,7 +110,7 @@ A project is a sub-folder with a project.json (`logs/` is none); one whose proje
 
 `folder` is a project's name in the root folder, or a path whose parent is the root: one folder name, no `/`, not hidden (`.`), not `logs` (the engine's log folder), at most 255 bytes, no NUL; else 400. A symbolic link is never a project (400, and links are not listed). Names are compared as the Mac's file system compares them, ignoring case and Unicode normalisation (`Édition`, `ÉDITION` and the decomposed `Édition` are one name): a new project whose name matches an existing entry that way answers 409, and opening finds the project by such a name, on Linux as on a Mac.
 
-`GET /pages/{id}/image`: page.png. `GET /pages/{id}/layout`, `/symbols`, `/events`, `/text`, `/flags`: the stage files as stored (docs/formats.md); flags.json is `{"page": page id, "flags": [what scorista.checks.flags returns: {"cell", "kind", "marks", "text"}]}`.
+`GET /pages/{id}/image`: page.png. `GET /pages/{id}/layout`, `/symbols`, `/events`, `/text`, `/flags`: the stage files as stored (docs/formats.md); flags.json is `{"page": page id, "flags": [what scorista.checks.flags returns: {"cell", "kind", "marks", "text"}]}`. Confidence findings also carry the numeric `score`. A specific finding carries any general reason it covers in the optional list `also`.
 
 `PUT /pages/{id}/layout[?reread=true|false]`: the whole layout.json as edited. The service
 - marks every system, staff, barline, group and text block that differs from the stored one as the person's (`by` "person", `score` null) and adds the person to `edited_by`;

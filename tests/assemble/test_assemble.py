@@ -656,7 +656,7 @@ def test_flag_bar_duration():
     c.note(200, 0)
     c.note(400, 1)
     fl = [f for f in _flags(c) if f["kind"] == "bar_duration"]
-    assert fl and "1/2" in fl[0]["text"] and "3/4" in fl[0]["text"]
+    assert [f["text"] for f in fl] == ["This bar lasts 2 beats. Expected 3 beats."]
 
 
 def test_flag_bar_duration_on_edited_events():
@@ -681,15 +681,18 @@ def test_flag_marks_that_attach_to_nothing():
         c.note(200, 0)
         c.stray(extra, 600)
         fl = _flags(c)
-        assert any(f["kind"] == "unattached" and f["marks"] for f in fl), extra
+        kind = "unused_note_mark" if extra in ("accidental", "stem") else "unattached"
+        assert any(f["kind"] == kind and f["marks"] for f in fl), extra
 
 
 def test_flag_low_score_with_and_without_the_field():
     c = Cell()
     c.note(200, 0, score=0.2)
     c.note(400, 0, score=0.9)
-    fl = [f for f in _flags(c) if f["kind"] == "low_score"]
-    assert len(fl) == 1 and "0.20" in fl[0]["text"]
+    fl = _flags(c)
+    assert len(fl) == 1
+    assert (fl[0]["kind"], fl[0]["also"], fl[0]["score"]) == ("weak_notehead", ["low_score"], 0.2)
+    assert fl[0]["text"] == "Check this notehead against the scan."
     plain = Cell()
     plain.note(200, 0)
     symbols = plain.symbols()
@@ -770,7 +773,11 @@ def test_strokes_and_curves_without_geometry_are_flagged_not_fatal():
     assert [e["duration"] for e in ev["cells"][0]["events"]] == ["1/4", "1/4"]
     from scorista.checks import flags
 
-    lost = {f["marks"][0] for f in flags(c.layout(), c.symbols(), ev) if f["kind"] == "unattached"}
+    lost = {
+        f["marks"][0]
+        for f in flags(c.layout(), c.symbols(), ev)
+        if f["kind"] in {"unattached", "unused_note_mark"}
+    }
     assert lost == {"m5", "m6", "m7", "m8"}
 
 
@@ -1055,3 +1062,102 @@ def test_the_same_curve_over_portato_or_over_a_note_between_is_a_slur():
     b = c.note(300, 0, stem="down")
     _scan_tie(c, a, b)
     assert [r[6] for r in _events(c)] == [[False], [False], [False]]
+
+
+def test_review_score_boundaries_and_discarded_duplicate():
+    c = Cell()
+    c.note(200, 0, score=0.91)
+    duplicate = dict(c.marks[0], id="mCopy", score=0.2)
+    c.marks.append(duplicate)
+    c.note(400, 0, score=0.50)
+    c.note(600, 0, score=0.5001)
+    c.stray("beam", 700)
+    c.marks[-1].update(score=0.35, by="model")
+    c.stray("beam", 800)
+    c.marks[-1].update(score=0.3501, by="model")
+    fl = _flags(c)
+    assert [f["marks"] for f in fl if f["kind"] == "weak_notehead"] == [
+        [next(m["id"] for m in c.marks if m["score"] == 0.50)]
+    ]
+    assert [f["marks"] for f in fl if f["kind"] == "weak_beam"] == [[c.marks[-2]["id"]]]
+
+
+def test_unused_note_mark_keeps_legacy_reason_and_links_only_stems_and_accidentals():
+    c = Cell()
+    c.note(200, 0)
+    for k, x in (("accidental", 350), ("stem", 500), ("dot", 750)):
+        c.stray(k, x)
+    findings = _flags(c)
+    review = {f["marks"][0] for f in findings if f["kind"] == "unused_note_mark"}
+    old = {f["marks"][0] for f in findings if f["kind"] == "unattached"}
+    assert review == {c.marks[-3]["id"], c.marks[-2]["id"]}
+    assert old == {c.marks[-1]["id"]}
+    assert all(f["also"] == ["unattached"] for f in findings if f["kind"] == "unused_note_mark")
+
+
+def test_other_staves_read_the_same_printed_column_at_another_onset():
+    c = Cell(staves=3)
+    for k in range(3):
+        c.on(k)
+        c.note(200, 0)
+        c.note(400, 0)
+    layout, symbols = c.layout(), c.symbols()
+    events = assemble_page(layout, symbols)
+    edited = events["cells"][0]["events"][1]
+    edited["onset"] = "1/8"
+    reason = "staff_onset"
+    fl = [f for f in _flags(c, events) if f["kind"] == reason]
+    assert [(f["cell"], f["marks"]) for f in fl] == [("c1", [edited["notes"][0]["head"]])]
+    # One agreeing peer suffices to make the attribution ambiguous.
+    events["cells"][2]["events"][1]["onset"] = "1/8"
+    assert [f["cell"] for f in _flags(c, events) if f["kind"] == reason] == ["c2"]
+    edited["grace"] = True
+    assert reason not in _kinds(c, events)
+
+
+@pytest.mark.parametrize(
+    ("meter", "expected"),
+    [
+        ((4, 4), "This note starts on beat 2½. Other staves place it on beat 2."),
+        ((2, 2), "This note starts on beat 1¾. Other staves place it on beat 1½."),
+        ((6, 8), "This note starts on beat 2. Other staves place it on beat 1⅔."),
+        (
+            None,
+            "Counting in quarter notes, this note starts on beat 2½. "
+            "Other staves place it on beat 2.",
+        ),
+    ],
+)
+def test_staff_onset_uses_the_printed_beat(meter, expected):
+    c = Cell(staves=3)
+    for k in range(3):
+        c.on(k)
+        if meter:
+            c.time(40, *meter)
+        c.note(200, 0)
+        c.note(400, 0)
+    events = assemble_page(c.layout(), c.symbols())
+    events["cells"][0]["events"][1]["onset"] = "3/8"
+    assert [f["text"] for f in _flags(c, events) if f["kind"] == "staff_onset"] == [expected]
+
+
+def test_beat_unit_carries_by_part_and_changes_with_the_printed_meter():
+    from scorista.checks.rhythm import beat_units
+    from scorista.formats.geometry import LayoutIndex
+
+    layout = formats.load(PAGE + "layout.json")
+    idx = LayoutIndex(layout)
+
+    def meter(n, d, onset="0"):
+        return dict(kind="time", value={"beats": n, "beat_type": d}, onset=onset)
+
+    first, following = [idx.staff_cells[sy["staves"][0]["id"]] for sy in layout["systems"]]
+    cells = {
+        first[0]: dict(signs=[meter(4, 4)]),
+        first[-1]: dict(signs=[meter(6, 8, "1")], length="1"),
+        following[1]: dict(signs=[meter(2, 2, "3/8")], length="3/4"),
+    }
+    units = beat_units(idx, cells)
+    assert [units[c] for c in first] == [Fraction(1, 4)] * len(first)
+    assert [units[c] for c in following] == [Fraction(3, 8), None, Fraction(1, 2)]
+    assert units[idx.staff_cells[layout["systems"][0]["staves"][1]["id"]][0]] is None

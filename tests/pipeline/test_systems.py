@@ -152,7 +152,7 @@ def test_the_left_line_stopping_at_a_wide_gap_splits_two_systems():
 def test_a_boundary_nothing_resolves_is_flagged():
     p = owner(shifted=False, gap=0)  # the gap between systems is as wide as inside them
     (one,) = shape(p.layout())
-    assert one[0] == 22 and any(f.startswith("unresolved") for f in one[2])
+    assert one[0] == 22 and any("whether a new system begins" in f for f in one[2])
 
 
 def test_left_line_field():
@@ -234,7 +234,7 @@ def test_a_missing_staff_on_a_page_without_any_staff_box_is_found_and_flagged():
     p.boxes = [b for b in p.boxes if b["cls"] != "staff"]
     got = shape(p.layout())
     assert sum(n for n, _, _ in got) == 2
-    assert all(any("found from their lines" in f for f in flags) for _, _, flags in got)
+    assert all(any("identified from the staff lines" in f for f in flags) for _, _, flags in got)
 
 
 def test_a_one_line_staff_on_a_page_of_nothing_else_is_flagged_on_the_page():
@@ -383,7 +383,7 @@ def test_a_page_too_large_for_tiles_is_flagged():
 
     a = np.full((4000, 4000), 255, np.uint8)
     layout = read_page(Image.fromarray(a), Huge.__new__(Huge), "huge/0001", 1)["layout.json"]
-    assert any("too large to read in tiles" in f for f in layout["flags"])
+    assert any("Check for missing parts" in f for f in layout["flags"])
 
 
 def test_page_flags_reach_the_checks():

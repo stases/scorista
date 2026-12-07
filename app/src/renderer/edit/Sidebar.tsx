@@ -77,7 +77,7 @@ export function Sidebar(p: Props) {
       </div>
       <div className="list flags">
         {(p.flags ?? []).map((f, i) => (
-          <button key={i} className="row flag" aria-pressed={!!p.current && f.cell === p.current.cell && f.text === p.current.text} onClick={() => p.onFlag(f)}>
+          <button key={i} className="row flag" aria-pressed={f === p.current} onClick={() => p.onFlag(f)}>
             <span className="where">{p.where(f)}</span>
             <span className="what" title={f.text}>{flagLabel(f)}</span>
           </button>

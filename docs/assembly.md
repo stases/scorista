@@ -63,6 +63,8 @@ Each curve is attached at both ends. A tie starts at the right side of its head 
 | `low_score` | A mark that assembly reads and the reader scored below 0.5, unless it is a second find of a mark already read (merged, see below). Marks without a score (ground truth, or a writer that leaves the field out) never fire. |
 | `empty` | A cell with no events. |
 
+The preview also checks agreement between printed note columns, unused accidentals or stems, and weak notehead or beam detections. See the [reason codes and validation results](editor/flags.md).
+
 ## Measurement
 
 `python -m scorista.assemble.measure` (job `jobs/assembly_measure.sbatch`) runs assembly and checks on rendered pages with the ground-truth layout and marks, and compares each cell with the ground-truth events: kind, onset, duration, voice up to renaming, grace, the staff positions of the notes (a truth note's position is its notehead's, joined through truth.json), tie starts, and articulations as sets. Pitch, the new M2 fields, signs and spans are not compared. Events the score hides are left out of the truth; cells that hold any are counted apart. `--damage delete|shift|relabel --rate r` first deletes each mark with probability r, shifts it by up to half a space in x and y (a notehead's position measured again), or relabels it to another class of its family.

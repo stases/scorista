@@ -183,10 +183,25 @@ export interface Events extends Header {
 /** One doubtful thing the checks found (scorista.checks.flags): its cell (null outside every cell), its kind, the
  * marks it concerns and a short text. */
 export interface Flag {
+  /** Other reason codes covered by this finding. */
+  also?: string[];
+  score?: number;
   cell: string | null;
   kind: string;
   marks: string[];
   text: string;
+}
+
+/** Older projects put the numeric confidence directly in the finding's sentence. */
+export function flagSentence(f: Flag): string {
+  if (f.text.startsWith('The reader scored this ')) {
+    if (f.kind === 'weak_notehead') return 'Check this notehead against the scan.';
+    if (f.kind === 'weak_beam') return 'Check the number of beams here.';
+  }
+  if (f.kind === 'low_score' && /^(the reader is unsure of this |low score [0-9])/i.test(f.text)) {
+    return 'Check this symbol against the scan.';
+  }
+  return f.text;
 }
 
 export interface TextFile extends Header {

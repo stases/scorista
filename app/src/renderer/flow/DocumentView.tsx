@@ -18,7 +18,7 @@ interface PageData {
   layout: Layout;
   columns: Column[][];
   /** Cells (one staff in one bar) to check: those whose rhythm the checks find wrong (CHECK_KINDS). */
-  checks: Set<string>;
+  checks: Map<string, string>;
 }
 
 interface Props {
@@ -176,7 +176,7 @@ export function DocumentView(p: Props) {
     const column = new Map<string, [number, number]>();
     data.columns.forEach((sys, s) => sys.forEach((c, j) => c.cells.forEach((id) => column.set(id, [s, j]))));
     const boxes: Box[] = [], places: CheckPlace[] = [];
-    for (const id of data.checks) {
+    for (const id of data.checks.keys()) {
       const cell = index.cell.get(id);
       if (!cell) continue;
       const staff = index.staff.get(cell.staff)!;
@@ -268,7 +268,7 @@ export function DocumentView(p: Props) {
     setHoverCell(cell);
     setHover(cell ? columnOfCell.get(cell) ?? null : null);
   };
-  const hoverChecked = !!hoverCell && !!data?.checks.has(hoverCell);
+  const hoverTitle = hoverCell ? data?.checks.get(hoverCell) : undefined;
 
   let reader: ReactNode;
   if (!summary || !data) reader = null;
@@ -279,7 +279,7 @@ export function DocumentView(p: Props) {
     reader = (
       <ScanView image={imageOf(summary.id)} width={summary.width} height={summary.height} display={display} layout={data.layout}
         symbols={symbols?.page === summary.id ? symbols.symbols : null} checks={checkBoxes} hover={hoverPad} dark={p.dark}
-        title={hoverChecked ? 'Check this bar' : undefined} onHover={onScanHover} />
+        title={hoverTitle} onHover={onScanHover} />
     );
   } else if (xml.error) reader = <Note>The notes cannot be shown</Note>;
   else if (engraving && 'error' in engraving) reader = <Note>The notes cannot be shown</Note>;
@@ -361,7 +361,7 @@ export function DocumentView(p: Props) {
             <Pane sync={panes.sync} side={0}>
               {data && (
                 <ScanView image={imageOf(summary.id)} width={summary.width} height={summary.height} display={display} layout={data.layout}
-                  symbols={null} checks={checkBoxes} hover={hoverPad} dark={p.dark} title={hoverChecked ? 'Check this bar' : undefined}
+                  symbols={null} checks={checkBoxes} hover={hoverPad} dark={p.dark} title={hoverTitle}
                   onHover={onScanHover} />
               )}
             </Pane>

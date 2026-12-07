@@ -113,8 +113,8 @@ async function dragPage(from: [number, number], to: [number, number], wait = tru
 
 const centre = (m: Mark): [number, number] => [(m.box[0] + m.box[2]) / 2, (m.box[1] + m.box[3]) / 2];
 const notes = () => page.locator('.list.notes .row').allTextContents();
-const LOW = 'Low score 0.41';
-const SHORT = 'Duration 1/2 · Expected 3/4';
+const LOW = 'Low score';
+const SHORT = 'This bar lasts 2 beats. Expected 3 beats.';
 const flags = () => page.locator('.sidebar .row.flag .what').allTextContents();
 const json = async (p: string) => (await fetch(service + p)).json();
 const calls = async () => ((await json('/history')).edits as { call: string }[]).map((e) => e.call);
@@ -123,9 +123,30 @@ const serviceMark = async (id: string) => ((await json('/pages/0001/symbols')) a
 describe('the editor against the stand-in service', () => {
   it('shows the page, its flags in a few words, and the notes of the bar in focus', async () => {
     expect(await flags()).toEqual([LOW, SHORT]);
-    expect(await page.locator('.sidebar .row.flag .what').nth(1).getAttribute('title')).toBe('the bar lasts 1/2, its time signature 3/4');
+    expect(await page.locator('.sidebar .row.flag .what').nth(1).getAttribute('title')).toBe('This bar lasts 2 beats. Expected 3 beats.');
     expect(await notes()).toEqual(['D5 quarter', 'A5 eighth', 'A5 16th', 'B5 16th', 'C6 quarter']);
     await page.waitForSelector('.engraving svg');
+  });
+
+  it('steps once per marked symbol even when two noteheads have the same sentence', async () => {
+    const head1 = headOf('n1').id, head2 = headOf('n2').id;
+    const stem = marks.find((m) => m.cell === 'c1' && m.cls === 'stem')!.id;
+    const flag = (id: string, kind: string, text: string) => ({ cell: 'c1', kind, marks: [id], text });
+    const findings = [flag(head1, 'low_score', 'Low score'), flag(head2, 'low_score', 'Low score'),
+      flag(stem, 'unattached', 'Unused mark'), flag(stem, 'unused_note_mark', 'Check this stem.'),
+      flag(head1, 'weak_notehead', 'Check this notehead.'), flag(head2, 'weak_notehead', 'Check this notehead.')];
+    await page.route('**/pages/0001/flags', (route) => route.fulfill({ json: { page: '0001', flags: findings } }));
+    await page.reload();
+    await page.waitForSelector('.sidebar .row.flag');
+    expect(await flags()).toEqual(['Uncertain notehead', 'Uncertain notehead', 'Unused stem or accidental']);
+    const rows = page.locator('.sidebar .row.flag');
+    for (const i of [0, 1, 2, 0]) {
+      await page.getByRole('button', { name: 'Next flag' }).click();
+      expect(await rows.evaluateAll((buttons) => buttons.map((b) => b.getAttribute('aria-pressed'))))
+        .toEqual([0, 1, 2].map((j) => String(i === j)));
+    }
+    await page.getByRole('button', { name: 'Previous flag' }).click();
+    expect(await rows.nth(2).getAttribute('aria-pressed')).toBe('true');
   });
 
   it('moves a barline, and the bar’s notes change', async () => {
