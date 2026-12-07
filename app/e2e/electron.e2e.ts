@@ -133,7 +133,7 @@ describe.skipIf(!process.env.DISPLAY)('the app in Electron', () => {
     await win.getByRole('button', { name: 'Page 2' }).click();
     await win.getByRole('button', { name: 'Boxes' }).click();
     await until(async () => (await win.locator('.pane .page.scan').count()) === 2);
-    await win.getByRole('button', { name: 'Notes' }).click();
+    await win.getByRole('button', { name: 'Notes', exact: true }).click();
     await win.waitForSelector('.page.score svg');
 
     const out = mkdtempSync(path.join(tmpdir(), 'scorista-export-'));

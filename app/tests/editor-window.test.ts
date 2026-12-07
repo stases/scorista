@@ -31,75 +31,163 @@ describe.skipIf(!process.env.DISPLAY && process.platform === 'linux')('the struc
   const button = (name: string) => page.getByRole('button', { name, exact: true });
   const commands = () => page.evaluate(() => (window as unknown as { writes: CommandRequest[] }).writes);
 
-  it('enters either pass, returns to instruments, sends one menu command and goes back to preview', async () => {
-    await review();
-    await page.getByRole('heading', { name: 'Instrument rows' }).waitFor();
-    await page.evaluate(() => window.dispatchEvent(new CustomEvent('test-menu', { detail: 'undo' })));
-    await page.getByText('Undid: Set instrument').waitFor();
-    expect(await page.evaluate(() => (window as unknown as { historyCalls: string[] }).historyCalls)).toEqual(['undo']);
-    await button('Continue to notes').click();
-    await button('Instrument rows…').click();
-    await button('Back to preview').click();
-    await button('Review notes').waitFor();
-    await open('?notes');
-    await button('Review notes').click();
-    await page.getByRole('region', { name: 'Reviewing notes' }).waitFor();
-    await page.evaluate(() => window.dispatchEvent(new CustomEvent('test-menu', { detail: 'export' })));
-    expect(await page.getByRole('dialog', { name: 'Export' }).getByRole('radio').count()).toBe(4);
-    await button('Cancel').click();
-    await button('Back to preview').click();
-    await button('Review notes').waitFor();
-    await open('?reading');
-    expect(await button('Review notes').count()).toBe(0);
+  const heading = (name: string) => page.getByRole('heading', { name,exact:true });
+  const primary = () => page.locator('.question-panel [data-key=Enter]');
+  it('starts on the fullest system on page three and requires exactly nine instruments on the shorter system', async () => {
+    await open('?nine&later-full'); await button('Answer').click();
+    await heading('Is page 3 right?').waitFor();
+    await primary().click(); await heading('Which 9 instruments play here?').waitFor();
+    expect(await primary().textContent()).toContain('These 9 are right');
+    await page.locator('.mapping-labels [aria-pressed=false]').first().click();
+    expect(await primary().isDisabled()).toBe(true);
+    await page.locator('.mapping-labels [aria-pressed=true]').first().click();
+    await primary().click(); await page.locator('.done-message').waitFor();
+    expect((await commands())[0].ops[0]).toMatchObject({ op:'structure.assign',value:{ staves:expect.any(Array) } });
+    const first = (await commands())[0].ops[0];
+    expect(first.op === 'structure.assign' && first.value.staves.length).toBe(9);
   });
 
-  it('shows both fits and confirms the prefilled shorter system with one changed staff', async () => {
+  it('opens the fullest page first and advances across pages, keeps skipped questions and marks a split system', async () => {
     await review();
-    expect(await page.locator('.fit-options button').count()).toBe(2);
-    await page.locator('.fit-options button').last().click();
-    await page.getByText('Saved', { exact: true }).waitFor();
-    expect((await commands())[0].ops).toEqual([{ op: 'structure.assign', value: { staves: [
-      { page: '0001', staff: 'st1', part_of: { page: '0001', staff: 'st2' } },
-      { page: '0001', staff: 'st2', part_of: { page: '0001', staff: 'st3' } },
+    await heading('Is page 1 right?').waitFor();
+    expect(await page.locator('.waiting-question').count()).toBe(3);
+    await page.keyboard.press('Enter');
+    await heading('What does this label say?').waitFor();
+    await button('Not sure').click();
+    await heading('Which instruments are these 2 staves?').waitFor();
+    expect(await page.locator('.question-picture image').count()).toBe(1);
+    expect(await page.locator('.fit-options image').count()).toBe(4);
+    expect(await page.locator('.system-sign').getAttribute('title')).toBe('Page 2: one system read as two.');
+    await page.keyboard.press('2');
+    await heading('Which 3 instruments play here?').waitFor();
+    expect((await commands())[0].ops).toEqual([{ op:'structure.assign',value:{ staves:[
+      { page:'0002',staff:'st1',part_of:{ page:'0001',staff:'st2' } },{ page:'0002',staff:'st2',part_of:{ page:'0001',staff:'st3' } },
     ] } }]);
-    const picker = page.getByRole('combobox', { name: 'Instrument for staff 3', exact: true });
-    expect(await picker.inputValue()).toBe('p2');
-    await picker.selectOption('p0');
-    await button('Confirm these 3 staves').click();
-    expect((await commands())[1].ops[0]).toMatchObject({ op: 'structure.assign', value: { staves: [
-      { staff: 'st1' }, { staff: 'st2' }, { staff: 'st3', part_of: { staff: 'st1' } },
-    ] } });
+    expect(await page.locator('.mapping-labels button').count()).toBe(8);
+    await page.getByRole('button',{ name:'Include Horn, row 3' }).click();
+    expect(await primary().isDisabled()).toBe(true);
+    await page.getByRole('button',{ name:'Include Part 4, row 4' }).click();
+    await primary().click();
+    await page.getByText('1 question',{ exact:true }).waitFor();
+    expect(await page.locator('.doubt-dot[title]').count()).toBe(1);
+    expect(await page.locator('.answer-line').count()).toBe(3);
+    await page.locator('.answer-line').filter({ hasText:'Page 2' }).click();
+    await heading('Which instruments are these 2 staves?').waitFor();
   });
 
-  it('previews matched labels and submits the source and only ticked staves as one undo step', async () => {
-    await review();
-    await button('What does this label say?').click();
-    await page.getByLabel('Instrument for printed label').selectOption('p1');
-    await button('Use Oboe').click();
-    await page.getByRole('heading', { name: 'Found on 2 more systems' }).waitFor();
+  it('submits the source and selected pictures together, then shows done only when the last question is answered', async () => {
+    await review(); await primary().click(); await page.keyboard.press('2');
+    await heading('The same label in 2 more places').waitFor();
     expect(await commands()).toEqual([]);
-    expect(await page.evaluate(() => (window as unknown as { lookups: unknown[] }).lookups)).toEqual([{ page: '0001', block: 't0' }]);
-    await page.getByRole('checkbox').first().uncheck();
-    await button('Confirm').click();
-    await page.getByText('Saved', { exact: true }).waitFor();
-    expect(await commands()).toEqual([expect.objectContaining({ base_revision: 3, ops: [{ op: 'structure.assign', value: { staves: [
-      { page: '0001', staff: 'st1', part_of: { page: '0001', staff: 'st2' } },
-      { page: '0003', staff: 'st1', part_of: { page: '0001', staff: 'st2' } },
-    ] } }] })]);
+    expect(await page.locator('.match-grid [aria-pressed=true]').count()).toBe(2);
+    await page.locator('.match-grid button').first().click();
+    expect(await primary().innerText()).toContain('Yes, all 1');
+    await page.keyboard.press('Enter');
+    await heading('Which instruments are these 2 staves?').waitFor();
+    expect((await commands())[0].ops).toEqual([{ op:'structure.assign',value:{ staves:[
+      { page:'0001',staff:'st1',part_of:{ page:'0001',staff:'st2' } },{ page:'0003',staff:'st1',part_of:{ page:'0001',staff:'st2' } },
+    ] } }]);
+    await page.keyboard.press('1'); await heading('Which 3 instruments play here?').waitFor();
+    if (await primary().isDisabled()) await page.getByRole('button',{ name:'Include Flute, row 1' }).click();
+    await primary().click(); await page.getByText('All instruments are set.',{ exact:false }).waitFor();
+    expect(await page.locator('.instrument-pages .doubt-dot').count()).toBe(0);
+    await page.keyboard.press('Enter'); await page.getByRole('region',{ name:'Reviewing notes' }).waitFor();
   });
 
-  it('switches modes without writing an assignment and names an unnamed part', async () => {
-    await review();
-    await button('Decide automatically').click();
-    await page.getByRole('heading', { name: 'The app decides the instrument rows.' }).waitFor();
+  it('names a five-staff group with one command and one undo', async () => {
+    await review(); await heading('Is page 1 right?').waitFor();
+    const chips = page.locator('.staff-chip');
+    const first = (await chips.nth(3).boundingBox())!, last = (await chips.nth(7).boundingBox())!;
+    await page.mouse.move(first.x+4,first.y+first.height/2); await page.mouse.down();
+    await page.mouse.move(last.x+4,last.y+last.height/2,{ steps:8 });
+    await page.getByText('5 staves',{ exact:true }).waitFor(); await page.mouse.up();
+    await page.getByRole('button',{ name:/^Strings/ }).click();
+    await page.getByText('Strings set on page 1.').waitFor();
+    const names = ['Violin I','Violin II','Viola','Violoncello','Double bass'];
+    expect(await page.locator('.staff-chip.user').allTextContents()).toEqual(names);
+    const writes = await commands();
+    expect(writes.length).toBe(1);
+    expect(writes[0].ops).toEqual([{ op:'structure.assign',value:{ staves:names.map((_,i) => ({
+      page:'0001',staff:'st'+(i+4),part_of:{ page:'0001',staff:'st'+(i+4) },
+    })) } },...names.map((value,i) => ({ op:'part.name',target:{ page:'0001',staff:'st'+(i+4) },value }))]);
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent('test-menu',{ detail:'undo' })));
+    await page.getByText('Undid: Set instrument').waitFor();
+    expect(await page.locator('.staff-chip.user').count()).toBe(0);
+    expect(await page.evaluate(() => (window as unknown as { historyCalls: string[] }).historyCalls)).toEqual(['undo']);
+  });
+
+  it('opens a chip, accepts a typed name, and keeps the source when the user skips its matches', async () => {
+    await review(); await page.locator('.staff-chip').first().click();
+    const field = page.getByRole('dialog',{ name:'Name instruments' }).getByLabel('Type a name');
+    await field.fill('Cor anglais'); await field.press('Enter');
+    await heading('The same label in 2 more places').waitFor(); await button('Not sure').click();
+    await page.locator('.staff-chip.user').waitFor();
+    expect((await commands())[0].ops[1]).toEqual({ op:'part.name',target:{ page:'0001',staff:'st1' },value:'Cor anglais' });
+  });
+
+  it('retains the pending assignment after a refused save and retries it once', async () => {
+    await open('?refuse-once'); await button('Answer').click(); await primary().click();
+    await page.keyboard.press('2'); await primary().click();
+    await page.getByText('Not saved. Your change is still on screen.').waitFor();
+    expect(await page.locator('.staff-chip.user').first().textContent()).toBe('Oboe');
+    expect(await commands()).toEqual([]);
+    await button('Try again').click(); await heading('Which instruments are these 2 staves?').waitFor();
+    expect((await commands()).length).toBe(1);
+  });
+
+  it('keeps the existing row when the print is not an instrument name, without matching that text', async () => {
+    await review(); await primary().click(); await button('Not a name').click();
+    await heading('Which instruments are these 2 staves?').waitFor();
+    expect((await commands())[0].ops).toEqual([{ op:'structure.assign',value:{ staves:[
+      { page:'0001',staff:'st1',part_of:{ page:'0001',staff:'st1' } },
+    ] } }]);
+    expect(await page.evaluate(() => (window as unknown as { lookups:unknown[] }).lookups)).toEqual([]);
+    await page.locator('.answer-line').filter({ hasText:'Not a name' }).click();
+    await heading('What does this label say?').waitFor();
+  });
+
+  it('keeps the remaining questions open when the user chooses the app order for this visit', async () => {
+    await review(); await button('Instrument options').click(); await button('Decide the rest automatically').click();
     expect(await page.locator('.waiting-question').count()).toBe(0);
-    await button('Ask when unsure').click();
-    await page.getByRole('heading', { name: 'Which instruments play these two staves?' }).waitFor();
+    await primary().click(); await button('Back to preview').click(); await page.getByText('Instruments not checked').waitFor();
+    await button('Check').click(); await heading('Is page 1 right?').waitFor();
     expect(await commands()).toEqual([]);
-    await button('Rename Part 3').click();
-    await page.getByLabel('Instrument name').fill('Cor anglais');
-    await button('Save name').click();
-    await button('Rename Cor anglais').waitFor();
-    expect((await commands())[0].ops).toEqual([{ op: 'part.name', target: { page: '0001', staff: 'st3' }, value: 'Cor anglais' }]);
+  });
+
+  it('shows the preview line, skips without a command, and changes the project setting from either place', async () => {
+    await open(); await page.getByText('3 questions about the instruments').waitFor();
+    await button('Skip').click(); await page.getByText('Instruments not checked').waitFor();
+    await button('Review notes').click(); await page.getByRole('region',{ name:'Reviewing notes' }).waitFor();
+    await button('Back to preview').click(); await button('Check').click();
+    await button('Instrument options').click(); await button('Decide automatically from now on').click();
+    await page.getByText('0 questions',{ exact:true }).waitFor();
+    await button('Back to preview').click(); await button('Review notes').waitFor();
+    expect(await page.locator('.instrument-banner').count()).toBe(0);
+    await page.keyboard.press('Control+,');
+    await heading('Instrument rows').waitFor();
+    expect(await page.getByRole('radio',{ name:'Decide automatically' }).getAttribute('aria-checked')).toBe('true');
+    await page.getByRole('radio',{ name:'Ask when unsure' }).click(); await page.keyboard.press('Escape');
+    await button('Answer').click(); await button('Skip').click();
+    await button('Back to preview').click(); await page.getByText('Instruments not checked').waitFor();
+    expect(await commands()).toEqual([]);
+    await open('?reading'); expect(await button('Review notes').count()).toBe(0);
+  });
+
+  it('opens Instruments on Answer even when Review notes would start on a bar', async () => {
+    await open('?notes'); await button('Answer').click(); await heading('Is page 1 right?').waitFor();
+  });
+
+  it('opens the export sheet from notes, focuses Export, and sends the selected format to save', async () => {
+    await open('?notes'); await button('Review notes').click();
+    await page.getByRole('region',{ name:'Reviewing notes' }).waitFor();
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent('test-menu',{ detail:'export' })));
+    const sheet = page.getByRole('dialog',{ name:'Export' });
+    await sheet.getByText('8 of 12 bars are not checked. The file lists them.').waitFor();
+    expect(await sheet.locator('.export-parts small').allTextContents()).toEqual(['3 of 3','0 of 3','1 of 3','0 of 3']);
+    expect(await sheet.getByRole('radio').count()).toBe(4);
+    expect(await sheet.getByText('Page 2: one system read as two.').count()).toBe(1);
+    expect(await button('Export').evaluate((b) => document.activeElement === b)).toBe(true);
+    await page.keyboard.press('Enter'); await sheet.waitFor({ state:'detached' });
+    expect(await page.evaluate(() => (window as unknown as { exported:string }).exported)).toBe('mxl');
   });
 });
