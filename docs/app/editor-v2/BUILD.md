@@ -41,6 +41,8 @@ Each decision closes a point the design left open. My reading unless marked othe
 22. The reading has a Current / Original switch when the bar differs from the app's reading; Original is read-only and offers "Restore this bar" (`cell.restore`). Reason: the owner's "keep the original prediction", made visible.
 23. "Add note" stores a note without a notehead mark, also when the click was on the scan. The spec proposes a mark at the click; a mark would send the page through assembly again and could join the note to a nearby stem. Reason: a predictable result for the user; Show marks lists added notes separately.
 24. Primary buttons in the editor are ink, not blue: blue means "read by the app". The rest of the app keeps its blue button; the owner decides whether the whole app follows (spec, open point).
+25. The designer's inspection asks for a Join or Split button beside a system the app joined or split. Not built: hand split and join are cut from this version by the owner; the sign carries a tooltip and the sentence says the place is listed in the export.
+26. The reason texts of the editor are the designer's sentences, mapped in the editor's engine layer (`src/scorista/edits/`); the chain's own flags keep their words, so its files do not change.
 
 ## The project on disk
 
