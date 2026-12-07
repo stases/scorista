@@ -712,14 +712,18 @@ Every change of the folder is one transaction: the new bytes of all files it wri
 | `settings` | `{"instrument_rows":"ask"}` by default. With `"auto"`, stitching ignores stored staff assignments. |
 | `transactions`, `undone` | Active transactions in time order and the redo stack. Redo takes the last entry. A new transaction clears the redo stack. |
 | `receipts` | The last 200 request ids, each with `request`, a SHA-256 `digest` of the action and body, and its original `result`. |
-| `cursor` | Null or `{part_anchor:{page,staff},cell:{page,cell},order}`. The view resolves the anchors against the current score. |
+| `cursor` | Null or `{part_anchor:{page,staff},cell:{page,cell},order,staff?}`. The optional staff number is 1 or 2. The cell anchors that staff in the current score. |
 
 A transaction has `id`, `time`, `request`, `label` and `ops`. Its id is `t` followed by the revision that created it. Its time uses UTC and whole seconds. The label appears in the undo and redo controls.
+
+The MusicXML review manifest records the revision that created the last active transaction. Undo and redo advance the HTTP revision. Redo restores the same manifest and MusicXML bytes as the first application.
 
 Each operation uses the wire fields in the [editor contract](app/editor-v2/BUILD.md#operations). A stored `review.set` also has a `digest`. Checking stores the stitched notes digest of the cell after the batch. Unchecking stores null. The last active review decides the cell's state.
 
 The page folder in an anchor has four digits. A note uses its printed head (`h:<mark>`), a rest uses its rest mark (`r:<mark>`), and a user addition uses `u:<id>`. A missing target leaves its correction dormant. Undo can restore the target.
 
 Replay begins with the section 18 page files. It applies barline moves, relinks marks, applies mark edits and assembles the effective marks when needed. It then applies note and event edits in transaction order and computes the resulting flags. Score overrides resolve against the current page order and current note ids at stitch time.
+
+A `cell.restore` releases earlier note and event operations for that cell, including ties. Later operations still apply. Undoing the restore reinstates the earlier operations. An inserted rest with `whole_bar: true` has `whole_bars: 1` in the effective events. Its duration follows the effective time signature, including later meter corrections.
 
 Only stage files that differ from the source reading appear under `pages/<id>/edited/`. Removing the last effective file removes that directory. The log, receipt and every affected file share the project journal described in section 18. Recovery publishes the complete revision.

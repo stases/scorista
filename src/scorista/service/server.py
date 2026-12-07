@@ -280,7 +280,8 @@ class Handler(BaseHTTPRequestHandler):
             params = match.groupdict()
             if name == "editor_write":
                 params["action"] = path.removeprefix("/editor/")
-            getattr(self, "h_" + name)(query=parse_qs(url.query), **params)
+            query = parse_qs(url.query, keep_blank_values=name == "editor_bar")
+            getattr(self, "h_" + name)(query=query, **params)
         except Conflict as e:
             self._error(409, str(e), revision=e.revision)
         except ProjectError as e:
@@ -309,9 +310,7 @@ class Handler(BaseHTTPRequestHandler):
         self._json(200, self.service.editor_write(action, self._object()))
 
     def h_editor_structure(self, query):
-        from scorista.service.structure import structure_view
-
-        self._json(200, structure_view(self.service.snapshot()))
+        self._json(200, self.service.snapshot().structure)
 
     def h_editor_match(self, query):
         from scorista.service.structure import match
@@ -336,6 +335,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._param(query, "part", r"[\w.-]+"),
                 int(self._param(query, "bar", r"\d+")),
                 int(self._param(query, "context", "[01]")),
+                self._param(query, "original", "[01]") == "1" if "original" in query else False,
             ),
         )
 

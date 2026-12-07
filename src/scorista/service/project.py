@@ -443,8 +443,18 @@ class Project:
     def save_corrections(self, log, changes, invalidate=True):
         """One journal for the log and all changed effective files. None removes a file."""
         writes = {"corrections.json": encode(log)}
+        pages = {}
         for (pid, stage), obj in changes.items():
-            writes[f"pages/{pid}/edited/{stage}.json"] = None if obj is None else encode(obj)
+            name = f"{stage}.json"
+            pages.setdefault(pid, {})[name] = obj
+            writes[f"pages/{pid}/edited/{name}"] = None if obj is None else encode(obj)
+        for pid, pending in pages.items():
+            folder = self.folder(pid)
+            # A removed overlay exposes its original. All other overlays still
+            # participate in the same page, including ones from earlier commands.
+            files = {k: v for k, v in pending.items() if v is not None}
+            paths = {k: effective_path(folder, k) for k in PAGE_FILES if k not in pending}
+            check_page(folder, files, scratch=self.scratch(), paths=paths)
         if invalidate and (self.root / "score.json").is_file():
             writes["score.json"] = None
         self._transaction(writes)
@@ -717,6 +727,7 @@ def check_page(
     image: bytes | None = None,
     removed: tuple | list = (),
     scratch: Path | None = None,
+    paths: dict[str, Path] | None = None,
 ) -> None:
     """Validate a page folder as it would be with `files` written (and `removed` gone):
     each stage file on its own and against the others. Raises ProjectError. The copies go
@@ -728,7 +739,7 @@ def check_page(
         tmp = Path(d)
         if folder.exists():
             for name in (*PAGE_FILES, formats.IMAGE_NAME):
-                f = folder / name
+                f = (paths or {}).get(name, folder / name)
                 if f.exists() and name not in removed and name not in files:
                     try:
                         os.link(f, tmp / name)

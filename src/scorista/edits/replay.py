@@ -84,18 +84,22 @@ def _event_order(e):
 
 
 class Reading:
-    def __init__(self, base, ops, assembly, ink):
+    def __init__(self, base, ops, assembly, ink, bar_lengths=None):
         self.files = dict(base)
+        self.bar_lengths = bar_lengths or {}
         self.model_marks = {m["id"] for m in base["symbols"]["marks"]}
         layout, symbols = base["layout"], base["symbols"]
         self.edited = set()
         self.fields = defaultdict(set)
         self.unresolved = []
-        self.locations = {}
         self.aliases = {}
         self.links = {}
         self.legacy_signs = {}
         self.created = set()
+        self.ties = {}
+        self.locations = {
+            prefix + m["id"]: m["cell"] for m in base["symbols"]["marks"] for prefix in ("h:", "r:")
+        }
         for _, _, op in ops:
             if op["op"] == "barline.move":
                 layout = self._barline(layout, op, ink)
@@ -107,13 +111,6 @@ class Reading:
         self.files.update(layout=layout, symbols=symbols)
         self.idx = LayoutIndex(layout)
         self.marks = {m["id"]: m for m in symbols["marks"]}
-        self.locations.update(
-            {
-                prefix + m["id"]: m["cell"]
-                for m in base["symbols"]["marks"]
-                for prefix in ("h:", "r:")
-            }
-        )
         reassembled = layout != base["layout"] or symbols != base["symbols"]
         events = assembly.get(layout, symbols) if reassembled else base["events"]
         if any(
@@ -125,24 +122,24 @@ class Reading:
             self.links = _legacy_links(events, assembled)
             self.legacy_signs = {c["cell"]: c["signs"] for c in assembled["cells"] if "signs" in c}
         self.origin = events
-        event_ops = [
-            (t, i, o)
-            for t, i, o in ops
-            if o["op"].startswith(("note.", "event.")) and o["op"] != "note.tie"
-        ]
+        event_ops = [row for row in ops if row[2]["op"].startswith(("note.", "event."))]
         self.events = deepcopy(events) if event_ops else events
         self.cells = {c["cell"]: c for c in self.events["cells"]}
         self._index()
         # A made-rest event remains selectable by its original ink.
         self.aliases = dict(self.event_keys)
+        if any(op["op"] == "cell.restore" for _, _, op in ops):
+            event_ops = self._after_restores(ops, base, assembly, ink)
         for tx, i, op in event_ops:
-            self._apply(tx, i, op)
-        for tx, i, op in ops:
+            if op["op"] != "note.tie":
+                self._apply(tx, i, op)
+        for tx, i, op in event_ops:
             if op["op"] == "note.tie":
                 found = self.keys.get(op["target"])
                 if found and found[2]:
                     self.edited.add(found[0])
                     self.fields[found[2]["id"]].add("tie")
+                    self.ties[found[2]["id"]] = op["value"]
                 else:
                     self._dormant(tx, i, op["target"])
         if self.events != events:
@@ -157,6 +154,44 @@ class Reading:
         self.files["events"] = self.events
         if reassembled or self._check_inputs(self.events) != self._check_inputs(events):
             self._checks()
+
+    @staticmethod
+    def _event_cells(ops, locations):
+        # A later op can name a user tone even after that tone has been removed.
+        for j, row in enumerate(ops):
+            op = row[2]
+            kind = op["op"]
+            if not kind.startswith(("note.", "event.")):
+                continue
+            cell = locations.get(op.get("target"))
+            if kind == "event.insert":
+                value = op["value"]
+                cell = value["cell"]
+                for item in [value, *value["notes"]]:
+                    locations["u:" + item["id"]] = cell
+            elif kind == "note.add":
+                locations["u:" + op["value"]["id"]] = cell
+            yield j, cell, row
+
+    def _after_restores(self, ops, base, assembly, ink):
+        # Release the corrections that belonged to the cell when the user restored it.
+        # A subsequent mark or barline move must not bring a released pitch back.
+        ink_ops, restores = [], defaultdict(dict)
+        for j, row in enumerate(ops):
+            op = row[2]
+            if op["op"] == "cell.restore":
+                restores[len(ink_ops)][op["target"]] = j
+            elif op["op"].startswith("mark.") or op["op"] == "barline.move":
+                ink_ops.append(row)
+        current = list(self._event_cells(ops, self.locations))
+        released = set()
+        for count, cutoffs in restores.items():
+            rows = current
+            if count < len(ink_ops):
+                prior = Reading(base, ink_ops[:count], assembly, ink)
+                rows = self._event_cells(ops, prior.locations)
+            released.update(j for j, cid, _ in rows if j < cutoffs.get(cid, -1))
+        return [row for j, _, row in current if j not in released]
 
     @staticmethod
     def _check_inputs(events):
@@ -389,7 +424,8 @@ class Reading:
             onset = found[1]["onset"]
         ids = [v["id"], *(n["id"] for n in v["notes"])]
         self._reserve(ids)
-        length = _duration(v)
+        whole = v.get("whole_bar", False)
+        length = Fraction(self.bar_lengths.get(cid, "1")) if whole else _duration(v)
         _shift(evs, index, voice, length)
         e = {
             "id": v["id"],
@@ -401,8 +437,9 @@ class Reading:
             "visible": True,
             "notes": sorted(map(_note, v["notes"]), key=_note_key),
             "articulations": [],
-            "type": v["type"],
-            "dots": v["dots"],
+            "type": None if whole else v["type"],
+            "dots": 0 if whole else v["dots"],
+            **({"whole_bars": 1} if whole else {}),
             "marks": [],
         }
         evs.insert(index, e)

@@ -1,22 +1,56 @@
 """Boundary with the stitcher and excerpt writer. Source ids are local to a page."""
 
+from fractions import Fraction
+
 from scorista.pipeline import downstream
 from scorista.pipeline.edit import stitch_pages as build  # noqa: F401
 
 
-def overrides(pages, reading, log, answers):
+def signs(score, part, bar, staff):
+    """The clefs and the selected staff's key and time at the opening of a bar."""
+    count = next(p.get("staves", 1) for p in score["parts"] if p["id"] == part)
+    staff = min(staff, count)
+    clefs = [{"sign": "G", "line": 2, "octave": 0} for _ in range(count)]
+    key, time = {"fifths": 0}, None
+    for m in score["measures"]:
+        if m["part"] != part or m["bar"] > bar:
+            continue
+        for c in m["changes"]:
+            if m["bar"] == bar and Fraction(c["onset"]):
+                continue
+            if c["kind"] == "clef":
+                clefs[c.get("staff", 1) - 1] = c["value"]
+            elif c.get("staff", staff) != staff:
+                continue
+            elif c["kind"] == "key":
+                key = c["value"]
+            elif c["kind"] == "time":
+                time = c["value"]
+    return clefs, key, time
+
+
+def staff_answers(log):
+    return {
+        (st["page"], st["staff"]): st["part_of"]
+        for tx in log["transactions"]
+        for op in tx["ops"]
+        if op["op"] == "structure.assign"
+        for st in op["value"]["staves"]
+    }
+
+
+def overrides(pages, reading, log, answers=None):
+    if answers is None:
+        answers = staff_answers(log)
     indices = {pid: i for i, pid in enumerate(pages)}
-    ties, changes, names = {}, [], {}
+    changes, names = [], {}
+    tie_pages = set()
     for tx in log["transactions"]:
         for op in tx["ops"]:
             kind, v = op["op"], op.get("value")
             target = op.get("target")
             if kind == "note.tie" and op["page"] in indices:
-                pid = op["page"]
-                found = reading(pid).keys.get(target)
-                if found and found[2]:
-                    note = found[2]["id"]
-                    ties[pid, note] = {"page": indices[pid], "note": note, "on": v}
+                tie_pages.add(op["page"])
             elif kind in ("part.name", "score.change") and target["page"] in indices:
                 page = indices[target["page"]]
                 if kind == "part.name":
@@ -25,7 +59,15 @@ def overrides(pages, reading, log, answers):
                     change = {**target, "page": page, **v}
                     if not changes or changes[-1] != change:
                         changes.append(change)
-    result = {k: list(vals.values()) for k, vals in (("ties", ties), ("names", names)) if vals}
+    result = {"names": list(names.values())} if names else {}
+    ties = [
+        {"page": indices[pid], "note": note, "on": on}
+        for pid in pages
+        if pid in tie_pages
+        for note, on in reading(pid).ties.items()
+    ]
+    if ties:
+        result["ties"] = ties
     if answers and log["settings"]["instrument_rows"] == "ask":
         result["staff_map"] = [
             {"page": indices[pid], "staff": staff, "part_of": {**ref, "page": indices[ref["page"]]}}

@@ -9,16 +9,22 @@ from scorista.formats.schema import ACCIDENTAL_NAMES
 from scorista.service.project import ProjectError
 
 
-def fields(**members):
+def fields(optional=(), **members):
     """JSON request objects are unordered. Stage file objects have a separate schema."""
+    required = members.keys() - optional
 
     def check(value, where, errors):
-        if not isinstance(value, dict) or set(value) != members.keys():
-            errors.append(f"{where} needs exactly {', '.join(members)}")
+        if not isinstance(value, dict) or value.keys() - members or required - value.keys():
+            errors.append(
+                f"{where} needs {', '.join(k for k in members if k in required)}"
+                + (f" (optional: {', '.join(optional)})" if optional else "")
+            )
             return False
-        return all(test(value[k], f"{where}.{k}", errors) for k, test in members.items())
+        return all(members[k](v, f"{where}.{k}", errors) for k, v in value.items())
 
-    check.ordered = lambda value: {k: ordered(test, value[k]) for k, test in members.items()}
+    check.ordered = lambda value: {
+        k: ordered(test, value[k]) for k, test in members.items() if k in value
+    }
     return check
 
 
@@ -66,7 +72,8 @@ NOTE_VALUE = fields(id=NEW, position=POSITION, accidental=ACC)
 CELL = fields(page=PAGE, cell=c.ID)
 STAFF = fields(page=PAGE, staff=c.ID)
 SETTING = fields(instrument_rows=c.enum("ask", "auto"))
-CURSOR = fields(part=c.ID, bar=c.int_range(0), order=c.enum("part", "system"))
+CURSOR_FIELDS = {"order": c.enum("part", "system"), "staff": c.int_range(1, 2)}
+CURSOR = fields(optional=("staff",), part=c.ID, bar=c.int_range(0), **CURSOR_FIELDS)
 CHANGES = {
     "clef": fields(
         sign=c.enum("G", "F", "C", "percussion"), line=c.int_range(1, 5), octave=c.int_range(-2, 2)
@@ -92,6 +99,7 @@ PAGE_OPS = {
     "event.insert": (
         None,
         fields(
+            optional=("whole_bar",),
             id=NEW,
             cell=c.ID,
             voice=c.int_range(1),
@@ -100,9 +108,11 @@ PAGE_OPS = {
             type=TYPE,
             dots=DOTS,
             notes=items(NOTE_VALUE),
+            whole_bar=c.BOOL,
         ),
     ),
     "event.delete": (EVENT, None),
+    "cell.restore": (c.ID, None),
     "mark.add": (None, fields(id=c.ID, staff=c.ID, cls=c.CLASS, box=BOX)),
     "mark.class": (c.ID, c.CLASS),
     "mark.move": (c.ID, fields(box=BOX)),
@@ -161,6 +171,8 @@ def validate(action, body):
             value = op["value"]
             if bool(value["notes"]) != (value["kind"] == "note"):
                 raise ProjectError("An inserted note needs tones. A rest has none.")
+            if value.get("whole_bar") and value["kind"] != "rest":
+                raise ProjectError("Only a rest can fill the whole bar this way")
 
 
 def stored_op(op):
@@ -200,7 +212,9 @@ def validate_log(log):
         transactions=transactions,
         undone=transactions,
         receipts=c.list_of(fields(request=c.NONEMPTY, digest=c.SHA256, result=c.OBJECT), max_n=200),
-        cursor=c.nullable(fields(part_anchor=STAFF, cell=CELL, order=c.enum("part", "system"))),
+        cursor=c.nullable(
+            fields(optional=("staff",), part_anchor=STAFF, cell=CELL, **CURSOR_FIELDS)
+        ),
     )
     errors = []
     if not schema(log, "corrections.json", errors):
