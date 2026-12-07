@@ -185,7 +185,14 @@ export interface StructureStaff {
   /** How the app decided this row: from the fullest system, a label, clefs and order, or the user's answer. */
   decided: 'full' | 'label' | 'clefs' | 'user';
 }
-export interface StructureSystem { page: string; system: string; box: [number, number, number, number]; staves: StructureStaff[] }
+export interface StructureSystem {
+  page: string;
+  system: string;
+  box: [number, number, number, number];
+  staves: StructureStaff[];
+  /** Where the app joined systems of the page's layout into this one, or read one layout system as two; null when neither. */
+  joined: { kind: 'joined' | 'split'; layout_systems: string[]; text: string } | null;
+}
 export type QuestionKind = 'two_fits' | 'unread_label' | 'fewer_staves';
 export interface Question {
   id: string;
@@ -208,6 +215,8 @@ export interface ExportSummary {
   doubtful: number;
   edited: number;
   questions: number;
+  /** Places where the app joined or split systems, in words ("Page 3: two systems read as one"). */
+  systems_joined: string[];
   /** Per part: printed bar ranges, such as "1–17". */
   parts: { id: string; name: string | null; checked: string[]; unchecked: string[]; doubtful: string[] }[];
 }
