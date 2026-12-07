@@ -8,16 +8,21 @@ import { active, type DocumentInfo, type EngineState, type Reading } from '../..
 import { DocumentView } from './DocumentView';
 import { About, EngineBanner } from './Sheets';
 import { Start } from './Start';
+import { UpdateLine, UpdateSheet, useUpdateStatus } from './Updates';
 
-export function Flow({ api, flow, dark, onTheme }: { api: ScoristaApi; flow: FlowApi; dark: boolean; onTheme(): void }) {
+export function Flow({ api, flow, dark, onTheme, updates, onUpdatesClose }: {
+  api: ScoristaApi; flow: FlowApi; dark: boolean; onTheme(): void; updates: boolean; onUpdatesClose(): void;
+}) {
   const [documents, setDocuments] = useState<DocumentInfo[] | null>(null);
   const [readings, setReadings] = useState<Map<string, Reading>>(new Map());
   const [engine, setEngine] = useState<EngineState>({ state: 'starting' });
   const [open, setOpen] = useState<string | null>(null);
   const [about, setAbout] = useState(false);
+  const [showUpdates, setShowUpdates] = useState(false);
   const [refused, setRefused] = useState<string[]>([]);
   const [dropping, setDropping] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const update = useUpdateStatus(api.updates);
 
   useEffect(() => {
     let current = true;
@@ -94,18 +99,25 @@ export function Flow({ api, flow, dark, onTheme }: { api: ScoristaApi; flow: Flo
   const inset = api.platform === 'darwin';
   const theme = ['sv', 'flow', dark ? 't-dark' : 't-light', dropping ? 'dropping' : ''].join(' ');
   const doc = open ? documents?.find((d) => d.id === open) : undefined;
+  const line = api.updates && update && <UpdateLine status={update} onOpen={() => setShowUpdates(true)} />;
   return (
     <div className={theme}>
       {doc ? (
         <DocumentView key={doc.id} api={api} flow={flow} doc={doc} reading={readings.get(doc.id) ?? null} engine={engine}
           othersReading={[...readings.values()].some((r) => r.document !== doc.id && active(r))}
-          inset={inset} dark={dark} onTheme={onTheme} onBack={() => setOpen(null)} banner={<EngineBanner engine={engine} flow={flow} />} />
+          inset={inset} dark={dark} onTheme={onTheme} onBack={() => setOpen(null)} banner={<><EngineBanner engine={engine} flow={flow} />{line}</>} />
       ) : (
         <Start flow={flow} documents={documents} readings={readings} inset={inset} dark={dark} onTheme={onTheme} onOpen={openFiles}
           onShow={setOpen} refused={refused} problem={problem}
-          banner={[...readings.values()].some((r) => r.state !== 'done' && r.state !== 'stopped') && <EngineBanner engine={engine} flow={flow} />} />
+          banner={<>{[...readings.values()].some((r) => r.state !== 'done' && r.state !== 'stopped') && <EngineBanner engine={engine} flow={flow} />}{line}</>} />
       )}
       {about && <About flow={flow} onClose={() => setAbout(false)} />}
+      {(updates || showUpdates) && (
+        <UpdateSheet api={api.updates} status={update} onClose={() => {
+          setShowUpdates(false);
+          onUpdatesClose();
+        }} />
+      )}
     </div>
   );
 }

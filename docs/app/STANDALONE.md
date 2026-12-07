@@ -19,6 +19,8 @@ Scorista.app
 
 Projects live in `~/Library/Application Support/Scorista/projects/<name>/` in the stage file formats. Nothing leaves the machine.
 
+Updates (2026-12-07, version 0.1.4). A copy built from a clone with `packaging/build-mac.sh` carries `Contents/Resources/install.json` (the clone's folder, the PATH of the build, the commit and branch). Check for Updates fetches that clone, lists the new commits of the branch's upstream, and Update pulls it (fast-forward only), runs `packaging/build-mac.sh --build-only`, copies the new app next to the installed one and swaps the two after the app quits (`app/src/main/update.ts`). A copy from a dmg has no record and says how to switch. This replaces electron-updater, which needs a Developer ID signature and public releases. The CI job tests it from install to reopened app (`packaging/smoke/mac.sh update`).
+
 ## Parts and owners
 
 | Part | Where | Task |

@@ -1,10 +1,10 @@
 # Installing Scorista on a Mac
 
-Scorista runs on Macs with Apple silicon (M1 or later) and macOS 15 Sequoia or later. Everything it needs is inside the app: the reading engine and both models. It reads your files on the Mac and sends nothing anywhere.
+Scorista runs on Macs with Apple silicon (M1 or later) and macOS 15 Sequoia or later. Everything it needs is inside the app: the reading engine, both models and a small text reader for the printed instrument names. It reads your files on the Mac and sends nothing anywhere.
 
 ## Download
 
-The app comes as a disk image, `Scorista-0.1.3-arm64.dmg` for version 0.1.3 (about 280 MB). Take it from the Releases page of the scorista repository on GitHub: open the newest `app-v…` release and click the `.dmg` under Assets. The release text lists its SHA-256 and the model versions inside. Between releases, every build of the workflow "Mac app" keeps its disk image for 30 days: open the repository's Actions tab, click the newest green run of "Mac app", and download the file under Artifacts at the bottom of the page (it arrives as a zip holding the dmg; double-click it).
+The app comes as a disk image, `Scorista-0.1.4-arm64.dmg` for version 0.1.4 (about 280 MB). Take it from the Releases page of the scorista repository on GitHub: open the newest `app-v…` release and click the `.dmg` under Assets. The release text lists its SHA-256 and the model versions inside. Between releases, every build of the workflow "Mac app" keeps its disk image for 30 days: open the repository's Actions tab, click the newest green run of "Mac app", and download the file under Artifacts at the bottom of the page (it arrives as a zip holding the dmg; double-click it).
 
 When GitHub cannot build it, build it on the Mac itself, as described at the end.
 
@@ -40,7 +40,9 @@ open ~/Library/Application\ Support/Scorista/projects
 
 ## Update
 
-Download the new dmg and drag Scorista onto Applications again; choose Replace. Your documents stay where they are. A downloaded update needs the first-open step again.
+A copy built from a clone of the repository (the last section) updates itself. Choose Scorista > Check for Updates…: the app fetches the clone, lists the commits that are new on its branch, and Update pulls them, builds the app again and replaces it when you restart. While a new version is there, a quiet line under the toolbar says so. Your documents stay where they are.
+
+A copy from a dmg does not update itself; Check for Updates says how to switch. Download the new dmg and drag Scorista onto Applications again, choosing Replace. A downloaded update needs the first-open step again.
 
 ## Remove
 
@@ -70,4 +72,20 @@ You need Node.js 22 or later (from nodejs.org) and uv (from astral.sh/uv); git a
 packaging/build-mac.sh
 ```
 
-The build fetches the models from the repository's `models` branch and downloads its own Python, so it needs the network; on GitHub's Mac it takes about four minutes. A copy built this way opens without the first-open step.
+The build fetches the models from the repository's `models` branch, the instrument-name reader from Hugging Face, and its own Python, so it needs the network; on GitHub's Mac it takes about four minutes. A copy built this way opens without the first-open step.
+
+A copy built this way also remembers where it came from: the folder of the clone, the PATH of the Terminal it was built in (so that it finds git, Node.js and uv later), the commit and the branch. That is what Check for Updates uses. An update runs only `git fetch` and `git pull --ff-only` in that folder, to the clone's own remote, and then the same build script; nothing else goes over the network from the app. It refuses when the clone has changes of its own, commits that are not on its remote, or another branch checked out, and says which. When the build fails, the installed app stays as it was. The engine is built again only when its sources changed since the last build in that folder; otherwise the last one is reused, which saves about two minutes. Each update writes its log here:
+
+```
+open ~/Library/Application\ Support/Scorista/logs/update.log
+```
+
+To switch from a dmg copy to a copy that updates itself, once:
+
+```
+git clone git@github.com:stases/scorista.git ~/Documents/scorista
+cd ~/Documents/scorista
+packaging/build-mac.sh
+```
+
+The script replaces the copy in Applications. If the clone already exists, run `git pull` in it instead of `git clone`. If uv was installed with its own installer and is not yet on the PATH of this Terminal, run `source $HOME/.local/bin/env` first.

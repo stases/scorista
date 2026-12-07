@@ -11,16 +11,16 @@
    <group-symbol>bracket</group-symbol>
   </part-group>
   <score-part id="P1">
-   <part-name>Part 1</part-name>
+   <part-name>Violin 1</part-name>
   </score-part>
   <score-part id="P2">
-   <part-name>Part 2</part-name>
+   <part-name>Violin 2</part-name>
   </score-part>
   <score-part id="P3">
-   <part-name>Part 3</part-name>
+   <part-name>Viola</part-name>
   </score-part>
   <score-part id="P4">
-   <part-name>Part 4</part-name>
+   <part-name>Violoncello</part-name>
   </score-part>
   <part-group type="stop" number="1" />
  </part-list>

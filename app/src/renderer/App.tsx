@@ -33,6 +33,8 @@ export function App({ api }: { api: ScoristaApi }) {
   const [dark, setDark] = useState(() => localStorage.getItem(THEME_KEY) === 'dark');
   // Every request to connect counts, also one to the same address.
   const [attempt, setAttempt] = useState(0);
+  // Check for Updates was chosen; its sheet is part of the flow.
+  const [updates, setUpdates] = useState(false);
 
   useEffect(() => {
     localStorage.setItem(THEME_KEY, dark ? 'dark' : 'light');
@@ -42,9 +44,13 @@ export function App({ api }: { api: ScoristaApi }) {
     if (command === 'edit-mode') setMode('edit');
     else if (command === 'bundle-viewer') setMode('view');
     else if (command === 'documents' && api.flow) setMode('flow');
+    else if (command === 'updates' && api.flow) {
+      setMode('flow');
+      setUpdates(true);
+    }
   }), [api]);
   const theme = { dark, onTheme: () => setDark((d) => !d) };
-  if (mode === 'flow' && api.flow) return <Flow api={api} flow={api.flow} {...theme} />;
+  if (mode === 'flow' && api.flow) return <Flow api={api} flow={api.flow} {...theme} updates={updates} onUpdatesClose={() => setUpdates(false)} />;
   if (mode === 'edit') {
     return (
       <EditApp api={api} {...theme} onView={() => setMode('view')} service={service} attempt={attempt} onService={(address) => {

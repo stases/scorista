@@ -3,12 +3,13 @@
 import type { LoadResult } from './bundle';
 import type { AboutInfo, DocumentInfo, EngineState, ExportFormat, Reading } from './flow';
 import type { ServiceResponse, Transport } from './service';
+import type { UpdatesApi } from './update';
 
 /** Menu commands. The editor's carry their shortcut in the menu, but the window reads the keys itself. */
 export const EDIT_COMMANDS = [
   'edit-mode', 'undo', 'redo', 'delete', 'next-flag', 'previous-flag', 'mark-right', 'accept-page', 'export', 'keys',
 ] as const;
-export type Command = 'zoom-in' | 'zoom-out' | 'zoom-actual' | 'documents' | 'bundle-viewer' | 'about' | 'show-notes' | 'show-boxes'
+export type Command = 'zoom-in' | 'zoom-out' | 'zoom-actual' | 'documents' | 'bundle-viewer' | 'about' | 'updates' | 'show-notes' | 'show-boxes'
   | (typeof EDIT_COMMANDS)[number];
 
 /** What the window starts from: the documents, the readings, the engine, and a document to show. */
@@ -75,6 +76,8 @@ export interface ScoristaApi {
   saveFile(name: string, text: string): Promise<boolean>;
   /** The simple flow; absent in the browser entry without a host. */
   flow?: FlowApi;
+  /** Check for Updates (src/main/update.ts); absent in the browser entry. */
+  updates?: UpdatesApi;
 }
 
 export const CHANNELS = {
@@ -103,4 +106,10 @@ export const CHANNELS = {
   flowEngine: 'flow:engine',
   flowShow: 'flow:show',
   flowRefused: 'flow:refused',
+  updateStatus: 'update:status',
+  updateCheck: 'update:check',
+  updateRun: 'update:run',
+  updateRestart: 'update:restart',
+  updateLog: 'update:log',
+  updateChanged: 'update:changed',
 } as const;

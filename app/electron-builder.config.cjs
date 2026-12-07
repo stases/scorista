@@ -1,6 +1,8 @@
 // The app's build (scripts/build-app.mjs runs it: npm run dist, npm run app). The engine and the models come from the
 // folders the build is given in SCORISTA_ENGINE_DIR (packaging/engine/build.sh) and SCORISTA_MODELS_DIR (manifest.json
-// and the two models); they become Contents/Resources/engine and Contents/Resources/models.
+// and the two models); they become Contents/Resources/engine and Contents/Resources/models. A build from a checkout
+// (packaging/build-mac.sh without --dmg) also gives SCORISTA_INSTALL_RECORD, which becomes Contents/Resources/install.json
+// (src/main/update.ts).
 
 const path = require('node:path');
 
@@ -19,6 +21,7 @@ module.exports = {
     { from: 'sample', to: 'sample' },
     { from: folder('SCORISTA_ENGINE_DIR'), to: 'engine' },
     { from: folder('SCORISTA_MODELS_DIR'), to: 'models' },
+    ...(process.env.SCORISTA_INSTALL_RECORD ? [{ from: folder('SCORISTA_INSTALL_RECORD'), to: 'install.json' }] : []),
   ],
   // "Open With" in Finder for PDFs and images.
   fileAssociations: [
