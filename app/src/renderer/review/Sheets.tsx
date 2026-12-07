@@ -1,8 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import type { BarView, CellInfo, Clef, DocumentModel, ExportSummary, Op } from '../../shared/editor';
+import type { BarView, CellInfo, Clef, DocumentModel, Op } from '../../shared/editor';
 import { Engraving } from '../edit/Engraving';
 import { pitchAt, keyAlter } from '../edit/bar';
-import type { DetailedBar } from './music';
 
 export type Change = Extract<Op, { op: 'score.change' }>['value'];
 export function Sheet({ title, close, children }: { title: string; close(): void; children: ReactNode }) {
@@ -113,7 +112,7 @@ export function RangeSheet({
   close,
   apply,
 }: {
-  bar: DetailedBar;
+  bar: BarView;
   cell: CellInfo;
   doc: DocumentModel;
   initial: Change['kind'];
@@ -153,6 +152,16 @@ export function RangeSheet({
         .map((c) => c.bar),
     ),
   ].sort((a, b) => a - b);
+  const same =
+    kind === 'clef'
+      ? clef.sign === clefs[ci].value.sign &&
+        clef.line === clefs[ci].value.line &&
+        clef.octave === clefs[ci].value.octave
+      : kind === 'key'
+        ? bar.key.fifths === fifths
+        : bar.time?.beats === beats && bar.time.beat_type === unit;
+  const unchanged = known && same && (through === 'next' || next === null);
+  const numbers = bars.length === 1 ? 'Bar ' + bar.number : 'Bars ' + bar.number + '–' + doc.bars[bars.at(-1)!]?.number;
   const names = ['C♭', 'G♭', 'D♭', 'A♭', 'E♭', 'B♭', 'F', 'C', 'G', 'D', 'A', 'E', 'B', 'F♯', 'C♯'];
   return (
     <Sheet title="Clef, key, time" close={close}>
@@ -226,80 +235,19 @@ export function RangeSheet({
       </label>
       {known && (
         <p>
-          Bars {doc.bars[bars[0]]?.number}–{doc.bars[bars.at(-1)!]?.number}
+          {unchanged
+            ? 'Nothing changes. ' + numbers + (bars.length === 1 ? ' has' : ' have') + ' this ' + kind + ' already.'
+            : numbers}
         </p>
       )}
       <footer>
         <button onClick={close}>Cancel</button>
-        <button className="rv-primary" disabled={beats < 1 || beats > 64} onClick={() => apply(change)}>
+        <button
+          className="rv-primary"
+          disabled={unchanged || !Number.isInteger(beats) || beats < 1 || beats > 64}
+          onClick={() => apply(change)}
+        >
           {known ? 'Apply to ' + bars.length + (bars.length === 1 ? ' bar' : ' bars') : 'Apply change'}
-        </button>
-      </footer>
-    </Sheet>
-  );
-}
-export function ExportSheet({
-  summary,
-  doc,
-  close,
-  save,
-  busy,
-}: {
-  summary: ExportSummary;
-  doc: DocumentModel;
-  close(): void;
-  save(): void;
-  busy: boolean;
-}) {
-  return (
-    <Sheet title="Export" close={close}>
-      <div className="rv-export-meta">
-        <span>MusicXML</span>
-        <strong>
-          {summary.checked} of {summary.total} checked
-        </strong>
-      </div>
-      <p>
-        {summary.total - summary.checked} of {summary.total} bars are not checked. The file lists them.
-      </p>
-      <p className="rv-muted">
-        {summary.doubtful} doubtful · {summary.edited} edited
-        {summary.questions ? ' · ' + summary.questions + ' instrument questions' : ''}
-      </p>
-      <div className="rv-part-ranges">
-        {summary.parts.map((p, i) => {
-          const cells = doc.cells.filter((c) => c.part === p.id),
-            checked = cells.filter((c) => c.checked).length;
-          return (
-            <section key={p.id}>
-              <div className="rv-spread">
-                <strong>{p.name || 'Part ' + (i + 1)}</strong>
-                <progress value={checked} max={cells.length || 1} />
-                <span>
-                  {checked} of {cells.length}
-                </span>
-              </div>
-              {(
-                [
-                  ['Checked', p.checked],
-                  ['Not checked', p.unchecked],
-                  ['Doubtful', p.doubtful],
-                ] as const
-              )
-                .filter(([, v]) => v.length)
-                .map(([label, v]) => (
-                  <small key={label}>
-                    {label} · {v.join(', ')}
-                  </small>
-                ))}
-            </section>
-          );
-        })}
-      </div>
-      <footer>
-        <button onClick={close}>Cancel</button>
-        <button data-initial className="rv-primary" disabled={busy} onClick={save}>
-          Export
         </button>
       </footer>
     </Sheet>

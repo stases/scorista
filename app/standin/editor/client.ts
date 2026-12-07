@@ -17,17 +17,17 @@ import {
 import type { Barline, Event, Polyline, Step } from '../../src/shared/stage';
 import { divisionsFor, fraction, formatFraction, measureXml, scoreXml } from '../../src/shared/notes';
 import { keyAlter, pitchAt } from '../../src/renderer/edit/bar';
-import { duration, numberOf, type DetailedBar, type ScanMark } from '../../src/renderer/review/music';
+import { duration, numberOf } from '../../src/renderer/review/music';
 
 interface Page {
   staves: Record<string, Polyline[]>;
   edges: Record<string, Barline>;
   cells: Record<string, (string | null)[]>;
-  marks: (ScanMark & { cell: string | null })[];
+  marks: (BarView['cells'][number]['marks'][number] & { cell: string | null })[];
 }
 export interface Fixture {
   doc: DocumentModel;
-  bars: DetailedBar[];
+  bars: BarView[];
   pages: Record<string, Page>;
 }
 const frac = (x: number) => formatFraction(fraction(Math.round(x * 6144), 6144));
@@ -84,7 +84,7 @@ function shift(voice: VoiceView, from: number, delta: number) {
     e.onset = frac(Math.max(0, numberOf(e.onset) + delta));
   });
 }
-function recalc(bar: DetailedBar, cell: CellInfo) {
+function recalc(bar: BarView, cell: CellInfo) {
   bar.voices.forEach((v) => {
     v.total = frac(
       Math.max(0, ...v.events.filter((e) => !e.grace).map((e) => numberOf(e.onset) + numberOf(e.duration))),
@@ -156,25 +156,41 @@ export class StandinEditor implements EditorClient {
       progress: { total: doc.cells.length, checked: doc.cells.filter((c) => c.checked).length },
     };
   }
-  async bar(part: string, index: number, context: 0 | 1): Promise<DetailedBar> {
-    const source = this.data.bars.find((b) => b.part === part && b.bar === index);
+  async bar(part: string, index: number, context: 0 | 1, original: 0 | 1 = 0): Promise<BarView> {
+    const data = original ? this.initial : this.data;
+    const source = data.bars.find((b) => b.part === part && b.bar === index);
     if (!source) throw Error('Missing fixture bar');
     const bar = copy(source);
     for (const c of bar.cells) {
-      const page = this.data.pages[c.page],
+      const page = data.pages[c.page],
         edges = page.cells[c.cell].map((id) => (id ? page.edges[id] : null));
       Object.assign(c, {
+        box: data.doc.cells.find((o) => o.page === c.page && o.cell === c.cell)!.box,
         lines: page.staves[c.staff_id],
         edges: { left: edges[0], right: edges[1] },
-        marks: page.marks.filter((m) => m.cell === c.cell),
+        marks: page.marks
+          .filter((m) => m.cell === c.cell)
+          .map(({ id, box, cls, by }) => ({ id, box, cls, by: by === 'user' ? 'user' : 'model' })),
       });
     }
-    const cells = this.data.doc.cells.filter((c) => c.part === part && c.bar === index);
-    if (cells.some((c) => c.edited)) bar.original = this.initial.bars.find((b) => b.part === part && b.bar === index);
+    const cells = data.doc.cells.filter((c) => c.part === part && c.bar === index);
+    const current = this.data.bars.find((b) => b.part === part && b.bar === index)!;
+    const baseline = this.initial.bars.find((b) => b.part === part && b.bar === index)!;
+    bar.changed =
+      current.musicxml !== baseline.musicxml ||
+      current.cells.some((c) => {
+        const now = this.data.pages[c.page],
+          initial = this.initial.pages[c.page];
+        return (
+          JSON.stringify(now.marks.filter((m) => m.cell === c.cell)) !==
+            JSON.stringify(initial.marks.filter((m) => m.cell === c.cell)) ||
+          now.cells[c.cell].some((id) => id && JSON.stringify(now.edges[id]) !== JSON.stringify(initial.edges[id]))
+        );
+      });
     bar.reasons = cells.flatMap((c) => c.reasons);
     bar.review = { checked: cells.every((c) => c.checked), expired: cells.some((c) => c.expired) };
     if (context && index > 0) {
-      const previous = this.data.bars
+      const previous = data.bars
         .find((b) => b.part === part && b.bar === index - 1)
         ?.musicxml.match(/<measure\b[\s\S]*?<\/measure>/)?.[0];
       if (previous) {
@@ -188,7 +204,7 @@ export class StandinEditor implements EditorClient {
         );
       }
     }
-    return { ...bar, revision: this.revision };
+    return copy({ ...bar, revision: this.revision });
   }
   async play(part: string, first: number, last: number): Promise<PlayView> {
     const notes: PlayView['notes'] = [];
@@ -245,6 +261,26 @@ export class StandinEditor implements EditorClient {
     }
     if (op.op === 'structure.assign') throw Error('Instrument rows use the structure fixture.');
     const pg = pages[op.page];
+    if (op.op === 'cell.restore') {
+      const cell = doc.cells.find((c) => c.page === op.page && c.cell === op.target)!;
+      const bar = bars.find((b) => b.part === cell.part && b.bar === cell.bar)!;
+      const source = this.initial.bars.find((b) => b.part === cell.part && b.bar === cell.bar)!;
+      bar.voices = [
+        ...bar.voices.filter((v) => v.staff !== cell.staff),
+        ...copy(source.voices.filter((v) => v.staff === cell.staff)),
+      ].sort((a, b) => a.staff - b.staff || a.voice - b.voice);
+      recalc(bar, cell);
+      if (JSON.stringify([bar.clef, bar.key]) !== JSON.stringify([source.clef, source.key]))
+        for (const v of bar.voices.filter((v) => v.staff === cell.staff))
+          for (const e of v.events) for (const n of e.notes) spell(bar, n, v.staff);
+      const sameReading =
+        JSON.stringify([bar.voices, bar.clef, bar.key, bar.time]) ===
+        JSON.stringify([source.voices, source.clef, source.key, source.time]);
+      if (sameReading) bar.musicxml = source.musicxml;
+      else engrave(bar);
+      cell.edited = !sameReading;
+      return;
+    }
     if (op.op === 'mark.add') {
       const v = op.value,
         c = doc.cells.find(
@@ -291,7 +327,7 @@ export class StandinEditor implements EditorClient {
         const i = v.before === null ? voice.events.length : voice.events.findIndex((e) => e.key === v.before);
         if (i < 0) throw Error('Insertion place disappeared');
         const onset = voice.events[i]?.onset ?? voice.total,
-          length = duration(v);
+          length = v.whole_bar ? numberOf(b.expected ?? '1') : duration(v);
         shift(voice, i, length);
         const ns = v.notes.map((n) => added(n.id, n.position));
         ns.forEach((n) => spell(b, n, c.staff));
@@ -300,7 +336,7 @@ export class StandinEditor implements EditorClient {
           kind: v.kind,
           onset,
           duration: frac(length),
-          type: v.type,
+          type: v.whole_bar ? null : v.type,
           dots: v.dots,
           tuplet: null,
           grace: false,
@@ -351,6 +387,7 @@ export class StandinEditor implements EditorClient {
             if (op.value.on) e.articulations.push(op.value.name);
             break;
           case 'event.duration': {
+            if (e.type === op.value.type && e.dots === op.value.dots) return;
             const length = duration(op.value) * (e.tuplet ? e.tuplet.normal / e.tuplet.actual : 1);
             if (!e.grace) shift(v, i + 1, length - numberOf(e.duration));
             Object.assign(e, op.value, { duration: frac(length) });
@@ -392,13 +429,16 @@ export class StandinEditor implements EditorClient {
       this.data = before;
       throw e;
     }
-    this.before.push({ data: before, label: req.label });
-    this.after = [];
+    const changed = JSON.stringify(this.data) !== JSON.stringify(before);
+    if (changed) {
+      this.before.push({ data: before, label: req.label });
+      this.after = [];
+      this.revision++;
+    }
     this.sent.push(copy(req));
-    this.revision++;
     const result: CommandResult = {
       revision: this.revision,
-      transaction: 't' + this.revision,
+      transaction: changed ? 't' + this.revision : null,
       label: req.label,
       pages: [],
       cells: [],
@@ -435,6 +475,7 @@ export class StandinEditor implements EditorClient {
       doubtful: cs.filter((c) => c.reasons.length && !c.checked).length,
       edited: cs.filter((c) => c.edited).length,
       questions: doc.questions,
+      systems_joined: [],
       parts: doc.parts.map((p) => {
         const cells = cs.filter((c) => c.part === p.id);
         return {
