@@ -250,13 +250,13 @@
 }
 .rv-context {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: center;
   min-height: 0;
   overflow: hidden;
   background: var(--paper);
   border-right: 1px solid var(--line);
-  padding: 12px 8px;
+  padding: 16px 8px 0;
 }
 .rv-overview {
   width: 100%;
@@ -368,30 +368,29 @@
 .rv-reading {
   background: var(--paper);
   color: #17191c;
-  padding: 0 16px 12px;
-  overflow: auto;
+  padding: 4px var(--bar-inset, 16px) 12px;
+  flex: none;
+  overflow-x: auto;
+  overflow-y: hidden;
   overscroll-behavior: contain;
 }
 .rv-reading-paper {
-  width: max-content;
-  min-width: 100%;
+  width: 100%;
 }
 .rv-engraved {
   position: relative;
-  display: grid;
-  align-items: center;
-  min-height: 100%;
+  height: clamp(252px, calc(50vh - 96px), 357px);
+  /* Allow the dot and selection outline of a note on the last ledger line. */
+  overflow: clip;
+  overflow-clip-margin: 4px;
 }
 .rv-verovio {
+  position: absolute;
   width: 100%;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
 }
 .rv-verovio > svg {
   display: block;
-  width: 300px;
+  width: 100%;
   height: auto;
   max-width: none;
   flex: none;
@@ -403,6 +402,7 @@
   cursor: pointer;
 }
 .rv-overlay {
+  overflow: visible;
   pointer-events: none;
   position: absolute;
   inset: 0;
@@ -420,6 +420,10 @@
 .rv-rhythm small {
   color: #505760;
   font-size: 11px;
+}
+.rv-rhythm.aligned small {
+  position: absolute;
+  white-space: nowrap;
 }
 .rv-rhythm.aligned button {
   position: absolute;
@@ -989,6 +993,11 @@
   overflow: hidden;
   background: var(--paper);
 }
+.rv-lens-line {
+  stroke: #883475;
+  stroke-width: 2px;
+  vector-effect: non-scaling-stroke;
+}
 .rv-lens svg {
   display: block;
   width: 100%;
@@ -1064,8 +1073,10 @@
   gap: 8px;
   text-align: center;
 }
-.rv-note-tools .rv-pop.above {
-  left: 0;
+.rv-note-actions {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px 8px;
 }
 .rv-verovio .mNum,
 .rv-before-after .mNum {
@@ -1078,10 +1089,6 @@
   border: 0;
   padding: 0;
   background: transparent;
-}
-.rv .rv-key-hit.empty {
-  color: #525961;
-  font-size: 11px;
 }
 .rv-ghost-chip {
   display: inline-flex;
@@ -1145,19 +1152,11 @@
   overflow: auto;
   overscroll-behavior: contain;
 }
-.rv-engraving-window {
-  height: clamp(208px, var(--reading-height, 160px), min(38vh, 370px));
-  overflow-y: auto;
-}
 .rv-engraved.inserting {
   cursor: crosshair;
 }
-.rv .rv-engraved .rv-key-hit:not(.empty):not(:focus-visible):not(:hover) {
+.rv .rv-engraved .rv-key-hit:not(:focus-visible):not(:hover) {
   background: transparent;
-}
-.rv-scan-scroll:not(:hover) .rv-ghost-chip,
-.rv-reading:not(:hover) .rv-ghost-chip {
-  visibility: hidden;
 }
 
 .rv-card.clean .rv-line-tool > svg > :not(defs, image),

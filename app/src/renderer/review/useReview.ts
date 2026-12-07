@@ -8,7 +8,7 @@ import {
   type Cursor,
   type Op,
 } from '../../shared/editor';
-import { cellId, ordered, sameCell, valueWords } from './music';
+import { cellId, ordered, sameCell, pitch, valueWords } from './music';
 
 const actions: Record<string, string> = {
   'Set instruments': 'instruments set',
@@ -45,6 +45,27 @@ export function historyAction(label: string) {
       .replace(/^Name (.+)/, '$1 named')
       .replace(/^Set instrument to /, 'instrument set to ')
   );
+}
+export function failedChange(req: CommandRequest, bar: BarView) {
+  const op = req.ops[0];
+  const target = 'target' in op ? op.target : undefined;
+  const event = bar.voices.flatMap((v) => v.events).find((e) => e.key === target || e.notes.some((n) => n.key === target));
+  const note = event?.notes.find((n) => n.key === target);
+  const subject = note ? pitch(note) : event?.notes.length ? event.notes.map(pitch).join(' and ') : 'the rest';
+  let action = req.label.replace(/^./, (c) => c.toLowerCase());
+  if (event) {
+    switch (op.op) {
+      case 'event.duration': action = (req.label === 'Change augmentation dot' ? 'dot on ' : 'value of ') + subject; break;
+      case 'event.articulation': action = op.value.name + ' on ' + subject; break;
+      case 'note.accidental': action = 'accidental on ' + subject; break;
+      case 'note.tie': action = 'tie on ' + subject; break;
+      case 'note.position': action = 'pitch of ' + subject; break;
+      case 'note.delete': case 'event.delete': action = 'delete ' + subject; break;
+      case 'event.rest': action = 'turn ' + subject + ' into a rest'; break;
+      case 'note.add': action = 'add a chord tone to ' + subject; break;
+    }
+  }
+  return 'Change: ' + action + '.';
 }
 export interface OpenBar {
   doc: DocumentModel;
@@ -260,7 +281,7 @@ export function useReview(client: EditorClient) {
     retry,
     settled: () => queue.current,
     undoMessage,
-    pendingLabel: retryRequest.current?.label,
+    pendingLabel: retryRequest.current && view ? failedChange(retryRequest.current, view.bar) : null,
     pendingOp: retryRequest.current?.ops[0],
   };
 }

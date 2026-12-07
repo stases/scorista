@@ -85,9 +85,7 @@ export function BarLines(p: Props) {
     setError('');
     const load = async () => {
       const byCell = new Map<string, BarView['cells'][number]>();
-      const queue = [...bars.values()].sort(
-        (a, b) => Number(b.staff_id === p.cell.staff_id) - Number(a.staff_id === p.cell.staff_id),
-      );
+      const queue = [...bars.values()].sort((a, b) => Math.abs(a.bar - p.cell.bar) - Math.abs(b.bar - p.cell.bar));
       while (live && queue.length) {
         const batch = await Promise.all(queue.splice(0, 4).map((c) => p.client.bar(c.part, c.bar, 0)));
         if (!live) break;
@@ -101,7 +99,7 @@ export function BarLines(p: Props) {
     return () => {
       live = false;
     };
-  }, [p.client, p.doc.revision, p.cell.page, p.cell.system_id, p.cell.staff_id]);
+  }, [p.client, p.doc.revision, p.cell.page, p.cell.system_id, p.cell.bar]);
   useEffect(() => {
     const img = new Image();
     img.onload = () => {
@@ -115,6 +113,10 @@ export function BarLines(p: Props) {
     };
   }, [p.url]);
   const detail = (c: CellInfo) => details.get(cellId(c)) ?? (sameCell(c, p.cell) ? p.detail : undefined);
+  // Every staff crossed by a line contributes marks from its two adjacent bars.
+  const readyForLine = (edge: Barline) => edge.crossings.every((crossing) =>
+    list.filter((c) => c.staff_id === crossing.staff && c.box[0] <= crossing.x && crossing.x <= c.box[2])
+      .every((c) => detail(c)));
   const picked = p.detail ?? detail(p.cell),
     edges = picked?.edges;
   const x0 = Math.min(...list.map((c) => c.box[0])),
@@ -161,6 +163,7 @@ export function BarLines(p: Props) {
       }))
       .sort((a, b) => a.dx - b.dx)[0];
     const line = edge && edge.dx * scale <= 9 ? edge.edge : undefined;
+    if (line && !readyForLine(line)) return;
     if (line) setActive(detail(c)?.edges?.left?.id === line.id ? 'left' : 'right');
     e.currentTarget.setPointerCapture(e.pointerId);
     setError('');
@@ -306,9 +309,10 @@ export function BarLines(p: Props) {
         })}
         {(['left', 'right'] as const).map(
           (side, i) =>
-            edges?.[side] && (
+            edges?.[side] && readyForLine(edges[side]) && (
               <rect
                 key={side}
+                data-side={side}
                 className={'rv-grip' + (drag?.edge?.id === edges[side]?.id ? ' dragging' : '')}
                 rx={3 / scale}
                 x={(drag?.edge && drag.edge.id === edges[side]?.id ? drag.point[0] : p.cell.box[2 * i]) - 6 / scale}
@@ -365,7 +369,10 @@ export function BarLines(p: Props) {
         <>
           <div
             className="rv-lens"
-            style={{ left: Math.max(0, Math.min(frame.width - 180, px - 90)), top: py >= 140 ? py - 140 : py + 20 }}
+            style={{
+              left: px + 196 <= frame.width ? px + 16 : Math.max(0, px - 196),
+              top: Math.max(0, Math.min(frame.height - 120, py - 134)),
+            }}
           >
             <svg viewBox={[drag.point[0] - 30 / scale, drag.point[1] - 20 / scale, 60 / scale, 40 / scale].join(' ')}>
               <image href={p.url} />
@@ -379,7 +386,7 @@ export function BarLines(p: Props) {
                 />
               )}
               <line
-                className="rv-edge moving"
+                className="rv-lens-line"
                 x1={drag.point[0]}
                 x2={drag.point[0]}
                 y1={drag.point[1] - 20 / scale}

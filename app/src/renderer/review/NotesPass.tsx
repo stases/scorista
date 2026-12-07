@@ -14,6 +14,7 @@ import { printedSigns, insertionSigns } from './signs';
 import { sound } from './play';
 import {
   anchors,
+  beatCount,
   cellId,
   hasEnsembleSystem,
   insertValue,
@@ -107,7 +108,6 @@ export function NotesPass(p: NotesPassProps) {
     query.addEventListener('change', update);
     return () => query.removeEventListener('change', update);
   }, []);
-  const [moreAbove, setMoreAbove] = useState(false);
   const [override, setOverride] = useState<Value | null>(null),
     [multiple, setMultiple] = useState(false),
     [zoom, setZoom] = useState(1);
@@ -118,7 +118,7 @@ export function NotesPass(p: NotesPassProps) {
   const [clean, setClean] = useState(false),
     [originalView, showOriginal] = useState<{ current: BarView; reading: BarView } | null>(null),
     [end, setEnd] = useState(false);
-  const [pop, menu] = useState<'parts' | 'play' | 'more' | 'progress' | null>(null),
+  const [pop, menu] = useState<'parts' | 'play' | 'progress' | null>(null),
     [renaming, rename] = useState(false),
     [name, setName] = useState('');
   const [range, setRange] = useState<{ kind: Change['kind']; carriedKey?: number } | null>(null);
@@ -364,7 +364,7 @@ export function NotesPass(p: NotesPassProps) {
     setEnd(false);
     setTool(tool === kind ? null : kind);
     setMultiple(repeat);
-    setInputPane(null);
+    setInputPane(surface.current?.querySelector('.rv-engraved:hover') ? 'reading' : null);
     setOverride(null);
     const es = voice?.events ?? [],
       xs = anchors(es, cell.box),
@@ -615,12 +615,13 @@ export function NotesPass(p: NotesPassProps) {
   };
   const systemCells = doc.cells.filter((c) => c.page === cell.page && c.system_id === cell.system_id);
   const limit = short ? 1 : 3;
-  const compound = bar.time && bar.time.beats > 3 && bar.time.beats % 3 === 0;
-  const unit = (bar.time?.beat_type ?? 4) / (compound ? 3 : 1);
+  const compound = !!bar.time && bar.time.beats > 3 && bar.time.beats % 3 === 0;
+  const beatType = bar.time?.beat_type ?? 4;
+  const unit = beatType / (compound ? 3 : 1);
   const expected = bar.expected === null ? null : numberOf(bar.expected) * unit;
   const totals = staffVoices.length
-    ? staffVoices.map((v) => ({ voice: v.voice, beats: numberOf(v.total) * unit }))
-    : [{ voice: 1, beats: 0 }];
+    ? staffVoices.map((v) => ({ voice: v.voice, beats: numberOf(v.total) * unit, total: v.total }))
+    : [{ voice: 1, beats: 0, total: '0' }];
   const restTitle = valueWords(v).replace(/^./, (c) => c.toUpperCase()) + ' rest';
   const saveName = () => {
     const text = name.trim();
@@ -784,7 +785,8 @@ export function NotesPass(p: NotesPassProps) {
                       setInputPane('scan');
                       setPlace(where);
                     }}
-                    followGhost={inputPane === 'reading' || inputPane === 'keyboard'}
+                    showChip={inputPane !== 'reading'}
+                    followGhost={inputPane !== 'scan'}
                     insert={insert}
                     selectMark={(id) => {
                       setMark(id);
@@ -854,7 +856,7 @@ export function NotesPass(p: NotesPassProps) {
                         setInputPane('reading');
                         setPlace(where);
                       }}
-                      followGhost={inputPane === 'scan' || inputPane === 'keyboard'}
+                      showChip={inputPane === 'reading'}
                       insert={insert}
                       select={pick}
                       onSign={openRange}
@@ -1052,7 +1054,7 @@ export function NotesPass(p: NotesPassProps) {
                   </button>
                 )}
               </div>
-              {totals.map(({ voice, beats }) => (
+              {totals.map(({ voice, beats, total }) => (
                 <div key={voice} className="rv-beat-row">
                   {expected !== null && (
                     <div className="rv-beats">
@@ -1073,15 +1075,12 @@ export function NotesPass(p: NotesPassProps) {
                   )}
                   <small>
                     {totals.length > 1 && 'Voice ' + voice + ' · '}
-                    {Number(beats.toFixed(2))}
-                    {expected === null
+                    {beatCount(total, beatType, compound)}
+                    {bar.expected === null
                       ? ' quarter beats. The app found no time signature.'
-                      : ' of ' + Number(expected.toFixed(2)) + ' beats'}
+                      : ' of ' + beatCount(bar.expected, beatType, compound) + ' beats'}
                   </small>
                 </div>
-              ))}
-              {bar.unresolved.map((u, i) => (
-                <p key={i}>{u.text}</p>
               ))}
             </section>
             {end ? (
@@ -1337,7 +1336,7 @@ export function NotesPass(p: NotesPassProps) {
                         ))}
                       </div>
                     </div>
-                    <div className="rv-fill">
+                    <div className="rv-note-actions">
                       {button(
                         'Staccato',
                         'S',
@@ -1347,6 +1346,9 @@ export function NotesPass(p: NotesPassProps) {
                       )}
                       {button('Tie', 'T', () => change('t'), note?.tie, !note || adding)}
                       {button('Delete', '⌫', () => change('Delete'), undefined, !event || adding)}
+                      <button disabled={!note || adding} onClick={() => event && send([{ op: 'event.rest', page, target: event.key }], 'Make rest')}>
+                        Make rest
+                      </button>
                     </div>
                   </>
                 )}
@@ -1382,36 +1384,6 @@ export function NotesPass(p: NotesPassProps) {
                   >
                     Whole-bar rest
                   </button>
-                )}
-                {!adding && event && (
-                  <div className="rv-menu-anchor">
-                    <button
-                      className="rv-quiet"
-                      aria-label="More note tools"
-                      onClick={(e) => {
-                        const foot = e.currentTarget.closest('.rv-inspector')!.querySelector('.rv-check-area')!;
-                        setMoreAbove(
-                          foot.getBoundingClientRect().top - e.currentTarget.getBoundingClientRect().bottom < 120,
-                        );
-                        scoreMenu('more');
-                      }}
-                    >
-                      More…
-                    </button>
-                    {pop === 'more' && (
-                      <div className={'rv-pop' + (moreAbove ? ' above' : '')}>
-                        <button
-                          disabled={!note}
-                          onClick={() => {
-                            send([{ op: 'event.rest', page, target: event.key }], 'Make rest');
-                            menu(null);
-                          }}
-                        >
-                          Make rest
-                        </button>
-                      </div>
-                    )}
-                  </div>
                 )}
               </section>
             )}

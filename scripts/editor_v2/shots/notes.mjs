@@ -1,7 +1,7 @@
 // From the worktree root, after npm ci in app and uv sync --locked --group infer:
 // mkdir -p logs
 // Set E2E_NODE_BIN and E2E_X11_ROOT as for jobs/app_e2e.sbatch.
-// sbatch -o logs/shots3-%j.log scripts/editor_v2/shots/run.sbatch logs/shots3
+// sbatch -o logs/shots4-%j.log scripts/editor_v2/shots/run.sbatch logs/shots4
 // With a built app on delta under Xvfb: node scripts/editor_v2/shots/notes.mjs OUTPUT [trio|orchestra|dense|partial] [1440x900|1100x700] [light|dark]
 // SCORISTA_DATA supplies the model bundle and rendered page. SCORISTA_MODELS and SCORISTA_ELECTRON override their locations.
 // Edits, exports and history use the desktop app. It answers file pickers and induces save, engraving and audio failures.
@@ -262,13 +262,25 @@ async function walk(score, size, theme) {
         await key('n');
         const denseCell = doc.cells.find((c) => c.cell === scanCell && c.page === '0001');
         await aim(20, false, denseCell);
+        const geometry = await page.locator('.rv-engraved').evaluate((paper) => {
+          const staff = paper.querySelector('g.staff');
+          const lines = [...staff.querySelectorAll(':scope > path')].map((p) => p.getBoundingClientRect().top);
+          const ghost = paper.querySelector('.rv-ghost ellipse');
+          const matrix = ghost.getScreenCTM();
+          const center = new DOMPoint(ghost.cx.baseVal.value, ghost.cy.baseVal.value).matrixTransform(matrix);
+          const radius = Math.hypot(matrix.b * ghost.rx.baseVal.value, matrix.d * ghost.ry.baseVal.value);
+          const bounds = paper.getBoundingClientRect();
+          return { lines, ghostTop: center.y - radius, paperTop: bounds.top, paperBottom: bounds.bottom };
+        });
+        assert.ok(geometry.ghostTop >= geometry.paperTop && geometry.lines[4] <= geometry.paperBottom,
+          'The reading must show the staff and the highest ghost together: ' + JSON.stringify(geometry));
         await shot('dense-insert-high');
         await aim(-20, false, denseCell);
         await shot('dense-insert-low');
         await key('Escape');
         if (await btn('Move bar lines').count()) {
           await click('Move bar lines');
-          const line = page.locator('.rv-grip').last();
+          const line = page.locator('.rv-grip[data-side=right]');
           await line.waitFor();
           await shot('dense-lines');
           const b = await line.boundingBox();
@@ -303,6 +315,7 @@ async function walk(score, size, theme) {
           await page.mouse.move(right - 22, y);
           await shot('dense-bar-box');
           await revise(() => page.mouse.up());
+          await grips.nth(1).waitFor();
           await shot('dense-box-saved');
           await key('Escape');
         } else missing.add('Dense bar lines require BarView.cells[].edges.');
@@ -335,6 +348,7 @@ async function walk(score, size, theme) {
     try {
       await key('.');
       await page.getByText('Not saved.', { exact: true }).waitFor();
+      await page.getByText('Change: dot on ' + note.step + note.octave + '.', { exact: true }).waitFor();
       await shot('save-failed', true);
     } finally {
       await chmod(project, mode);
@@ -567,15 +581,16 @@ async function walk(score, size, theme) {
     await shot('checked');
     await revise(() => click('Reopen'));
     await shot('reopened');
-    await click('More note tools');
-    await shot('more');
+    // Keep the inspection names for the row that now contains Make rest.
     const restAction = btn('Make rest');
+    await restAction.scrollIntoViewIfNeeded();
+    await shot('more');
     assert.ok(
       await restAction.evaluate((el) => {
         const r = el.getBoundingClientRect();
         return [r.top + 1, r.bottom - 1].every((y) => el.contains(document.elementFromPoint(r.left + 12, y)));
       }),
-      'More menu must be visible above the panel foot',
+      'Make rest must be visible above the panel foot',
     );
     if (size === '1440x900' && theme === 'light') await shot('more-open');
     await revise(() => click('Make rest'));
