@@ -37,6 +37,7 @@ from .instruments import (
     instrument,
 )
 from .names import is_transposing, name_key
+from .overrides import SignChanges, in_force
 from .pitch import (
     CLEF_PITCH,
     MUSICXML_ACCIDENTAL,
@@ -171,13 +172,13 @@ class Page:
                     self.mapping_names[t["owner"]] = string
 
 
-def build_score(pages, score_id: str = "document") -> dict:
+def build_score(pages, score_id: str = "document", overrides=None) -> StitchedScore:
     """score.json of a document from its pages, each (layout, events, text) or (layout,
     events, text, symbols); text may be None."""
     pages = [Page(k, *p) for k, p in enumerate(pages)]
     if len({p.symbols is None for p in pages}) > 1:
         raise StitchError("some pages come with their symbols and some without")
-    return _Builder(pages, score_id).run()
+    return _Builder(pages, score_id, overrides).run()
 
 
 class StitchedScore(dict):
@@ -185,10 +186,25 @@ class StitchedScore(dict):
 
     repeated_crooks: dict
     part_groups: list
+    cells: dict  # (page, cell) -> (score part, staff number, first bar, bar count)
+    sources: dict  # score event/note id -> (page, original id)
+    systems: list  # {page, system, staves: [{staff_id, part, decided}], options}
 
 
 class _Builder:
-    def __init__(self, pages: list, score_id: str):
+    def __init__(self, pages: list, score_id: str, overrides=None):
+        self.overrides = overrides or {}
+        self.position_first = self.overrides.get("notes", {}).get("position_first", True)
+        self.sign_changes = SignChanges(self.overrides.get("changes", ()))
+        self.tie_choices = {(t["page"], t["note"]): t["on"] for t in self.overrides.get("ties", ())}
+        self.reference_rows = {}
+        self.decisions = {}
+        self.options = {}
+        self.meters = {}
+        self.printed_clef = {}
+        self.first_printed = {}
+        self.local_time_bars = {}
+        self.edited_times = {}
         self.pages, self.score_id = pages, score_id
         self.systems: list = []  # (page, system) in reading order, split systems joined
         self.joined: dict = {}  # (page k, system id) -> ids of the layout's systems it is made of
@@ -231,6 +247,7 @@ class _Builder:
     def run(self) -> dict:
         self._document_systems()
         self._number_bars()
+        self._resolve_reference_rows()
         for page, system in self.systems:
             self._read_system(page, system)
         self._number_unanchored()
@@ -244,8 +261,16 @@ class _Builder:
             )
         else:
             self._curves()
+        for key in self.tie_choices:
+            nt = self.notes.get(key)
+            if nt is not None:
+                if isinstance(nt.tie_to, Nt):
+                    nt.tie_to.tied_from = None
+                nt.tie_to, nt.tie_hint = None, False
         self._ties_from_events()
         self._alterations()
+        if self._explicit_ties():
+            self._alterations()  # an unmarked tie stop inherits the source accidental
         self._lines()
         self._directions()
         self._barlines()
@@ -284,6 +309,12 @@ class _Builder:
         score.part_groups = self._part_groups(score["parts"])
         score.repeated_crooks = self._repeated_crooks()
         self._drop_conflicting_names(score["parts"])
+        self._editor_evidence(score)
+        parts = {p["id"]: p for p in score["parts"]}
+        for choice in self.overrides.get("names", ()):
+            row = self.staff_part.get((choice["page"], choice["staff"]))
+            if row is not None:
+                parts[self.score_part[row]]["name"] = choice["name"]
         unnamed = [p for p in score["parts"] if not p["name"]]
         if unnamed and len(score["parts"]) >= TRANSPOSING_ENSEMBLE:
             self.flag(
@@ -302,6 +333,57 @@ class _Builder:
                     p["id"],
                 )
         return score
+
+    def _editor_evidence(self, score):
+        score.cells = {}
+        for p in self.pages:
+            for c in p.layout["cells"]:
+                anchor = p.k, c["id"]
+                row = self.staff_part[p.k, c["staff"]]
+                score.cells[anchor] = (
+                    self.score_part[row],
+                    self.score_staff[row],
+                    *self.cell_bar[anchor],
+                )
+        score.sources = {}
+        score._measures = {(m["part"], m["bar"]): m for m in score["measures"]}
+        for ev in self.events:
+            if not ev.id.startswith(f"{ev.page}:"):
+                continue  # a rest the stitcher supplied
+            score.sources[ev.e["id"]] = (ev.page, ev.id.split(":", 1)[1])
+            for nt in ev.notes:
+                score.sources[nt.id] = (ev.page, nt.src)
+        score._incoming = {
+            nt.tie_to.id for ev in self.events for nt in ev.notes if isinstance(nt.tie_to, Nt)
+        }
+        score._staff_time_edits = {
+            score.cells[c["page"], c["cell"]][0]
+            for c in self.overrides.get("changes", ())
+            if c["kind"] == "time" and (c["page"], c["cell"]) in score.cells
+        }
+        score._meters = {
+            (self.score_part[row], b, self.score_staff[row]): value
+            for (row, b), value in self.meters.items()
+        }
+        score.systems = []
+        for page, system in self.systems:
+            rows = []
+            for st in system["staves"]:
+                key = page.k, st["id"]
+                rows.append(
+                    dict(
+                        staff_id=st["id"],
+                        part=self.score_part[self.staff_part[key]],
+                        decided=self.decisions.get(key, "full"),
+                    )
+                )
+            options = [
+                [self.score_part[p] for p in path]
+                for path in self.options.get((page.k, system["id"]), ())
+            ]
+            score.systems.append(
+                dict(page=page.k, system=system["id"], staves=rows, options=options)
+            )
 
     def _part_groups(self, parts):
         """Project the fullest observed brackets onto score parts, including hidden rows."""
@@ -420,7 +502,14 @@ class _Builder:
                     )
                 self.joined[(page.k, system["id"])] = ids
                 self.systems.append((page, system))
-        if known or not self.systems:
+        if not self.systems:
+            return
+        if known:
+            page, fullest = max(self.systems, key=lambda ps: len(ps[1]["staves"]))
+            self.reference_rows = {(page.k, st["id"]): st["part"] for st in fullest["staves"]}
+            if self.overrides.get("staff_map"):
+                for p, system in self.systems:
+                    self._known_parts(p, system)
             return
         self._split_repeated_rosters()
         self._confirm_mapping_names()
@@ -438,6 +527,7 @@ class _Builder:
             self.mapping_names[pid] = page.mapping_names.get(st["id"])
             if j - 1 in pairs and not self.mapping_names[pid]:
                 self.mapping_names[pid] = self.mapping_names[self.parts[j - 1]["id"]]
+            self.reference_rows[page.k, st["id"]] = pid
             self.template_clefs[pid] = self._start_clef(page, st)
             self.template_keys[pid] = self._start_key(page, st)
         # An anonymous box larger than the opening can contain two successive systems.
@@ -981,6 +1071,7 @@ class _Builder:
             )
             evs = [self._rest(part, bar, None, page.k, staff["id"], cid)]
         signs = self._signs(page, staff, cid, evs)
+        implicit_key = False
         if system_start:
             if not any(s[2] == "clef" and s[0] == 0 for s in signs):
                 self.flag(
@@ -990,6 +1081,7 @@ class _Builder:
                     bar,
                 )
             if not any(s[2] == "key" and s[0] == 0 for s in signs):
+                implicit_key = True
                 signs.insert(0, (Fraction(0), None, "key", {"fifths": 0}))
         signs = [s for s in signs if s[3] is not None]  # an unread key: the one before holds
         end = _end_of(evs)
@@ -999,18 +1091,48 @@ class _Builder:
             # a time signature after the last note holds from the next bar
             at, onset = (bar + count, Fraction(0)) if onset >= end > 0 else (bar, onset)
             # parts may differ in metre (a polymetric bar): each keeps its own
-            self.part_time[(part, at)] = (onset, value)
             self.bar_time.setdefault(at, value)
             self.time_onset.setdefault(at, onset)
+        for _, _, kind, value in signs:
+            self.first_printed.setdefault((part, kind), value)
+            if kind == "clef":
+                self.printed_clef[part] = value
+        signs, scopes = self.sign_changes.apply(part, (page.k, cid), signs, implicit_key)
+        if (part, bar) in self.carried:
+            self.carried[part, bar] = [
+                s for s in self.carried[part, bar] if in_force(scopes, s[1], 0) is None
+            ]
+        meter = in_force(scopes, "time", Fraction(0))
+        length = Fraction(meter["beats"], meter["beat_type"]) if meter else None
+        if length and len(evs) == 1 and evs[0].e["kind"] == "rest":
+            raw = page.cell_events.get(cid, [])
+            if not raw or any(e.get("whole_bars") for e in raw):
+                evs[0].duration = count * length
+                evs[0].e["duration"] = str(evs[0].duration)
+                end = _end_of(evs)
+        for onset, _, kind, value in signs:
+            if kind == "time":
+                chosen = in_force(scopes, "time", onset) is not None
+                at, onset = (bar + count, Fraction(0)) if onset >= end > 0 else (bar, onset)
+                self.part_time[part, at] = onset, value
+                self.local_time_bars[part, at] = chosen
+                if "time" in scopes:
+                    self.edited_times.setdefault((part, at), {})[onset] = value
         clefs = [(o, x, v) for o, x, kind, v in signs if kind == "clef"]
         for ev in evs:
             for nt in ev.notes:
                 if nt.position is None:
                     continue
+                if nt.given_alter is not None and any(
+                    in_force(scopes, kind, ev.onset) for kind in ("clef", "key")
+                ):
+                    nt.given_alter = None
                 drawn = nt.head["staff"] if nt.head is not None else staff["id"]
                 if drawn not in (None, staff["id"]) and drawn in page.idx.staves:
                     # a cross-staff note: its position counts on the staff it is drawn on
-                    clef = self._start_clef(page, page.idx.staves[drawn])
+                    clef = in_force(scopes, "clef", ev.onset) or self._start_clef(
+                        page, page.idx.staves[drawn]
+                    )
                     self.cross.setdefault(page.k, []).append((part, bar, nt.src))
                 else:
                     if nt.head is not None and all(x is not None for _, x, _ in clefs):
@@ -1036,6 +1158,8 @@ class _Builder:
                 nt.d = diatonic(clef, nt.position)
         if clefs:
             self.clef[part] = clefs[-1][2]
+        if part in self.clef:
+            self.printed_clef.setdefault(part, TREBLE)
         self.cell_evs[(page.k, cid)] = evs
         # a clef or key printed after the bar's last note (only rests or nothing after it,
         # before the barline) holds from the next bar
@@ -1064,7 +1188,7 @@ class _Builder:
                 self._add_measure(part, bar + i, [], [self._rest(part, bar + i, None)], None)
             return
         rest = evs[0]
-        length = self._bar_length(bar)
+        length = length or self._bar_length(bar)
         if length is None:
             length = rest.duration / count
             self.flag(
@@ -1158,6 +1282,8 @@ class _Builder:
                     bar,
                 )
             position = head[0]["position"] if head else n.get("position")
+            if self.position_first and n.get("position") is not None:
+                position = n["position"]
             printed = None
             try:
                 if acc:
@@ -1205,7 +1331,56 @@ class _Builder:
         return ev
 
     # ---- parts --------------------------------------------------------------------------------
-    def _map_parts(self, page: Page, system: dict) -> None:
+    def _resolve_reference_rows(self):
+        """A saved reference row can precede or outlive the system that seeded the roster."""
+        missing = {
+            (ref["page"], ref["staff"])
+            for choice in self.overrides.get("staff_map", ())
+            for ref in [choice["part_of"]]
+        } - self.reference_rows.keys()
+        if not missing:
+            return
+        for p, system in self.systems:
+            for i, st in enumerate(system["staves"]):
+                key = p.k, st["id"]
+                if key not in missing:
+                    continue
+                if not self.template_clefs:
+                    self.reference_rows[key] = st["part"]
+                elif len(system["staves"]) == len(self.parts):
+                    self.reference_rows[key] = self.parts[i]["id"]
+        missing -= self.reference_rows.keys()
+        if not any(k == p.k and sid in p.idx.staves for k, sid in missing for p in self.pages):
+            return
+        # A newly added, fuller page made the old template a reduction. Resolve its
+        # reference staff with the same automatic mapping that a fresh reading gets.
+        auto = _Builder(self.pages, self.score_id)
+        auto._document_systems()
+        auto._number_bars()
+        for p, system in auto.systems:
+            auto._read_system(p, system)
+        self.reference_rows.update(
+            {key: auto.staff_part[key] for key in missing & auto.staff_part.keys()}
+        )
+
+    def _fixed_rows(self, page, staves, ids):
+        fixed = {}
+        for choice in self.overrides.get("staff_map", ()):
+            target = choice["part_of"]
+            pid = self.reference_rows.get((target["page"], target["staff"]))
+            if choice["page"] == page.k and pid in ids:
+                for i, st in enumerate(staves):
+                    if st["id"] == choice["staff"]:
+                        j = ids.index(pid)
+                        if j in self.template_pairs:
+                            fixed[i] = (j, j + 1)
+                        elif j - 1 in self.template_pairs:
+                            fixed[i] = (j - 1, j)
+                        else:
+                            fixed[i] = (j,)
+        return fixed
+
+    def _known_parts(self, page: Page, system: dict) -> None:
         """Every staff's part is given (ground truth): the parts in the order they first
         appear."""
         names = self._names(page, system)
@@ -1216,8 +1391,30 @@ class _Builder:
                 at = next((ids.index(pid) for pid in known[i + 1 :] if pid in ids), len(ids))
                 self.parts.insert(at, {"id": st["part"], "name": names.get(st["id"])})
                 ids.insert(at, st["part"])
-            self.staff_part[(page.k, st["id"])] = st["part"]
-        if [ids.index(p) for p in known] != sorted(ids.index(p) for p in known):
+
+    def _map_parts(self, page, system):
+        self._known_parts(page, system)
+        known = [st["part"] for st in system["staves"]]
+        for st in system["staves"]:
+            self.staff_part[page.k, st["id"]] = st["part"]
+        roster = [p["id"] for p in self.parts]
+        fixed = self._fixed_rows(page, system["staves"], roster)
+        if fixed:
+            ranked = pt.align(
+                len(known),
+                len(roster),
+                lambda i, j: int(known[i] == roster[j]),
+                set(),
+                set(),
+                fixed,
+            )
+            if not ranked:
+                raise StitchError("The chosen staves cannot be assigned in printed order")
+            for i, j in enumerate(ranked[0][1]):
+                anchor = page.k, system["staves"][i]["id"]
+                self.staff_part[anchor] = roster[j]
+                self.decisions[anchor] = "user" if i in fixed else "full"
+        if [roster.index(p) for p in known] != sorted(roster.index(p) for p in known):
             self.flag("parts", f"page {page.k + 1} system {system['id']}: parts out of order")
 
     def _map_rows(self, page: Page, system: dict, start_clefs: dict) -> None:
@@ -1227,6 +1424,7 @@ class _Builder:
         names = self._names(page, system)
         doubts = []
         disputed = set()
+        fixed = self._fixed_rows(page, staves, [p["id"] for p in self.parts])
 
         def told(i: int, j: int) -> int:  # what names and known part ids say
             st, pid = staves[i], self.parts[j]["id"]
@@ -1234,6 +1432,8 @@ class _Builder:
             return known + self._name_score(page.mapping_names.get(st["id"]), j)
 
         if len(staves) == n:
+            if any(i not in slots for i, slots in fixed.items()):
+                raise StitchError("The chosen staves cannot be assigned in printed order")
             match = list(range(n))
             disputed.update(i for i in range(n) if told(i, i) < 0)
             if disputed:
@@ -1247,7 +1447,7 @@ class _Builder:
             def score(i, j):
                 pid = self.parts[j]["id"]
                 clef = start_clefs[staves[i]["id"]]
-                have = [c for c in (self.template_clefs[pid], self.clef.get(pid)) if c]
+                have = [c for c in (self.template_clefs[pid], self.printed_clef.get(pid)) if c]
                 clef_score = (1 if clef in have else -1) if clef and have else 0
                 key = self.last_keys.get(pid, self.template_keys[pid])
                 key_score = (1 if key == keys[i] else -1) if None not in (key, keys[i]) else 0
@@ -1259,29 +1459,45 @@ class _Builder:
             # A brace with just one detected name can be mistaken for a keyboard.
             # Keep its two staves together only if that admits the best name/ID evidence.
             if pairs:
-                braced = pt.align(len(staves), n, told, pairs, self.template_pairs)
-                free = pt.align(len(staves), n, told, set(), self.template_pairs)
-                if braced and braced[0][0] < free[0][0]:
+                braced = pt.align(len(staves), n, told, pairs, self.template_pairs, fixed)
+                free = pt.align(len(staves), n, told, set(), self.template_pairs, fixed)
+                if braced and free and braced[0][0] < free[0][0]:
                     pairs = set()
                     doubts.append("a printed name or part id conflicts with its brace")
-            ranked = pt.align(len(staves), n, score, pairs, self.template_pairs)
+            ranked = pt.align(len(staves), n, score, pairs, self.template_pairs, fixed)
             if not ranked:
                 pairs = set()
-                ranked = pt.align(len(staves), n, score, pairs, self.template_pairs)
+                ranked = pt.align(len(staves), n, score, pairs, self.template_pairs, fixed)
                 doubts.append("its braces fit no part of two staves")
+            if not ranked:
+                raise StitchError("The chosen staves cannot be assigned in printed order")
             match = ranked[0][1]
             close = len(ranked) == 2 and ranked[0][0] - ranked[1][0] <= pt.CLOSE_MARGIN
             if close:
                 # Preserve the higher rows when moving music down has only marginal support.
                 match = min(match, ranked[1][1])
-                weights = [[score(i, j) for j in range(n)] for i in range(len(staves))]
+                if ranked[0][0] == ranked[1][0]:
+                    self.options[page.k, system["id"]] = [
+                        [self.parts[j]["id"] for j in path] for _, path in ranked
+                    ]
+                weights = [
+                    [
+                        score(i, j) if i not in fixed or j in fixed[i] else -float("inf")
+                        for j in range(n)
+                    ]
+                    for i in range(len(staves))
+                ]
                 disputed.update(
                     pt.disputed_slots(
                         weights, match, pairs, self.template_pairs, ranked[0][0] - pt.CLOSE_MARGIN
                     )
                 )
                 doubts.append("the observations fit 2 ways with equal or close scores")
-            contradictions = {j for i, j in enumerate(match) if told(i, j) < 0 or score(i, j) < 0}
+            contradictions = {
+                j
+                for i, j in enumerate(match)
+                if i not in fixed and (told(i, j) < 0 or score(i, j) < 0)
+            }
             disputed.update(contradictions)
             if contradictions:
                 doubts.append("a staff sign, printed name or part id contradicts the part")
@@ -1291,13 +1507,23 @@ class _Builder:
             if system is self.systems[0][1]:
                 doubts.append("the score's first system shows only part of the roster")
         for i, j in enumerate(match):
-            if told(i, j) < 0:
+            if i not in fixed and told(i, j) < 0:
                 # The observed label contradicts this slot and calls the labelled
                 # player's own slot into question, even with equal staff counts.
                 disputed.update(k for k in range(n) if told(i, k) > 0)
         ids = [self.parts[j]["id"] for j in match]
-        for st, pid in zip(staves, ids, strict=True):
-            self.staff_part[(page.k, st["id"])] = pid
+        for i, (st, pid) in enumerate(zip(staves, ids, strict=True)):
+            anchor = page.k, st["id"]
+            self.staff_part[anchor] = pid
+            self.decisions[anchor] = (
+                "user"
+                if i in fixed
+                else "full"
+                if len(staves) == n
+                else "label"
+                if told(i, match[i]) > 0
+                else "clefs"
+            )
         if certain:  # the only match the evidence allows, even on a doubtful system
             for i, j in enumerate(match):
                 st = staves[i]
@@ -1361,6 +1587,7 @@ class _Builder:
     # ---- state changes and hidden staves ------------------------------------------------------
     def _fill_and_change(self) -> None:
         n_bars = len(self.numbers)
+        printed_bars = sorted(self.bar_time)
         if not self.bar_time:  # pages from the middle of a score
             self.flag("time", "no time signature on these pages; 4/4 assumed")
             self.bar_time[0] = {"beats": 4, "beat_type": 4}
@@ -1380,15 +1607,31 @@ class _Builder:
             for m in mine:
                 for _, kind, value in m["signs"]:
                     firsts.setdefault(kind, value)
+            # A correction later in the score must not become the opening sign by lookahead.
+            if self.sign_changes.by_cell:
+                opening = self.measures.get((pid, 0), {}).get("signs", [])
+                for kind in ("clef", "key"):
+                    if (pid, kind) in self.sign_changes.affected and not any(
+                        o == 0 and k == kind for o, k, _ in opening
+                    ):
+                        firsts[kind] = self.first_printed.get(
+                            (pid, kind), TREBLE if kind == "clef" else {"fifths": 0}
+                        )
             if "clef" not in firsts:
                 self.flag("clef", f"part {pid} prints no clef; the treble clef is written", pid)
                 firsts["clef"] = TREBLE
             state = {"clef": firsts["clef"], "key": firsts.get("key", {"fifths": 0})}
             current_time = None
+            own_meter = False
+            local_time = False
             for b in range(n_bars):
                 filled = (pid, b) not in self.measures
                 if filled:
                     self._fill(pid, b, times[b] or first_time)
+                    if local_time:
+                        ev = self.measures[pid, b]["events"][0]
+                        ev.duration = Fraction(current_time["beats"], current_time["beat_type"])
+                        ev.e["duration"] = str(ev.duration)
                 m = self.measures[(pid, b)]
                 changes = []
                 if b == 0:
@@ -1398,11 +1641,24 @@ class _Builder:
                     ]
                 # the part's own time signature; a bar its system hides follows the others
                 own = self.part_time.get((pid, b))
-                if own is None and (filled or current_time is None):
-                    own = (self.time_onset.get(b, Fraction(0)), times[b] or first_time)
-                if own is not None and own[1] != current_time:
-                    changes.append((own[0] if current_time else Fraction(0), "time", own[1]))
-                    current_time = own[1]
+                source = "other staves" if printed_bars and b >= printed_bars[0] else "unknown"
+                times_here = []
+                if own is not None:
+                    own_meter = True
+                    local_time = self.local_time_bars[pid, b]
+                    source = "printed"
+                    edited = self.edited_times.get((pid, b))
+                    times_here = sorted(edited.items()) if edited else [own]
+                elif (filled and not local_time) or current_time is None:
+                    own_meter = False
+                    times_here = [(self.time_onset.get(b, Fraction(0)), times[b] or first_time)]
+                elif own_meter:
+                    source = "carried"
+                for at, value in times_here:
+                    if value != current_time:
+                        changes.append((at if current_time else Fraction(0), "time", value))
+                        current_time = value
+                self.meters[pid, b] = (current_time if source != "unknown" else None, source)
                 for onset, kind, value in m["signs"]:
                     if kind != "time" and value != state[kind]:
                         state[kind] = value
@@ -1749,7 +2005,7 @@ class _Builder:
             )
             return
         tie, close = self._is_tie(a, b, p0, p3, space)
-        if close:
+        if close and (a.ev.page, a.src) not in self.tie_choices:
             self.flag(
                 "tie",
                 f"note {a.src}: a curve near the line between tie and slur, taken as a "
@@ -1800,6 +2056,47 @@ class _Builder:
                     else:
                         nt.tie_to = "unresolved"
                         self.flag("tie", f"note {ev.id} is tied to nothing found", ev.part, ev.bar)
+
+    def _explicit_ties(self):
+        starts = [self.notes[k] for k, on in self.tie_choices.items() if on and k in self.notes]
+        if not starts:
+            return False
+        voices = {}
+        for ev in sorted(self.events, key=_place):
+            voices.setdefault((ev.part, ev.e["voice"]), []).extend(ev.notes)
+        for nt in sorted(starts, key=lambda n: _place(n.ev)):
+            target = next(
+                (
+                    other
+                    for other in voices[nt.ev.part, nt.ev.e["voice"]]
+                    if other.ev is not nt.ev
+                    and _place(other.ev) >= (nt.ev.bar, nt.ev.end)
+                    and nt.d == other.d
+                    and (
+                        nt.alter == other.alter
+                        or (
+                            other.printed is None
+                            and other.given_alter is None
+                            and self._consecutive(nt, other)
+                        )
+                    )
+                ),
+                None,
+            )
+            if target is None:
+                nt.tie_to = "unresolved"
+                self.flag("tie", f"note {nt.src} is tied to nothing found", nt.ev.part, nt.ev.bar)
+                continue
+            if target.tied_from is not None:
+                target.tied_from.tie_to = None
+            nt.tie_to, target.tied_from = target, nt
+            target.alter = nt.alter
+            self.spans = [
+                s
+                for s in self.spans
+                if not (s["kind"] == "slur" and s["start"] is nt and s["end"] is target)
+            ]
+        return True
 
     # ---- alterations --------------------------------------------------------------------------
     def _alterations(self) -> None:

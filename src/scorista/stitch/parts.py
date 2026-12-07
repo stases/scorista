@@ -282,7 +282,7 @@ def repeated_end_group(reference, opening, signs, system):
     return []
 
 
-def align(n_rows: int, n_template: int, score, pairs: set, template_pairs: set) -> list:
+def align(n_rows: int, n_template: int, score, pairs: set, template_pairs: set, fixed=None) -> list:
     """The two highest-scoring distinct ordered assignments. Ties take the higher rows.
 
     A suffix either skips template row j or takes it (two consecutive rows for a brace).
@@ -297,7 +297,10 @@ def align(n_rows: int, n_template: int, score, pairs: set, template_pairs: set) 
             return []
         options = best(i, j + 1).copy()
         width = 2 if i in pairs else 1
-        if width == 1 or j in template_pairs:
+        allowed = not fixed or all(
+            i + k not in fixed or j + k in fixed[i + k] for k in range(width)
+        )
+        if allowed and (width == 1 or j in template_pairs):
             taken = tuple(range(j, j + width))
             weight = sum(score(i + k, col) for k, col in enumerate(taken))
             options.extend((weight + v, taken + tail) for v, tail in best(i + width, j + width))

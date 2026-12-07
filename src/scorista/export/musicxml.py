@@ -23,7 +23,9 @@ import math
 import re
 import xml.etree.ElementTree as ET
 from fractions import Fraction
+from functools import lru_cache
 
+from scorista.formats import dumps
 from scorista.stitch.instruments import confirmed_transpositions
 
 TYPES = [
@@ -63,6 +65,7 @@ HEADER = (
 )
 
 
+@lru_cache(maxsize=1024)
 def notated(duration: Fraction) -> tuple | None:
     """(type, dots, (actual, normal) or None) of a duration, or None when it has none."""
     for ratio in [None, *TUPLETS]:
@@ -104,12 +107,12 @@ def nearest(duration: Fraction) -> Fraction:
     return max(round(duration / SHORTEST), 1) * SHORTEST
 
 
-def musicxml(score: dict) -> str:
+def musicxml(score: dict, review=None) -> str:
     """Partwise MusicXML 4.0 of a score model (score.json). What the writer can only write
     approximately (a duration no note values write, a bar without events, an articulation
     MusicXML has no element for, more overlapping slurs or lines than MusicXML numbers) is
     written as near as it can and added to the score's `flags` (kind `"export"`)."""
-    return _Writer(score).write()
+    return _Writer(score).write(review)
 
 
 def _sub(parent, tag, text=None, **attrib):
@@ -120,7 +123,9 @@ def _sub(parent, tag, text=None, **attrib):
 
 
 class _Writer:
-    def __init__(self, score: dict):
+    def __init__(self, score: dict, selection=None):
+        self.selection = selection  # (part, first, last) for an editor excerpt
+        self.order = []
         self.score = score
         self.problems: list = []  # flags of what was written approximately
         self.bars = score["bars"]
@@ -263,6 +268,24 @@ class _Writer:
                 start_el = ("wedge", {"type": wedge, "number": number})
                 stop_el = ("wedge", {"type": "stop", "number": number})
             staff = s.get("staff")
+            if self.selection:
+                selected, first, last = self.selection
+                if part != selected or end <= (first, 0) or start[0] > last:
+                    continue
+                start = max(start, (first, Fraction(0)))
+                if end[0] > last:
+                    events = self.measures.get((part, last), {}).get("events", [])
+                    end = (
+                        last,
+                        max(
+                            (
+                                Fraction(e["onset"]) + Fraction(e["duration"])
+                                for e in events
+                                if not e["grace"]
+                            ),
+                            default=Fraction(0),
+                        ),
+                    )
             items.setdefault((part, start[0]), []).append((start[1], "line", (*start_el, staff)))
             items.setdefault((part, end[0]), []).append((end[1], "line", (*stop_el, staff)))
         return items
@@ -271,17 +294,27 @@ class _Writer:
         self.problems.append({"kind": "export", "part": part, "bar": bar, "detail": detail})
 
     # ---- document -----------------------------------------------------------------------------
-    def write(self) -> str:
+    def write(self, review=None) -> str:
         root = ET.Element("score-partwise", version="4.0")
         ident = _sub(root, "identification")
         _sub(_sub(ident, "encoding"), "software", "scorista")
+        if review is not None:
+            _sub(
+                _sub(ident, "miscellaneous"),
+                "miscellaneous-field",
+                dumps(review),
+                name="scorista-review",
+            )
         plist = _sub(root, "part-list")
         self.ids = {}
         starts, stops = {}, {}
         for number, (a, b, symbol) in enumerate(getattr(self.score, "part_groups", ()), 1):
-            starts.setdefault(a, []).append((number, symbol))
-            stops.setdefault(b, []).append(number)
+            if self.selection is None:
+                starts.setdefault(a, []).append((number, symbol))
+                stops.setdefault(b, []).append(number)
         for k, p in enumerate(self.parts):
+            if self.selection and p["id"] != self.selection[0]:
+                continue
             pid = p["id"] if NCNAME.fullmatch(p["id"]) else f"P{k + 1}"
             while pid in self.ids.values():  # unique XML ids, also for ids such as "1", "P1"
                 pid = f"{pid}_{k + 1}"
@@ -295,13 +328,50 @@ class _Writer:
                 _sub(plist, "part-group", type="stop", number=number)
         endings = self._endings()
         for p in self.parts:
+            if p["id"] not in self.ids:
+                continue
             part = _sub(root, "part", id=self.ids[p["id"]])
             for bar in self.bars:
+                if self.selection and not self.selection[1] <= bar["index"] <= self.selection[2]:
+                    continue
                 self._measure(part, p["id"], bar, endings)
         ET.indent(root, space=" ")
-        if self.problems:
+        if self.problems and self.selection is None:
             self.score.setdefault("flags", []).extend(self.problems)
         return HEADER + ET.tostring(root, encoding="unicode") + "\n"
+
+    def opening_changes(self, part, first, at0):
+        """Expand the part-wide and numbered signs into the effective state on each staff."""
+        state = {}
+        for bar in self.bars:
+            b = bar["index"]
+            if b > first:
+                break
+            changes = at0 if b == first else self.measures.get((part, b), {}).get("changes", [])
+            for c in changes:
+                for staff in range(1, self.staves[part] + 1):
+                    if c.get("staff", staff) == staff:
+                        state[c["kind"], staff] = c["value"]
+        changes = []
+        for kind in ("key", "time", "clef"):
+            values = [state.get((kind, s)) for s in range(1, self.staves[part] + 1)]
+            if kind != "clef" and values.count(values[0]) == len(values):
+                values = values[:1]
+            for staff, value in enumerate(values, 1):
+                if value is not None:
+                    c = dict(kind=kind, onset="0", value=value)
+                    if len(values) > 1:
+                        c["staff"] = staff
+                    changes.append(c)
+        return changes
+
+    def octave(self, part, bar, e, n):
+        place = (bar, Fraction(e["onset"]))
+        return n["octave"] + sum(
+            octaves
+            for start, end, octaves, staff in self.shift.get(part, ())
+            if start <= place < end and staff in (None, e.get("staff", 1))
+        )
 
     def _endings(self) -> dict:
         out: dict = {}  # bar -> [(side, ending element attributes, text)]
@@ -386,7 +456,10 @@ class _Measure:
     def write(self) -> None:
         m = self.m
         at0 = [c for c in m["changes"] if Fraction(c["onset"]) == 0]
-        self._attributes(at0, first=self.bar == 0, multirest=m.get("multirest"))
+        first = self.bar == (self.w.selection[1] if self.w.selection else 0)
+        if first and self.bar:
+            at0 = self.w.opening_changes(self.part, self.bar, at0)
+        self._attributes(at0, first=first, multirest=m.get("multirest"))
         items = [
             (Fraction(c["onset"]), "change", c) for c in m["changes"] if Fraction(c["onset"]) != 0
         ]
@@ -455,9 +528,14 @@ class _Measure:
         for c in (c for c in changes if c["kind"] == "key"):
             number = {"number": c["staff"]} if "staff" in c else {}
             _sub(_sub(at, "key", **number), "fifths", c["value"]["fifths"])
-        for c in [c for c in changes if c["kind"] == "time"][:1]:
+        times = [c for c in changes if c["kind"] == "time"]
+        numbered = self.two and self.part in getattr(self.w.score, "_staff_time_edits", ())
+        for c in times if numbered else times[:1]:
             v = c["value"]
-            t = _sub(at, "time", **({"symbol": v["symbol"]} if "symbol" in v else {}))
+            attrs = {"symbol": v["symbol"]} if "symbol" in v else {}
+            if numbered and "staff" in c:
+                attrs["number"] = c["staff"]
+            t = _sub(at, "time", **attrs)
             _sub(t, "beats", v["beats"])
             _sub(t, "beat-type", v["beat_type"])
         if first and self.two:
@@ -521,11 +599,16 @@ class _Measure:
         dur = Fraction(e["duration"])
         # a rest alone in its voice that lasts the bar's time signature is a whole-bar rest
         alone = sum(1 for x in self.m["events"] if x["voice"] == e["voice"]) == 1
+        time_length = self.time_length
+        if self.part in getattr(self.w.score, "_staff_time_edits", ()):
+            meter, _ = self.w.score._meters[self.part, self.bar, e.get("staff", 1)]
+            if meter:
+                time_length = Fraction(meter["beats"], meter["beat_type"])
         whole_bar = (
             e["kind"] == "rest"
             and alone
             and Fraction(e["onset"]) == 0
-            and (dur == self.time_length or bool(self.m.get("multirest")))
+            and (dur == time_length or bool(self.m.get("multirest")))
         )
         if dur <= 0 and not e["grace"]:
             self.w.flag(f"an event of duration {dur} at {e['onset']} left out", self.part, self.bar)
@@ -549,6 +632,10 @@ class _Measure:
             form = None if whole_bar else notated(seg)
             for k, n in enumerate(e["notes"] or [None]):
                 el = _sub(self.el, "note", **({} if e["visible"] else {"print-object": "no"}))
+                if self.w.selection:
+                    source = n["id"] if n is not None else e["id"]
+                    el.set("id", source if first else f"{source}-piece-{si + 1}")
+                    self.w.order.append(source)
                 if e["grace"]:
                     _sub(el, "grace")
                 if k:
@@ -587,11 +674,7 @@ class _Measure:
                 self.pos += self._ticks(seg)
 
     def _pitch(self, el, e, n) -> None:
-        octave = n["octave"]
-        place = (self.bar, Fraction(e["onset"]))
-        for start, end, octaves, staff in self.w.shift.get(self.part, []):
-            if start <= place < end and staff in (None, e.get("staff", 1)):
-                octave += octaves
+        octave = self.w.octave(self.part, self.bar, e, n)
         p = _sub(el, "pitch")
         _sub(p, "step", n["step"])
         if n["alter"]:

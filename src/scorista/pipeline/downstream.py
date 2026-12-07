@@ -35,11 +35,13 @@ def flags(layout: dict, symbols: dict, events: dict) -> list:
     return _function("scorista.checks", "flags")(layout, symbols, events)
 
 
-def build_score(pages: list[tuple]) -> dict:
+def build_score(pages: list[tuple], overrides=None) -> dict:
     """score.json from the ordered (layout, events, text or None, symbols) of a document's
     pages."""
-    return _function("scorista.stitch", "build_score")(pages)
+    build = _function("scorista.stitch", "build_score")
+    return build(pages) if overrides is None else build(pages, overrides=overrides)
 
 
-def musicxml(score: dict) -> str:
-    return _function("scorista.export", "musicxml")(score)
+def musicxml(score: dict, review=None) -> str:
+    write = _function("scorista.export", "musicxml")
+    return write(score) if review is None else write(score, review=review)
