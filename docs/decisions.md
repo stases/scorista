@@ -109,3 +109,5 @@ Open, 2026-12-07: the branch `night/orch-parts` (parts across pages of an orches
 ## 2026-12-07, morning
 
 The owner decided: the project stays private for now. The text-recognition model for printed instrument names (Latin PP-OCRv5 as the third-party ONNX conversion, Apache 2.0) is bundled as it is; the branch with the parts across pages is merged. If the app is published later, the licence notes of that day apply: PyMuPDF and the Ultralytics-trained models are AGPL, so a permissive release needs replacements.
+
+The owner decided (2026-12-07): the first user of the correcting editor is a player who wants the right notes. Notes, rhythm and playback come first; edition-quality signs (every articulation, slur and text) and training-data export are later steps. Design: `docs/app/editor-v2/README.md` on branch `night/editor-v2`.
