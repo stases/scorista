@@ -229,8 +229,12 @@ export interface EditorClient {
 
 /** A refusal of the engine: `status` 409 with `revision` when the base revision is no longer current. */
 export class EditorError extends Error {
-  constructor(message: string, readonly status: number, readonly revision?: number) {
+  readonly status: number;
+  readonly revision?: number;
+  constructor(message: string, status: number, revision?: number) {
     super(message);
+    this.status = status;
+    this.revision = revision;
   }
 }
 
