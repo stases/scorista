@@ -4,7 +4,8 @@
 
 import { readFileSync } from 'node:fs';
 import type { Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import { once } from 'node:events';
+import { connect, type AddressInfo } from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type Page } from 'playwright';
@@ -48,8 +49,15 @@ async function startStandin(options: Partial<StandinOptions> = {}, port = 0) {
 }
 
 async function stopStandin() {
-  if (standin) await new Promise((resolve) => standin!.close(resolve));
+  const server = standin;
   standin = null;
+  if (!server) return;
+  await new Promise<void>((resolve, reject) => {
+    server.close(err => err ? reject(err) : resolve());
+    // Chromium can open a TCP connection before sending its first HTTP request.
+    // close() alone waits for that socket, even when it closes idle keep-alives.
+    server.closeAllConnections();
+  });
 }
 
 /** A fresh stand-in with these options, and the editor opened on it. */
@@ -76,9 +84,12 @@ const expectFailedRequests = (pattern: RegExp) => {
 beforeEach(() => open());
 
 afterEach(async () => {
-  expect(errors).toEqual([]);
-  await page.close();
-  await stopStandin();
+  try {
+    expect(errors).toEqual([]);
+  } finally {
+    await page.close();
+    await stopStandin();
+  }
 });
 
 /** Waits until every change has reached the service and the window shows its state. */
@@ -275,7 +286,14 @@ describe('the editor against the stand-in service', () => {
 
   it('says when there is no service, and Connect tries again, also at the same address', async () => {
     const port = (standin!.address() as AddressInfo).port;
-    await stopStandin();
+    // Exercise that shutdown path on every run, independent of Chromium's socket pool.
+    const spare = connect(port, '127.0.0.1');
+    try {
+      await once(spare, 'connect');
+      await stopStandin();
+    } finally {
+      spare.destroy();
+    }
     await page.goto(appUrl(`http://127.0.0.1:${port}`));
     await page.waitForSelector('.empty .message:has-text("No service")');
     await startStandin({}, port);
@@ -288,11 +306,24 @@ describe('the editor against the stand-in service', () => {
     let refused = 0;
     await open({ fault: (call) => (call === 'PUT /pages/0001/symbols' && refused++ === 0 ? 409 : null) });
     const head = headOf('n1');
-    await clickPage(...centre(head));
-    await page.keyboard.press('ArrowRight');
-    await page.keyboard.press('ArrowRight');
+    // The test promises a queued second write. Hold the first until both key events
+    // have run, or a fast 409 and reload can finish before the second key reaches the page.
+    let release!: () => void;
+    const queued = new Promise<void>(resolve => { release = resolve; });
+    await page.route('**/pages/0001/symbols', async route => {
+      if (route.request().method() === 'PUT') await queued;
+      await route.continue();
+    });
+    try {
+      await clickPage(...centre(head));
+      await page.keyboard.press('ArrowRight');
+      await page.keyboard.press('ArrowRight');
+    } finally {
+      release();
+    }
     await page.waitForFunction(() => document.querySelector('.status')?.textContent?.includes('not saved'));
-    await page.waitForFunction(() => !document.querySelector('.status')?.textContent?.includes('Saving'));
+    // The error hides "Saving" immediately. Reload disappears when reconciliation finishes.
+    await page.getByRole('button', { name: 'Reload', exact: true }).waitFor({ state: 'hidden' });
     expect(await status()).not.toContain('Saved');
     expect(await calls()).toEqual([]);
     expect((await serviceMark(head.id))!.box).toEqual(head.box);
@@ -311,7 +342,8 @@ describe('the editor against the stand-in service', () => {
     await clickPage(...centre(headOf('n1')));
     await page.keyboard.press('Delete');
     await page.waitForFunction(() => document.querySelector('.status')?.textContent?.includes('not saved'));
-    await page.waitForFunction(() => !document.querySelector('.status')?.textContent?.includes('Saving'));
+    // The error hides "Saving" immediately. Reload disappears when reconciliation finishes.
+    await page.getByRole('button', { name: 'Reload', exact: true }).waitFor({ state: 'hidden' });
     expect(await status()).not.toContain('Saved');
     expect(await status()).toContain('135 marks');
     expect(((await json('/pages/0001/symbols')) as Symbols).marks).toHaveLength(135);
