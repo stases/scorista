@@ -15,7 +15,7 @@ PBS_RELEASE=20261201 # python-build-standalone release
 PYTHON_VERSION=3.12.16
 MACOS_MIN=15.0 # opencv-python-headless 5.1.0.95 has macOS wheels for 15 and later
 # sub-packages of scorista the engine runs, whole; and single modules of two others
-PACKAGES=(assemble checks export formats infer pipeline service stitch)
+PACKAGES=(assemble checks edits export formats infer pipeline service stitch structure)
 MODULES=(reader/__init__.py reader/predict.py reader/deepscores_strips.py reader/classes_v2.json
   layout/__init__.py layout/predict.py)
 EXCLUDE=(assemble/measure.py) # measuring scripts that need the generator
