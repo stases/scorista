@@ -2,6 +2,8 @@
 // Types only, plus the route check the main process applies. The engine's side is src/scorista/service; the window's
 // side is renderer/review (the notes pass) and renderer/editor (the structure step and the frame around both).
 
+import type { Barline, Box, Polyline } from './stage';
+
 /** A note of one page: `h:<head mark id>` for a note read from a notehead, `u:<id>` for a note the user added. */
 export type NoteKey = string;
 /** An event (note, chord or rest) of one page: `h:<a head mark id of it>`, `r:<rest mark id>`, or `u:<id>` (user). */
@@ -65,7 +67,7 @@ export interface DocumentModel {
   cursor: Cursor | null;
 }
 
-export interface Cursor { part: string; bar: number; order: 'part' | 'system' }
+export interface Cursor { part: string; bar: number; order: 'part' | 'system'; staff?: 1 | 2 }
 
 export interface NoteView {
   key: NoteKey;
@@ -109,7 +111,19 @@ export interface BarView {
   part: string;
   bar: number;
   number: string;
-  cells: (CellRef & { staff: 1 | 2; staff_id: string; box: [number, number, number, number] })[];
+  cells: (CellRef & {
+    staff: 1 | 2;
+    staff_id: string;
+    box: [number, number, number, number];
+    /** The five fitted staff lines of this staff, page coordinates, top line first. */
+    lines: Polyline[];
+    /** The marks of this cell on the scan, for Show marks; `by` user for a mark the user drew or changed. */
+    marks: { id: string; cls: string; box: Box; by: Author }[];
+    /** The barlines at the cell's two edges (null at an unprinted edge). */
+    edges: { left: Barline | null; right: Barline | null };
+  })[];
+  /** Per kind, the bar index of the next printed change of that kind on this part's staff after this bar, or null. */
+  next_change: { clef: number | null; key: number | null; time: number | null };
   /** MusicXML of this part for the bar (and the bar before it when asked), with clef, key and time in force. */
   musicxml: string;
   /** The excerpt starts with the bar before (`context=1`). */
@@ -126,6 +140,8 @@ export interface BarView {
   voices: VoiceView[];
   reasons: Reason[];
   review: ReviewState;
+  /** This bar differs from the app's original reading (the window then offers Current / Original). */
+  changed: boolean;
   /** Corrections that no longer find their note (a mark they were keyed on was deleted). */
   unresolved: { transaction: string; op: number; text: string }[];
 }
@@ -145,7 +161,11 @@ export type Op =
   | { op: 'event.articulation'; page: string; target: EventKey; value: { name: string; on: boolean } }
   | { op: 'event.rest'; page: string; target: EventKey }
   | { op: 'event.insert'; page: string; value: { id: string; cell: string; voice: number; before: EventKey | null; kind: 'note' | 'rest';
-      type: NoteType; dots: number; notes: { id: string; position: number; accidental: Accidental | null }[] } }
+      type: NoteType; dots: number; notes: { id: string; position: number; accidental: Accidental | null }[];
+      /** A rest that fills the whole bar (whole-bar rest), whatever the time signature: `type` is then ignored. */
+      whole_bar?: boolean } }
+  /** Releases every correction of the user in this cell (notes and events); later corrections apply as usual. */
+  | { op: 'cell.restore'; page: string; target: string }
   | { op: 'event.delete'; page: string; target: EventKey }
   | { op: 'mark.add'; page: string; value: { id: string; staff: string; cls: string; box: [number, number, number, number] } }
   | { op: 'mark.class'; page: string; target: string; value: string }
@@ -185,7 +205,14 @@ export interface StructureStaff {
   /** How the app decided this row: from the fullest system, a label, clefs and order, or the user's answer. */
   decided: 'full' | 'label' | 'clefs' | 'user';
 }
-export interface StructureSystem { page: string; system: string; box: [number, number, number, number]; staves: StructureStaff[] }
+export interface StructureSystem {
+  page: string;
+  system: string;
+  box: [number, number, number, number];
+  staves: StructureStaff[];
+  /** Where the app joined systems of the page's layout into this one, or read one layout system as two; null when neither. */
+  joined: { kind: 'joined' | 'split'; layout_systems: string[]; text: string } | null;
+}
 export type QuestionKind = 'two_fits' | 'unread_label' | 'fewer_staves';
 export interface Question {
   id: string;
@@ -208,6 +235,8 @@ export interface ExportSummary {
   doubtful: number;
   edited: number;
   questions: number;
+  /** Places where the app joined or split systems, in words ("Page 3: two systems read as one"). */
+  systems_joined: string[];
   /** Per part: printed bar ranges, such as "1–17". */
   parts: { id: string; name: string | null; checked: string[]; unchecked: string[]; doubtful: string[] }[];
 }
@@ -215,7 +244,8 @@ export interface ExportSummary {
 /** What the notes pass and the structure step ask of the engine, for one document. */
 export interface EditorClient {
   document(): Promise<DocumentModel>;
-  bar(part: string, bar: number, context: 0 | 1): Promise<BarView>;
+  /** `original` 1: the bar as the app read it, before any correction of the user (read-only). */
+  bar(part: string, bar: number, context: 0 | 1, original?: 0 | 1): Promise<BarView>;
   play(part: string | 'all', first: number, last: number): Promise<PlayView>;
   command(request: CommandRequest): Promise<CommandResult>;
   undo(baseRevision: number): Promise<StepResult>;
@@ -241,7 +271,7 @@ export class EditorError extends Error {
 /** Routes of the editor that the main process passes to the engine; every other route is refused. */
 export const EDITOR_ROUTES: readonly { method: 'GET' | 'POST' | 'PUT'; path: RegExp }[] = [
   { method: 'GET', path: /^\/editor\/(document|structure|export-summary)$/ },
-  { method: 'GET', path: /^\/editor\/bar\?part=[\w-]+&bar=\d+&context=[01]$/ },
+  { method: 'GET', path: /^\/editor\/bar\?part=[\w-]+&bar=\d+&context=[01](&original=[01])?$/ },
   { method: 'GET', path: /^\/editor\/play\?part=[\w-]+&first=\d+&last=\d+$/ },
   { method: 'POST', path: /^\/editor\/(commands|undo|redo|structure\/match)$/ },
   { method: 'PUT', path: /^\/editor\/(settings|cursor)$/ },
