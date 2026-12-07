@@ -87,7 +87,7 @@ describe.skipIf(!process.env.DISPLAY && process.platform === 'linux')('the struc
     expect(await commands()).toEqual([]);
     expect(await page.locator('.match-grid [aria-pressed=true]').count()).toBe(2);
     await page.locator('.match-grid button').first().click();
-    expect(await primary().innerText()).toContain('Yes, all 1');
+    expect(await primary().innerText()).toMatch(/^Yes\s+↵$/);
     await page.keyboard.press('Enter');
     await heading('Which instruments are these 2 staves?').waitFor();
     expect((await commands())[0].ops).toEqual([{ op:'structure.assign',value:{ staves:[
@@ -98,6 +98,29 @@ describe.skipIf(!process.env.DISPLAY && process.platform === 'linux')('the struc
     await primary().click(); await page.getByText('All instruments are set.',{ exact:false }).waitFor();
     expect(await page.locator('.instrument-pages .doubt-dot').count()).toBe(0);
     await page.keyboard.press('Enter'); await page.getByRole('region',{ name:'Reviewing notes' }).waitFor();
+    await button('Instruments…').click();
+    await heading('Is page 1 right?').waitFor();
+    expect(await page.locator('.question-count').innerText()).toBe('No questions');
+    await page.getByLabel('Score page', { exact:true }).selectOption('1');
+    await page.locator('.done-message').waitFor();
+    expect(await page.locator('.waiting-question, .answer-line').count()).toBe(0);
+    await page.getByLabel('Score page', { exact:true }).selectOption('0');
+    await primary().click();
+    await page.getByText('Page 1 · Looks right', { exact:false }).waitFor();
+    expect(await page.locator('.waiting-question').count()).toBe(0);
+  });
+
+  it('keeps only the source answer when all matching pictures are off', async () => {
+    await review(); await primary().click(); await page.keyboard.press('2');
+    const pictures = page.locator('.match-grid button');
+    await pictures.first().click();
+    await pictures.last().click();
+    expect(await primary().innerText()).toMatch(/^None of them\s+↵$/);
+    await primary().click();
+    await heading('Which instruments are these 2 staves?').waitFor();
+    expect((await commands())[0].ops).toEqual([{ op:'structure.assign',value:{ staves:[
+      { page:'0001',staff:'st1',part_of:{ page:'0001',staff:'st2' } },
+    ] } }]);
   });
 
   it('names a five-staff group with one command and one undo', async () => {
@@ -174,7 +197,7 @@ describe.skipIf(!process.env.DISPLAY && process.platform === 'linux')('the struc
     await button('Review notes').click(); await page.getByRole('region',{ name:'Reviewing notes' }).waitFor();
     await button('Back to preview').click(); await button('Check').click();
     await button('Instrument options').click(); await button('Decide automatically from now on').click();
-    await page.getByText('0 questions',{ exact:true }).waitFor();
+    await page.getByText('No questions',{ exact:true }).waitFor();
     await button('Back to preview').click(); await button('Review notes').waitFor();
     expect(await page.locator('.instrument-banner').count()).toBe(0);
     await page.keyboard.press('Control+,');

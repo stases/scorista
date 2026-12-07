@@ -24,13 +24,14 @@ export function MatchCard({ proposal, pages, pageImage, confirm, skip }: {
 }) {
   const [omitted, setOmitted] = useState(new Set<number>());
   const matches = proposal.matches;
+  const selected = matches.length - omitted.size;
   const frame: [number, number] = [
     Math.max(1, ...matches.map(({ box }) => box[2]-box[0])),
     Math.max(1, ...matches.map(({ box }) => box[3]-box[1])),
   ];
   return <section className="instrument-card">
     <h3>The same label in {matches.length} more {matches.length === 1 ? 'place' : 'places'}</h3>
-    <p>All become {proposal.name}.</p>
+    <p>{selected === 0 ? 'No other label changes.' : selected === 1 ? `It becomes ${proposal.name}.` : `All become ${proposal.name}.`}</p>
     <div className="match-grid">{matches.map((m, i) => {
       const index = pages.findIndex((p) => p.id === m.page);
       const label = `Page ${index+1}, label ${i+1}`;
@@ -40,7 +41,7 @@ export function MatchCard({ proposal, pages, pageImage, confirm, skip }: {
     })}</div>
     <p>Click a picture that is different.</p>
     <button className="solid" data-key="Enter" onClick={() => confirm(matches.flatMap((m,i) =>
-      omitted.has(i) ? [] : [{ page:m.page, staff:m.staff, part_of:proposal.anchor }]))}>Yes, all {matches.length-omitted.size} <kbd>↵</kbd></button>
+      omitted.has(i) ? [] : [{ page:m.page, staff:m.staff, part_of:proposal.anchor }]))}>{selected === 0 ? 'None of them' : selected === 1 ? 'Yes' : `Yes, all ${selected}`} <kbd>↵</kbd></button>
     <button className="quiet end" onClick={skip}>Not sure</button>
   </section>;
 }

@@ -17,6 +17,10 @@ function instrumentWord(name: string) {
 }
 export function familyOf(name: string) {
   const words = instrumentWord(name);
+  if (/\b(fl|picc|ob|cl|clar|bsn|fg|cbsn)\b/.test(words)) return 'Woodwinds';
+  if (/\b(hn|tpt|tbn|trb)\b/.test(words)) return 'Brass';
+  if (/\btimp\b/.test(words)) return 'Percussion';
+  if (/\b(vln|vn|vl|vla|va|vc|vlc|cb|db)\b/.test(words)) return 'Strings';
   return familyNames.find((family) => families[family].some((instrument) =>
     words.includes(instrumentWord(instrument).replace(/ ii?$/, ''))));
 }
