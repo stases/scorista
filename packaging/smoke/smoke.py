@@ -4,17 +4,17 @@
 
 Runs where the bundle was built: on macOS in the CI job, and on Linux to write the expected
 values and the reference reading (--write-expected), committed next to this file. Standard
-library only, so any python3 can run it. For each input (page.png, pages.pdf,
-title-and-music.pdf, orchestra.png) one engine with a fresh project root and a fresh HOME
-reads it with the CPU provider. Checked: one note edit and its undo through the editor's calls (the MusicXML
-changes, then comes back byte for byte); the MusicXML's parts, bars and notes, the pages
-without music and the kinds of the stitcher's flags against expected.json; the marks and
-MusicXML against the Linux reference (parity: marks matched by class and box, not by order;
-the MusicXML note for note); the token; no connection other than to 127.0.0.1 while it runs
-(sampled with lsof where it exists); nothing written under HOME; and that the engine stops
-when its parent ends. With --coreml page.png is read once more with the CoreML provider and
-compared with the CPU reading (reported, never a failure). Everything measured goes to
---out/summary.json; the exit status is non-zero when a check fails.
+library only, so any python3 can run it. For each input (page.png, pages.pdf, title-and-
+music.pdf, orchestra.png) one engine with a fresh project root and a fresh HOME reads it with
+the CPU provider. Checked: one note edit and its undo through the editor's calls (the MusicXML
+changes, then comes back byte for byte); the MusicXML's parts, bars and notes, the pages without
+music and the kinds of the stitcher's flags against expected.json; the marks and MusicXML
+against the Linux reference (parity: marks matched by class and box, not by order; the MusicXML
+note for note); the token; no connection other than to 127.0.0.1 while it runs (sampled with
+lsof where it exists); nothing written under HOME; and that the engine stops when its parent
+ends. With --coreml page.png is read once more with the CoreML provider and compared with the
+CPU reading (reported, never a failure). Everything measured goes to --out/summary.json; the
+exit status is non-zero when a check fails.
 """
 
 from __future__ import annotations
