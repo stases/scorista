@@ -38,19 +38,19 @@
 .instrument-pages [aria-current=page] .thumb-paper { outline: 2px solid var(--ink); outline-offset: -2px; }
 .doubt-dot, .answer-line i { display: inline-block; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--doubt); }
 .instrument-pages i { margin-left: 5px; vertical-align: middle; }
-.row-desk { --column: 206px; container-type: size; overflow: auto; background: var(--desk); }
+.row-desk { --column: 221px; container-type: size; overflow: auto; background: var(--desk); }
 .row-spread { min-height: 100%; padding: 24px 12px 24px calc(var(--column) + 12px); display: grid; place-items: center; touch-action: none; }
 .row-page { position: relative; height: min(calc(100cqh - 48px),calc((100cqw - var(--column) - 24px) / var(--ratio)));
   aspect-ratio: var(--ratio); background: var(--paper); box-shadow: 0 2px 6px #0002, 0 0 0 1px var(--line); }
 .row-page > img { display: block; width: 100%; height: 100%; mix-blend-mode: multiply; }
-.system-bracket { position: absolute; right: calc(100% + 118px); width: 2px; background: var(--ink); }
+.system-bracket { position: absolute; right: calc(100% + 133px); width: 2px; background: var(--ink); }
 .system-bracket::before, .system-bracket::after { position: absolute; content: ''; width: 6px; height: 2px; background: var(--ink); }
 .system-bracket::after { bottom: 0; }
 .system-bracket span { position: absolute; bottom: calc(100% + 4px); left: 50%; transform: translateX(-50%); font-size: 11px; }
 .system-sign { position: absolute; right: -17px; bottom: 100%; background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: 3px; }
-.staff-group { position: absolute; right: calc(100% + 130px); border-right: 1px solid var(--muted); display: flex; align-items: center; }
+.staff-group { position: absolute; right: calc(100% + 145px); border-right: 1px solid var(--muted); display: flex; align-items: center; }
 .staff-group span { padding-right: 7px; color: var(--muted); font-size: 11px; }
-.sv .staff-chip { position: absolute; right: calc(100% + 8px); transform: translateY(-50%); max-width: 103px; height: 22px;
+.sv .staff-chip { position: absolute; right: calc(100% + 8px); transform: translateY(-50%); max-width: 118px; height: 22px;
   overflow: hidden; white-space: nowrap; text-overflow: ellipsis; border-radius: 5px; background: var(--bg);
   border: 1px solid var(--line); padding: 0 7px; font-size: 12px; }
 .sv .staff-chip.unsure { border: 1.5px solid var(--doubt); color: var(--doubt); }
