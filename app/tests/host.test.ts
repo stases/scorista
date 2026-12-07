@@ -66,3 +66,41 @@ it('stops a waiting document at once and one being sent as soon as its job exist
   await host.remove(first.id);
   expect(await new Library(dir).list()).toEqual([]);
 });
+
+it('refuses editor calls outside the allowlist before opening a project', async () => {
+  const engine = new FakeEngine();
+  const host = new Host(new Library(mkdtempSync(path.join(tmpdir(), 'scorista-editor-'))), engine as unknown as Engine,
+    { documents() {}, reading() {} });
+  for (const [method, route] of [['GET', '/project'], ['POST', '/project/open'], ['GET', '/editor/commands'],
+    ['PUT', '/editor/undo'], ['GET', '/editor/document?x=1'], ['DELETE', '/editor/document']]) {
+    await expect(host.editor('d123456', method, route)).rejects.toThrow('Not a route of the editor');
+  }
+  expect(engine.calls).toEqual([]);
+});
+
+it('finishes an editor write before a preview can open another document', async () => {
+  const library = new Library(mkdtempSync(path.join(tmpdir(), 'scorista-queue-')));
+  const a = await library.create('Winds', []), b = await library.create('Strings', []);
+  const engine = new FakeEngine();
+  const seen: ServiceRequest[] = [];
+  let started!: () => void, finish!: () => void;
+  const writing = new Promise<void>((resolve) => { started = resolve; });
+  const held = new Promise<void>((resolve) => { finish = resolve; });
+  engine.request = async (r) => {
+    seen.push(r);
+    if (r.path === '/editor/commands') { started(); await held; }
+    return json(200, {});
+  };
+  const host = new Host(library, engine as unknown as Engine, { documents() {}, reading() {} });
+  const body = { request: 'write-1', base_revision: 3, ops: [] };
+  const edit = host.editor(a.id, 'POST', '/editor/commands', body);
+  await writing;
+  const preview = host.get(b.id, '/musicxml');
+  await new Promise((resolve) => setImmediate(resolve));
+  expect(seen).toHaveLength(2);
+  finish();
+  await Promise.all([edit, preview]);
+  expect(seen.map((r) => r.path)).toEqual(['/project/open', '/editor/commands', '/project/open', '/musicxml']);
+  expect(seen[1]).toEqual({ method: 'POST', path: '/editor/commands', type: 'application/json', body: JSON.stringify(body) });
+  expect([seen[0], seen[2]].map((r) => JSON.parse(r.body as string).folder)).toEqual([a.id, b.id]);
+});

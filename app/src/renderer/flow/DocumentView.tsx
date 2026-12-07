@@ -12,6 +12,8 @@ import { icon, PageStepper, ThemeButton } from '../Toolbar';
 import { cellBox, indexLayout } from '../../shared/geometry';
 import { ScanView } from './ScanView';
 import { Score, useEngraving, type CheckPlace } from './Score';
+import { Editor } from '../editor/Editor';
+import { exportScore } from '../editor/Export';
 import { ExportSheet } from './Sheets';
 
 interface PageData {
@@ -56,16 +58,31 @@ const emptyLayout = (page: string): Layout => ({
 
 const ZOOMS = [0.6, 0.8, 1, 1.25, 1.6, 2, 2.5, 3];
 
+interface PreviewPosition { page: number; view: 'notes' | 'boxes'; zoom: number }
+
 export function DocumentView(p: Props) {
+  const position = useRef<PreviewPosition>({ page: 0, view: 'notes', zoom: 1 });
+  const [review, setReview] = useState<Project['pages'] | null>(null);
+  if (review && !active(p.reading)) {
+    return <Editor api={p.api} flow={p.flow} document={p.doc.id} title={p.doc.name} pages={review}
+      dark={p.dark} onTheme={p.onTheme} onBack={() => setReview(null)} />;
+  }
+  return <Preview {...p} initial={position.current} onReview={(pages, at) => {
+    position.current = at;
+    setReview(pages);
+  }} />;
+}
+
+function Preview(p: Props & { initial: PreviewPosition; onReview(pages: Project['pages'], at: PreviewPosition): void }) {
   const { flow, doc } = p;
   const [project, setProject] = useState<Project | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [pages, setPages] = useState<Map<string, PageData>>(new Map());
   const [images, setImages] = useState<Map<string, string>>(new Map());
   const [symbols, setSymbols] = useState<{ page: string; symbols: Symbols } | null>(null);
-  const [selected, setSelected] = useState(0);
-  const [view, setView] = useState<'notes' | 'boxes'>('notes');
-  const [zoom, setZoom] = useState(1);
+  const [selected, setSelected] = useState(p.initial.page);
+  const [view, setView] = useState(p.initial.view);
+  const [zoom, setZoom] = useState(p.initial.zoom);
   const [xml, setXml] = useState<{ text: string | null; error: string | null }>({ text: null, error: null });
   const [scoreFlags, setScoreFlags] = useState<ScoreFlag[] | null>(null);
   const [hover, setHover] = useState<[number, number] | null>(null);
@@ -205,13 +222,7 @@ export function DocumentView(p: Props) {
   const doExport = useCallback(async (format: ExportFormat) => {
     setExporting({ busy: true, error: null });
     try {
-      let payload: string | string[] | undefined;
-      if (format === 'midi' || format === 'pdf') {
-        if (!engraving || 'error' in engraving) throw new Error('The notes could not be prepared.');
-        payload = format === 'midi' ? engraving.tk.renderToMIDI()
-          : Array.from({ length: engraving.pages }, (_, i) => engraving.tk.renderToSVG(i + 1));
-      }
-      const r = await flow.export(doc.id, format, payload);
+      const r = await exportScore(flow, doc.id, format, engraving);
       if (r.error) setExporting({ busy: false, error: r.error });
       else if (r.ok) setExporting(null);
       else setExporting({ busy: false, error: null });
@@ -326,6 +337,8 @@ export function DocumentView(p: Props) {
           <button className="seg" aria-pressed={view === 'notes'} onClick={() => setView('notes')}>Notes</button>
           <button className="seg" aria-pressed={view === 'boxes'} onClick={() => setView('boxes')}>Boxes</button>
         </div>
+        {flow.editor && !reading && summaries.some(hasReading) &&
+          <button className="tb text" onClick={() => p.onReview(summaries, { page: selected, view, zoom })}>Review notes</button>}
         <button className="tb text" disabled={!count || !!reading} onClick={() => setExporting({ busy: false, error: null })}>Export…</button>
         <ThemeButton dark={p.dark} onTheme={p.onTheme} />
       </div>
