@@ -78,6 +78,27 @@ def main(out):
             ]
         )
     (refs / "rows.json").write_text(json.dumps(rows))
+    # The validation set keeps printed pages 1, 3 and 5, in this order in the app.
+    haydn = render / "haydn104_1/clean"
+    inputs = []
+    staff_parts = []
+    bar_indices = set()
+    for printed in ("0001", "0003", "0005"):
+        page = haydn / "pages" / printed
+        inputs.append((f"{printed}.png", (page / "page.png").read_bytes()))
+        layout = json.loads((page / "layout.json").read_bytes())
+        staff_parts.append([[s["part"] for s in sys["staves"]] for sys in layout["systems"]])
+        for cell in layout["cells"]:
+            bar = cell["bar"]
+            bar_indices.update(range(bar["index"], bar["index"] + bar["count"]))
+    project(out, "haydn104", models, inputs)
+    (refs / "haydn104-rows.json").write_text(json.dumps(staff_parts))
+    xml = ET.fromstring(musicxml(json.loads((haydn / "score.json").read_bytes())))
+    for part in xml.findall("part"):
+        for i, measure in enumerate(part.findall("measure")):
+            if i not in bar_indices:
+                part.remove(measure)
+    ET.ElementTree(xml).write(refs / "haydn104.musicxml", encoding="utf-8")
     for name in ("page.png", "pages.pdf", "title-and-music.pdf", "orchestra.png"):
         project(out, name, models, [(name, (ROOT / "packaging/smoke" / name).read_bytes())])
 

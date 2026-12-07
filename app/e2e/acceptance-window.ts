@@ -20,6 +20,8 @@ export class Walk {
   private app?: ElectronApplication;
   win!: Page;
   count = 0;
+  private clicks = 0;
+  private characters = 0;
   readonly counts: Record<string, number[]> = {};
   start = 0;
 
@@ -54,10 +56,14 @@ export class Walk {
   }
 
   btn(name: string | RegExp) { return this.win.getByRole('button', { name, exact: typeof name === 'string' }); }
-  async click(loc: Locator) { await loc.click(); this.count++; }
+  async click(loc: Locator) { await loc.click(); this.count++; this.clicks++; }
   async button(name: string | RegExp) { await this.click(this.btn(name)); }
   async key(key: string) { await this.win.keyboard.press(key); this.count++; }
-  async type(text: string) { await this.win.keyboard.type(text); this.count += [...text].length; }
+  async type(text: string) {
+    await this.win.keyboard.type(text);
+    this.characters += [...text].length;
+    this.count += [...text].length;
+  }
   async listen(key: 'p' | 'l' | 'Shift+p') {
     await this.key(key);
     const stop = this.btn(/Stop.*P$/);
@@ -67,8 +73,12 @@ export class Walk {
   }
   async measure(label: string, action: () => Promise<void>) {
     const before = this.count;
+    const clicks = this.clicks, characters = this.characters;
     await action();
     (this.counts[label] ??= []).push(this.count - before);
+    if (this.characters !== characters) console.log(JSON.stringify({
+      action: label, inputs: this.count - before, clicks: this.clicks - clicks, characters: this.characters - characters,
+    }));
   }
   async saved() { await this.win.getByText('Saved', { exact: true }).first().waitFor(); }
   log(): Log {
@@ -160,13 +170,16 @@ export class Walk {
     await this.win.getByRole('dialog').waitFor({ state: 'hidden' });
     return readFileSync(file);
   }
-  async compare(name: string, expected: number) {
-    await this.export();
-    const seconds = Number(((performance.now() - this.start) / 1000).toFixed(2));
-    const result = JSON.parse(execFileSync(path.join(repo, '.venv/bin/python'), [
+  scoreExport(name: string) {
+    return JSON.parse(execFileSync(path.join(repo, '.venv/bin/python'), [
       path.join(repo, 'scripts/editor_v2/acceptance/compare.py'), name,
       path.join(this.dir, 'export.musicxml'),
     ], { encoding: 'utf8' }));
+  }
+  async compare(name: string, expected: number) {
+    await this.export();
+    const seconds = Number(((performance.now() - this.start) / 1000).toFixed(2));
+    const result = this.scoreExport(name);
     console.log(JSON.stringify({ walk: name, seconds, inputs: this.count, frequentTarget: [3, 4], corrections: this.counts, ...result }));
     expect(result.bars).toMatchObject({ expected, got: expected, exact_notes: expected, moved: 0 });
     return result;
