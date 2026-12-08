@@ -1,6 +1,6 @@
 # Reader run 3: result and what the investigation found
 
-Date: 2026-12-08. State: interim. All six investigators have reported; a recompute with the newer pipeline and two verifiers still run. This page is updated when they finish. The app keeps the current reader (`reader-v2-a`); nothing was swapped.
+Date: 2026-12-08. State: all six investigators and both verifiers have reported; a recompute with the newer pipeline and two verifiers still run. This page is updated when they finish. The app keeps the current reader (`reader-v2-a`); nothing was swapped.
 
 ## Result
 
@@ -95,6 +95,23 @@ About 0.7 to 0.9 of the 2.90 points come from the rules. The rest is real and si
 No configuration was trained twice, so seed noise is unknown; epoch 29 against 30 alone moves the real score by 0.14 points. No real page with truth has escaped the fitting: a clean answer needs new real pages or the sealed test.
 
 The verifier's ranking of causes for the remaining loss (its probability that each carries at least one point): less quartet training at low learning rate 0.55; forgetting through the renewed warm-up 0.45; the rule advantage 0.40; seed noise 0.25; the damage refit 0.15; vocabulary and staccato changes 0.10. Its design to separate them, not started: five trainings of ten epochs from the current reader's best checkpoint over mix, damage and learning rate, one of them a repeat with another seed, about 28 GPU hours in total.
+
+## Added 2026-12-08, night: the verifier of the numbers (`verify-numbers.md`), and the joined reading
+
+The nine key numbers were re-derived with independent code. All hold; three needed new wording (the stem recall, as above; the label boxes are equal on clean strips only: on inked strips, 70% of training, the refit boxes are 1.4 to 2.1 px smaller than the old recipe's on the same strips; of the staccato targets without ink only about a fifth come from the NaN path, the rest are grey dots that pass the ink rule). The box substitution is not an artefact: 94 to 99.7% of the new reader's marks were matched, unmatched ones stayed its own, and the reverse swap loses 1.10 points. The evaluation path moves the current reader from 0.899 (ONNX, CPU) to 0.891 (torch, GPU, half precision) and the new one hardly at all, so the gap is 2.2 to 2.9 points depending on numerics; the ranking is the same.
+
+The verifier's own test: earlier checkpoints of the current reader through the identical chain on the 70 real pages.
+
+| Reader | Notes F1, whole pipeline (%) | Correct noteheads of 21,430 |
+|---|---:|---:|
+| Current reader, epoch 10 | 86.14 | 21,266 |
+| Current reader, epoch 20 | 88.14 | 21,266 |
+| Current reader, epochs 30, 33, 40 | 89.15, 89.10, 89.03 | about 21,253 |
+| `reader-v3-b`, epoch 29 | 86.91 | 21,257 |
+
+The notehead count is flat over the current reader's training while its pipeline score rises by three points; swapping the boxes of epoch 33 into epoch 10 recovers 2.2 of them. So what improves late in training is the placement of thin marks (stems, beams) and the absence of weak extra marks, not the noteheads. The notehead check cannot see this and is the wrong tool to choose between readers or epochs.
+
+Joined reading of all reports (not a measurement): the new reader sits where the current reader was between its epochs 10 and 20. That matches its exposure: 2.0 million quartet strips are what the current reader had seen at about epoch 10, and the new run also restarted the learning-rate warm-up, so only 0.6 million of them came at a low rate (2.3 million for the current reader). The simplest explanation of the real-scan loss is therefore too little low-rate training on the kind of music the real test contains, on top of a home advantage of about 0.7 to 0.9 points for the current reader, and a real weakness on print features absent from the renders (the bracket, broken slur ends). The from-scratch reader is worse for a different reason: it lacks what the current reader inherited from its first training on another data set. This reading predicts that continuing `reader-v3-b` at a low learning rate with more quartet strips recovers most of the gap; the diagnostic trainings test it.
 
 ## Open, and what comes next
 
