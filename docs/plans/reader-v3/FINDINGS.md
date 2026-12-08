@@ -1,6 +1,6 @@
 # Reader run 3: result and what the investigation found
 
-Date: 2026-12-08. State: interim. Five of six investigators have reported; one investigator, a recompute with the newer pipeline and two verifiers still run. This page is updated when they finish. The app keeps the current reader (`reader-v2-a`); nothing was swapped.
+Date: 2026-12-08. State: interim. All six investigators have reported; a recompute with the newer pipeline and two verifiers still run. This page is updated when they finish. The app keeps the current reader (`reader-v2-a`); nothing was swapped.
 
 ## Result
 
@@ -29,7 +29,7 @@ Source: `$SCORISTA_DATA/runs/reader-v3/reader-v3-b-scratch/RESULT-3way.md`. On i
 | Is the refit damage less like real scans? | No: a classifier tells real strips from the refit damage with 58% accuracy, from the old damage with 75% (50% means it cannot tell). Each reader scores best on its own training damage. | `dg-shift.md` |
 | Thresholds fitted for the old reader | A cutoff fitted on rendered pages recovers 21% of the loss. | `dg-vocab.md` |
 | Box geometry | Putting the current reader's boxes onto the new reader's matched detections recovers 1.04 of the 2.90 lost points; beam boxes alone 0.62. | `dg-vocab.md` |
-| Stems | Stem recall on clean quartet validation strips fell from 0.98 (epoch 1) to 0.70 (epoch 30) while the pooled score rose; orchestral stems from 0.83 to 0.61. Not yet explained; may be a counting effect on very thin boxes. | `data.md`, being checked |
+| Stems | The reported fall of stem recall from 0.98 to 0.70 is a threshold artefact; at a fixed confidence stems are found at 0.995 to 1.000 (see the section on the training curves). | `dynamics.md` |
 | Overfitting | The real-scan score is flat from epoch 10 to 30; it does not fall. Only the best and last checkpoints were kept, so the first ten epochs cannot be judged. | `dg-repro.md` |
 
 The reports are in `~/.cache/scorista-agents/v3diag/` (`data.md`, `dg-repro.md`, `dg-shift.md`, `dg-vocab.md`); the scripts and pictures of the last three are in the worktrees `scorista-wt/dg-repro`, `dg-shift`, `dg-vocab`.
@@ -56,9 +56,29 @@ Marks left of the first clef occur on 95 of 1,120 real staves with the current r
 
 This list finds no systematic box shift between the readers (the tie flips are jitter), which differs in emphasis from the box-substitution result above; the verifiers reconcile the two. Reading that follows: the new reader is not a general regression. It is less robust to print features that were never in the training strips, and the current reader's robustness may come from its DeepScores start. Proposed, not run: five epochs from the new reader's best checkpoint with strips widened to the left and a slur-end break as a damage step (about 6 GPU hours).
 
+## Added 2026-12-08, evening: the training curves (`dynamics.md`)
+
+The training is neither overfit nor underfit, and the stem alarm was a counting artefact.
+
+| Measure | Current reader | `reader-v3-b` | From scratch |
+|---|---:|---:|---:|
+| Quartet clean F1 on the new validation strips (667) | 0.947 | 0.962 | 0.951 |
+| Quartet mAP50-95, mean of four damage views | 0.868 | 0.931 | 0.924 |
+| Real noteheads at the right position (68 pages) | 0.973 | 0.973 | 0.901 |
+
+On generated quartets the new reader is better than the current one in every view, so the loss on real scans is not weaker quartet training. Validation loss is flat from epoch 2 to 30; no view changes by more than 0.002 per epoch at the end; training and validation strips show no gap for songs, and the same small gap for quartets with both readers (harder validation works). The current reader's own real-scan score fell slightly during its training (0.976 at epoch 10, 0.973 at epoch 40) while its generated validation rose: more rendered training does not improve real scans.
+
+Stems: at a fixed confidence of 0.25, stem recall is 0.995 to 1.000 at every epoch and for every reader. The trainer reports recall at one confidence chosen to maximise the mean F1 over 147 classes (about 0.80), and 28 to 30% of stems score below that; the current reader shows the same pattern on its own validation. The reported fall from 0.98 to 0.70 is that threshold moving, not stems being lost. Recall at a fixed confidence and AP50 should be logged beside the trainer's recall in future runs.
+
+Quartets score lowest on the validation strips because of five harmonic-notehead classes with 12 examples from one score that score zero and cost about 3.4 points of the class mean; over classes with ten or more examples the three kinds are equal (0.989, 0.990, 0.996).
+
+The warm start restarted the full learning-rate warm-up to the from-scratch peak; the quartet views fell below the current reader at epoch 1 and stayed below for 9 to 12 epochs. On real pages the new reader predicts more augmentation dots (1.059 times the expected count against 1.007) and more curves (1.050 against 1.019), which fits the weak false marks of the bar-by-bar list. The from-scratch reader's real notehead score is flat at 0.90 over epochs 10 to 30: more epochs would not close its gap.
+
+Proposed, not run: a gentle fine-tune of the current reader on the mixed set at a tenth of the learning rate (8 epochs, about 4.4 GPU hours), and the standard schedule on the old quartet set alone (10 epochs, about 5.5 GPU hours); together they separate "the re-warm made it forget" from "the new data or labels".
+
 ## Open, and what comes next
 
-Still running: the training curves with the stem question (`dynamics.md`), the comparison with main's newer pipeline and with true layout and true instrument rows (`RESULT-analysis.md` on branch `v3/reader`), and the two verifiers (`verify-numbers.md`, `verify-logic.md`).
+Still running: the comparison with main's newer pipeline and with true layout and true instrument rows (`RESULT-analysis.md` on branch `v3/reader`), and the two verifiers (`verify-numbers.md`, `verify-logic.md`).
 
 Proposed, not started, each waits for the owner's word: a quartets-only training with the new loader (about 4.5 GPU hours), to separate "too few quartet strips" from "new quartet data"; a paired five-epoch training that changes only the two inked damage recipes (about 6 GPU hours); a small set of diagnostic trainings that separates the top three of the seven differences (designed by the second verifier).
 
