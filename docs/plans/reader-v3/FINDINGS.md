@@ -76,6 +76,26 @@ The warm start restarted the full learning-rate warm-up to the from-scratch peak
 
 Proposed, not run: a gentle fine-tune of the current reader on the mixed set at a tenth of the learning rate (8 epochs, about 4.4 GPU hours), and the standard schedule on the old quartet set alone (10 epochs, about 5.5 GPU hours); together they separate "the re-warm made it forget" from "the new data or labels".
 
+## Added 2026-12-08, evening: the verifier of the interpretation (`verify-logic.md`)
+
+Two conclusions of this page change.
+
+First, the songs and orchestral rows of the result table are not reader numbers. On the training branch the comparison turns the two staves of a piano into two parts and never compares the left hand (44,825 of 137,877 reference notes). Perfect events through that chain score only 0.676; through main's chain 0.974. With main's chain the same stored readings of songs rise from 0.562 to 0.814 notes F1; there the assembly costs 10.2 points and the reader 4.6, almost all in the piano (tuplets, cross-staff beams). The orchestral path with true structure fails to export on the branch for all seven movements. A comparison of the three readers on main's chain is still owed.
+
+Second, part of the current reader's lead on real scans is a home advantage. The assembly rules (stem fallback, flag reach, beam level gap, dot reach, the tie rule, the notehead box narrowing) were fitted on these 70 pages with the current reader's detections.
+
+| Gap on real scans, current minus new reader (notes F1, points) | Both works | Haydn | Dvořák |
+|---|---:|---:|---:|
+| Assembly as shipped | 2.90 | 2.07 | 3.34 |
+| Assembly before any rule fitted on real pages | 1.96 | -2.15 | 4.18 |
+| Each reader with rules chosen on the other work | 2.18 | 1.72 | 2.43 |
+
+About 0.7 to 0.9 of the 2.90 points come from the rules. The rest is real and sits mostly in Dvořák (2.4 to 4.4 points under every variant). The box-substitution result of the hand-off investigator carries the same confound: without box truth on scans, "the current reader's boxes are better" and "the rules fit its boxes" cannot be told apart. Of the 445 part-bars only the current reader gets right, 390 have the same noteheads in both readers; the first causes are pitch, clef or key (91), ties (88), articulation (78), extra beam or flag (51). Neither damage reproduces the real spacing of stacked beams (0.925 staff spaces on scans, 0.75 to 0.775 in renders). The shipped score threshold 0.1 and beam level gap 0.4 are off-optimum on a held-out work for all three readers; both readers prefer 0.3 and 0.45.
+
+No configuration was trained twice, so seed noise is unknown; epoch 29 against 30 alone moves the real score by 0.14 points. No real page with truth has escaped the fitting: a clean answer needs new real pages or the sealed test.
+
+The verifier's ranking of causes for the remaining loss (its probability that each carries at least one point): less quartet training at low learning rate 0.55; forgetting through the renewed warm-up 0.45; the rule advantage 0.40; seed noise 0.25; the damage refit 0.15; vocabulary and staccato changes 0.10. Its design to separate them, not started: five trainings of ten epochs from the current reader's best checkpoint over mix, damage and learning rate, one of them a repeat with another seed, about 28 GPU hours in total.
+
 ## Open, and what comes next
 
 Still running: the comparison with main's newer pipeline and with true layout and true instrument rows (`RESULT-analysis.md` on branch `v3/reader`), and the two verifiers (`verify-numbers.md`, `verify-logic.md`).
