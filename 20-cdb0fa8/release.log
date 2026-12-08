@@ -1,0 +1,31 @@
+Scorista reads printed sheet music on your Mac and exports it as MusicXML. Open or drop PDFs and page images; the pages are read one by one with a progress bar, each shown next to the engraved notes of its reading, and the whole document is exported as one MusicXML file. Everything runs on the Mac: the app carries its own reading engine, both models and the instrument-name reader, and sends nothing anywhere.
+
+It needs a Mac with Apple silicon and macOS 15 or later. Download the .dmg below, open it and drag Scorista onto Applications. The app has no Apple developer signature, so the first open is refused with "“Scorista” Not Opened": click Done, then in System Settings > Privacy & Security click Open Anyway, or run `xattr -dr com.apple.quarantine /Applications/Scorista.app` in Terminal. The full steps are in docs/app/INSTALL.md of the repository.
+
+Test build 0.2.0-beta.1. This is a test version of the correcting editor, not a release for everyday use. Once a document is read, "Review notes" in the toolbar opens the notes bar by bar, next to the scan: fix a rhythm, a pitch or a tie, add or delete a note, listen to the bar, and mark it checked. For an orchestral score with 5 or more staves in a system, an Instruments step first asks where the app is unsure which staff is which instrument. The export lists the checked and unchecked bars; without corrections it is the same file as in 0.1.4. The corrections are kept next to the reading, which stays as the app read it, and every change can be undone. The beta replaces an installed 0.1.4 and opens its documents. To go back, download Scorista-0.1.4-arm64.dmg from https://github.com/stases/scorista/releases/tag/app-v0.1.4 and drag it onto Applications again; 0.1.4 shows and exports the reading without the corrections, which stay in the document for the beta. How to try it and what is known not to work: docs/app/editor-v2/TRY.md of the repository.
+
+New in 0.1.4. Parts carry the instrument names printed at the left of the staves, read by a small text recognizer that now ships inside the app (PP-OCRv5 Latin, 7.9 MB, Apache 2.0); when a name is cut, unclear or missing, the part keeps its plain name, "Part 1" and so on. In an orchestral score the staves of every system are matched to the parts across the pages, also when a system leaves out the resting instruments. The export carries the bracketed and braced part groups and the transposition of each part as printed: a double bass now sounds an octave below its written notes, and a clarinet or horn without its key in the name is flagged and kept at written pitch. Pages are straightened before reading where they are bent, and voice and piano staves, repeat signs and one-line staves are handled on the page. The models are those of 0.1.2. A copy built from a clone of the repository with packaging/build-mac.sh now updates itself: Scorista > Check for Updates… lists the new commits and rebuilds the app from the clone (docs/app/INSTALL.md). On 152 test pages it accepted 270 of 335 printed names and none wrongly (docs/stitch-part-names.md), but only 8 of those names were on real scans, all of string quartets; real orchestral scans are not yet tested.
+
+New in 0.1.3. Orchestral and song scores: tall pages are read in overlapping tiles so that no staff is lost, the staves are grouped into systems and checked against the left line, brackets and barlines, the parts are taken from the fullest system, a piano's two braced staves become one part, and transposing instruments are exported at written pitch. Part names are now "Part 1", "Part 2" and so on when no name is known. When Scorista cannot tell for sure which instrument each staff is on some systems, the document says "Check the parts" and names the bars. A tall page takes longer to read than a quartet page. The models are those of 0.1.2. Not yet proven: no real orchestral scan was tested; every orchestral test so far is a page rendered from a score.
+
+New in 0.1.2. The symbol reader is now the final one of its training (epoch 33). On the 70 real scanned pages of the two validation works (Haydn Op. 76 No. 2 and Dvořák Op. 51), notes F1 rose from 0.872 to 0.888, and the part-bars read exactly right from 72.1% to 72.7%.
+
+New in 0.1.1. Pages without music, such as a title page, a preface or a blank page, are kept in the document and skipped; a page that cannot be read is kept with the reason, and the other pages are read. The preview tints only the bars whose rhythm does not add up, per staff. Only one copy of the app runs at a time: a second start waits briefly, then says that Scorista is already open. A reading can be stopped at any point, a document survives a crash of the app, and the app's log holds no file names. The look was refined throughout (dark mode, error screens, About).
+
+Known limits of this version. The app never reads a bar again after a correction; reading again comes in a later version. On good scans about 7 of 10 bars come out fully right, so check the result. Reading takes about 4 s for a small page and 9 s for a large one on GitHub's slowest Mac (3 cores of an M1, up to 1.4 GB of memory); a newer Mac is faster.
+
+Built from commit cdb0fa808f9c82050f4cabb792bc8551f05ed6d8, models of 2026-12-06:
+- layout model layout-pages-v1-inked-yolo26s-best, layout-pages-v1-inked-yolo26s after 59 epochs
+- symbol reader reader-v2-a-e033-best, reader-v2-a after 33 epochs
+
+SHA-256:
+```
+6f32e7b3210ed965a37481b20698dd67454ed2c2fd579bd378126938bd6496ad  Scorista-0.2.0-beta.1-arm64.dmg
+93a10db773da51da8062e03b17692dcf7e3144f84146218330c50db6cb25a4b6  Scorista-0.2.0-beta.1-arm64-mac.zip
+```
+gh version 2.106.0 (2026-11-25)
+release not found
+https://github.com/stases/scorista/releases/tag/app-v0.2.0-beta.1
+https://github.com/stases/scorista/releases/tag/app-v0.2.0-beta.1
+Scorista-0.2.0-beta.1-arm64-mac.zip 280102645
+Scorista-0.2.0-beta.1-arm64.dmg 285841035

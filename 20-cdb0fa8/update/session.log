@@ -1,0 +1,2 @@
+{"state":"idle","check":{"state":"available","current":"cdb0fa8","latest":"4be0896","changes":["CI update test"]}}
+{"state":"ready","commit":"4be0896"}

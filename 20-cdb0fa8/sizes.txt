@@ -1,0 +1,6 @@
+590M	Scorista.app
+238M	Scorista.app/Contents/Resources/engine
+ 80M	Scorista.app/Contents/Resources/models
+252M	Scorista.app/Contents/Frameworks
+-rw-r--r--  1 runner  staff  280102645 Dec  8 11:41 Scorista-0.2.0-beta.1-arm64-mac.zip
+-rw-r--r--@ 1 runner  staff  285841035 Dec  8 11:41 Scorista-0.2.0-beta.1-arm64.dmg
