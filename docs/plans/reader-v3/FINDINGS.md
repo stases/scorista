@@ -113,6 +113,21 @@ The notehead count is flat over the current reader's training while its pipeline
 
 Joined reading of all reports (not a measurement): the new reader sits where the current reader was between its epochs 10 and 20. That matches its exposure: 2.0 million quartet strips are what the current reader had seen at about epoch 10, and the new run also restarted the learning-rate warm-up, so only 0.6 million of them came at a low rate (2.3 million for the current reader). The simplest explanation of the real-scan loss is therefore too little low-rate training on the kind of music the real test contains, on top of a home advantage of about 0.7 to 0.9 points for the current reader, and a real weakness on print features absent from the renders (the bracket, broken slur ends). The from-scratch reader is worse for a different reason: it lacks what the current reader inherited from its first training on another data set. This reading predicts that continuing `reader-v3-b` at a low learning rate with more quartet strips recovers most of the gap; the diagnostic trainings test it.
 
+## Added 2026-12-08, night: the fair comparison on main's pipeline (`RESULT-analysis.md` on branch `v3/reader`, f3d61f0)
+
+| Pages, notes F1 | Current reader | `reader-v3-b` | From scratch | What holds the kind back |
+|---|---:|---:|---:|---|
+| 70 real quartet scans (branch pipeline) | 0.899 | 0.870 | 0.839 | weak extra marks of the new reader |
+| 669 rendered quartet pages, main | 0.951 | 0.946 | 0.950 | one score with octave lines |
+| 468 rendered song pages, main | 0.814 | 0.833 | 0.829 | assembly: 0.872 even from the true marks |
+| 315 rendered orchestral pages, main | 0.837 | 0.841 | 0.840 | writer or reference: 0.864 even from the true events |
+
+Main's page-side fixes alone move the current reader from 0.56 to 0.81 on songs and from 0.45 to 0.84 on orchestral scores. On main's pipeline the new reader is better than the current one on songs by 1.9 points and equal on orchestral scores; with true layout and true parts, songs reach 0.826 and 0.844, orchestral 0.842 and 0.843, so the structure decisions now cost 0.2 to 1.4 points on these rendered pages. The ceilings are elsewhere: for songs the assembly loses ten points on perfect marks (tuplets, several voices and cross-staff beams in the piano); for orchestral scores even the true events reach only 0.864 (pitch and octave differences of transposing parts between writer and reference; not checked part by part).
+
+On real quartet scans 97.7% of the new reader's marks equal the current reader's; it adds 2,059 marks of its own against 992 (curves, beams, articulations, hairpins, noteheads, accidentals), and classes common in songs and orchestral music appear on quartets (bass-clef changes 9 to 37, double flats 18 to 34). The same excess shows on generated quartet strips, so it comes from the training mix. Re-tuning thresholds and assembly constants brings the new reader to 0.881 at most; tuned on rendered pages only, 0.877.
+
+Options named by that report: use the current reader for quartets and the new one for songs (no GPU time); a quartet-heavier mix or a short quartet fine-tune of the new reader (about 5 GPU hours); work on the song assembly, the largest lever for songs; a check of orchestral transposition between writer and comparison; a guard for octave lines in the stitcher. Ruled out by the measurements: longer training as such, a start from generic weights, threshold re-tuning as the fix.
+
 ## Open, and what comes next
 
 Still running: the comparison with main's newer pipeline and with true layout and true instrument rows (`RESULT-analysis.md` on branch `v3/reader`), and the two verifiers (`verify-numbers.md`, `verify-logic.md`).
