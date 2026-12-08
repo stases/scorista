@@ -18,10 +18,13 @@ cd "$GITHUB_WORKSPACE/build/mac"
 } > notes.txt
 cat notes.txt
 gh --version | head -1
+# A tag with a pre-release part (app-v0.2.0-beta.1) gives a pre-release, which GitHub never shows as the latest.
+prerelease=false
+if [[ $TAG == *-* ]]; then prerelease=true; fi
 if gh release view "$TAG" > /dev/null; then
-  gh release edit "$TAG" --title "Scorista $TAG" --notes-file notes.txt
+  gh release edit "$TAG" --title "Scorista $TAG" --notes-file notes.txt --prerelease="$prerelease"
 else
-  gh release create "$TAG" --target "$GITHUB_SHA" --title "Scorista $TAG" --notes-file notes.txt
+  gh release create "$TAG" --target "$GITHUB_SHA" --title "Scorista $TAG" --notes-file notes.txt --prerelease="$prerelease"
 fi
 gh release upload "$TAG" ./*.dmg ./*.zip --clobber
 gh release view "$TAG" --json url,assets --jq '.url, (.assets[] | "\(.name) \(.size)")'

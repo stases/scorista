@@ -1,16 +1,37 @@
 # Try the correcting editor
 
-Result: the first version of the correcting editor is on branch `sa/editor-1`. Install it on the Mac from your clone with the four commands below; four other commands bring main back.
+Result: the first version of the correcting editor is a test build, Scorista 0.2.0-beta.1. Download its disk image and drag the app to Applications; no clone or build is needed.
 
-| Step | Time |
+| Way | Time |
 |---|---|
-| Install the branch (build on the Mac) | about 5 minutes |
+| Download the test build | about 2 minutes |
+| Build branch `sa/editor-1` from your clone | about 5 minutes |
 | The tour below | about 5 minutes |
-| Go back to main | about 5 minutes |
+| Go back to 0.1.4 | about 2 minutes |
 
 Terms: a part-bar is one part in one bar. "Checked" means you said the notes of that bar are right. The instruments step is the screen that shows which staff is which instrument.
 
-## Install the branch
+## The quick way: download the test build
+
+Close Scorista first. Then:
+
+1. Download `Scorista-0.2.0-beta.1-arm64.dmg` from https://github.com/stases/scorista/releases/tag/app-v0.2.0-beta.1 (under Assets).
+2. Open the dmg and drag Scorista onto Applications. Click Replace when the Mac asks.
+3. Run `xattr -dr com.apple.quarantine /Applications/Scorista.app` in Terminal, then open Scorista.
+
+The app is not signed with an Apple developer certificate, so the Mac refuses the first open without step 3. Instead of step 3, open the app once, click Done, then click Open Anyway in System Settings > Privacy & Security.
+
+The test build replaces the installed 0.1.4: it has the same app name and bundle id (`org.scorista.viewer`). Your documents stay where they are (in `~/Library/Application Support/Scorista`), and the test build opens them. It writes nothing into a document until you make the first correction.
+
+A copy from the dmg does not update itself. Scorista > Check for Updates… shows one sentence: clone the repository and run packaging/build-mac.sh once. It offers no update, so it cannot replace the test build with main. If you follow that sentence, run it on branch `sa/editor-1` (next section): a build of main replaces the editor with main.
+
+## Go back to 0.1.4
+
+Download `Scorista-0.1.4-arm64.dmg` from https://github.com/stases/scorista/releases/tag/app-v0.1.4, drag it onto Applications and click Replace. Run the same `xattr` command.
+
+0.1.4 opens every document, also one with corrections. It does not know the corrections file: it shows and exports what the app read, without your corrections. The corrections stay in the document, and the test build shows them again when you install it again. Not tested on a Mac.
+
+## The clone way: build the branch on the Mac
 
 Close Scorista first. Your clone must have no changes of its own.
 
@@ -23,7 +44,7 @@ packaging/build-mac.sh
 
 `git switch sa/editor-1` makes a local branch that follows `origin/sa/editor-1`. The build installs the app in /Applications. Check for Updates then follows `sa/editor-1`.
 
-## Go back to main
+To go back to main from the clone:
 
 ```
 cd ~/Documents/scorista
@@ -32,7 +53,7 @@ git pull --ff-only
 packaging/build-mac.sh
 ```
 
-Check for Updates then follows main again. Your documents stay. Main does not know the corrections file: it shows and exports what the app read, without your corrections (Not tested on a Mac).
+Check for Updates then follows main again. Your documents stay; main treats the corrections as 0.1.4 does (above).
 
 ## Five-minute tour
 
