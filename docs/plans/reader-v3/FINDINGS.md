@@ -1,6 +1,6 @@
 # Reader run 3: result and what the investigation found
 
-Date: 2026-12-08. State: interim. Four of six investigators and the data audit have reported; two investigators, a recompute with the newer pipeline and two verifiers still run. This page is updated when they finish. The app keeps the current reader (`reader-v2-a`); nothing was swapped.
+Date: 2026-12-08. State: interim. Five of six investigators have reported; one investigator, a recompute with the newer pipeline and two verifiers still run. This page is updated when they finish. The app keeps the current reader (`reader-v2-a`); nothing was swapped.
 
 ## Result
 
@@ -40,9 +40,25 @@ The warm-started reader finds the same noteheads on real scans as the current on
 
 Doubts the verifiers test: the 70 real pages were used to fit damage settings and assembly rules while the current reader was in the loop, so part of its lead may be a home advantage; "the refit damage looks more real" does not prove it is harmless for thin marks; seven things changed at once between the two runs; for songs, "structure errors hide the gain" is not proven.
 
+## Added 2026-12-08, afternoon: the bar-by-bar list of lost bars (`errors.md`)
+
+Of 6,336 part-bars on the real pages, 459 are right only with the current reader and 197 only with the new one (net loss 262). The loss is spread over 60 of 70 pages and all four parts; the five worst pages are all Dvořák and hold 26% of it.
+
+| Mechanism | Part-bars | Measured remedy on the new reader |
+|---|---|---|
+| The thick bracket at the left edge of a system is read as noteheads and curves; a head before the clef breaks the key signature for the whole system | about 60 to 70 | ignoring marks left of the first clef: +45 bars (current reader +3) |
+| Weak false marks (a staccato on the broken end of a slur, short extra beams, extra heads) | 197 lost bars hinge on a mark scored below 0.3 | keeping marks at 0.3 or more: +59 (current reader -17); the best cutoff is 0.3 on each real work separately |
+| Both together | | the gap shrinks from 262 to 169 part-bars |
+| The tie test in the stitcher sits on two thresholds for this edition; a shift of 1 to 3 px flips it | 37 lost, about 18 gained | a margin in the rule; not tested |
+| Smaller staccato dots | 48 lost, about 55 gained | none needed |
+
+Marks left of the first clef occur on 95 of 1,120 real staves with the current reader, 295 with the new one and 445 with the from-scratch one; on 9,216 rendered staves, on none. So the real scans contain things the rendered training strips lack: the heavy bracket, broken slur ends, specks. On rendered quartets the new reader is better than the current one in 18 of 19 scores; one score with an octave line that the stitcher or writer carries over 18 pages accounts for the whole rendered difference (492 part-bars).
+
+This list finds no systematic box shift between the readers (the tie flips are jitter), which differs in emphasis from the box-substitution result above; the verifiers reconcile the two. Reading that follows: the new reader is not a general regression. It is less robust to print features that were never in the training strips, and the current reader's robustness may come from its DeepScores start. Proposed, not run: five epochs from the new reader's best checkpoint with strips widened to the left and a slur-end break as a damage step (about 6 GPU hours).
+
 ## Open, and what comes next
 
-Still running: the training curves with the stem question (`dynamics.md`), the bar-by-bar list of lost bars with causes (`errors.md`), the comparison with main's newer pipeline and with true layout and true instrument rows (`RESULT-analysis.md` on branch `v3/reader`), and the two verifiers (`verify-numbers.md`, `verify-logic.md`).
+Still running: the training curves with the stem question (`dynamics.md`), the comparison with main's newer pipeline and with true layout and true instrument rows (`RESULT-analysis.md` on branch `v3/reader`), and the two verifiers (`verify-numbers.md`, `verify-logic.md`).
 
 Proposed, not started, each waits for the owner's word: a quartets-only training with the new loader (about 4.5 GPU hours), to separate "too few quartet strips" from "new quartet data"; a paired five-epoch training that changes only the two inked damage recipes (about 6 GPU hours); a small set of diagnostic trainings that separates the top three of the seven differences (designed by the second verifier).
 
