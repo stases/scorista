@@ -1,0 +1,49 @@
+# Reader run 3: result and what the investigation found
+
+Date: 2026-12-08. State: interim. Four of six investigators and the data audit have reported; two investigators, a recompute with the newer pipeline and two verifiers still run. This page is updated when they finish. The app keeps the current reader (`reader-v2-a`); nothing was swapped.
+
+## Result
+
+Two readers were trained for 30 epochs on quartets, songs and orchestral scores: `reader-v3-b` started from the current reader, `reader-v3-b-scratch` from generic weights. Neither is better through the whole pipeline, and both are worse on real quartet scans.
+
+| Test set (notes F1, whole pipeline) | Pages | Current reader | `reader-v3-b` | From scratch |
+|---|---:|---:|---:|---:|
+| Real quartet scans | 70 | 0.899 | 0.870 | 0.839 |
+| Rendered quartets | 669 | 0.956 | 0.951 | 0.955 |
+| Rendered songs | 468 | 0.560 | 0.572 | 0.569 |
+| Rendered orchestral scores | 315 | 0.452 | 0.453 | 0.452 |
+
+Source: `$SCORISTA_DATA/runs/reader-v3/reader-v3-b-scratch/RESULT-3way.md`. On its own validation strips the new reader looks good (symbol F1 at epoch 12: quartets 0.946, songs 0.966, orchestral 0.982), so the pooled validation score did not predict the result.
+
+## What was measured
+
+| Question | Finding | Source |
+|---|---|---|
+| Are the numbers right? | Reproduced twice, byte-identical; the exported model equals the checkpoint on 400 strips; no comparison page was a training page of either reader. | `dg-repro.md` |
+| Do training strips differ from the app's strips? | Identical pixels on 570 strips. | `dg-repro.md` |
+| Wrong labels or sampling? | None found. Same 20 quartets under both pipelines: boxes equal within 0.2 px, no class lost, strip geometry identical; kinds drawn at exactly one third each, fresh damage every epoch; 210 strips by eye: no label error in quartets and songs, one in orchestral. | `data.md` |
+| How much quartet training? | The new reader saw 2.0 million quartet strips, the current one 7.6 million. | `data.md` |
+| Staccato dots | Boxes shrank from 7.7 to 4.6 px (median); 7.5% of damaged dots carry almost no ink and stay targets (a NaN path in `ink_kept`). | `data.md` |
+| Did the 83 new classes hurt? | Removing all of them recovers 0.016 points. | `dg-vocab.md` |
+| Noteheads on real scans | Right positions on 21,049 heads: current 20,479, new 20,470, from scratch 18,971. | `dg-shift.md` |
+| Is the refit damage less like real scans? | No: a classifier tells real strips from the refit damage with 58% accuracy, from the old damage with 75% (50% means it cannot tell). Each reader scores best on its own training damage. | `dg-shift.md` |
+| Thresholds fitted for the old reader | A cutoff fitted on rendered pages recovers 21% of the loss. | `dg-vocab.md` |
+| Box geometry | Putting the current reader's boxes onto the new reader's matched detections recovers 1.04 of the 2.90 lost points; beam boxes alone 0.62. | `dg-vocab.md` |
+| Stems | Stem recall on clean quartet validation strips fell from 0.98 (epoch 1) to 0.70 (epoch 30) while the pooled score rose; orchestral stems from 0.83 to 0.61. Not yet explained; may be a counting effect on very thin boxes. | `data.md`, being checked |
+| Overfitting | The real-scan score is flat from epoch 10 to 30; it does not fall. Only the best and last checkpoints were kept, so the first ten epochs cannot be judged. | `dg-repro.md` |
+
+The reports are in `~/.cache/scorista-agents/v3diag/` (`data.md`, `dg-repro.md`, `dg-shift.md`, `dg-vocab.md`); the scripts and pictures of the last three are in the worktrees `scorista-wt/dg-repro`, `dg-shift`, `dg-vocab`.
+
+## Reading so far (not a measurement)
+
+The warm-started reader finds the same noteheads on real scans as the current one. It loses the music at thin, long marks, beams and probably stems, whose boxes decide the rhythm in the hand-written code after the reader; that code was tuned for the current reader's boxes and is very sensitive (a quarter of one threshold cost 7.8 points in the rule audit). The from-scratch reader is truly worse at seeing real print: the warm start carries knowledge that 30 epochs did not rebuild. Why the boxes of thin marks moved, when the label boxes are equal, is open: the refit damage around thin marks and the 3.8 times smaller quartet exposure are the candidates.
+
+Doubts the verifiers test: the 70 real pages were used to fit damage settings and assembly rules while the current reader was in the loop, so part of its lead may be a home advantage; "the refit damage looks more real" does not prove it is harmless for thin marks; seven things changed at once between the two runs; for songs, "structure errors hide the gain" is not proven.
+
+## Open, and what comes next
+
+Still running: the training curves with the stem question (`dynamics.md`), the bar-by-bar list of lost bars with causes (`errors.md`), the comparison with main's newer pipeline and with true layout and true instrument rows (`RESULT-analysis.md` on branch `v3/reader`), and the two verifiers (`verify-numbers.md`, `verify-logic.md`).
+
+Proposed, not started, each waits for the owner's word: a quartets-only training with the new loader (about 4.5 GPU hours), to separate "too few quartet strips" from "new quartet data"; a paired five-epoch training that changes only the two inked damage recipes (about 6 GPU hours); a small set of diagnostic trainings that separates the top three of the seven differences (designed by the second verifier).
+
+A clean answer on real scans needs pages on which nothing was fitted: the pilot set of 17 public-domain works (`docs/general/real-test-links.md` on branch `night/general`) or the sealed quartets.
