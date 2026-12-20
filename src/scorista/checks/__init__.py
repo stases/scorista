@@ -161,7 +161,7 @@ def flags(layout: dict, symbols: dict, events: dict) -> list:
         if m["cell"] is None and family(m["cls"]) in ("clef", "timesig", "accidental"):
             continue  # courtesy signs after the last barline
         fam = family(m["cls"])
-        if m["cell"] is not None and fam in ("accidental", "stem"):
+        if m["cell"] is not None and fam in ("accidental", "stem", "tremolo"):
             out.append(
                 _flag(
                     m["cell"],

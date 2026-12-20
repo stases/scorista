@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from scorista.service.project import ProjectError
 
 from .document import ref
-from .operations import digest, pages_of, stored_op
+from .operations import digest, history_version, pages_of, stored_op
 
 
 class Conflict(ProjectError):
@@ -31,11 +31,11 @@ def _anchors(view, ops):
         if pages_of(op) - view.base.keys():
             raise ProjectError("A correction names a page without a current reading")
         kind = op["op"]
-        if kind in ("score.change", "part.name", "review.set"):
+        if kind in ("score.change", "part.name", "review.set", "structure.break"):
             target = op["target"]
             idx = view.reading(target["page"]).idx
             if (target.get("staff") or target.get("cell")) not in (
-                idx.staves if kind == "part.name" else idx.cells
+                idx.staves if kind in ("part.name", "structure.break") else idx.cells
             ):
                 raise ProjectError("Unknown staff or cell")
         if kind == "structure.assign":
@@ -47,6 +47,21 @@ def _anchors(view, ops):
             cell = op["target"] if kind == "cell.restore" else op["value"]["cell"]
             if cell not in view.reading(op["page"]).idx.cells:
                 raise ProjectError("Unknown cell")
+
+
+def _refused_breaks(view, ops):
+    """A system break of this command that the stitched score cannot apply is refused with
+    the stitcher's reason, so that the journal never takes it."""
+    wanted = {
+        (op["target"]["page"], op["target"]["staff"]) for op in ops if op["op"] == "structure.break"
+    }
+    if not wanted:
+        return
+    pages = list(view.effective)
+    for b in getattr(view.stitched(), "breaks", ()):
+        if not b["applied"] and 0 <= b["page"] < len(pages):
+            if (pages[b["page"]], b["staff"]) in wanted:
+                raise ProjectError(f"This system change cannot be made. {b['reason']}")
 
 
 def _differences(old, new):
@@ -91,6 +106,16 @@ def _command(old, log, body):
     log["transactions"].append(tx)
     pids = {p for op in ops for p in pages_of(op)}
     new = old.after(log, {op["page"] for op in ops if "page" in op}, tx)
+    _refused_breaks(new, ops)
+    for op in ops:
+        if op["op"] == "event.tremolo" or (
+            op["op"] == "event.duration" and "partner" in op["value"]
+        ):
+            # Reject an invalid new command. Keep previously saved choices dormant if
+            # a later mark change has separated the original two anchors.
+            for _, issue in new.reading(op["page"]).unresolved:
+                if issue["transaction"] == tx["id"] and ops[issue["op"]] is op:
+                    raise ProjectError(issue["text"])
     for op in ops:
         if op["op"] == "review.set":
             t = op["target"]
@@ -115,6 +140,9 @@ def _command(old, log, body):
     )
     if changed:
         log["undone"] = []
+        # Undo and redo move transactions without dropping any. Only a new
+        # command changes which operations the reader must understand.
+        log["version"] = history_version(log)
         cells, reopened = _cell_changes(old, new)
         pids.update(c["page"] for c in cells)
         created = [

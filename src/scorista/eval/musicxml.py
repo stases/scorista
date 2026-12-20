@@ -25,11 +25,15 @@ matched. The reader normalises what two correct writers may write differently:
   taken as the first thing of the next bar; a key for one staff of a part with several is
   that staff's.
 
+Fermatas and tremolos have their own `notation` report. The original note and part-bar
+metrics stay comparable with earlier runs. `notation.exact_bars` additionally requires
+the same signs at the same staff and onset, with the same tremolo ends and stroke counts.
+
 Not read at all, so never a difference: layout and appearance (page and system breaks,
 positions, stem directions, beams, notehead shapes, sizes, colours, fonts), tuplet brackets and
 numbers, grace slashes, cue flags, accidental attributes (cautionary, editorial, parentheses),
 key mode, the time signature's symbol (common or cut time), slurs, dynamics, hairpins, tempo and
-other directions and words, fermatas, ornaments, technical marks other than bowings, harmonics,
+other directions and words, other ornaments, technical marks other than bowings, harmonics,
 open string, stopped and snap pizzicato, lyrics, fingerings, arpeggios, barline styles, repeats
 and endings, multi-bar rest grouping, octave lines as lines (the pitch in `pitch` is compared,
 so a lost octave line shows as `octave` differences), part names, instruments, credits,
@@ -73,7 +77,8 @@ def _root(source):
 def parse(source) -> dict:
     """Read a score-partwise MusicXML (a Path to `.mxl` or `.musicxml`, its text, or its
     parsed root element) into `{"parts": [{"id", "name", "bars": [{"number", "length",
-    "events", "changes"}]}], "problems": [...]}`. `changes` are `(onset, kind, staff, value)`
+    "events", "changes", "notation"}]}], "problems": [...]}`. `changes` are
+    `(onset, kind, staff, value)`
     tuples. Raises ValueError (or the XML or archive error) when the file cannot be read as
     score-partwise MusicXML with positive divisions."""
     root = _root(source)
@@ -124,6 +129,7 @@ def _bars(part, where, problems) -> list:
         pos = end = Fraction(0)
         exact: dict = {"rounding": Fraction(0)}
         events, changes, last = [], pending, None
+        notation = set()
         pending = []
         for el in measure:
             if el.tag == "attributes":
@@ -135,6 +141,8 @@ def _bars(part, where, problems) -> list:
                     problems.append(f"{here}: a note before any divisions; taken as 1")
                     st.divisions = 1
                 last = _note(el, events, last, pos, exact, st, here, problems)
+                if el.find("notations") is not None and el.get("print-object") != "no":
+                    _read_notation(el, last["onset"], notation)
                 if el.find("chord") is None and el.find("grace") is None:
                     pos += _ticks(el, st.divisions, here)
             end = max(end, pos)
@@ -157,11 +165,29 @@ def _bars(part, where, problems) -> list:
                 "rounding": exact["rounding"],  # how far the writer's rounding may move `end`
                 "events": kept,
                 "changes": changes,
+                "notation": notation,
             }
         )
     if pending and bars:
         bars[-1]["changes"] += pending
     return bars
+
+
+def _read_notation(el, onset, signs):
+    """Count a sign once per staff and onset, even if repeated on every chord member.
+
+    Read before the evaluator drops a silent voice's rests. A fermata on a whole-bar
+    rest is still visible. An empty fermata element is the normal printed form.
+    """
+    staff = int(_text(el, "staff", "1"))
+    kind = "rest" if el.find("rest") is not None else "note"
+    if el.find("grace") is not None:
+        kind = "grace"
+    if el.find("notations/fermata") is not None:
+        signs.add(("fermata", staff, onset, kind, ""))
+    for tremolo in el.iterfind("notations/ornaments/tremolo"):
+        detail = f"{tremolo.get('type', 'single')} {(tremolo.text or '').strip()}"
+        signs.add(("tremolo", staff, onset, kind, detail))
 
 
 def _attributes(el, st, pos, changes, where, problems):
@@ -420,7 +446,9 @@ def compare_musicxml(expected, got, single_page: bool = False) -> dict:
     the expected bars with at most one voice and how many are exact; `same_index_exact`, the
     exact bars when each bar is compared with the found bar of the same index; `moved`, the
     bars the alignment matched to another index), `differences` (count per kind),
-    `mismatches` (every difference with part, bar index, measure number and staff), `problems`
+    `mismatches` (every difference with part, bar index, measure number and staff),
+    `notation` (fermata and tremolo precision/recall, exact bars including the signs and
+    separate missing/extra signs with zero-based bar indices), `problems`
     (what either reader could not read, how parts were paired) and `ignored`. Counts of
     expected notes, rests and bars are taken from the whole expected file, so nothing the
     found file lacks drops out of a denominator. A `got` that cannot be read is scored as
@@ -459,7 +487,8 @@ def compare_musicxml(expected, got, single_page: bool = False) -> dict:
     aligned = {}  # (pe, i) -> exact, when matched to the found bar of the same index
     exp_cols = _columns(exp, [pe for pe, _ in pairs])
     got_cols = _columns(found, [pg for _, pg in pairs])
-    for i, j in align(exp_cols, got_cols) if pairs else []:
+    columns = align(exp_cols, got_cols) if pairs else []
+    for i, j in columns:
         if i is None or j is None:  # a whole bar column on one side only: one difference
             res = UnitResult()
             if j is None:
@@ -484,6 +513,7 @@ def compare_musicxml(expected, got, single_page: bool = False) -> dict:
             add(res, pe, pg, i, j)
             ok = b is not None and res.exact
             count["exact"] += ok
+            count["exact_with_notation"] += ok and a["notation"] == b["notation"]
             count["exact_notes"] += b is not None and res.exact_notes
             count["single_voice_exact"] += ok and _voices(a) <= 1
             if i == j:
@@ -520,6 +550,7 @@ def compare_musicxml(expected, got, single_page: bool = False) -> dict:
     return {
         "notes": prf(count["notes_found"], totals["notes_expected"], totals["notes_got"]),
         "rests": prf(count["rests_found"], totals["rests_expected"], totals["rests_got"]),
+        "notation": _notation_report(exp, found, pairs, columns, count["exact_with_notation"]),
         "bars": {
             "expected": n,
             "got": totals["bars_got"],
@@ -537,6 +568,58 @@ def compare_musicxml(expected, got, single_page: bool = False) -> dict:
         "problems": {"expected": exp["problems"], "got": problems},
         "ignored": IGNORED,
     }
+
+
+def _notation_report(expected, found, pairs, columns, exact_bars):
+    """Use the same part and bar alignment as the notes, including unpaired signs."""
+
+    def located(score, side):
+        parts = {pair[side]: pair for pair in pairs}
+        bars = {col[side]: col for col in columns}
+
+        def alone(index):
+            return (None, index) if side else (index, None)
+
+        return {
+            (*sign, *parts.get(p, alone(p)), *(bars.get(i, alone(i)) if p in parts else alone(i)))
+            for p, part in enumerate(score["parts"])
+            for i, bar in enumerate(part["bars"])
+            for sign in bar["notation"]
+        }
+
+    left, right = located(expected, 0), located(found, 1)
+    wanted, got, matched = (Counter(k[0] for k in keys) for keys in (left, right, left & right))
+    result = {k: prf(matched[k], wanted[k], got[k]) for k in ("fermata", "tremolo")}
+    changes = []
+    for change, missing in (("missing", left - right), ("extra", right - left)):
+        for kind, staff, onset, owner, detail, pe, pg, i, j in missing:
+            changes.append(
+                dict(
+                    kind=kind,
+                    change=change,
+                    part=(pe if pe is not None else pg) + 1,
+                    bar=i,
+                    got_bar=j,
+                    staff=staff,
+                    onset=str(onset),
+                    owner=owner,
+                    detail=detail,
+                )
+            )
+    changes.sort(
+        key=lambda m: (
+            m["part"],
+            m["bar"] if m["bar"] is not None else -1,
+            m["got_bar"] if m["got_bar"] is not None else -1,
+            m["staff"],
+            Fraction(m["onset"]),
+            m["kind"],
+            m["owner"],
+            m["change"],
+            m["detail"],
+        )
+    )
+    return {**result, "exact_bars": exact_bars, "mismatches": changes}
 
 
 def _columns(score, parts: list) -> list:
@@ -568,7 +651,7 @@ IGNORED = [
     " colours, fonts",
     "tuplet brackets and numbers, grace slashes, cue flags",
     "accidental attributes (cautionary, editorial, parentheses); key mode; time symbol",
-    "slurs, dynamics, hairpins, tempo, directions, words, fermatas, ornaments, fingerings,"
+    "slurs, dynamics, hairpins, tempo, directions, words, ornaments except tremolo, fingerings,"
     " arpeggios, lyrics",
     "technical marks other than up-bow, down-bow, harmonic, open-string, stopped, snap-pizzicato",
     "barline styles, repeats, endings, multi-bar rest grouping",

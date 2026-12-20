@@ -73,6 +73,7 @@ def test_mark_reasons_and_unknown_wording(kind, raw, words):
     ("total", "count", "reason"),
     [
         ("9/16", "2¼", "This bar is three quarters of a beat short."),
+        ("47/64", "2 15/16", "This bar is 1/16 of a beat short."),
         ("13/8", "6½", "This bar is 3½ beats too long."),
     ],
 )
@@ -136,6 +137,42 @@ def test_empty_bar_shows_only_the_empty_reason():
     assert lines == ["This bar has no notes or rests."]
 
 
+def test_missing_instrument_names_raise_one_notice_and_leave_the_rhythm_queue_local():
+    page = Cell(staves=8)
+    for i in range(8):
+        page.on(i)
+        page.time(40, 4, 4)
+        page.note(200, 0, head="half" if i == 2 else "whole")
+    view = page_view(page)
+    view.log["undone"] = []
+    doc = view.document([])
+    assert [r["kind"] for r in doc["notices"]] == ["transposition"]
+    assert "8 instrument names" in doc["notices"][0]["text"]
+    assert [c["cell"] for c in doc["cells"] if c["reasons"]] == ["c3"]
+    summary, _ = view.summary()
+    assert summary["notices"] == doc["notices"] and summary["doubtful"] == 1
+    assert any(f["kind"] == "transposition" for f in view.stitched()["flags"])
+
+
+def test_part_wide_notice_keeps_its_instrument_and_bar_findings_keep_their_scope():
+    page = Cell(staves=2)
+    for i in range(2):
+        page.on(i).note(200, 0, head="whole")
+    view = page_view(page)
+    flags = view.stitched()["flags"]
+    flags.extend(
+        [
+            dict(kind="parts", part="P2", bar=None, detail="Check the label."),
+            dict(kind="parts", part="P2", bar=0, detail="Check the staff."),
+            dict(kind="parts", part="P2", bar=None, detail="Check the label."),
+        ]
+    )
+    notices, _ = view.score_findings
+    assert [r["text"] for r in notices] == ["Part 2 · Check the label."]
+    assert reasons(view)[1] == []
+    assert reasons(view, "c2")[1] == ["Check the staff."]
+
+
 def test_unknown_meter_counts_quarter_beats():
     page = Cell()
     page.note(200, 0, head="whole")
@@ -143,6 +180,32 @@ def test_unknown_meter_counts_quarter_beats():
     assert bar["words"] == "4 quarter beats. The app found no time signature."
     assert bar["expected"] is None
     assert lines == []
+
+
+def test_unknown_meter_keeps_the_page_comparison_for_review_only():
+    page = Cell(staves=3)
+    for i in range(3):
+        page.on(i).note(200, 0, head="half" if i == 0 else "whole")
+    view = page_view(page)
+    bar, lines = reasons(view)
+    assert lines == ["The rhythm on this page suggests 4 quarter-note beats here."]
+    assert bar["expected"] is None and not bar.get("suggestions")
+    assert bar["words"] == "2 quarter beats. The app found no time signature."
+    assert not reasons(view, "c2")[1]
+    assert not reasons(view, "c3")[1]
+
+
+def test_unknown_meter_does_not_repeat_a_stale_length_or_use_a_former_neighbour():
+    page = Cell(staves=3)
+    for i in range(3):
+        page.on(i).note(200, 0, head="half" if i == 0 else "whole")
+    view = page_view(page)
+    view.regrouped = {(0, "st1")}
+    assert not reasons(view)[1]
+    files = view.base["0001"]
+    events = deepcopy(files["events"])
+    events["cells"][0]["events"][0]["duration"] = "1"
+    assert not reasons(page_view(page, events, files["flags"]["flags"]))[1]
 
 
 def test_stale_four_beat_finding_disappears_when_three_beats_fit():

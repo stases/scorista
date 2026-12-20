@@ -79,6 +79,8 @@ def _examples(s):
         t("note.add", value=n),
         t("note.delete"),
         t("note.tie", value=True),
+        t("event.fermata", value=True),
+        t("event.tremolo", value=dict(strokes=2, partner=None)),
         t("event.duration", value={"type": "whole", "dots": 1}),
         t("event.articulation", value={"name": "accent", "on": True}),
         t("event.rest"),
@@ -119,6 +121,8 @@ def _examples(s):
         ),
         dict(op="part.name", target=staff, value="First violin"),
         dict(op="structure.assign", value={"staves": [dict(page=PID, staff="st4", part_of=staff)]}),
+        # Confirms the trio's second system: the boundary is pinned, the music is unchanged.
+        dict(op="structure.break", target={"page": PID, "staff": "st4"}, value=True),
         dict(op="review.set", target=cell, value={"layer": "notes", "checked": True}),
         m("cell.restore", target="c1"),
     ]

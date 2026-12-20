@@ -49,12 +49,19 @@ def structure_view(score, pages, settings, revision, *, pixels_of=None) -> dict:
         dict(id=p["id"], name=p["name"], staves=p.get("staves", 1), anchor=anchors[p["id"]])
         for p in score["parts"]
     ]
+    # The person's system breaks, applied or not (a later correction can contradict one).
+    breaks = [
+        {**b, "page": pages[b["page"]][0]}
+        for b in getattr(score, "breaks", ())
+        if 0 <= b["page"] < len(pages)
+    ]
     return dict(
         revision=revision,
         settings=settings,
         parts=parts,
         systems=systems,
         questions=_questions(score, pages, settings, labels, pixels_of),
+        breaks=breaks,
     )
 
 

@@ -139,6 +139,36 @@ def one_system(
     return len(a) >= 2 or bridged or (len(a) == 1 and aligned >= 2)
 
 
+def bar_grid(page, staff_id: str) -> tuple[int, dict[int, float]]:
+    """Each printed border indexed by how many bars precede it, including counted rests."""
+    idx = page.idx
+    cells = idx.staff_cells.get(staff_id, [])
+    lo, hi = geo.staff_x_range(idx.staves[staff_id])
+    borders = {}
+    count = 0
+    for cid in cells:
+        x0, x1 = idx.cell_x_range(cid)
+        if not borders:
+            borders[0] = lo if x0 is None else x0
+        count += page.rest_count(cid) or idx.cells[cid]["bar"]["count"]
+        borders[count] = hi if x1 is None else x1
+    return count, borders
+
+
+def same_grid(upper, lower, space: float, resting=(False, False)) -> bool:
+    """Matching bar counts and positions. Only a resting row can omit interior lines.
+    A two-bar rest has to end at the second barline, not just at any barline.
+    """
+    (bars_a, a), (bars_b, b) = upper, lower
+    if not a or not b or bars_a != bars_b:
+        return False
+    if a.keys() != b.keys() and not (
+        resting[0] and a.keys() < b.keys() or resting[1] and b.keys() < a.keys()
+    ):
+        return False
+    return all(abs(a[i] - b[i]) <= EDGE_SPACES * space for i in a.keys() & b.keys())
+
+
 def _joined(pieces: list) -> dict:
     """One system of neighbouring pieces, top to bottom: the first one's id."""
     return {

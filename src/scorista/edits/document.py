@@ -6,11 +6,12 @@ from functools import cached_property
 from threading import RLock
 
 from scorista import structure
+from scorista.export.musicxml import tremolos
 from scorista.service.project import ProjectError
 
 from . import score as engine
 from .operations import digest
-from .reasons import TIE, cell_reasons, score_reason
+from .reasons import TIE, cell_reasons, page_rhythm, score_reason, unique_reasons
 from .replay import Reading
 
 CHECK_KINDS = {
@@ -25,7 +26,7 @@ CHECK_KINDS = {
     "weak_notehead",
     "weak_beam",
 }
-SCORE_REASONS = {"parts", "hidden staves", "tie", "transposition"}
+SCORE_REASONS = {"parts", "hidden staves", "tie", "transposition", "tremolo"}
 
 
 def ops_for(log, pid):
@@ -233,6 +234,52 @@ class Snapshot:
         return self.digests[pid, cid]
 
     @cached_property
+    def score_findings(self):
+        """A missing instrument name is one issue, even on a hundred-page score.
+
+        Keep findings anchored to a bar in the review queue. Show the rest once,
+        including an uncertain transposition that affects an entire part.
+        """
+        notices, local = [], []
+        score = self.stitched()
+        names = {p["id"]: p["name"] or f"Part {i}" for i, p in enumerate(score["parts"], 1)}
+        for flag in score["flags"]:
+            if flag["kind"] not in SCORE_REASONS or not (reason := score_reason(flag)):
+                continue
+            if flag["bar"] is not None:
+                local.append((flag, reason))
+            else:
+                name = names.get(flag["part"])
+                if name and name not in reason["text"]:
+                    reason["text"] = f"{name} · {reason['text']}"
+                notices.append(reason)
+        for measure in score["measures"]:
+            if tremolos(measure["events"])[2]:
+                flag = dict(kind="tremolo", bar=measure["bar"], part=measure["part"], detail="")
+                local.append((flag, score_reason(flag)))
+        return unique_reasons(notices), local
+
+    @cached_property
+    def regrouped(self):
+        """Rows whose simultaneous neighbours changed, including the upper half of a join."""
+        if not any(
+            op["op"] == "structure.break" for tx in self.log["transactions"] for op in tx["ops"]
+        ):
+            return set()
+
+        def memberships(score):
+            groups = {}
+            for system in score.systems:
+                staff_ids = tuple(row["staff_id"] for row in system["staves"])
+                for sid in staff_ids:
+                    groups[system["page"], sid] = staff_ids
+            return groups
+
+        before = memberships(self.original.stitched())
+        after = memberships(self.stitched())
+        return {key for key, group in after.items() if before.get(key) != group}
+
+    @cached_property
     def cells(self):
         score = self.stitched()
         assigned = {(item["page"], item["staff"]) for item in self.overrides.get("staff_map", [])}
@@ -253,11 +300,10 @@ class Snapshot:
             for n in e["notes"]
             if n["tie_to"] == "unresolved" and n["id"] in score.sources
         }
-        score_flags = [
-            (flag, reason)
-            for flag in score["flags"]
-            if flag["kind"] in SCORE_REASONS and (reason := score_reason(flag))
-        ]
+        _, score_flags = self.score_findings
+        systems = {
+            (s["page"], row["staff_id"]): s["system"] for s in score.systems for row in s["staves"]
+        }
         active = defaultdict(dict)
         result = []
         for k, (pid, f) in enumerate(self.effective.items()):
@@ -278,7 +324,11 @@ class Snapshot:
                 for change in changes[k, cid]:
                     scope[change["kind"]] = change["through"]
                 edited = bool(
-                    scope or cid in r.edited or part in named_parts or (k, c["staff"]) in assigned
+                    scope
+                    or cid in r.edited
+                    or part in named_parts
+                    or (k, c["staff"]) in assigned
+                    or (k, c["staff"]) in self.regrouped
                 )
                 for sign in signs:
                     if sign["onset"] != "0" and scope.get(sign["kind"]) == "next":
@@ -295,10 +345,12 @@ class Snapshot:
                 related = [
                     reason
                     for flag, reason in score_flags
-                    if flag["part"] in (None, part)
-                    and (flag["bar"] is None or bar <= flag["bar"] < bar + count)
+                    if flag["part"] in (None, part) and bar <= flag["bar"] < bar + count
                 ]
-                _, length_reason = engine.helpers().bar_duration(score, part, bar, staff)
+                duration, length_reason = engine.helpers().bar_duration(score, part, bar, staff)
+                # The original page comparison no longer applies after a split or join.
+                if count == 1 and not length_reason and (k, c["staff"]) not in self.regrouped:
+                    length_reason = page_rhythm(duration, r.cells.get(cid, {}), reasons[cid])
                 why = cell_reasons(events, reasons[cid], length_reason, ties, related)
                 xs, ys = zip(*r.idx.cell_region(cid), strict=True)
                 result.append(
@@ -310,7 +362,7 @@ class Snapshot:
                         bar=bar,
                         bars=count,
                         staff_id=c["staff"],
-                        system_id=r.idx.staff_system[c["staff"]],
+                        system_id=systems.get((k, c["staff"]), r.idx.staff_system[c["staff"]]),
                         box=[min(xs), min(ys), max(xs), max(ys)],
                         reasons=why,
                         checked=checked,
@@ -355,9 +407,9 @@ class Snapshot:
         if cursor:
             for c in self.cells:
                 if ref(c) == cursor["cell"]:
-                    anchor = cursor["part_anchor"]
-                    owner = next((p["id"] for p in self.parts if p["anchor"] == anchor), c["part"])
-                    result = dict(part=owner, bar=c["bar"], order=cursor["order"])
+                    # The printed cell survives a split or join. Its former part may now
+                    # exist on a different row or be silent in the new bar.
+                    result = dict(part=c["part"], bar=c["bar"], order=cursor["order"])
                     if "staff" in cursor:
                         result["staff"] = c["staff"]
                     return result
@@ -387,6 +439,7 @@ class Snapshot:
             bars=self.bars,
             cells=self.cells,
             progress={"checked": sum(c["checked"] for c in self.cells), "total": len(self.cells)},
+            notices=self.score_findings[0],
             questions=self.questions,
             structure_first=bool(self.questions),
             classes=classes,
@@ -426,6 +479,7 @@ class Snapshot:
             total=len(self.cells),
             doubtful=sum(bool(c["reasons"]) and not c["checked"] for c in self.cells),
             edited=sum(c["edited"] for c in self.cells),
+            notices=self.score_findings[0],
             questions=self.questions,
             systems_joined=structure.joined_places(self.stitched()),
             parts=parts,

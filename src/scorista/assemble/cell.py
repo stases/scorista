@@ -931,7 +931,23 @@ class CellReader:
                 and x0 - 0.2 * s <= it.stem.x <= x1 + 0.2 * s
                 and it.stem.top - s <= (y0 + y1) / 2 <= it.stem.bottom + s
             ]
-            it = hit[0] if hit else self._nearest(items, centre(m), lambda it: it.kind == "note")
+            # A whole note may carry strokes above or below the head. If the reader
+            # missed a stem, allow the same local fallback. A mark a few notes away
+            # (often on a barline) must never be attached simply for being nearest.
+            cx, cy = centre(m)
+            it = (
+                hit[0]
+                if hit
+                else self._nearest(
+                    items,
+                    (cx, cy),
+                    lambda it, cx=cx, cy=cy: (
+                        it.kind == "note"
+                        and it.box[0] - s <= cx <= it.box[2] + s
+                        and it.box[1] - 4 * s <= cy <= it.box[3] + 4 * s
+                    ),
+                )
+            )
             if it is None:
                 self.loose.append((m, "Check which note carries this tremolo stroke."))
                 continue

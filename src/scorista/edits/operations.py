@@ -93,7 +93,12 @@ PAGE_OPS = {
     "note.add": (EVENT, NOTE_VALUE),
     "note.delete": (NOTE, None),
     "note.tie": (NOTE, c.BOOL),
-    "event.duration": (EVENT, fields(type=TYPE, dots=DOTS)),
+    "event.duration": (
+        EVENT,
+        fields(optional=("partner",), type=TYPE, dots=DOTS, partner=c.nullable(EVENT)),
+    ),
+    "event.fermata": (EVENT, c.BOOL),
+    "event.tremolo": (EVENT, fields(strokes=c.int_range(0, 8), partner=c.nullable(EVENT))),
     "event.articulation": (EVENT, fields(name=c.enum("accent", "staccato", "tenuto"), on=c.BOOL)),
     "event.rest": (EVENT, None),
     "event.insert": (
@@ -143,6 +148,9 @@ OPS.update(
             "structure.assign",
             value=fields(staves=items(fields(page=PAGE, staff=c.ID, part_of=STAFF), min_n=1)),
         ),
+        # True: a new system starts at this staff. False: this staff's system continues the
+        # one just above it on the page.
+        "structure.break": operation("structure.break", target=STAFF, value=c.BOOL),
         "review.set": operation(
             "review.set", target=CELL, value=fields(layer=c.const("notes"), checked=c.BOOL)
         ),
@@ -185,6 +193,18 @@ def stored_op(op):
     return result
 
 
+def history_version(log):
+    """The oldest reader that can replay the active history and its redo stack."""
+    for stack in ("transactions", "undone"):
+        for tx in log[stack]:
+            for op in tx["ops"]:
+                if op["op"] in ("structure.break", "event.fermata", "event.tremolo") or (
+                    op["op"] == "event.duration" and "partner" in op["value"]
+                ):
+                    return 2
+    return 1
+
+
 def validate_log(log):
     stored = {
         **OPS,
@@ -206,7 +226,7 @@ def validate_log(log):
     )
     schema = fields(
         format=c.const("scorista-corrections"),
-        version=c.const(1),
+        version=c.int_range(1, 2),
         revision=c.int_range(0),
         settings=SETTING,
         transactions=transactions,
@@ -219,6 +239,8 @@ def validate_log(log):
     errors = []
     if not schema(log, "corrections.json", errors):
         raise ProjectError("Invalid correction history", errors)
+    if log["version"] < history_version(log):
+        raise ProjectError("These edits require correction history version 2")
 
 
 def digest(value):

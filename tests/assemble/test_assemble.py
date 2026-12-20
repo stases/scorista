@@ -614,6 +614,26 @@ def test_two_voices_on_one_staff():
     ]
 
 
+def test_detached_stroke_at_a_barline_is_reviewed_without_repeating_a_distant_note():
+    c = Cell()
+    c.time(30, 2, 4)
+    a = c.note(480, 4)
+    b = c.note(760, 3)
+    c.beam(a, b, 1)
+    stroke = c.add("tremolo.1", [963, 155, 994, 197])
+    events = assemble_page(c.layout(), c.symbols())
+    assert not any(e["tremolo"] for e in events["cells"][0]["events"])
+    warnings = [f for f in _flags(c, events) if f["kind"] == "unused_note_mark"]
+    assert any(stroke["id"] in f["marks"] and "tremolo" in f["text"] for f in warnings)
+
+
+def test_tremolo_near_a_whole_note_needs_no_stem():
+    c = Cell()
+    whole = c.note(300, -1, head="whole", stem=None)
+    c.glyph("tremolo.3", whole)
+    assert _entry(c)["events"][0]["tremolo"] == {"type": "single", "strokes": 3}
+
+
 def test_tremolos():
     c = Cell()
     a = c.note(100, 0, head="half")

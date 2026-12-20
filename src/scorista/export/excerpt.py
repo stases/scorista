@@ -8,7 +8,15 @@ from fractions import Fraction
 
 from scorista.checks.rhythm import beat_count, beat_number
 
-from .musicxml import _Writer, nearest, pieces
+from .musicxml import TYPES, _Writer, nearest, notated, pieces
+
+# Measured tremolos in playback. Strokes add to the flags of the written value (an unflagged
+# note with one stroke repeats in eighths, a quarter with two in sixteenths, an eighth with one
+# in sixteenths); a two-note tremolo alternates its notes at that rate over the value each note
+# is written with. Strokes for anything faster sound as thirty-seconds, as three on a half or
+# whole note (the usual unmeasured sign) do already; at most `TREMOLO_ATTACKS` per tremolo.
+TREMOLO_FASTEST = Fraction(1, 32)
+TREMOLO_ATTACKS = 64
 
 
 def excerpt(score, part, first, last):
@@ -63,15 +71,18 @@ def digest(score, part, bar, staff):
             )
             for n in e["notes"]
         )
-        events.append(
-            (
-                e["voice"],
-                str(Fraction(e["onset"])),
-                str(Fraction(e["duration"])),
-                e["grace"],
-                pitches,
-            )
-        )
+        onset, duration = str(Fraction(e["onset"])), str(Fraction(e["duration"]))
+        row = [e["voice"], onset, duration, e["grace"], pitches]
+        # Marks that change what is played or held. An unmarked event keeps its earlier form,
+        # so the reviews of bars without them stay valid.
+        marked = {}
+        if e.get("tremolo"):
+            marked["tremolo"] = [e["tremolo"].get("type"), e["tremolo"].get("strokes")]
+        if "fermata" in (e.get("notations") or ()):
+            marked["fermata"] = True
+        if marked:
+            row.append(marked)
+        events.append(row)
     data = json.dumps(events, separators=(",", ":"), allow_nan=False).encode()
     return hashlib.sha256(data).hexdigest()
 
@@ -125,6 +136,8 @@ def bar_duration(score, part, bar, staff):
                 Fraction(1, 8): "an eighth note",
                 Fraction(1, 16): "a sixteenth note",
             }.get(diff, beat_count(diff, unit))
+            if diff < unit and value.endswith(" beats"):
+                value = f"{beat_number(diff / unit)} of a beat"
             if diff / unit == Fraction(3, 4):
                 value = "three quarters of a beat"
             reason = f"This bar is {value} {'short' if total < expected else 'too long'}."
@@ -186,8 +199,55 @@ def _tempo(score, first):
     return tempo, "printed" if place is not None else "assumed"
 
 
+def _repeats(value, strokes, step):
+    """Attacks of a measured tremolo over `value`, the written value of its note (of each note
+    of a two-note tremolo, whose two notes together sound for that value), a multiple of
+    `step`; None when the strokes do not divide the value evenly."""
+    form = notated(value)
+    if form is None or not isinstance(strokes, int) or strokes < 1:
+        return None
+    name, _, tuplet = form
+    flags = max(0, (1 / dict(TYPES)[name]).numerator.bit_length() - 3)
+    unit = Fraction(1, 2 ** min(2 + flags + strokes, 12))
+    if tuplet:
+        unit *= Fraction(tuplet[1], tuplet[0])
+    if unit < TREMOLO_FASTEST:
+        return max(min(int(value / TREMOLO_FASTEST), TREMOLO_ATTACKS) // step * step, step)
+    count = value / unit
+    if count.denominator != 1 or count % step or count > TREMOLO_ATTACKS:
+        return None
+    return int(count)
+
+
+def _tremolos(writer, events):
+    """Per-event attacks, using exactly the signs that MusicXML will show."""
+    plans = {}
+    for e in events:
+        sign = writer.tremolos.get(id(e))
+        if not sign or sign[0] == "stop" or e["grace"] or not e["notes"]:
+            continue
+        duration = Fraction(e["duration"])
+        strokes = sign[1]
+        heads = [e]
+        if sign[0] == "start":
+            heads.append(writer.partners[id(e)])
+        count = _repeats(len(heads) * duration, strokes, len(heads))
+        if count is None:
+            continue
+        size = len(heads) * duration / count
+        plans[id(e)] = [(k * size, size, heads[k % len(heads)]) for k in range(count)]
+        if len(heads) == 2:
+            plans[id(heads[1])] = []
+    return plans
+
+
 def play(score, parts, first, last):
-    """Audition the selected bars once. Incoming ties attack at the clip boundary."""
+    """Audition the selected bars once. Incoming ties attack at the clip boundary.
+
+    A measured tremolo repeats its note or chord, or alternates the two of a two-note
+    tremolo, within the time the notes take; a tie joins only the attack at its end.
+    A fermata adds no time.
+    """
     if not 0 <= first <= last < len(score["bars"]):
         raise ValueError("The playback range is outside the score")
     if parts == "all":
@@ -198,6 +258,19 @@ def play(score, parts, first, last):
     writer = _Writer(score)
     notes, sustaining = [], {}
     length = Fraction(0)
+
+    def attack(pid, bar, e, n, start, stop, tied_in, tied_out):
+        midi = (writer.octave(pid, bar, e, n) + 1) * 12 + n["alter"]
+        midi += (0, 2, 4, 5, 7, 9, 11)["CDEFGAB".index(n["step"])]
+        item = sustaining.pop(n["id"], None)
+        if not tied_in or item is None or item["midi"] != midi:
+            item = dict(part=pid, midi=midi, start=start, key=n["id"])
+            notes.append(item)
+        item["duration"] = stop - item["start"]
+        target = writer.tie_to.get(n["id"])
+        if tied_out and target in writer.notes:
+            sustaining[target] = item
+
     for bar in range(first, last + 1):
         end = Fraction(0)
         for part in score["parts"]:
@@ -207,6 +280,7 @@ def play(score, parts, first, last):
                 t = writer.time_at[pid, bar]
                 end = max(end, Fraction(t["beats"], t["beat_type"]) if t else Fraction(1))
                 continue
+            plans = _tremolos(writer, m["events"]) if pid in selected else {}
             for e in m["events"]:
                 if e["grace"]:
                     continue
@@ -218,17 +292,15 @@ def play(score, parts, first, last):
                 end = max(end, onset + duration)
                 if pid not in selected:
                     continue
-                for n in e["notes"]:
-                    midi = (writer.octave(pid, bar, e, n) + 1) * 12 + n["alter"]
-                    midi += (0, 2, 4, 5, 7, 9, 11)["CDEFGAB".index(n["step"])]
-                    item = sustaining.pop(n["id"], None)
-                    if item is None or item["midi"] != midi:
-                        item = dict(part=pid, midi=midi, start=length + onset, key=n["id"])
-                        notes.append(item)
-                    item["duration"] = length + onset + duration - item["start"]
-                    target = writer.tie_to.get(n["id"])
-                    if target in writer.notes:
-                        sustaining[target] = item
+                strikes = plans.get(id(e), [(Fraction(0), duration, e)])
+                if not strikes:
+                    continue
+                whole = strikes[-1][0] + strikes[-1][1]
+                for offset, size, sounded in strikes:
+                    start = length + onset + offset
+                    for n in sounded["notes"]:
+                        tied_in, tied_out = offset == 0, offset + size == whole
+                        attack(pid, bar, sounded, n, start, start + size, tied_in, tied_out)
         length += end
     notes.sort(key=lambda item: item["start"])
     for item in notes:

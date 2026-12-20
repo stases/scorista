@@ -62,6 +62,74 @@ def diff(a, b, **kw):
     return compare_musicxml(a, b, **kw)
 
 
+def _tremolo(end, strokes=2):
+    sign = f'<tremolo type="{end}">{strokes}</tremolo>'
+    return f"<notations><ornaments>{sign}</ornaments></notations>"
+
+
+FERMATA = "<notations><fermata/></notations>"
+
+
+def test_paired_tremolo_and_fermata_have_their_own_score_even_when_the_bar_fits():
+    mod = (
+        "<time-modification><actual-notes>2</actual-notes>"
+        "<normal-notes>1</normal-notes></time-modification>"
+    )
+    reference = one(
+        n(typ="half", tail=mod + _tremolo("start"))
+        + n("E", typ="half", tail=mod + _tremolo("stop"))
+        + n(dur=8, typ="half", tail=FERMATA)
+    )
+    flattened = one(n() + n("E") + n(dur=8, typ="half"))
+    report = diff(reference, flattened)
+    assert report["notes"]["f1"] == 1 and report["bars"]["exact"] == 1
+    signs = report["notation"]
+    assert signs["exact_bars"] == 0
+    assert signs["fermata"]["expected"] == 1 and signs["fermata"]["got"] == 0
+    assert signs["tremolo"]["expected"] == 2 and signs["tremolo"]["found"] == 0
+    assert [m["change"] for m in signs["mismatches"]] == ["missing"] * 3
+    assert [m["onset"] for m in signs["mismatches"]] == ["0", "1/4", "1/2"]
+    assert [m["detail"] for m in signs["mismatches"]] == ["start 2", "stop 2", ""]
+    same = diff(reference, reference)["notation"]
+    assert same["exact_bars"] == 1 and same["mismatches"] == []
+    assert same["tremolo"]["found"] == 2 and same["fermata"]["found"] == 1
+    json.dumps(report)
+
+
+def test_signs_survive_chord_order_and_whole_bar_rests():
+    a = n(tail=FERMATA) + n("E", lead="<chord/>", tail=FERMATA)
+    b = n("E") + n(lead="<chord/>", tail=FERMATA)
+    rest = n(None, 16, "whole", tail=FERMATA)
+    signs = diff(one(a, rest), one(b, rest))["notation"]
+    assert signs["fermata"]["found"] == 2
+    assert signs["mismatches"] == []
+    assert diff(one(rest), one(n(None, 16, "whole")))["notation"]["exact_bars"] == 0
+    hidden = rest.replace("<note>", '<note print-object="no">')
+    assert diff(one(hidden), one(rest))["notation"]["fermata"]["expected"] == 0
+
+
+def test_signs_match_only_at_the_right_onset_staff_and_stroke_count():
+    t = _tremolo("single", 3)
+    a = one(n(tail=t) + n())
+    for b in (n() + n(tail=t), n(staff=2, tail=t) + n(), n(tail=_tremolo("single")) + n()):
+        signs = diff(a, one(b))["notation"]
+        assert signs["tremolo"]["found"] == 0
+        assert {m["change"] for m in signs["mismatches"]} == {"missing", "extra"}
+    assert diff(a, a.replace(' type="single"', ""))["notation"]["tremolo"]["found"] == 1
+
+
+def test_signs_use_bar_alignment_and_count_missing_and_extra_parts():
+    a = score([n("A", tail=FERMATA), n("B", tail=FERMATA)], [n("D", tail=_tremolo("single"))])
+    b = one(n("C") + n("G"), n("A", tail=FERMATA), n("B", tail=FERMATA))
+    signs = diff(a, b)["notation"]
+    assert signs["fermata"]["found"] == 2
+    assert signs["tremolo"]["expected"] == 1 and signs["tremolo"]["found"] == 0
+    assert signs["mismatches"][0]["part"] == 2 and signs["mismatches"][0]["got_bar"] is None
+    assert diff(b, a)["notation"]["mismatches"][0]["change"] == "extra"
+    assert diff(a, "broken")["notation"]["fermata"]["expected"] == 2
+    assert diff(a, "broken")["notation"]["fermata"]["recall"] == 0
+
+
 # ---- what is heard and written ---------------------------------------------------------------
 
 

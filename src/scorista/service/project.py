@@ -47,7 +47,7 @@ import weakref
 from pathlib import Path
 
 from scorista import formats
-from scorista.formats.schema import SCHEMAS, VERSION
+from scorista.formats.schema import SCHEMAS, VERSION, versions
 
 PROJECT = "scorista-project"
 EDITS = "scorista-edits"
@@ -184,8 +184,9 @@ def structure(obj, fmt: str, name: str) -> list[str]:
         return [f"{name}: expected a JSON object"]
     if obj.get("format") != fmt:
         return [f"{name}: format {obj.get('format')!r}, expected {fmt!r}"]
-    if obj.get("version") != VERSION or isinstance(obj.get("version"), bool):
-        return [f"{name}: version {obj.get('version')!r} is not {VERSION}"]
+    if obj.get("version") not in versions(fmt) or isinstance(obj.get("version"), bool):
+        known = " or ".join(map(str, versions(fmt)))
+        return [f"{name}: version {obj.get('version')!r} is not {known}"]
     problems: list[str] = []
     SCHEMAS[fmt](obj, name, problems)
     return problems

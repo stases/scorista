@@ -204,6 +204,21 @@ def test_multibar_rest(blind):
     assert [b["number"] for b in score["bars"]] == ["1", "2", "3", "4", "5", "6"]
 
 
+def test_number_above_notes_never_inserts_an_extra_rest():
+    f = files()
+    before = build(f, blind_layout=True)
+    v = staff_of(f, 0, 0)
+    top = v["lines"][0][0][1]
+    h = mark(f, "notehead.black", v["id"])
+    x = h["box"][0]
+    digit = add_mark(f, "timesig.2", v["id"], [x, top - 60, x + 20, top - 20])
+    assert digit["cell"] == h["cell"]
+    score = build(f, blind_layout=True)
+    assert score["bars"] == before["bars"]
+    assert score["measures"] == before["measures"]
+    assert not any(f["kind"] == "multi-bar rest" for f in score["flags"])
+
+
 def test_octave_line():
     """An 8va line over the violin's first bar: the written pitches stay, the line becomes
     a span over the bar."""

@@ -1,4 +1,4 @@
-"""Load, write and validate stage files (docs/formats.md, format version 1).
+"""Load, write and validate stage files (docs/formats.md).
 
 `validate_file(path)` checks one file on its own; `validate_page_set(folder)` checks the
 files of one page folder, each on its own and against each other; `validate_score_set(folder)`
@@ -39,8 +39,8 @@ from .schema import (
     SYMBOLS,
     TEXT,
     TRUTH,
-    VERSION,
     family,
+    versions,
 )
 
 TOL = 0.011  # px; stored numbers are rounded to 0.01 px by writers
@@ -165,9 +165,10 @@ def _structure(obj, name: str, expected: str | None = None) -> list[str]:
         return [f"{name}: format {show(fmt)} is not a stage file format"]
     if expected is not None and fmt != expected:
         return [f"{name}: format is {fmt!r}, expected {expected!r} in a file of this name"]
-    if obj.get("version") != VERSION or isinstance(obj.get("version"), bool):
+    if obj.get("version") not in versions(fmt) or isinstance(obj.get("version"), bool):
         v = show(obj.get("version"))
-        return [f"{name}: version {v} is not supported (this reader: {VERSION})"]
+        known = ", ".join(map(str, versions(fmt)))
+        return [f"{name}: version {v} is not supported (this reader: {known})"]
     problems: list[str] = []
     SCHEMAS[fmt](obj, name, problems)
     return problems

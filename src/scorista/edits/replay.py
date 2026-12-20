@@ -73,6 +73,36 @@ def _duration(value, tuplet=None):
     return length * Fraction(tuplet["normal"], tuplet["actual"]) if tuplet else length
 
 
+def _tremolo(e):
+    return (e.get("tremolo") or {}).get("type")
+
+
+def _partner(events, e):
+    """The other note of the two-note tremolo `e` starts or ends: the neighbouring note of its
+    voice that carries the other end, or None."""
+    other_end = {"start": "stop", "stop": "start"}.get(_tremolo(e))
+    if e["grace"] or other_end is None:
+        return None
+    voice = [x for x in events if x["voice"] == e["voice"]]
+    i = voice.index(e) + (1 if other_end == "stop" else -1)
+    if 0 <= i < len(voice) and _tremolo(voice[i]) == other_end:
+        other = voice[i]
+        if not other["grace"] and other["kind"] == e["kind"] == "note":
+            return other
+    return None
+
+
+def partner_key(reading, eid):
+    """Anchor a pair to both printed events. Reassembly must never choose a new neighbour."""
+    cid, e, _ = reading.keys[reading.event_keys[eid]]
+    other = _partner(reading.cells[cid]["events"], e)
+    return reading.event_keys.get(other["id"]) if other else None
+
+
+def _keep_order(e):
+    e.update({k: e.pop(k) for k in READ_FIELDS if k in e})
+
+
 def _shift(events, first, voice, delta):
     for e in events[first:]:
         if e["voice"] == voice:
@@ -455,6 +485,62 @@ class Reading:
             raise ProjectError("An added id is already in use")
         self.created.update(ids)
 
+    def _change_tremolo(self, cid, e, value):
+        """Keep printed values. Joining two notes halves both elapsed durations. Removing
+        the sign restores them. A replay whose anchors no longer fit is left unresolved."""
+        events = self.cells[cid]["events"]
+        strokes, partner = value["strokes"], value["partner"]
+        pair = _partner(events, e)
+        if e["kind"] != "note" or (e["grace"] and strokes):
+            return False
+        if pair:
+            if partner != self.event_keys.get(pair["id"]) or not partner:
+                return False
+            group = [e, pair] if _tremolo(e) == "start" else [pair, e]
+        elif partner:
+            match = self.keys.get(partner)
+            if not match or match[0] != cid or not strokes:
+                return False
+            other = match[1]
+            voice = [x for x in events if x["voice"] == e["voice"]]
+            index = voice.index(e)
+            if (
+                index + 1 >= len(voice)
+                or voice[index + 1] is not other
+                or other["kind"] != "note"
+                or other["grace"]
+                or other.get("tremolo")
+                or e.get("tremolo")
+                or Fraction(other["duration"]) != Fraction(e["duration"])
+                or Fraction(other["onset"]) != Fraction(e["onset"]) + Fraction(e["duration"])
+                or e.get("tuplet") != other.get("tuplet")
+            ):
+                return False
+            group = [e, other]
+        else:
+            if _tremolo(e) in ("start", "stop") and strokes:
+                return False  # an unmatched end can be cleared before adding new strokes
+            group = [e]
+
+        for index, item in enumerate(group):
+            role = ("start", "stop")[index] if partner else "single"
+            mark = dict(type=role, strokes=strokes) if strokes else None
+            if item.get("tremolo") == mark:
+                continue
+            was_paired = _tremolo(item) in ("start", "stop")
+            if was_paired != bool(strokes and partner) and not item["grace"]:
+                old = Fraction(item["duration"])
+                length = old * 2 if was_paired else old / 2
+                _shift(events, events.index(item) + 1, item["voice"], length - old)
+                item["duration"] = str(length)
+                self.fields[item["id"]].add("duration")
+            item["tremolo"] = mark
+            _keep_order(item)
+            self.fields[item["id"]].add("tremolo")
+            self.edited.add(cid)
+        events.sort(key=_event_order)
+        return True
+
     def _apply(self, tx, i, op):
         kind, v = op["op"], op.get("value")
         if kind == "event.insert":
@@ -506,7 +592,33 @@ class Reading:
             if e["kind"] == "rest":
                 return
             e.update(kind="rest", notes=[])
+            if e.get("tremolo"):
+                if _tremolo(e) in ("start", "stop"):
+                    e.update(type=None, dots=0)  # a rest takes the time of this one endpoint
+                e.update(tremolo=None)
+                _keep_order(e)
             field = "notes"
+        elif kind == "event.tremolo":
+            if not self._change_tremolo(cid, e, v):
+                self.unresolved.append(
+                    (
+                        cid,
+                        dict(
+                            transaction=tx,
+                            op=i,
+                            text="Choose one note or two adjacent notes of equal length "
+                            "in the same voice.",
+                        ),
+                    )
+                )
+            return
+        elif kind == "event.fermata":
+            marks = e.get("notations", [])
+            if ("fermata" in marks) == v:
+                return
+            e["notations"] = [*marks, "fermata"] if v else [m for m in marks if m != "fermata"]
+            _keep_order(e)
+            field = "fermata"
         elif kind == "event.articulation":
             arts = e["articulations"]
             if (v["name"] in arts) == v["on"]:
@@ -516,21 +628,42 @@ class Reading:
             else:
                 arts.remove(v["name"])
             field = "articulations"
-        if kind in ("event.duration", "event.delete"):
+        if kind == "event.delete":
             index = evs.index(e)
-            old_length = Fraction(e["duration"])
-            length = _duration(v, e.get("tuplet")) if kind == "event.duration" else 0
             if not e["grace"]:
-                _shift(evs, index + 1, e["voice"], length - old_length)
-            if kind == "event.delete":
-                evs.pop(index)
-            else:
-                if (e.get("type"), e.get("dots", 0), old_length) == (v["type"], v["dots"], length):
-                    return
-                e.update(type=v["type"], dots=v["dots"], duration=str(length))
-                if e.get("whole_bars"):
-                    e["whole_bars"] = None
-                e.update({k: e.pop(k) for k in READ_FIELDS if k in e})
+                _shift(evs, index + 1, e["voice"], -Fraction(e["duration"]))
+            evs.pop(index)
+            evs.sort(key=_event_order)
+            field = "duration"
+        elif kind == "event.duration":
+            # Each note of a two-note tremolo sounds half its written value, and both notes
+            # are written with the same value: a new value applies to the pair.
+            # A duration recorded by the beta had no partner and affected just one
+            # event at full length. Preserve that meaning when replaying old journals.
+            linked = "partner" in v
+            if linked and (
+                v["partner"] != partner_key(self, e["id"]) or _tremolo(e) not in ("start", "stop")
+            ):
+                return self._dormant(tx, i, key, cid)
+            partner = _partner(evs, e) if linked else None
+            changed = []
+            for x in sorted([e, partner], key=evs.index) if partner else [e]:
+                length = _duration(v, x.get("tuplet"))
+                if linked:
+                    length /= 2
+                old = x.get("type"), x.get("dots", 0), Fraction(x["duration"])
+                if old != (v["type"], v["dots"], length):
+                    changed.append((x, length))
+            if not changed:
+                return
+            for x, length in changed:
+                if not x["grace"]:
+                    _shift(evs, evs.index(x) + 1, x["voice"], length - Fraction(x["duration"]))
+                x.update(type=v["type"], dots=v["dots"], duration=str(length))
+                if x.get("whole_bars"):
+                    x["whole_bars"] = None
+                _keep_order(x)
+                self.fields[x["id"]].add("duration")
             evs.sort(key=_event_order)
             field = "duration"
         self.fields[e["id"]].add(field)

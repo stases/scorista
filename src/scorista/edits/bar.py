@@ -10,6 +10,8 @@ from scorista.service.project import ProjectError
 from . import score as engine
 from .operations import TYPES
 from .reasons import EMPTY, unique_reasons
+from .replay import partner_key
+from .suggestions import suggestions
 
 SEMITONES = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
 
@@ -129,10 +131,13 @@ def _contents(view, part, bar, context, staff):
                     else "model",
                 )
             )
-        rhythm = notated(Fraction(e["duration"]))
+        paired = (raw.get("tremolo") or {}).get("type") in ("start", "stop")
+        rhythm = notated(Fraction(e["duration"]) * (2 if paired else 1))
         index = indices.get(e["notes"][0]["id"] if e["notes"] else e["id"], -1)
         fields = r.fields.get(eid, set())
         note_type = raw.get("type", rhythm[0] if rhythm else None)
+        if paired and rhythm and note_type is None:
+            note_type = rhythm[0]
         voices[e.get("staff", 1), raw["voice"]].append(
             dict(
                 key=r.event_keys[eid],
@@ -144,6 +149,12 @@ def _contents(view, part, bar, context, staff):
                 tuplet=raw.get("tuplet"),
                 grace=e["grace"],
                 articulations=e["articulations"],
+                fermata="fermata" in e.get("notations", ()),
+                tremolo=(
+                    {**raw["tremolo"], "partner": partner_key(r, eid)}
+                    if raw.get("tremolo")
+                    else None
+                ),
                 notes=notes,
                 box=_union(boxes),
                 by="user" if fields or any(n["by"] == "user" for n in notes) else "model",
@@ -256,34 +267,54 @@ def _reading_value(bar):
 
 
 def bar_view(view, part, bar, context, original=False):
+    shown = _bar_view(view, part, bar, context, original)
+    if (
+        not original
+        and shown["reasons"]
+        and not shown["review"]["checked"]
+        and not shown["unresolved"]
+    ):
+        proposals = suggestions(view, shown["cells"])
+        if proposals:
+            shown["suggestions"] = proposals
+    return shown
+
+
+def _bar_view(view, part, bar, context, original):
     cursor = view.cursor() or {}
     staff = cursor.get("staff") if cursor.get("part") == part else None
     baseline = view.original
     if not view.log["transactions"]:
         return {**_contents(view, part, bar, context, staff), "changed": False}
     current = _contents(view, part, bar, 0, staff)
-    # If a correction introduced this part/bar, locate the source by its printed cell.
-    source_part, source_bar = part, bar
-    if part not in {p["id"] for p in baseline.parts} or bar >= len(baseline.bars):
-        for c in current["cells"]:
-            page = list(baseline.base).index(c["page"])
-            location = baseline.stitched().cells.get((page, c["cell"]))
-            if location:
-                source_part, _, source_bar, _ = location
-                break
-        else:
+    # A split, join or reassignment can leave both indices valid but put different
+    # music there. Use the printed cell, preserving the offset in a multi-bar rest.
+    source_part, source_bar, source_staff = part, bar, staff
+    for cell in current["cells"]:
+        if staff and cell["staff"] != staff:
+            continue
+        key = list(baseline.base).index(cell["page"]), cell["cell"]
+        location = baseline.stitched().cells.get(key)
+        if location:
+            source_part, row, start, count = location
+            offset = bar - view.stitched().cells[key][2]
+            source_bar = start + min(offset, count - 1)
+            source_staff = row if staff else None
+            break
+    else:
+        if part not in {p["id"] for p in baseline.parts} or bar >= len(baseline.bars):
             if original:
                 raise ProjectError("This bar has no original reading")
             return {
                 **(_contents(view, part, bar, context, staff) if context else current),
                 "changed": True,
             }
-    source = _contents(baseline, source_part, source_bar, 0, staff)
+    source = _contents(baseline, source_part, source_bar, 0, source_staff)
     changed = _reading_value(current) != _reading_value(source)
     shown = source if original else current
     if context:
         shown = (
-            _contents(baseline, source_part, source_bar, context, staff)
+            _contents(baseline, source_part, source_bar, context, source_staff)
             if original
             else _contents(view, part, bar, context, staff)
         )

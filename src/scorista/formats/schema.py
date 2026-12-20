@@ -1,4 +1,4 @@
-"""The field tables of every stage file, format version 1 (docs/formats.md).
+"""Field tables for the page stages and both versions of the score (docs/formats.md).
 
 Each table lists the keys of one JSON object, in their order, and the checker of each value.
 A file that passes its table is well formed; the checks across fields, objects and files
@@ -38,6 +38,7 @@ from ._check import (
 )
 
 VERSION = 1
+SCORE_WITH_SIGNS = 2
 PAGE, LAYOUT, CELLS, SYMBOLS, TEXT, TRUTH, EVENTS, SCORE = (
     "scorista-page",
     "scorista-layout",
@@ -115,6 +116,10 @@ CONFIDENCE = nullable(UNIT)
 NAME_VERSION = obj({"name": NONEMPTY, "version": NONEMPTY})
 PRODUCER = obj({"kind": BY, "name": NONEMPTY, "version": NONEMPTY})
 EDITOR = obj({"kind": BY, "name": NONEMPTY})
+
+
+def versions(fmt: str) -> tuple[int, ...]:
+    return (VERSION, SCORE_WITH_SIGNS) if fmt == SCORE else (VERSION,)
 
 
 def stage_header(fmt: str, id_key: str = "page") -> dict:
@@ -490,16 +495,26 @@ DIRECTION_KINDS = ("dynamic", "tempo", "words")
 SCORE_NOTE = obj(
     NOTE_FIELDS, optional={"tie_to": nullable(ID), "accidental": nullable(enum(*ACCIDENTALS))}
 )
-# `beams` (M2) and `staff` (parts on two staves) may each be absent: score.json written before
-# `staff` existed has `beams` alone
+# Signs of a score event beyond its articulations: a tremolo (the stroke count of a single
+# note's tremolo, or one note of a fingered tremolo between two notes, whose duration is then
+# half its written value; MusicXML writes 1 to 8 strokes), and the notations of
+# SCORE_NOTATIONS. Each key is present only when the event carries the sign.
+TREMOLO_TYPES = ("single", "start", "stop")
+TREMOLO_STROKES = (1, 8)
+SCORE_NOTATIONS = ("fermata",)
+# `beams` (M2), `staff` (parts on two staves), `tremolo` and `notations` may each be absent:
+# score.json written before `staff` existed has `beams` alone, and an event without the sign
+# has no `tremolo` or `notations` key
 SCORE_EVENT = obj(
     {
         **EVENT_FIELDS,
         "notes": list_of(SCORE_NOTE),
         "beams": list_of(obj({"level": int_range(1, 8), "value": enum(*BEAM_VALUES)})),
         **STAFF,
+        "tremolo": obj({"type": enum(*TREMOLO_TYPES), "strokes": int_range(*TREMOLO_STROKES)}),
+        "notations": list_of(enum(*SCORE_NOTATIONS), min_n=1, max_n=len(SCORE_NOTATIONS)),
     },
-    optional=("beams", "staff"),
+    optional=("beams", "staff", "tremolo", "notations"),
 )
 DIRECTION = obj(
     {
@@ -512,9 +527,10 @@ DIRECTION = obj(
     optional=STAFF,
 )
 SPAN_END = obj({"bar": int_range(0), "onset": FRACTION, "note": nullable(ID)})
-SCORE_FILE = obj(
+_SCORE_FIELDS = obj(
     {
         **stage_header(SCORE, id_key="score"),
+        "version": int_range(VERSION, SCORE_WITH_SIGNS),
         "parts": list_of(
             obj({"id": ID, "name": nullable(STR)}, optional={"staves": int_range(1, 2)}),
             min_n=1,
@@ -577,6 +593,25 @@ SCORE_FILE = obj(
     },
 )
 
+
+def score_version(measures: list[dict]) -> int:
+    """Use the beta format unless a measure needs a field the beta cannot read."""
+    for m in measures:
+        if any("tremolo" in e or "notations" in e for e in m["events"]):
+            return SCORE_WITH_SIGNS
+    return VERSION
+
+
+def _score_file(value, where, problems):
+    if not _SCORE_FIELDS(value, where, problems):
+        return False
+    if value["version"] < score_version(value["measures"]):
+        problems.append(f"{where}: tremolo and fermata fields require score version 2")
+        return False
+    return True
+
+
+SCORE_FILE = _score_file
 SCHEMAS = {
     PAGE: PAGE_FILE,
     LAYOUT: LAYOUT_FILE,

@@ -6,7 +6,11 @@ the bar's start between them and forwards over gaps; clef, key and time changes,
 hairpins and octave lines are placed at their onset in the first voice (a direction that
 falls inside one of its notes gets an offset, a clef change there is written after the
 voices). Notated type, dots and tuplet ratio are derived from each duration; a duration no
-single note value writes becomes tied notes (successive rests), each with its type. A note
+single note value writes becomes tied notes (successive rests), each with its type. A
+tremolo is written as an ornament with its strokes; the two notes of a fingered tremolo, each
+lasting half its printed value, are written with that value and a 2:1 time modification (times
+any tuplet's), as MusicXML 4.0 wants, when they pair up, else without the tremolo and flagged.
+A fermata is written once per event. A note
 under an 8va line is written an octave above its written pitch, with the octave-shift
 direction that prints it back, as MusicXML wants. An explicitly keyed clarinet can carry
 a written-to-sounding interval corroborated by the score's other key signatures. The
@@ -26,6 +30,7 @@ from fractions import Fraction
 from functools import lru_cache
 
 from scorista.formats import dumps
+from scorista.formats.schema import SCORE_NOTATIONS, TREMOLO_STROKES, TREMOLO_TYPES
 from scorista.stitch.instruments import confirmed_transpositions
 
 TYPES = [
@@ -76,6 +81,20 @@ def notated(duration: Fraction) -> tuple | None:
                 if plain == value * (2 - Fraction(1, 2**dots)):
                     return name, dots, (ratio, normal) if ratio else None
     return None
+
+
+def fingered(duration: Fraction) -> tuple | None:
+    """(type, dots, (actual, normal)) of one of the two notes of a fingered tremolo that lasts
+    `duration` as played: MusicXML 4.0 writes the note value printed, twice what is played,
+    with a time modification of 2 in the time of 1 times any tuplet's; None when no single
+    note value writes twice the duration."""
+    if duration <= 0:
+        return None
+    form = notated(2 * duration)
+    if form is None:
+        return None
+    actual, normal = form[2] or (1, 1)
+    return form[0], form[1], (2 * actual, normal)
 
 
 def pieces(duration: Fraction) -> list | None:
@@ -147,6 +166,7 @@ class _Writer:
         }
         self.tie_to = self._ties()
         self.tie_stops = {t for t in self.tie_to.values() if t in self.notes}
+        self.tremolos = self._tremolos()
         self.slurs = self._slur_numbers()
         self.lines = self._line_items()
 
@@ -227,6 +247,17 @@ class _Writer:
                 out.setdefault(s["start"]["note"], []).append(("start", number))
                 out.setdefault(s["end"]["note"], []).append(("stop", number))
         return out
+
+    def _tremolos(self) -> dict:
+        signs = {}
+        self.partners = {}
+        for m in self.score["measures"]:
+            marks, pairs, errors = tremolos(m["events"])
+            signs.update(marks)
+            self.partners.update(pairs)
+            for problem in errors:
+                self.flag(problem, m["part"], m["bar"])
+        return signs
 
     def _line_items(self) -> dict:
         """(part, bar) -> [(onset, kind, element maker)] for hairpins and octave lines, and the
@@ -337,7 +368,10 @@ class _Writer:
                 self._measure(part, p["id"], bar, endings)
         ET.indent(root, space=" ")
         if self.problems and self.selection is None:
-            self.score.setdefault("flags", []).extend(self.problems)
+            flags = self.score.setdefault("flags", [])
+            for problem in self.problems:
+                if problem not in flags:
+                    flags.append(problem)
         return HEADER + ET.tostring(root, encoding="unicode") + "\n"
 
     def opening_changes(self, part, first, at0):
@@ -418,6 +452,57 @@ class _Writer:
                 _sub(bl, "ending", number=number, type="stop")
             if right == "repeat_end":
                 _sub(bl, "repeat", direction="backward")
+
+
+def _tremolo(t) -> tuple | None:
+    """(type, strokes) of a score event's `tremolo`, or None when it has none MusicXML writes."""
+    if not isinstance(t, dict) or t.get("type") not in TREMOLO_TYPES:
+        return None
+    strokes, (lo, hi) = t.get("strokes"), TREMOLO_STROKES
+    if not isinstance(strokes, int) or isinstance(strokes, bool) or not lo <= strokes <= hi:
+        return None
+    return t["type"], strokes
+
+
+def tremolos(events):
+    """Printable signs, partners of starts, and warnings for one measure.
+
+    Review, audition and export share this decision. An edit can break a pair after
+    assembly. Keep both elapsed durations if that happens and report the missing sign.
+    """
+    marked, partners, problems = {}, {}, []
+    if not any(e.get("tremolo") for e in events):
+        return marked, partners, problems
+    previous = {}
+    for e in events:
+        key = e.get("staff", 1), e["voice"]
+        first = previous.pop(key, None)
+        t = _tremolo(e.get("tremolo")) if e["kind"] == "note" else None
+        if first is not None:
+            duration = Fraction(first["duration"])
+            if (
+                t == ("stop", first["tremolo"]["strokes"])
+                and not e["grace"]
+                and Fraction(e["onset"]) == Fraction(first["onset"]) + duration
+                and Fraction(e["duration"]) == duration
+                and fingered(duration) is not None
+            ):
+                marked[id(first)] = "start", t[1]
+                marked[id(e)] = t
+                partners[id(first)] = e
+                continue
+            problems.append(f"Unmatched tremolo at {first['onset']}. Written without the strokes.")
+        if e.get("tremolo") is None:
+            continue
+        if t and t[0] == "single":
+            marked[id(e)] = t
+        elif t and t[0] == "start" and not e["grace"]:
+            previous[key] = e
+        else:
+            problems.append(f"Invalid tremolo at {e['onset']}. Written without the strokes.")
+    for first in previous.values():
+        problems.append(f"Unmatched tremolo at {first['onset']}. Written without the strokes.")
+    return marked, partners, problems
 
 
 def _bar_rests(w: _Writer, part: str, bar: int) -> list:
@@ -613,7 +698,9 @@ class _Measure:
         if dur <= 0 and not e["grace"]:
             self.w.flag(f"an event of duration {dur} at {e['onset']} left out", self.part, self.bar)
             return
-        if whole_bar:
+        tremolo = self.w.tremolos.get(id(e))
+        paired = tremolo is not None and tremolo[0] != "single"  # half its written value
+        if whole_bar or paired:
             segments = [dur]
         elif e["grace"]:  # a grace note takes no time: its value is only printed
             segments = [dur if notated(dur) else (pieces(nearest(dur)) or [SHORTEST])[0]]
@@ -629,7 +716,7 @@ class _Measure:
                 segments = pieces(nearest(dur))
         for si, seg in enumerate(segments):
             first, last = si == 0, si == len(segments) - 1
-            form = None if whole_bar else notated(seg)
+            form = None if whole_bar else fingered(seg) if paired else notated(seg)
             for k, n in enumerate(e["notes"] or [None]):
                 el = _sub(self.el, "note", **({} if e["visible"] else {"print-object": "no"}))
                 if self.w.selection:
@@ -669,7 +756,13 @@ class _Measure:
                 if first and k == 0:
                     for b in e.get("beams", []):
                         _sub(el, "beam", b["value"], number=b["level"])
-                self._notations(el, e if first and k == 0 else None, n if first else None, ties)
+                self._notations(
+                    el,
+                    e if first and k == 0 else None,
+                    n if first else None,
+                    ties,
+                    tremolo if k == 0 else None,  # strokes on every tied piece, once per chord
+                )
             if not e["grace"]:
                 self.pos += self._ticks(seg)
 
@@ -681,10 +774,20 @@ class _Measure:
             _sub(p, "alter", n["alter"])
         _sub(p, "octave", octave)
 
-    def _notations(self, el, e, n, ties) -> None:
+    def _notations(self, el, e, n, ties, tremolo=None) -> None:
         slurs = self.w.slurs.get(n["id"], []) if n is not None else []
         arts = e["articulations"] if e is not None else []
-        if not (ties or slurs or arts):
+        signs = e.get("notations") if e is not None else None
+        signs = signs if isinstance(signs, list) else []
+        fermata = "fermata" in signs
+        unwritten = [s for s in signs if s not in SCORE_NOTATIONS]
+        if unwritten:
+            self.w.flag(
+                f"notations {unwritten} have no MusicXML element here; left out",
+                self.part,
+                self.bar,
+            )
+        if not (ties or slurs or arts or tremolo or fermata):
             return
         nt = _sub(el, "notations")
         for t in ties:
@@ -708,3 +811,7 @@ class _Measure:
             a = _sub(nt, "technical")
             for x in tech:
                 _sub(a, x)
+        if tremolo is not None:
+            _sub(_sub(nt, "ornaments"), "tremolo", tremolo[1], type=tremolo[0])
+        if fermata:
+            _sub(nt, "fermata")

@@ -43,7 +43,7 @@ def overrides(pages, reading, log, answers=None):
     if answers is None:
         answers = staff_answers(log)
     indices = {pid: i for i, pid in enumerate(pages)}
-    changes, names = [], {}
+    changes, names, breaks = [], {}, {}
     tie_pages = set()
     for tx in log["transactions"]:
         for op in tx["ops"]:
@@ -51,6 +51,10 @@ def overrides(pages, reading, log, answers=None):
             target = op.get("target")
             if kind == "note.tie" and op["page"] in indices:
                 tie_pages.add(op["page"])
+            elif kind == "structure.break" and target["page"] in indices:
+                # One choice per boundary (the staff that starts or continues a system).
+                breaks.pop((target["page"], target["staff"]), None)
+                breaks[target["page"], target["staff"]] = v
             elif kind in ("part.name", "score.change") and target["page"] in indices:
                 page = indices[target["page"]]
                 if kind == "part.name":
@@ -76,6 +80,12 @@ def overrides(pages, reading, log, answers=None):
         ]
     if changes:
         result["changes"] = changes
+    if breaks:
+        # System breaks are a layout correction: they hold under both instrument-row settings.
+        result["breaks"] = [
+            {"page": indices[pid], "staff": staff, "value": value}
+            for (pid, staff), value in breaks.items()
+        ]
     return result
 
 

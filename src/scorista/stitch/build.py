@@ -10,7 +10,8 @@ ties and slurs from the curves' geometry.
 
 What it reads from events.json beyond version 1 is in docs/formats.md, section 11 ("What the
 stitcher reads"): per note `head`, `position` and `accidental`; per event `marks`, `beams` and
-`whole_bars`; per cell `signs` and `spans`.
+`whole_bars`; per cell `signs` and `spans`. An event's `tremolo` and the fermata among its
+`notations` are kept in score.json under the same keys, on the events that carry them.
 
 Anything the stitcher cannot decide is either raised (`StitchError`: input it does not
 handle) or kept as a flag in score.json `flags` (a choice it made without certainty).
@@ -26,7 +27,8 @@ from fractions import Fraction
 
 from ..assemble import assemble_page
 from ..formats import LayoutIndex
-from ..formats.schema import family
+from ..formats._check import is_int, show
+from ..formats.schema import SCORE_NOTATIONS, TREMOLO_STROKES, TREMOLO_TYPES, family, score_version
 from . import marks as mk
 from . import parts as pt
 from .instruments import (
@@ -76,6 +78,8 @@ class Ev:
     marks: list
     beams: list = field(default_factory=list)  # as the events give them (pages without symbols)
     notes: list = field(default_factory=list)
+    tremolo: dict | None = None  # score.json `tremolo`, as the events give it
+    notations: list = field(default_factory=list)  # score.json `notations` (SCORE_NOTATIONS)
 
     @property
     def end(self) -> Fraction:
@@ -117,6 +121,7 @@ class Page:
         self.cell_signs = {c["cell"]: c.get("signs") for c in cells}  # None: not given
         self.cell_spans = {c["cell"]: c.get("spans") or [] for c in cells}
         self.has_spans = any("spans" in c for c in cells)
+        self._rest_counts: dict[str, int | None] = {}
         self.linked = {
             mid
             for c in cells
@@ -171,6 +176,20 @@ class Page:
                 else:
                     self.mapping_names[t["owner"]] = string
 
+    def rest_count(self, cid: str) -> int | None:
+        """The same count for checking a join and for numbering the resulting bars."""
+        if cid not in self._rest_counts:
+            # A number above notes can be a playing direction (e.g. "a 2").
+            # Expanding it as a rest shifts every later bar on this staff.
+            raw = self.cell_events.get(cid, [])
+            printed = None
+            if not raw or len(raw) == 1 and raw[0]["kind"] == "rest":
+                sm = self.staves[self.idx.cells[cid]["staff"]]
+                printed = mk.multirest_count(sm, [m for m in sm.marks if m["cell"] == cid])
+            whole = max((e.get("whole_bars") or 1 for e in raw), default=1)
+            self._rest_counts[cid] = printed or (whole if whole > 1 else None)
+        return self._rest_counts[cid]
+
 
 def build_score(pages, score_id: str = "document", overrides=None) -> StitchedScore:
     """score.json of a document from its pages, each (layout, events, text) or (layout,
@@ -189,6 +208,8 @@ class StitchedScore(dict):
     cells: dict  # (page, cell) -> (score part, staff number, first bar, bar count)
     sources: dict  # score event/note id -> (page, original id)
     systems: list  # {page, system, staves: [{staff_id, part, decided}], options, joined}
+    staff_systems: dict  # (page, staff id) -> id of the system it is read in (as `systems`)
+    breaks: list  # the person's system breaks: {page, staff, value, applied, reason}
     _printed_changes: dict  # (score part, staff number, kind) -> sorted bars with a printed sign
 
 
@@ -210,6 +231,7 @@ class _Builder:
         self.pages, self.score_id = pages, score_id
         self.systems: list = []  # (page, system) in reading order, split systems joined
         self.joined: dict = {}  # (page k, system id) -> ids of the layout's systems it is made of
+        self.breaks: list = []  # the person's system breaks and whether each could be applied
         self.flags: list = []
         self.parts: list = []  # {id, name}: one per staff row of the score
         self.mapping_names: dict = {}  # part id -> name with independent support for alignment
@@ -249,6 +271,7 @@ class _Builder:
     def run(self) -> dict:
         self._document_systems()
         self._number_bars()
+        self._flag_breaks()
         self._resolve_reference_rows()
         for page, system in self.systems:
             self._read_system(page, system)
@@ -372,6 +395,12 @@ class _Builder:
             for (row, kind), bars in self.printed_bars.items()
         }
         score.systems = []
+        score.breaks = [dict(b) for b in self.breaks]
+        score.staff_systems = {
+            (page.k, st["id"]): system["id"]
+            for page, system in self.systems
+            for st in system["staves"]
+        }
         grouping = pt.system_changes(self.systems)
         for page, system in self.systems:
             rows = []
@@ -467,7 +496,7 @@ class _Builder:
         prediction), the fullest system seeds the roster. Other labels extend it. Systems the
         layout split are joined first (`parts.join_split`, `_against_join`), each join
         flagged, and so is a neighbour that looks like part of the system above but is not
-        joined."""
+        joined. The person's system breaks come last (`_user_breaks`), before the roster."""
         layouts = [s for p in self.pages for s in p.layout["systems"]]
         most = max((len(s["staves"]) for s in layouts), default=0)
         known = bool(layouts) and all(st["part"] is not None for s in layouts for st in s["staves"])
@@ -518,13 +547,16 @@ class _Builder:
                 self.joined[(page.k, system["id"])] = ids
                 self.systems.append((page, system))
         if not self.systems:
+            self._user_breaks()
             return
         if known:
+            self._user_breaks()
             if self.overrides.get("staff_map"):
                 for p, system in self.systems:
                     self._known_parts(p, system)
             return
         self._split_repeated_rosters()
+        self._user_breaks()  # after every automatic join and split: the person's choice wins
         self._confirm_mapping_names()
         page, fullest = max(self.systems, key=lambda ps: len(ps[1]["staves"]))  # the first one
         pairs = set(self._pairs(page, fullest))
@@ -750,6 +782,143 @@ class _Builder:
             systems.append((page, system))
         self.systems = systems
 
+    def _user_breaks(self) -> None:
+        """The person's system breaks (`overrides["breaks"]`: {page, staff, value}, one per
+        staff) over the systems read so far, joined and split as the editor shows them. True
+        starts a new system at the staff; false joins the system the staff starts to the one
+        just above it on its page. A choice that the bars contradict changes nothing. Every
+        choice is kept in `self.breaks` with its outcome. Staves keep their ids and order."""
+        choices = {(c["page"], c["staff"]): c["value"] for c in self.overrides.get("breaks", ())}
+        if not choices:
+            return
+        indexed = all(c["bar"]["index"] is not None for p in self.pages for c in p.layout["cells"])
+        systems = []
+        for page in self.pages:
+            entries = [s for p, s in self.systems if p is page]
+            staves = [st for s in entries for st in s["staves"]]
+            order = {st["id"]: i for i, st in enumerate(staves)}
+            owner = []  # per staff: (its system so far, the index of that system's first staff)
+            for s in entries:
+                owner += [(s, len(owner))] * len(s["staves"])
+            before = {start for _, start in owner}
+            starts = set(before)
+            mine = sorted(
+                (order.get(sid, -1), sid, value)
+                for (k, sid), value in choices.items()
+                if k == page.k
+            )
+            joins, outcome = [], {}
+            for i, sid, value in mine:
+                if i < 0:
+                    outcome[sid] = "This staff is no longer on the page."
+                elif (i in starts) == value:
+                    outcome[sid] = None  # already read so; the choice keeps it
+                elif value:
+                    outcome[sid] = self._against_split(page, staves[i - 1], staves[i], indexed)
+                    if outcome[sid] is None:
+                        starts.add(i)
+                elif i == 0:
+                    outcome[sid] = "No system stands above this staff on the page."
+                else:
+                    starts.discard(i)
+                    joins.append(i)
+                    outcome[sid] = None
+            for i in joins:  # top to bottom, each against the systems it would join
+                lo = max(s for s in starts if s < i)
+                hi = min((s for s in starts if s > i), default=len(staves))
+                why = self._against_join_choice(page, staves[lo:i], staves[i:hi], indexed)
+                if why:
+                    starts.add(i)
+                    outcome[staves[i]["id"]] = why
+            for _, sid, value in mine:
+                self._break_outcome(page.k, sid, value, outcome[sid])
+            if starts == before:
+                systems += [(page, s) for s in entries]
+                continue
+            for lo, hi in itertools.pairwise(sorted(starts | {len(staves)})):
+                entry, start = owner[lo]
+                if start == lo and len(entry["staves"]) == hi - lo:
+                    systems.append((page, entry))
+                    continue
+                run = staves[lo:hi]
+                ids = {st["id"] for st in run}
+                pieces = list({id(s): s for s, _ in owner[lo:hi]}.values())
+                piece = dict(
+                    entry,
+                    id=entry["id"] if start == lo else f"{entry['id']}/{run[0]['id']}",
+                    staves=run,
+                    barlines=[b for s in pieces for b in s["barlines"]],
+                    groups=[g for s in pieces for g in s["groups"] if set(g["staves"]) <= ids],
+                )
+                # A printed bar number belongs to the system holding its layout system's top.
+                self.joined[page.k, piece["id"]] = [
+                    s["id"]
+                    for s in page.layout["systems"]
+                    if s["staves"] and s["staves"][0]["id"] in ids
+                ]
+                systems.append((page, piece))
+        for (k, sid), value in choices.items():
+            if not 0 <= k < len(self.pages):
+                self._break_outcome(k, sid, value, "This staff is no longer on the page.")
+        self.systems = systems
+
+    def _break_outcome(self, k: int, staff: str, value: bool, reason: str | None) -> None:
+        self.breaks.append(
+            dict(page=k, staff=staff, value=value, applied=reason is None, reason=reason)
+        )
+
+    def _against_split(self, page: Page, upper: dict, lower: dict, indexed: bool):
+        """Why `lower` cannot start a new system below `upper`, or None. Only where the layout
+        numbers the bars (ground truth): staves over the same bars are one system."""
+        if not indexed:
+            return None
+        bars = _covered(page, [upper])
+        if bars and bars == _covered(page, [lower]):
+            return "These staves are numbered as the same bars as the staves above."
+        return None
+
+    def _against_join_choice(self, page: Page, above: list, below: list, indexed: bool):
+        """Why two neighbouring runs of staves cannot be one system, or None: they must stand
+        over the same bars (`parts.same_grid`; a side that only rests may show a multi-bar
+        rest), or, where the layout numbers the bars, be numbered as the same bars."""
+        if indexed:
+            if _covered(page, above) != _covered(page, below):
+                return "These staves are numbered as other bars than the system above."
+            return None
+        refs = [self._grid_staff(page, run) for run in (above, below)]
+        if None in refs:
+            return "These staves or the system above have no bars."
+        grids = [pt.bar_grid(page, st["id"]) for st in refs]
+        resting = tuple(self._resting(page, {"staves": run}) for run in (above, below))
+        space = max(st["staff_space"] for st in refs)
+        if pt.same_grid(*grids, space, resting):
+            return None
+        if grids[0][0] != grids[1][0]:
+            return f"The system above has {grids[0][0]} bars and these staves have {grids[1][0]}."
+        return "The barlines of these staves do not line up with those of the system above."
+
+    def _grid_staff(self, page: Page, run: list) -> dict | None:
+        """The staff whose bars stand for a run of staves: the first one with notes, else the
+        first one with bars."""
+        with_bars = [st for st in run if page.idx.staff_cells.get(st["id"])]
+        sounding = [st for st in with_bars if not self._resting(page, {"staves": [st]})]
+        return (sounding or with_bars or [None])[0]
+
+    def _flag_breaks(self) -> None:
+        """A system break of the person that the bars contradict (after a later correction),
+        flagged at the first bar of its staff."""
+        for b in self.breaks:
+            page = self.pages[b["page"]] if 0 <= b["page"] < len(self.pages) else None
+            cells = page.idx.staff_cells.get(b["staff"], []) if page else []
+            if b["applied"] or not cells:
+                continue
+            where = f"On page {b['page'] + 1}"
+            self.flag(
+                "parts",
+                f"{where}, the app could not use your system change. {b['reason']}",
+                bar=self.cell_bar.get((b["page"], cells[0]), (None,))[0],
+            )
+
     def _check_template(self, page: Page, fullest: dict) -> None:
         """Flag what makes the score's rows doubtful: a fullest system whose clefs (and names)
         repeat one sequence (two systems in one, or two systems of one ensemble), and a brace
@@ -912,12 +1081,9 @@ class _Builder:
             ends = set()
             for st in system["staves"]:
                 index = nxt
-                sm = p.staves[st["id"]]
                 for cid in p.idx.staff_cells.get(st["id"], []):
                     count = p.idx.cells[cid]["bar"]["count"]
-                    printed = mk.multirest_count(sm, [m for m in sm.marks if m["cell"] == cid])
-                    whole = [e.get("whole_bars") or 1 for e in p.cell_events.get(cid, [])]
-                    printed = printed or (max(whole) if max(whole, default=1) > 1 else None)
+                    printed = p.rest_count(cid)
                     if printed is not None and count not in (1, printed):
                         self.flag(
                             "multi-bar rest", f"cell {cid}: layout {count}, printed {printed}"
@@ -1225,6 +1391,7 @@ class _Builder:
             ev = copy.copy(rest)
             ev.e = {**rest.e, "onset": "0", "duration": str(length)}
             ev.bar, ev.onset, ev.duration = bar + i, Fraction(0), length
+            ev.notations = list(rest.notations) if i == 0 else []  # a fermata over the rest
             self.events.append(ev)
             self._add_measure(
                 part, bar + i, measure_signs if i == 0 else [], [ev], count if i == 0 else None
@@ -1342,6 +1509,20 @@ class _Builder:
                 self.staff_heads.setdefault((page.k, staff["id"]), []).append(nt)
         if out["kind"] == "note" and not ev.notes:  # every note was left out
             out["kind"] = "rest"
+        ev.notations = [x for x in SCORE_NOTATIONS if x in _listed(e.get("notations"))]
+        given = e.get("tremolo")
+        if given is not None:
+            ev.tremolo = _tremolo(given)
+            if ev.tremolo is None or out["kind"] != "note":
+                ev.tremolo = None
+                self.flag(
+                    "tremolo",
+                    f"page {page.k + 1} cell {cid} event {e['id']}: the tremolo "
+                    f"{show(given)} of this {out['kind']} is not one the score can hold; "
+                    "left out",
+                    part,
+                    bar,
+                )
         self.events.append(ev)
         return ev
 
@@ -1371,8 +1552,12 @@ class _Builder:
             return
         # An entrant can rest throughout the fullest system. Resolve its observed staff
         # from the automatic reading, even if the answer precedes its first appearance.
+        # The person's system breaks shape the systems that reading sees, as in the editor.
+        breaks = self.overrides.get("breaks")
         auto = _Builder(
-            [Page(p.k, p.layout, p.events, p.text, p.symbols) for p in self.pages], self.score_id
+            [Page(p.k, p.layout, p.events, p.text, p.symbols) for p in self.pages],
+            self.score_id,
+            {"breaks": breaks} if breaks else None,
         )
         auto._document_systems()
         auto._number_bars()
@@ -2402,6 +2587,10 @@ class _Builder:
                         ev.e["beams"] = beams.get(ev.id, [])
                         ev.e["staff"] = staff
                         ev.e["voice"] += offset.get(p["id"], 0)
+                        if ev.tremolo is not None:  # only on an event that carries the sign
+                            ev.e["tremolo"] = dict(ev.tremolo)
+                        if ev.notations:
+                            ev.e["notations"] = list(ev.notations)
                         events.append(ev.e)
                     changes += [
                         ({"onset": str(o), "kind": k, "value": v}, on) for o, k, v in m["changes"]
@@ -2456,7 +2645,7 @@ class _Builder:
             bars.append({"index": b, "number": self.numbers[b], **extra})
         return {
             "format": "scorista-score",
-            "version": 1,
+            "version": score_version(measures),
             "score": self.score_id,
             "kind": "prediction",
             "producer": PRODUCER,
@@ -2509,8 +2698,37 @@ def _note_marks(n: dict) -> list:
     return [m for m in [n.get("head"), *n.get("marks", [])] if m is not None]
 
 
+def _listed(value) -> list:
+    """A list field of an event, or nothing when it is absent or not a list."""
+    return value if isinstance(value, list) else []
+
+
+def _tremolo(t) -> dict | None:
+    """An event's `tremolo` as score.json holds it, or None when it is not one: a type of
+    TREMOLO_TYPES and a stroke count MusicXML writes. Whether the two notes of a fingered
+    tremolo pair up is the writer's check (an edit can separate them later)."""
+    if not isinstance(t, dict) or set(t) != {"type", "strokes"}:
+        return None
+    lo, hi = TREMOLO_STROKES
+    if t["type"] not in TREMOLO_TYPES or not is_int(t["strokes"]) or not lo <= t["strokes"] <= hi:
+        return None
+    return {"type": t["type"], "strokes": t["strokes"]}
+
+
 def _end_of(evs: list) -> Fraction:
     return max((ev.end for ev in evs), default=Fraction(0))
+
+
+def _covered(page: Page, staves: list) -> set:
+    """The bar indices the layout gives the cells of some staves (each bar of a multi-bar
+    cell); only where every cell carries its index."""
+    return {
+        cell["bar"]["index"] + i
+        for st in staves
+        for cid in page.idx.staff_cells.get(st["id"], [])
+        for cell in [page.idx.cells[cid]]
+        for i in range(cell["bar"]["count"])
+    }
 
 
 TREBLE = {"sign": "G", "line": 2, "octave": 0}

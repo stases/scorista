@@ -1,6 +1,9 @@
 """Translate page and score findings for the editor. Stage files keep their evidence."""
 
 import re
+from fractions import Fraction
+
+from scorista.checks.rhythm import beat_count
 
 EMPTY = "This bar has no notes or rests."
 TIE = "A tie from this note ends at no note."
@@ -38,6 +41,23 @@ def unique_reasons(reasons):
     return list(lines.values())
 
 
+def page_rhythm(duration, entry, flags):
+    """Keep the page check when the score has no meter to supersede it.
+
+    The page reader can infer a likely length from parallel staves or the usual
+    bar on the page. It is evidence for review only. Never assign a time
+    signature, rewrite music or offer a correction from this estimate alone.
+    """
+    if duration["expected"] is not None or not entry.get("length"):
+        return None
+    if not any(f["kind"] == "bar_duration" and BAR_LENGTH.fullmatch(f["text"]) for f in flags):
+        return None
+    estimate = Fraction(entry["length"])
+    if estimate > 0 and estimate != Fraction(duration["total"]):
+        return f"The rhythm on this page suggests {beat_count(estimate, None)} here."
+    return None
+
+
 def cell_reasons(events, flags, length_reason, ties, score_reasons):
     if not events:
         return [dict(kind="empty", text=EMPTY, marks=[])]
@@ -72,6 +92,26 @@ def score_reason(flag):
 
 
 SCORE_TEXT = {
+    "tremolo": (
+        (
+            r".*",
+            "Check the tremolo. The notes do not form a playable pair, so the strokes are omitted.",
+        ),
+    ),
+    "transposition": (
+        (
+            r"1 parts have no instrument name read; .+",
+            "One instrument name is missing. Check the written pitch and transposition.",
+        ),
+        (
+            r"(\d+) parts have no instrument name read; .+",
+            r"\1 instrument names are missing. Check the written pitch and transposition.",
+        ),
+        (
+            r"'(.+)' may be a transposing instrument; .+",
+            r"Check the transposition for \1. Playback uses the written pitch.",
+        ),
+    ),
     "tie": (
         (
             r"note \S+: a curve near the line between tie and slur, taken as a (tie|slur)",
