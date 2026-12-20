@@ -401,6 +401,10 @@
 .rv-verovio .meterSig {
   cursor: pointer;
 }
+/* Include the hollow center in the click target without spanning a stem or a chord. */
+.rv-verovio g[data-key] .notehead {
+  pointer-events: bounding-box;
+}
 .rv-overlay {
   overflow: visible;
   pointer-events: none;

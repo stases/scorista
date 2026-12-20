@@ -46,6 +46,25 @@ async function instruments() {
 }
 
 describe.runIf(scratch)('correcting editor acceptance', () => {
+  it('selects half and whole notes through the hollow center in Reading', async () => {
+    await open('trio');
+    await w.review();
+    const first = w.event(0);
+    const head = w.win.locator('.rv-engraved [data-key] g.notehead').first();
+    for (const [value, duration] of [['1', 'half'], ['0', 'whole']]) {
+      await w.changed(() => w.key(value), 'event.duration');
+      await expect.poll(() => first.getAttribute('title')).toBe(duration);
+      await w.click(w.event(1));
+      expect(await first.getAttribute('aria-pressed')).toBe('false');
+      // Aim at the center explicitly so hitting only the rim cannot pass.
+      await head.waitFor();
+      const box = await head.boundingBox();
+      if (!box) throw Error('Missing engraved notehead');
+      await w.win.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+      await expect.poll(() => first.getAttribute('aria-pressed')).toBe('true');
+    }
+  });
+
   it('trio, tie the last D4 across the system break and keep the printed natural', async () => {
     await open('trio');
     await w.review();
