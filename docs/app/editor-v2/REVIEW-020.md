@@ -6,7 +6,7 @@
 
 **What changed.** The app retains the local models. It preserves tremolos and fermatas in the export, plays the tremolos, offers rhythm and duplicate-note corrections, and lets the musician split or join systems. No suggestion calls a language model. On 70 familiar quartet pages, Review notes located 622 of 725 note-error bars, up from 516, with 423 fewer checks. Automatic note F1 stayed the same.
 
-**Release status.** This is an unreleased development branch. Its application version string still reads 0.2.0-beta.1. The [published download](https://github.com/stases/scorista/releases/tag/app-v0.2.0-beta.1) predates these changes.
+**Version note.** This report compares the [original beta](https://github.com/stases/scorista/releases/tag/app-v0.2.0-beta.1) with the development work now packaged as **0.2.1-beta.1**. The terms “beta” and “development” below refer to those two readings, respectively. See the [trial guide](TRIAL-021.md) to try the newer version.
 
 [Musician’s tour](#how-to-try-the-changes) · [Published beta](#what-was-already-in-the-published-beta) · [Pipeline](#how-a-page-becomes-music) · [Case studies](#what-happened-on-the-example-pages) · [Design decisions](#decisions-and-implementation) · [Results](#results) · [Reproduction](#reproducing-the-measurements) · [Mac trial](#trying-the-source-build-on-a-mac) · [Next steps](#what-to-try-next)
 
@@ -53,7 +53,7 @@ The evidence was a written review and two compressed images. The release tag giv
 
 ### Mendelssohn Octet, Op. 20
 
-**Violin I, bar 1.** The printed quarter rest and six eighths last four beats. The reader found a regular beam with score 0.95 but called the two middle heads under it open, at 0.63 and 0.76. The duration rule recorded a conflict and let the heads override the beam. The result was seven beats. Detector scores here describe confidence. We have no calibration that would turn them into error probabilities. Changing just the two head classes to filled restored four beats. Removing the beam made it six.
+**Violin I, bar 1.** The quarter rest, eighth rest and five eighth notes last four beats. The reader found a regular beam with score 0.95 but called the two middle heads under it open, at 0.63 and 0.76. The duration rule recorded a conflict and let the heads override the beam. The result was seven beats. Detector scores here describe confidence. We have no calibration that would turn them into error probabilities. Changing just the two head classes to filled restored four beats. Removing the beam made it six.
 
 In the beta, select each of those two notes in turn and press **3**. The total goes from 7 to 5½ to 4. In development **Use eighths inside the beam** offers both changes in one transaction. This needs the evidence of the neighbouring notes and an exact fit. In an exploratory test on the quartets, forcing the beam reading in every such conflict repaired one case and broke another.
 
@@ -236,7 +236,7 @@ The standard batch job provisions dependencies. For this review a clean archive 
 
 ## Trying the source build on a Mac
 
-This branch is local. A Git bundle containing the changes since the release tag can move it to a separate checkout without publishing a branch. The bundle contains source and tests. Building still needs the normal model and package sources. In an existing clone set `BUNDLE` to the absolute path of the copied bundle and `DEST` to a new absolute worktree path. The following uses a new local branch. If the beta tag already exists locally the first fetch is unnecessary.
+The comparison used a local branch. A Git bundle containing the changes since the original release tag can move that snapshot to a separate checkout. The bundle contains source and tests. Building still needs the normal model and package sources. In an existing clone set `BUNDLE` to the absolute path of the copied bundle and `DEST` to a new absolute worktree path. The following uses a new local branch. If the beta tag already exists locally the first fetch is unnecessary.
 
 ```bash
 git fetch origin tag app-v0.2.0-beta.1
@@ -246,7 +246,7 @@ git worktree add -b try-review-020 "$DEST" FETCH_HEAD
 (cd "$DEST" && unset SCORISTA_ENGINE_CACHE && packaging/build-mac.sh --build-only)
 ```
 
-The project’s build script targets macOS 15 or later on Apple silicon and uses Git, Node 22 or later, npm and uv. This command keeps the engine cache inside the fresh worktree and leaves the installed app in place. Confirm the commit printed in the build log against `git -C "$DEST" rev-parse HEAD` because the version string is shared with the beta. Quit the installed app, then run `open "$DEST/build/mac/Scorista.app"` after a successful build. Both use the same local library. Use a fresh import or a backed-up throwaway project. Avoid the updater when testing the branch.
+The project’s build script targets macOS 15 or later on Apple silicon and uses Git, Node 22 or later, npm and uv. This command keeps the engine cache inside the fresh worktree and leaves the installed app in place. Confirm the commit printed in the build log against `git -C "$DEST" rev-parse HEAD`. Early snapshots used the same version string as the original beta. Quit the installed app, then run `open "$DEST/build/mac/Scorista.app"` after a successful build. Both use the same local library. Use a fresh import or a backed-up throwaway project. Avoid the updater when testing the branch.
 
 ## What to try next
 
@@ -254,4 +254,4 @@ The project’s build script targets macOS 15 or later on Apple silicon and uses
 2. **Have a musician try the copy.** Ask for the two opening bars, a genuine duplet or unison to leave alone and an orchestral join. Record time to a correct bar, unwanted suggestions, undo use, missed mistakes and whether the target notation program preserves the exported pairs, ties and holds. Verify the clean case remains clean. Test a genuine multi-bar rest before a new section.
 3. **Improve automatic layout with intact pages.** Compare continuations using aligned barlines, repeated clefs, labels, brackets and expected players across adjacent systems. Count displaced bars, silent parts inserted in error and correct part identities. Show an uncertain boundary for confirmation when two groupings fit. Keep the manual repair.
 4. **Investigate remaining scan errors.** On new, eligible material stratify results by line versus space, ledger lines, print weight, resolution and font. Include both directions of error, legitimate duplets, true unisons, multiple voices, hollow tremolo heads and off-staff ink. Test matched degradation and targeted reader changes on different works than those used to set rules. Preserve the quartet baseline and check notation separately.
-5. **Before another beta.** Validate rollback on Mac, compare exports in the musician’s notation program, give the build its own pre-release version and review the release notes. The current review did not publish or install a release.
+5. **Before another beta.** Validate rollback on Mac, compare exports in the musician’s notation program, give the build its own pre-release version and review the release notes. This review was completed before packaging 0.2.1-beta.1.

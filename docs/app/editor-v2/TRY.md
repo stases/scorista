@@ -1,5 +1,7 @@
 # Try the correcting editor
 
+For **0.2.1-beta.1**, start with the [new trial guide](TRIAL-021.md).
+
 This guide covers the published **0.2.0-beta.1**. The download and the original editor branch both predate the [new corrections and musician’s tour](REVIEW-020.md). To try development changes, use a separate copy of the project. The beta cannot replay new operation types, even when they are in redo history.
 
 | Way | Time |
