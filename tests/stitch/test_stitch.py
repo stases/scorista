@@ -115,6 +115,28 @@ def test_ties_across_a_barline_and_a_system_break():
     assert note_by_id(score, slurs[0]["end"]["note"])[:2] == ("P1", 3)
 
 
+@pytest.mark.parametrize("with_symbols", [True, False])
+def test_ambiguous_continuation_points_to_the_bar_starting_the_tie(with_symbols):
+    f = files()
+    layout, events, text, symbols = truth_input.prepare(*(f[k] for k in truth_input.FILES))
+    # Two indistinguishable left ends for the cello's D4 on the second system.
+    if with_symbols:
+        left = next(
+            m
+            for m in symbols["marks"]
+            if m["cls"] == "curve" and m["staff"] == "st6" and "left" in m["open"]
+        )
+        symbols["marks"].append({**left, "id": "mAgain"})
+    else:
+        spans = next(c["spans"] for c in events["cells"] if c["cell"] == "c16")
+        left = next(s for s in spans if "left" in s["open"])
+        spans.append({**left, "mark": "mAgain"})
+        symbols = None
+    score = build_score([(layout, events, text, symbols)])
+    ambiguous = [f for f in score["flags"] if "several plausible" in f["detail"]]
+    assert [(f["part"], f["bar"]) for f in ambiguous] == [("P3", 2)]
+
+
 def test_tie_carries_its_alteration_across_the_barline():
     bar = Bar(0)
     assert bar.alter(31, 1, None) == 1  # F sharp printed

@@ -1993,7 +1993,7 @@ class _Builder:
                     for i, (a, kind) in enumerate(waiting)
                     for j, sp in enumerate(lefts)
                 ]
-                paired = self._assign(cands, page, st["id"])
+                paired = self._assign(cands, waiting, page, st["id"])
                 for i, j in paired:
                     (a, kind), sp = waiting[i], lefts[j]
                     if "right" in sp["open"]:
@@ -2065,7 +2065,7 @@ class _Builder:
                 b = self._attach(page, sm, m, "right") if "right" not in m["open"] else None
                 cands.append(((*_fit(a, b), abs(rel(csm, c, 3) - rel(sm, m, 0))), i, j))
         used_i, used_j, out = set(), set(), []
-        for i, j in self._assign(cands, page, sm.staff["id"]):
+        for i, j in self._assign(cands, waiting, page, sm.staff["id"]):
             used_i.add(i)
             used_j.add(j)
             out.append((waiting[i], lefts[j]))
@@ -2081,7 +2081,7 @@ class _Builder:
                 )
         return out
 
-    def _assign(self, cands: list, page: Page, staff: str) -> list:
+    def _assign(self, cands: list, waiting: list, page: Page, staff: str) -> list:
         """Pairs (i, j) of curves that leave a system and curves that enter the next, best
         key first, each curve once. When another free pairing has the same key up to its last
         element (the tie-breaker), the choice is flagged."""
@@ -2099,10 +2099,16 @@ class _Builder:
                 and k2[:-1] == key[:-1]
             ]
             if rivals and key[0] == 0:
+                # A same-step match has both endpoints. Put the question on the
+                # outgoing note, where the player can change the tie, even if it
+                # starts on the preceding page.
+                start = waiting[i][0]
                 self.flag(
                     "tie",
                     f"page {page.k + 1} staff {staff}: a tie across the system break has "
                     "several plausible continuations; took the first",
+                    start.ev.part,
+                    start.ev.bar,
                 )
             used_i.add(i)
             used_j.add(j)
