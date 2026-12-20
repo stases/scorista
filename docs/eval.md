@@ -34,7 +34,7 @@ Both files go through the same reader (`musicxml.parse`), which turns each part 
 
 ### What it ignores
 
-Never read, so never a difference: `divisions` itself; the `duration` element within rounding of the notated value; voice numbers (up to renaming); hidden notes and rests; rests of silent voices; how a tie is written; restated signs; layout and appearance (page and system breaks, positions, stem directions, beams, notehead shapes, sizes, colours, fonts); tuplet brackets and numbers; grace slashes; cue flags; accidental attributes (cautionary, editorial, parentheses); key mode; the time signature's symbol (common or cut time); slurs, dynamics, hairpins, tempo marks and other directions and words, fermatas, ornaments, fingerings, arpeggios, lyrics; technical marks other than up-bow, down-bow, harmonic, open string, stopped and snap pizzicato (these count as articulations); barline styles, repeats and endings; how multi-bar rests are grouped; octave lines as lines (the pitch in `pitch` is compared, so a lost octave line shows as `octave` differences); part names, instruments, credits, metadata and measure numbers. The same list is in the report (`ignored`).
+Never read, so never a difference: `divisions` itself; the `duration` element within rounding of the notated value; voice numbers (up to renaming); hidden notes and rests; rests of silent voices; how a tie is written; restated signs; layout and appearance (page and system breaks, positions, stem directions, beams, notehead shapes, sizes, colours, fonts); tuplet brackets and numbers; grace slashes; cue flags; accidental attributes (cautionary, editorial, parentheses); key mode; the time signature's symbol (common or cut time); slurs, dynamics, hairpins, tempo marks and other directions and words, ornaments other than tremolos, fingerings, arpeggios, lyrics; technical marks other than up-bow, down-bow, harmonic, open string, stopped and snap pizzicato (these count as articulations); barline styles, repeats and endings; how multi-bar rests are grouped; octave lines as lines (the pitch in `pitch` is compared, so a lost octave line shows as `octave` differences); part names, instruments, credits, metadata and measure numbers. The same list is in the report (`ignored`).
 
 Not handled, and reported in `problems` rather than dropped silently: notes without pitch (percussion; they are left out, so they show as missing), keys without `fifths`, time signatures without beats, grace notes without a type. Score-timewise MusicXML raises. A part with two staves (piano) is read, with the staff kept on every event; it is covered by small tests only, among them the MusicXML writer's two-staff part read back (`tests/stitch/test_parts.py`).
 
@@ -88,6 +88,17 @@ A note with two things wrong (say pitch and duration) is not paired by any rule,
 - `rests`: the same for rests of voices with notes.
 - `bars`: a bar here is one part in one bar (so a quartet bar is four). `exact` counts expected bars with no difference of any kind, clef, key and time changes included; `exact_notes` counts expected bars whose notes are all found and that have no extra note (spelling, ties, accidentals, voices, rests and signs may still differ). Shares are of the expected bars; lost bars and parts count as not exact. `single_voice` and `single_voice_exact`: the expected bars of at most one voice, and how many are exact. `same_index_exact` and `moved`: see the alignment above.
 - `differences`: count per kind; `mismatches`: every difference with part, bar index (0-based, in the expected file), measure number, the found file's bar index, staff, and readable `expected` and `got`.
+
+### Fermatas and tremolos in development
+
+The `notation` report uses the same part pairing and bar alignment as the historical comparison. It does not change `differences`, `bars.exact`, `bars.exact_notes` or note precision and recall. Counting the signs separately keeps old runs comparable. A four-beat bar can get every onset right and still lose all its tremolos.
+
+- `notation.exact_bars` counts bars that pass the existing exact test and have equal sets of these two signs.
+- `notation.fermata` and `notation.tremolo` give expected, output and matched counts, precision, recall and F1. `notation.mismatches` reports missing and extra signs, with one-based parts, zero-based bar indices and fractional onsets. A missing part or bar keeps its expected signs in the denominator.
+- Identity includes part, aligned bar, staff, onset and owner (note, grace or rest). Tremolo identity adds single/start/stop and stroke count. A pair contributes two endpoints. Repeating the same sign on several members of a chord counts once. The metric does not distinguish simultaneous voices of the same kind on one staff, fermata shape or placement.
+- Hidden notes are skipped. A visible fermata on an otherwise silent rest still counts. Barline fermatas and unrelated ornaments remain out of scope.
+
+The [December review](app/editor-v2/REVIEW-020.md) gives the paired measurements and shows why `bars.exact` alone missed the regressions.
 
 ## 2. `compare_events`
 

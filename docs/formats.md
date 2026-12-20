@@ -1,10 +1,10 @@
-# Stage file formats, version 1
+# Stage file formats
 
 This file specifies the files that pipeline stages write and read: what a page is, what the layout model, the cell cutter, the symbol reader, the text reader, the assembler and the stitcher produce, and what only the evaluator may see. Its code form is `src/scorista/formats/`: one field table per file kind and the class families (`schema.py`), the shared geometry rules (`geometry.py`) and the reader, writer and validators (`validate.py`). The worked example is `tests/data/fixtures/trio`, built by `tests/formats/build_fixture.py` from `tests/data/fixture_trio.mei`.
 
 The formats follow the owner's decisions of 2026-12-04 in `docs/decisions.md`: inference-visible fields only in the symbols file, beams and stems per stroke, a layout file that maps rows to parts and cells to bars, one end-to-end example, and full provenance per rendered page. Where this file and `PLAN.md` differ, this file holds for the file formats and `docs/decisions.md` holds above both.
 
-Events (section 10) were revised in milestone M2 by additive fields; the score model (section 11) is a first version; section 12 lists what they cannot hold yet.
+Events (section 10) acquired additional fields in milestone M2. Section 11 covers both score versions, including tremolos and fermatas in version 2. Section 12 records the original gaps. Section 19 covers correction history versions.
 
 ## 1. Terms
 
@@ -37,7 +37,7 @@ Every file is UTF-8 JSON with exactly the keys listed for it, in the listed orde
 
 An id is a string of 1 to 64 characters from `A-Z a-z 0-9 _ . -`, starting with a letter or digit. Ids are opaque: a reader must not parse them. Every id is unique within its page folder, across all files of that folder (layout objects, marks, events, notes, cuts). The generator writes prefixed counters for layout objects, events and cuts (`st3`, `b7`, `c12`, `e9`, `n14`, `x2`) and random ids for marks (`m6c9b9048`), so that a mark's id does not even carry its rank in the canonical order. A mark id never equals a score source id.
 
-Every file begins with `format` (its kind, for example `"scorista-symbols"`) and `version` (the integer 1). A reader refuses a format it does not know and a version other than 1. A change that a version 1 reader cannot read raises the version.
+Every file begins with `format` (its kind, for example `"scorista-symbols"`) and an integer `version`. Page stages, the project index and the original edit log use version 1. The development reader also accepts version 2 for the stitched score (section 11) and correction history (section 19). The writer requests the oldest version that can express the data. A reader refuses an unknown format or unsupported version. These numbers are independent of the app release.
 
 ### Who made what
 
@@ -476,11 +476,11 @@ Events in a cell are sorted by onset, then voice, grace notes before the note th
 
 ## 11. score.json (first version, revised in M2)
 
-The stitcher's output and the exporter's input: parts, bars, and per part and bar the events and state changes. It lives in the score folder.
+The stitcher writes the score that the exporter reads. The score folder holds the parts, bars and the events and state changes of each part in each bar. The fields added in development are described under [Score version 2](#score-version-2).
 
 | Field | Type | Meaning |
 |---|---|---|
-| `format`, `version` | | `"scorista-score"`, 1 |
+| `format`, `version` | | `"scorista-score"`, 1 without the new signs, 2 when any score event contains `tremolo` or `notations`. |
 | `score` | string | The score's id (page.json `score.id`). |
 | `kind`, `producer`, `edited_by` | | As in section 2. |
 | `parts` | list of `{id, name}` | Parts in score order; `name` is the part's name or null. Every staff `part` in the score's layouts names one of these. The stitcher adds `staves` (1 or 2, below). |
@@ -521,11 +521,22 @@ The stitcher (`scorista.stitch.build_score`) writes these fields; the MusicXML w
 
 Written rhythm (notated type, dots, tuplet ratio) is not stored: the writer derives it from each duration, and writes a duration that no single note value writes as tied notes (rests as successive rests), each with its type. Pitches stay written pitches; the writer adds an octave line's shift to the sound it writes.
 
+### Score version 2
+
+After `beams` and `staff`, an event can carry either or both of the following keys, in this order. The page-level event already holds this information in version 1. A score with no such keys still writes as version 1.
+
+| Field | Meaning |
+|---|---|
+| `tremolo` | `{type, strokes}` with type `single`, `start` or `stop` and 1–8 strokes. Only the edit command uses zero for removal. |
+| `notations` | Currently `["fermata"]` on a note, chord or rest. Omit the field for an event without a hold. |
+
+A member of an alternating pair occupies half its written time. The writer derives the printed value from twice the stored duration and applies a 2-to-1 time modification in addition to any tuplet ratio. If the two members no longer fit, the writer keeps elapsed time and reports `tremolo` on that part-bar. It leaves out unpaired strokes. A fermata keeps the same elapsed time. The sound and notation checks are described in the [December review](app/editor-v2/REVIEW-020.md).
+
 ### What the stitcher reads
 
 `build_score(pages)` takes the pages of a document in reading order, each as (layout, events, text) or (layout, events, text, symbols); text may be None, and every page comes with its symbols or none does. Section 3 allows the stitcher all four files.
 
-A pitch the events give (`step`, `alter`, `octave` set, as in ground truth) wins over the one the staff position gives under the clef read from the marks; where the two disagree the stitcher flags `"pitch"`. From events.json it reads, besides version 1, the fields the assembly task adds in M2 (section 10 of that task's revision): per note `head` (the notehead mark), `position` and `accidental` (printed, MusicXML name), with `step`, `alter` and `octave` null; per event `marks`, `beams` and `whole_bars`; per cell `signs` (clefs, keys, time signatures with their onsets) and `spans` (the curves that start in the cell, as ties or slurs, with their notes and `open` sides). A note without a notehead or position keeps the pitch its event gives (a hidden note), with a flag.
+A pitch the events give (`step`, `alter`, `octave` set, as in ground truth) wins over the one the staff position gives under the clef read from the marks; where the two disagree the stitcher flags `"pitch"`. From events.json it reads, besides version 1, the fields the assembly task adds in M2 (section 10 of that task's revision): per note `head` (the notehead mark), `position` and `accidental` (printed, MusicXML name), with `step`, `alter` and `octave` null; per event `marks`, `beams`, `whole_bars`, `tremolo` and the fermata among `notations`; per cell `signs` (clefs, keys, time signatures with their onsets) and `spans` (the curves that start in the cell, as ties or slurs, with their notes and `open` sides). A note without a notehead or position keeps the pitch its event gives (a hidden note), with a flag.
 
 Signs the events give (cell `signs`) win over the marks; with symbols their x comes from their marks. A clef or key printed after a bar's last note (only rests after it) holds from the next bar. Each part keeps its own time signature (a polymetric bar); a bar its system hides follows the others. A note's tie flag counts only where neither symbols nor spans say more. With symbols and without cell signs, the stitcher reads the signs from the marks (with their x, so that a clef change applies to the notes right of it), joins curves to notes by geometry and decides tie or slur itself, and reads what events.json does not carry: hairpins, octave lines, volta brackets, the number over a multi-bar rest, and the positions it places directions by. Without symbols it takes signs, ties and slurs and beams as the events give them, pairs curves across a system break by kind and written step, places directions by their share of the cell's width, and reads no hairpins, octave lines or volta brackets (flag `"no symbols"`).
 
@@ -707,22 +718,24 @@ Every change of the folder is one transaction: the new bytes of all files it wri
 
 | Field | Contents |
 |---|---|
-| `format`, `version` | `"scorista-corrections"`, `1`. Section 2 defines the JSON encoding. |
+| `format`, `version` | `"scorista-corrections"`, `1` for the beta command set or `2` for the extended command set. Section 2 defines the JSON encoding. |
 | `revision` | Nonnegative integer. Commands, history steps and settings advance it. The saved cursor keeps the revision. |
 | `settings` | `{"instrument_rows":"ask"}` by default. With `"auto"`, stitching ignores stored staff assignments. |
 | `transactions`, `undone` | Active transactions in time order and the redo stack. Redo takes the last entry. A new transaction clears the redo stack. |
 | `receipts` | The last 200 request ids, each with `request`, a SHA-256 `digest` of the action and body, and its original `result`. |
 | `cursor` | Null or `{part_anchor:{page,staff},cell:{page,cell},order,staff?}`. The optional staff number is 1 or 2. The cell anchors that staff in the current score. |
 
+The active history and the redo stack both count. Any `structure.break`, `event.fermata`, `event.tremolo` or `event.duration` with a `partner` field requires version 2. Undo retains these commands on the redo stack. A new edit after undo clears the redo stack and writes version 1 when no command requires version 2. A beta duration edit still changes only its original event. Opening a document alone never converts its history. Use a copy when moving between builds. A version 1 reader cannot open a version 2 history.
+
 A transaction has `id`, `time`, `request`, `label` and `ops`. Its id is `t` followed by the revision that created it. Its time uses UTC and whole seconds. The label appears in the undo and redo controls.
 
 The MusicXML review manifest records the revision that created the last active transaction. Undo and redo advance the HTTP revision. Redo restores the same manifest and MusicXML bytes as the first application.
 
-Each operation uses the wire fields in the [editor contract](app/editor-v2/BUILD.md#operations). A stored `review.set` also has a `digest`. Checking stores the stitched notes digest of the cell after the batch. Unchecking stores null. The last active review decides the cell's state.
+Each operation uses the wire fields in the [editor contract](app/editor-v2/BUILD.md#operations). A stored `review.set` also has a `digest`. Checking stores the stitched notes digest of the cell after the batch. A tremolo or fermata contributes to the digest when present. Unmarked events keep the beta digest. Unchecking stores null. The last active review decides the cell's state.
 
 The page folder in an anchor has four digits. A note uses its printed head (`h:<mark>`), a rest uses its rest mark (`r:<mark>`), and a user addition uses `u:<id>`. A missing target leaves its correction dormant. Undo can restore the target.
 
-Replay begins with the section 18 page files. It applies barline moves, relinks marks, applies mark edits and assembles the effective marks when needed. It then applies note and event edits in transaction order and computes the resulting flags. Score overrides resolve against the current page order and current note ids at stitch time.
+Replay begins with the section 18 page files. It applies barline moves, relinks marks, applies mark edits and assembles the effective marks when needed. It then applies note and event edits in transaction order and computes the resulting flags. Score overrides resolve against the current page order and current note ids at stitch time. A manual system boundary is anchored to the staff below the gap. It applies even with automatic instrument assignments. The latest choice for each boundary wins.
 
 A `cell.restore` releases earlier note and event operations for that cell, including ties. Later operations still apply. Undoing the restore reinstates the earlier operations. An inserted rest with `whole_bar: true` has `whole_bars: 1` in the effective events. Its duration follows the effective time signature, including later meter corrections.
 

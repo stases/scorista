@@ -20,7 +20,7 @@ Clefs give sign, line (from their position) and octave (8va, 8vb). Time signatur
 
 Articulations (staccato, accent, tenuto, wedge, marcato, soft accent, harmonic, open string, bow marks) belong to the chord whose column, widened by 0.6 space, holds their centre, nearest vertically; fermatas and ornaments (trill, turn, mordent) the same, rests included, written as `notations`. A breath mark or caesura belongs to the item to its left, or to the last item of the cell before when it lies past the barline.
 
-Tremolo strokes on a stem (`tremolo.N`) make a single tremolo. Tremolo beams between two notes make a fingered tremolo: each of the two notes lasts half its notated value.
+Tremolo strokes on a stem (`tremolo.N`) make a single tremolo. If a stem is absent, the fallback looks for a note within one staff space horizontally and four spaces vertically from its head box. This accommodates strokes beside whole notes. A more distant stroke remains unattached and enters review. Each note in a two-note tremolo lasts half its written value. The [December review](app/editor-v2/REVIEW-020.md) describes how the score preserves both kinds and what happens if an edit separates a pair.
 
 Grace notes are chords of small noteheads. They do not advance time: a grace note takes the onset and voice of the next main item to its right.
 
@@ -56,7 +56,7 @@ Each curve is attached at both ends. A tie starts at the right side of its head 
 | `no_stem` | A black or hollow notehead without a stem. |
 | `no_head` | A stem whose notehead end has no notehead within 0.5 space. |
 | `position` | A notehead whose centre lies more than 0.35 staff positions from the position it carries (between a line and a space). |
-| `unattached` | A stem, beam, flag, dot, accidental, articulation, tuplet number, tremolo stroke, clef or time digit that no event, sign or span uses (a stroke or curve without geometry among them), and a tie or slur whose end touches no note on its system. |
+| `unattached` | A stem, beam, flag, dot, accidental, articulation, tuplet number, tremolo stroke (also marked `unused_note_mark` in a cell), clef or time digit that no event, sign or span uses (a stroke or curve without geometry among them), and a tie or slur whose end touches no note on its system. |
 | `ambiguous` | Two readings the rules cannot tell apart: a head between two stems, two noteheads over each other, a diamond head on a stem, heads of two kinds on one stem, two columns at one time, a voice overlapping itself, a key signature split from a note's accidentals, a tuplet number's notes. |
 | `repaired` | A tuplet reading chosen because it makes the bar add up. |
 | `unknown` | Marks that read as nothing: a time signature of one row, accidentals before the first note that form no key, a tuplet number over no notes, a rest of unknown value, a bar with too many tuplet readings to try. |

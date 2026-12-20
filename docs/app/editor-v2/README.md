@@ -1,6 +1,8 @@
 # The correcting editor, joined design
 
-Result: the first version is a notes pass. The musician steps bar by bar, fixes notes in musical terms, hears the bar, checks it and exports at any time. It runs no re-read.
+The [December review and change log](REVIEW-020.md) separates the published 0.2.0-beta.1 from development work on rhythm suggestions, duplicate notes, tremolos, fermatas, the review queue and manual system boundaries. The design below describes the original plan.
+
+The first version is a notes pass. The musician steps bar by bar, fixes notes in musical terms, hears the bar, checks it and exports at any time. It runs no re-read.
 
 A cell is one staff in one bar. A part-bar is one part in one bar; for most parts it is one cell. A re-read runs the symbol reader again on pixels that it has already read.
 
@@ -44,7 +46,7 @@ My reading. Each item below names its source document.
 
 Without a re-read, mark IDs do not change. So a note correction can key on its head mark ID. The full identity matcher of `02-edit-model.md` waits for the re-read step. Projects of version 0.1.3 hold no corrections, because the standalone app ships without editing. Only projects of the M2 editor need the migration of `02-edit-model.md`.
 
-## Later steps, in order
+## Original plan for later steps
 
 1. Staff lines and a staff re-read. Redraw the five lines exactly, re-read that staff, show Before and After, default Keep current. Needs the anchor matcher, stable project IDs and conflict records (`02-edit-model.md`, `03-engine.md`).
 2. Suggestions. Duration fits for an overfull or short bar, class alternatives for a mark, and "try another reading" from a cropped bar, always as a proposal. The By doubt order joins here (`03-engine.md`).

@@ -1,6 +1,6 @@
 # Try the correcting editor
 
-Result: the first version of the correcting editor is a test build, Scorista 0.2.0-beta.1. Download its disk image and drag the app to Applications; no clone or build is needed.
+This guide covers the published **0.2.0-beta.1**. The download and the original editor branch both predate the [new corrections and musician’s tour](REVIEW-020.md). To try development changes, use a separate copy of the project. The beta cannot replay new operation types, even when they are in redo history.
 
 | Way | Time |
 |---|---|
@@ -75,7 +75,7 @@ Check for Updates then follows main again. Your documents stay; main treats the 
 
 "Decide automatically" ignores your answers and exports what 0.1.4 exports. Your answers stay for a switch back.
 
-## Known not to work in this version
+## Limitations of the published 0.2.0-beta.1
 
 - You cannot split or join systems by hand. The Instruments step shows where the app split or joined a system.
 - No re-read of a bar: the app never reads the pixels again.

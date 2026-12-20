@@ -4,6 +4,10 @@ Optical music recognition: sheet music as raster images (scans, rasterised PDFs,
 
 The design reads a score one cell at a time, where a cell is one staff in one bar. Nothing after the layout stage depends on how many instruments the score has. The first target is ensemble scores with one staff per instrument, such as string quartets.
 
+## Editor development
+
+The [December review and change log](docs/app/editor-v2/REVIEW-020.md) covers the published [0.2.0-beta.1](https://github.com/stases/scorista/releases/tag/app-v0.2.0-beta.1) and the unreleased corrections on this branch. It includes a musician’s tour, compatibility notes and paired validation results. The historical measurements below describe earlier builds.
+
 ## What the repository holds
 
 The generator renders MusicXML scores to page images with Verovio and takes every label from the rendering: systems, staves, bars, barlines, text boxes, every drawn mark with its staff position, the cell that owns it, and the notes, durations and voices behind the page. It writes them in the stage file formats of `docs/formats.md`. The training set `m1-quartets-v2` holds 164 OpenScore string quartets rendered this way.

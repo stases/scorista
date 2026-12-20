@@ -1,6 +1,6 @@
 # Building the first correcting editor: the contract
 
-Result: this build makes the notes pass of `README.md` and the assisted structure step for orchestral scores. Six work packages share one service contract and one sidecar file. Without edits, the app exports the same bytes as 0.1.4.
+The published 0.2.0-beta.1 introduced the notes pass and the assisted structure step. The six original work packages share one service contract and one correction log. The beta kept the 0.1.4 output on the four smoke fixtures. The operation and endpoint tables below also cover the [unreleased December corrections](REVIEW-020.md). The design decisions and historical measurements refer to the beta.
 
 | Package (worktree) | What it builds | Round |
 |---|---|---|
@@ -13,7 +13,7 @@ Result: this build makes the notes pass of `README.md` and the assisted structur
 
 Terms used here (the design's, `README.md`): a cell is one staff in one bar of one page; a part-bar is one part in one bar; a mark is one printed item the reader found (a notehead, a stem, a dot); an event is a note, chord or rest assembled from marks; a check is the user's statement that the notes of one cell are right.
 
-## Decisions taken in the build
+## Decisions taken for 0.2.0-beta.1
 
 Each decision closes a point the design left open. My reading unless marked otherwise.
 
@@ -65,7 +65,7 @@ A project of 0.1.4 has no `corrections.json` and opens unchanged: nothing is wri
 
 | Field | Type | Meaning |
 |---|---|---|
-| `format`, `version` | | `"scorista-corrections"`, 1 |
+| `format`, `version` | | `"scorista-corrections"`, 1 for beta operations. Use 2 if either history stack needs a sign, paired duration or system break command. |
 | `revision` | integer | Increases by one with every command, undo, redo and settings change. |
 | `settings` | `{instrument_rows}` | `"ask"` (default) or `"auto"`. |
 | `transactions` | list | The transactions in force, oldest first. |
@@ -96,7 +96,9 @@ Keys. `h:<mark id>` is a note by its notehead mark, and the event that holds tha
 | `note.add` | Add a chord tone to the event, with no notehead mark. | no |
 | `note.delete` | Remove the note; an event left without notes is removed as by `event.delete`. | no |
 | `note.tie` | Tie on or off from this note (score override, decision 7). | no |
-| `event.duration` | Set `type`, `dots` and `duration` (a tuplet keeps its ratio); shift later onsets of the voice in the cell by the difference. | no |
+| `event.duration` | Set `type`, `dots` and duration. Keep tuplet ratios and move later events in that voice. In development the window sends `partner` for two-note tremolos. Each member takes half the written value and an old operation without this field keeps its original meaning. | no |
+| `event.tremolo` | Development. Use `{strokes, partner}` with 1–8 strokes. A null partner repeats one note. Supply the other event key to create or edit a pair. Zero strokes remove the sign. | no |
+| `event.fermata` | Development. A boolean adds or removes the hold on the entire note, chord or rest. | no |
 | `event.articulation` | Add or remove one articulation name (`"staccato"`, `"accent"`, `"tenuto"`). | no |
 | `event.rest` | Make the event a rest of the same duration and onset. | no |
 | `event.insert` | Insert a note or rest before `before` (or after the last event of the voice) in the cell; later onsets of the voice shift by its duration. | no |
@@ -106,7 +108,8 @@ Keys. `h:<mark id>` is a note by its notehead mark, and the event that holds tha
 | `score.change` | Clef, key or time from this cell on, for this cell's part and staff, through the next printed change of that kind or to the end. | no |
 | `part.name` | The name of the part this staff belongs to. | no |
 | `structure.assign` | Each listed staff belongs to the same part as `part_of` (a staff of the fullest system). Ignored with `instrument_rows` `"auto"`. | no |
-| `review.set` | Check or uncheck the notes of a cell. | no |
+| `structure.break` | Development. Anchor to `{page, staff}`. True starts a new system here, false joins this staff’s system to the preceding system on this page. Applies in both settings. | no |
+| `review.set` | Check or uncheck the notes of a cell. Tremolos and fermatas now enter the review digest when present. | no |
 | `cell.restore` | Earlier note and event corrections in this cell no longer apply. | no |
 
 Replay of one page: layout operations on the chain's layout, then mark operations on the chain's symbols (relinked to the effective layout); then assembly when any of those exist (else the chain's events); then note and event operations in log order; then the checks (`checks.flags`). The engine keeps the assembled events of the effective layout and symbols in memory, keyed by their digest, so a note correction does not assemble the page again.
@@ -115,17 +118,20 @@ Score operations become the `overrides` argument of `stitch.build_score` (next s
 
 ## Stitcher overrides and score helpers (`ed-score`)
 
-`build_score(pages, score_id="document", overrides=None)`. With `overrides` None or empty, the output is byte-identical to today's. Fields, every page given by its index k in `pages`:
+`build_score(pages, score_id="document", overrides=None)`. Omitting overrides uses the automatic reading. On this branch even unedited readings can gain signs. The example uses zero-based page indices in the stitcher.
 
 ```json
 {"notes": {"position_first": true},
  "ties": [{"page": 0, "note": "n12", "on": true}],
  "changes": [{"page": 0, "cell": "c7", "kind": "key", "value": {"fifths": -1}, "through": "next"}],
  "names": [{"page": 0, "staff": "st3", "name": "Viola"}],
+ "breaks": [{"page": 0, "staff": "st4", "value": true}],
  "staff_map": [{"page": 2, "staff": "st1", "part_of": {"page": 0, "staff": "st5"}}]}
 ```
 
 `position_first` is decision 5 and is always on; it is listed so that a test can turn it off. A `staff_map` entry fixes that staff's part; the other staves of its system are mapped by today's rules around the fixed ones, in page order.
+
+The latest `breaks` choice for each boundary is applied after automatic grouping and before staff assignments. `StitchedScore.breaks` records application or refusal with the reason. A new impossible command fails before saving. A previously saved choice invalidated by a later edit stays visible for review.
 
 `StitchedScore` gains three attributes beside the existing ones (not written to score.json): `cells` maps (page k, cell id) to (part id, staff number, bar index, bar count); `sources` maps a score event or note id to (page k, events id); `systems` lists per (page k, system id) the part of each staff and how it was decided (`"full"`, `"label"`, `"clefs"`, `"user"`), with the alternatives when two mappings fit equally well.
 
@@ -143,16 +149,16 @@ All new calls are under `/editor/` on the existing local service, with the token
 
 | Call | Answer type | Notes |
 |---|---|---|
-| `GET /editor/document` | `DocumentModel` | Parts, bars, cells with outlines, checks, reasons (flag kinds of `CHECK_KINDS` with their `text`, and the stitcher's flags of kinds `parts`, `hidden staves`, `tie`, `transposition` on the cells of that part and bar), progress, settings, undo and redo labels, cursor. |
-| `GET /editor/bar?part=&bar=&context=0\|1[&original=1]` | `BarView` | The part-bar: excerpt MusicXML, voices with events and notes by key, duration in words, reasons, review state; with `original=1` the app's own reading of the bar. |
+| `GET /editor/document` | `DocumentModel` | Parts, bars, cells with outlines and local reasons, checks, progress, settings, history labels, cursor and document-wide `notices`. Unknown meter can carry a page-length hint. No meter is assigned by that hint. |
+| `GET /editor/bar?part=&bar=&context=0\|1[&original=1]` | `BarView` | Part-bar with MusicXML, events by key, `fermata`, `tremolo` with partner, duration, reasons, review state and optional `suggestions` of the form `{label, reason, ops}`. The original view follows the printed cell through renumbering and offers no suggestions. |
 | `GET /editor/play?part=<id or all>&first=&last=` | `PlayView` | Notes to sound. |
 | `POST /editor/commands` | `CommandResult` | `{request, base_revision, label, ops}`; one transaction. Ops that change nothing make no transaction (`transaction` null). |
 | `POST /editor/undo`, `POST /editor/redo` | `StepResult` | `{request, base_revision}`. 409 when there is nothing to undo or redo. |
-| `GET /editor/structure` | `StructureView` | Systems, staves, labels, how each row was decided, open questions. |
+| `GET /editor/structure` | `StructureView` | Systems, staves, labels, how each row was decided, open questions and manual break outcomes. |
 | `POST /editor/structure/match` | `LabelMatch[]` | `{page, block}`: the same label picture on the other systems (decision 16). |
 | `PUT /editor/settings` | `{revision}` | `{settings, base_revision}`. |
 | `PUT /editor/cursor` | `{}` | Saved at once, no revision. |
-| `GET /editor/export-summary` | `ExportSummary` | Counts and printed bar ranges for the export sheet. |
+| `GET /editor/export-summary` | `ExportSummary` | Counts, printed bar ranges and the same document-wide `notices`. |
 | `GET /musicxml` (existing) | MusicXML | From the effective files with the overrides, plus the review field when there is something to write. |
 | `GET /pages/<id>/layout\|symbols\|events\|flags` (existing) | stage file | The effective file. |
 
@@ -207,9 +213,11 @@ Two more checks run with every e2e round: the smoke references of `packaging/smo
 
 Python suite and app unit tests green through Slurm; e2e green three times in a row; the inputs per frequent correction measured against the design's three or four; note-correction latency measured against 500 ms; undo restores bytes; smoke references identical; no tuning on sealed works or on the owner's own score.
 
-## Next version, first items
+## Follow-up from the beta
 
-1. Split or join systems by hand in the structure step.
+Manual split and join are available on the development branch in Instruments. The [December review](REVIEW-020.md) records the safeguards and the remaining work.
+
+An editor suggestion can propose a better rhythm or removal of duplicate chord tones. It uses ordinary operations in one reversible request. Suggestions are available only on the current unchecked reading with no unresolved edits. A later revision must still offer the same operations before the client sends them. The editor adds `weak_tremolo`, `weak_fermata` and `duplicate_notehead` reasons without changing the saved page flags. The check digest includes the signs the player can now edit.
 
 ## Cut, in this order, if the scope is too large
 
@@ -218,7 +226,7 @@ Python suite and app unit tests green through Slurm; e2e green three times in a 
 
 Never cut: undo, saving and reopening, the "decide automatically" switch, inserting a note at a clicked height.
 
-## Status
+## Status of 0.2.0-beta.1
 
 2026-12-07, evening: the first version is complete on `ed/main` and goes to the Mac as branch `sa/editor-1`. How the owner tries it: `TRY.md`.
 

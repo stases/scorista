@@ -1,5 +1,7 @@
 # Which bars should say “to check”?
 
+The measurements below describe the **preview** and its original thresholds. The [December review of the correcting editor](../app/editor-v2/REVIEW-020.md) measures the separate queue in Review notes. In development a loose single tremolo stroke also counts as `unused_note_mark`. The editor checks faint attached tremolos and fermatas, competing noteheads and credible page-length warnings when the meter is missing. A tie across a system break is flagged at its starting bar. Whole-score notices stay out of the bar count.
+
 Measured. With thresholds tuned on one quartet and tested on the other, the preview caught 588 of 725 wrong part-bars (81.1%). It flagged 670 of 6,344 exported part-bars (10.6%). A part-bar is one instrument in one bar.
 
 We chose the rules after inspecting misses from both works. Only the two thresholds for uncertain noteheads and beams were held out. The in-sample result applies the shipped thresholds to both works, including the work used to tune them.
