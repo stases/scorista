@@ -1,7 +1,7 @@
-"""Rhythm proposals for one shown part-bar: a single misreading, backed by the ink, that makes
-the bar add up exactly.
+"""Proposals for one shown part-bar. A duplicate note can be corrected independently
+of the bar length. The other proposals concern rhythm.
 
-A proposal is offered only when the bar is one staff and one voice that nobody has corrected,
+A rhythm proposal is offered only when the bar is one staff and one voice that nobody has corrected,
 its meter is known, and exactly one of these readings fills it:
 
 - notes read as half notes inside a beam whose outer notes are equal beamed values;
@@ -22,6 +22,7 @@ from scorista.formats.schema import NOTE_TYPES, family
 from scorista.service.project import ProjectError
 
 from . import score as engine
+from .evidence import single_copy
 from .operations import OPS, TYPES
 
 # fields of an edit that leave the rhythm and the ink as the model read them
@@ -45,24 +46,26 @@ EDGES = {"double", "final", "repeat_start", "repeat_end", "repeat_both"}
 def suggestions(view, cells):
     """One proposal {label, reason, ops} or an empty list when the evidence is ambiguous."""
     try:
-        bar = _bar(view, cells)
-        if bar is None:
-            return []
-        together = _together(view, bar) if bar.tuplets else []
-        found = list(together)
-        if not bar.possible_pickup:
-            local = _beamed_halves(bar) + _duplet(bar) + _head_swaps(bar) + _beam_levels(bar)
-            for item in local:
-                if not item or not any(p and p["ops"] == item["ops"] for p in together):
-                    found.append(item)
+        option = single_copy(view, cells) or _rhythm(view, cells)
     except (ProjectError, LookupError, StopIteration, TypeError, ValueError, ZeroDivisionError):
         return []
-    if len(found) != 1 or found[0] is None:
+    if not option or not all(OPS[op["op"]](op, "suggestion", []) for op in option["ops"]):
         return []
-    problems = []
-    if not all(OPS[op["op"]](op, "suggestion", problems) for op in found[0]["ops"]):
-        return []
-    return found
+    return [option]
+
+
+def _rhythm(view, cells):
+    bar = _bar(view, cells)
+    if bar is None:
+        return None
+    together = _together(view, bar) if bar.tuplets else []
+    found = list(together)
+    if not bar.possible_pickup:
+        local = _beamed_halves(bar) + _duplet(bar) + _head_swaps(bar) + _beam_levels(bar)
+        for item in local:
+            if not item or not any(p and p["ops"] == item["ops"] for p in together):
+                found.append(item)
+    return found[0] if len(found) == 1 else None
 
 
 def _value(kind, dots, tuplet=None):

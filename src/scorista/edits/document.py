@@ -10,6 +10,7 @@ from scorista.export.musicxml import tremolos
 from scorista.service.project import ProjectError
 
 from . import score as engine
+from .evidence import competing_heads, sign_finding
 from .operations import digest
 from .reasons import TIE, cell_reasons, page_rhythm, score_reason, unique_reasons
 from .replay import Reading
@@ -25,6 +26,8 @@ CHECK_KINDS = {
     "unused_note_mark",
     "weak_notehead",
     "weak_beam",
+    "weak_tremolo",
+    "weak_fermata",
 }
 SCORE_REASONS = {"parts", "hidden staves", "tie", "transposition", "tremolo"}
 
@@ -310,8 +313,8 @@ class Snapshot:
             r = self.reading(pid)
             reasons = defaultdict(list)
             for flag in (f["flags"] or {}).get("flags", []):
-                if flag["kind"] in CHECK_KINDS:
-                    reasons[flag["cell"]].append(flag)
+                if (item := sign_finding(r, flag)) and item["kind"] in CHECK_KINDS:
+                    reasons[item["cell"]].append(item)
             for cid, c in r.idx.cells.items():
                 if (k, cid) not in score.cells:
                     continue
@@ -336,6 +339,14 @@ class Snapshot:
                 digest = self.reviews.get((pid, cid))
                 checked = bool(digest and self.cell_digest(pid, cid) == digest)
                 events = r.cells.get(cid, {}).get("events", [])
+                for pair in competing_heads(r, events):
+                    reasons[cid].append(
+                        dict(
+                            kind="duplicate_notehead",
+                            text="Two notes share the same spot. Check for a unison.",
+                            marks=[n["head"] for n in pair],
+                        )
+                    )
                 ties = []
                 for e in events:
                     for n in e["notes"]:
