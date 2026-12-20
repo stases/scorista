@@ -3,6 +3,7 @@
 Run on a compute node. Reads only the two validation quartets through realguard. The
 reference XML is opened after the proposals are made, never passed to the editor.
 No project is written. Each part-bar is considered once on the unedited reading.
+Use --documents on both runs for a separate, continuous-score check.
 For paired comparisons, run with --export-only and the old package first. Use
 a fresh, private scratch location, then pass that folder to --previous with the
 new package. Only predictions and their queue positions go there. Never copy a reference score.
@@ -56,6 +57,10 @@ def snapshot(folder, page, pages):
         image = realguard.read_real(page.full, pages, lambda f: Image.open(f).convert("L"))
         return image, ink_mask(np.asarray(image))
 
+    return fresh_view("Validation", inputs, pixels)
+
+
+def fresh_view(title, inputs, pixels):
     log = dict(
         revision=0,
         settings={"instrument_rows": "ask"},
@@ -64,10 +69,10 @@ def snapshot(folder, page, pages):
         receipts=[],
         cursor=None,
     )
-    return Snapshot(None, "Validation", log, inputs, inputs, Assemblies(), pixels, lambda *_: None)
+    return Snapshot(None, title, log, inputs, inputs, Assemblies(), pixels, lambda *_: None)
 
 
-def candidates(view):
+def proposed_edits(view):
     # The beta has no proposals. This import stays local so its export can also be measured.
     from scorista.edits.suggestions import suggestions
 
@@ -75,12 +80,24 @@ def candidates(view):
         if not any(c["reasons"] for c in cells):
             continue
         for option in suggestions(view, cells):
-            body = dict(request="probe", base_revision=0, label=option["label"], ops=option["ops"])
-            operations.validate("commands", body)
-            changed, _, result = store.plan(view, "commands", body)
-            if not result["transaction"]:
-                raise ValueError(f"{part} bar {bar}: proposal had no effect")
-            yield part, bar, option, musicxml(changed.stitched())
+            yield part, bar, option
+
+
+def apply_to(view, ops, label):
+    body = dict(request="probe", base_revision=0, label=label, ops=ops)
+    operations.validate("commands", body)
+    changed, _, result = store.plan(view, "commands", body)
+    if not result["transaction"] or any(
+        changed.reading(pid).unresolved for pid in {op["page"] for op in ops}
+    ):
+        raise ValueError(f"{label}: proposal had no effect or left unresolved operations")
+    return changed
+
+
+def candidates(view):
+    for part, bar, option in proposed_edits(view):
+        changed = apply_to(view, option["ops"], option["label"])
+        yield part, bar, option, musicxml(changed.stitched())
 
 
 def review_queue(view):
@@ -179,13 +196,7 @@ def measure(data, predictions, previous=None, export_only=None):
             if issues := xsd_problems(edited):
                 raise ValueError(f"{name} has invalid MusicXML after correction: {issues[:3]}")
             after = compare_musicxml(reference, edited)
-            delta = after["bars"]["exact_notes"] - before["bars"]["exact_notes"]
-            notes = after["notes"]["found"] - before["notes"]["found"]
-            counts["proposals"] += 1
-            counts["more_note_exact"] += delta > 0
-            counts["fewer_note_exact"] += delta < 0
-            counts["more_notes_matched"] += notes > 0
-            counts["fewer_notes_matched"] += notes < 0
+            delta, notes = record(counts, before, after)
             trials.append(
                 dict(
                     work=key[0],
@@ -200,12 +211,117 @@ def measure(data, predictions, previous=None, export_only=None):
     return dict(counts=counts, trials=trials)
 
 
+def documents(data, predictions, previous=None, export_only=None):
+    """Stress continuity. Compare exports across builds, without scoring a joined reference.
+
+    A time signature from a previous page can license a suggestion here. Score those edits
+    separately on their source pages, using the same single-page endpoint as measure().
+    """
+    pages = realguard.manifest(data)
+    if export_only:
+        realguard.pinned(export_only).mkdir(mode=0o700)
+    summary = {}
+    for work in sorted({p.work for p in pages.values()}):
+        rows = [p for _, p in sorted(pages.items()) if p.work == work and p.xml is not None]
+        if not rows or any(p.page != i for i, p in enumerate(rows, 1)):
+            raise ValueError(f"{work} needs a continuous sequence of validation pages")
+
+        def single(page, name=work):
+            return snapshot(predictions / f"{name}_p{page.page:03d}", page, pages)
+
+        inputs = {}
+        for page in rows:
+            one = single(page)
+            inputs[f"{page.page:04d}"] = one.base["0001"]
+
+        # The source pages provide the effective symbols. A proposal needing the image must
+        # load only the corresponding page through realguard, even in a long document.
+        def pixels(pid, source=rows, factory=single):
+            return factory(source[int(pid) - 1]).pixels("0001")
+
+        view = fresh_view(work, inputs, pixels)
+        original = musicxml(view.stitched())
+        if issues := xsd_problems(original):
+            raise ValueError(f"{work} produced invalid MusicXML: {issues[:3]}")
+        counts = Counter(
+            pages=len(rows),
+            parts=len(view.parts),
+            bars=len(view.bars),
+            cells=len(view.cells),
+            in_queue=sum(bool(c["reasons"]) for c in view.cells),
+        )
+        summary[work] = counts
+        if export_only:
+            (export_only / f"{work}.musicxml").write_text(original)
+            continue
+        if previous:
+            prev = realguard.pinned(previous / f"{work}.musicxml").read_text()
+            diff = compare_musicxml(prev, original)
+            counts["changed_legacy"] = bool(diff["differences"])
+            counts["unchanged_notes"] = diff["bars"]["exact_notes"]
+            counts["previous_part_bars"] = diff["bars"]["expected"]
+            counts["part_bars"] = diff["bars"]["got"]
+            counts["moved"] = diff["bars"]["moved"]
+
+        # Freeze the whole document's offers before opening any reference for this work.
+        proposals = list(proposed_edits(view))
+        operations_here = []
+        for _, _, choice in proposals:
+            first, *_ = choice["ops"]
+            pid = first["page"]
+            if any(op["page"] != pid for op in choice["ops"]):
+                raise ValueError("A proposal changed more than one printed page")
+            page = rows[int(pid) - 1]
+            current = single(page)
+            local = [op | {"page": "0001"} for op in choice["ops"]]
+            edited = apply_to(current, local, choice["label"])
+            reference = realguard.read_real(page.xml, pages, lambda p: Path(p).read_bytes())
+            before = compare_musicxml(reference, musicxml(current.stitched()))
+            corrected = musicxml(edited.stitched())
+            if issues := xsd_problems(corrected):
+                raise ValueError(f"{work} page {page.page} has invalid MusicXML: {issues[:3]}")
+            after = compare_musicxml(reference, corrected)
+            record(counts, before, after)
+            operations_here.extend(choice["ops"])
+        # Diagnostic on a disposable snapshot only. The app always asks for each edit.
+        if operations_here:
+            final = apply_to(view, operations_here, "Validation")
+            if len(final.bars) != len(view.bars):
+                raise ValueError(f"{work} changed length")
+            if issues := xsd_problems(musicxml(final.stitched())):
+                raise ValueError(f"{work} produced invalid MusicXML after edits: {issues[:3]}")
+    return summary
+
+
+def record(counts, before, after):
+    delta = after["bars"]["exact_notes"] - before["bars"]["exact_notes"]
+    notes = after["notes"]["found"] - before["notes"]["found"]
+    counts["proposals"] += 1
+    counts["more_note_exact"] += delta > 0
+    counts["fewer_note_exact"] += delta < 0
+    counts["more_notes_matched"] += notes > 0
+    counts["fewer_notes_matched"] += notes < 0
+    counts["delta_notes_output"] += after["notes"]["got"] - before["notes"]["got"]
+    counts["delta_exact"] += after["bars"]["exact"] - before["bars"]["exact"]
+    counts["delta_notation_exact"] += (
+        after["notation"]["exact_bars"] - before["notation"]["exact_bars"]
+    )
+    counts["delta_notes_matched"] += notes
+    return delta, notes
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("predictions", type=Path, help="Cached per-page layout and symbol folders")
+    parser.add_argument(
+        "--documents",
+        action="store_true",
+        help="Measure complete documents with meter carried across pages",
+    )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--previous", type=Path, help="Compare the same pages with earlier exports")
     mode.add_argument("--export-only", type=Path, help="Write predictions to a new scratch folder")
     args = parser.parse_args()
     data = Path(os.environ["SCORISTA_DATA"])
-    print(json.dumps(measure(data, args.predictions, args.previous, args.export_only), indent=2))
+    run = documents if args.documents else measure
+    print(json.dumps(run(data, args.predictions, args.previous, args.export_only), indent=2))
