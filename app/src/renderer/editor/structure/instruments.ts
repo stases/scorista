@@ -38,6 +38,27 @@ export function groupNames(rows: StructureStaff[], names: string[], parts: PartI
     return { staff, part, name: names[i] };
   });
 }
+export type BreakOp = Extract<Op, { op: 'structure.break' }>;
+/** A place on a page where the user may change which staves form a system: between two staves of one system (`split`:
+ * a new system starts at the lower staff) or between two systems of the page (`join`: the lower system joins the one
+ * above, at its first staff). `y` is the middle of the gap in page pixels; numbers in `label` count from 1 as the
+ * window shows them. */
+export interface SystemGap { kind: 'split' | 'join'; y: number; label: string; op: BreakOp }
+/** The gaps of one page's systems, top to bottom, from the app's effective grouping (StructureView.systems). */
+export function systemGaps(systems: StructureSystem[]): SystemGap[] {
+  const shown = systems.filter((s) => s.staves.length);
+  return shown.flatMap((sys, s) => {
+    const gaps: SystemGap[] = [];
+    const above = shown[s - 1], first = sys.staves[0];
+    if (above && above.page === sys.page) gaps.push({ kind: 'join', y: (above.staves.at(-1)!.box[3] + first.box[1]) / 2,
+      label: `Join system ${s + 1} with system ${s}`,
+      op: { op: 'structure.break', target: { page: sys.page, staff: first.staff_id }, value: false } });
+    sys.staves.slice(1).forEach((staff, i) => gaps.push({ kind: 'split', y: (sys.staves[i].box[3] + staff.box[1]) / 2,
+      label: `Start a new system at staff ${i + 2} of system ${s + 1}`,
+      op: { op: 'structure.break', target: { page: sys.page, staff: staff.staff_id }, value: true } }));
+    return gaps;
+  });
+}
 export function namingOps(system: StructureSystem, choices: Naming[]): Op[] {
   const staves = choices.map(({ staff, part }) => ({ page: system.page, staff: staff.staff_id, part_of: part.anchor }));
   const names = new Map(choices.filter((c) => c.name && c.name !== c.part.name).map((c) => [c.part.id, c]));

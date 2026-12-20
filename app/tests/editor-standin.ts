@@ -1,5 +1,25 @@
 // Fixed editor responses for the structure screen. Screenshots can supply rows from a rendered score.
-import type { CommandRequest, DocumentModel, EditorClient, LabelMatch, PartInfo, StructureStaff, StructureView } from '../src/shared/editor';
+import type { CommandRequest, DocumentModel, EditorClient, LabelMatch, Op, PartInfo, Reason, StructureStaff, StructureSystem, StructureView } from '../src/shared/editor';
+
+/** The stand-in's reading of a split (`value` true, before the staff) or join (`value` false, at the first staff of the
+ * lower system) of the systems of one page. Anything else leaves the systems as they are. */
+export function breakSystems(systems: StructureSystem[], op: Extract<Op, { op: 'structure.break' }>): StructureSystem[] {
+  const boxOf = (staves: StructureStaff[]): StructureSystem['box'] => [Math.min(...staves.map((r) => r.box[0])), staves[0].box[1],
+    Math.max(...staves.map((r) => r.box[2])), staves.at(-1)!.box[3]];
+  const k = systems.findIndex((s) => s.page === op.target.page && s.staves.some((r) => r.staff_id === op.target.staff));
+  if (k < 0) return systems;
+  const sys = systems[k], i = sys.staves.findIndex((r) => r.staff_id === op.target.staff);
+  if (op.value) {
+    if (i === 0) return systems;
+    const upper = sys.staves.slice(0,i), lower = sys.staves.slice(i);
+    return [...systems.slice(0,k), { ...sys,staves:upper,box:boxOf(upper),joined:null },
+      { ...sys,system:sys.system+'/'+op.target.staff,staves:lower,box:boxOf(lower),joined:null }, ...systems.slice(k+1)];
+  }
+  const above = systems[k-1];
+  if (i !== 0 || !above || above.page !== sys.page) return systems;
+  const staves = [...above.staves,...sys.staves];
+  return [...systems.slice(0,k-1), { ...above,staves,box:boxOf(staves),joined:null }, ...systems.slice(k+1)];
+}
 
 const parts: PartInfo[] = ['Flute','Oboe','Horn',null,null,null,null,null].map((name,i) => ({
   id:'p'+i, name, staves:1, anchor:{ page:'0001',staff:'st'+(i+1) },
@@ -25,7 +45,7 @@ export const sampleView: StructureView = {
   ],
 };
 
-export function structureClient(initial = sampleView, found?: LabelMatch[], structureFirst = true) {
+export function structureClient(initial = sampleView, found?: LabelMatch[], structureFirst = true, notices?: Reason[]) {
   let view = structuredClone(initial);
   const writes: CommandRequest[] = [], lookups: { page: string; block: string }[] = [];
   const history: string[] = [];
@@ -37,6 +57,7 @@ export function structureClient(initial = sampleView, found?: LabelMatch[], stru
       revision:view.revision,title:'Symphony',settings:view.settings,undo:past.length ? { label:'Set instrument' } : null,redo:future.length ? { label:'Set instrument' } : null,
       parts:view.parts,bars:[],cells:[],progress:{ checked:4,total:12 },questions:view.questions.length,
       structure_first:structureFirst && view.settings.instrument_rows === 'ask' && !!view.questions.length,classes:[],cursor:null,
+      notices,
     }),
     settings:async (settings) => { view = { ...view,settings,revision:view.revision+1 }; return { revision:view.revision }; },
     match:async (page,block) => {
@@ -60,6 +81,7 @@ export function structureClient(initial = sampleView, found?: LabelMatch[], stru
           }) })), questions:view.questions.filter((q) =>
             !q.staves.every((id) => op.value.staves.some((r) => r.page === q.page && r.staff === id))) };
         }
+        if (op.op === 'structure.break') view = { ...view,systems:breakSystems(view.systems,op) };
       }
       view = { ...view,revision:view.revision+1 };
       return { revision:view.revision,label:request.label,transaction:'t1',pages:[],cells:[],reopened:[],created:[] };
@@ -73,7 +95,7 @@ export function structureClient(initial = sampleView, found?: LabelMatch[], stru
       return { revision:view.revision,transaction:'t1',label:'Set instrument',pages:[] };
     },
     exportSummary:async () => ({ revision:view.revision,checked:4,total:12,doubtful:3,edited:0,questions:view.questions.length,
-      systems_joined:['Page 2: one system read as two.'],parts:['Violin I','Violin II','Viola','Violoncello'].map((name,i) => ({
+      systems_joined:['Page 2: one system read as two.'],notices,parts:['Violin I','Violin II','Viola','Violoncello'].map((name,i) => ({
         id:'p'+i,name,checked:[['1–3'],[],['1'],[]][i],unchecked:[[],['1–3'],['2–3'],['1–3']][i],doubtful:[],
       })) }),
     bar:unavailable,play:unavailable,cursor:unavailable,

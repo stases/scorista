@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  type BarSuggestion,
   type BarView,
   type CommandRequest,
   type EditorClient,
@@ -32,6 +33,8 @@ const actions: Record<string, string> = {
   'Move bar line': 'bar line moved',
   'Redraw bar': 'bar redrawn',
   'Restore this bar': 'bar restored',
+  'Split system': 'system split',
+  'Join systems': 'systems joined',
 };
 export function historyAction(label: string) {
   return (
@@ -46,7 +49,22 @@ export function historyAction(label: string) {
       .replace(/^Set instrument to /, 'instrument set to ')
   );
 }
+/** The engine's suggested fixes for the bar on screen: none on the original reading, and none when the bar was read
+ * at another revision than the document (stale). Malformed entries are left out. */
+export function suggestionsFor(bar: BarView | null | undefined, revision: number, original = false): BarSuggestion[] {
+  if (!bar || original || bar.revision !== revision || !Array.isArray(bar.suggestions)) return [];
+  return bar.suggestions.filter(
+    (s) => !!s && typeof s.label === 'string' && !!s.label && Array.isArray(s.ops) && s.ops.length > 0,
+  );
+}
+/** The chosen suggestion as the newest reading of the bar still offers it (same name, same ops), or undefined. */
+export function sameSuggestion(bar: BarView | null | undefined, revision: number, chosen: BarSuggestion) {
+  const ops = JSON.stringify(chosen.ops);
+  return suggestionsFor(bar, revision).find((s) => s.label === chosen.label && JSON.stringify(s.ops) === ops);
+}
 export function failedChange(req: CommandRequest, bar: BarView) {
+  // A change of several steps (a suggested fix, a restored bar) is named as a whole.
+  if (req.ops.length > 1) return 'Change: ' + req.label.replace(/^./, (c) => c.toLowerCase()) + '.';
   const op = req.ops[0];
   const target = 'target' in op ? op.target : undefined;
   const event = bar.voices.flatMap((v) => v.events).find((e) => e.key === target || e.notes.some((n) => n.key === target));
@@ -57,6 +75,8 @@ export function failedChange(req: CommandRequest, bar: BarView) {
     switch (op.op) {
       case 'event.duration': action = (req.label === 'Change augmentation dot' ? 'dot on ' : 'value of ') + subject; break;
       case 'event.articulation': action = op.value.name + ' on ' + subject; break;
+      case 'event.fermata': action = 'fermata on ' + subject; break;
+      case 'event.tremolo': action = 'tremolo on ' + subject; break;
       case 'note.accidental': action = 'accidental on ' + subject; break;
       case 'note.tie': action = 'tie on ' + subject; break;
       case 'note.position': action = 'pitch of ' + subject; break;
@@ -255,6 +275,21 @@ export function useReview(client: EditorClient) {
       if (current.current) done?.(current.current);
     });
   };
+  /** Apply a suggested fix the user chose: all its ops in one command, so that one undo takes it back. Only when the
+   * bar is still the one it was offered for and the newest reading of it still offers the same fix. */
+  const suggest = (chosen: BarSuggestion) => {
+    const anchor = view && cellId(view.cell);
+    run(async (v) => {
+      if (cellId(v.cell) !== anchor) return;
+      const s = sameSuggestion(v.bar, v.doc.revision, chosen);
+      if (!s) {
+        notice('This suggestion no longer fits the bar. Nothing was changed.');
+        return;
+      }
+      const result = await write(v, s.ops, s.label);
+      if (result.transaction) notice('Applied “' + s.label + '”.', true);
+    });
+  };
   const history = (dir: 'undo' | 'redo') =>
     run(async (v) => {
       if (!v.doc[dir]) return;
@@ -276,6 +311,7 @@ export function useReview(client: EditorClient) {
     open,
     write,
     edit,
+    suggest,
     history,
     refresh,
     retry,

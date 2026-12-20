@@ -2,7 +2,7 @@
 import { createRoot } from 'react-dom/client';
 import type { Command, FlowApi, ScoristaApi } from '../src/shared/api';
 import type { Reading } from '../src/shared/flow';
-import type { Settings } from '../src/shared/editor';
+import type { CommandRequest, Settings } from '../src/shared/editor';
 import { DocumentView } from '../src/renderer/flow/DocumentView';
 import '../src/renderer/styles.css';
 import { sampleView, structureClient } from './editor-standin';
@@ -20,7 +20,12 @@ if (params.has('nine')) {
   short.staves = full.staves.slice(0,9);
   fixture.questions = [{ ...fixture.questions[2],staves:short.staves.map((s) => s.staff_id) }];
 }
-const { client, writes, lookups, history } = structureClient(fixture, undefined, !params.has('notes'));
+if (params.has('auto')) fixture.settings = { instrument_rows: 'auto' };
+const notices = params.has('notices') ? [
+  { kind: 'transposition', text: 'Clarinet in A: written pitch is shown; it sounds a minor third lower.', marks: [] },
+  { kind: 'parts', text: 'Two staves may be one part. Check the instruments.', marks: [] },
+] : undefined;
+const { client, writes, lookups, history } = structureClient(fixture, undefined, !params.has('notes'), notices);
 Object.assign(window, { writes, lookups, historyCalls: history });
 const api = {
   platform: 'linux',
@@ -53,6 +58,8 @@ const flow = {
       }
       case '/editor/commands':
         if (params.has('refuse-once')) { params.delete('refuse-once'); return reply({ error:'Could not write changes.' },500); }
+        if (params.has('refuse-break') && (body as CommandRequest).ops.some((op) => op.op === 'structure.break'))
+          return reply({ error:'This staff cannot start a system.' },422);
         return reply(await client.command(body as Parameters<typeof client.command>[0]));
       case '/editor/redo': return reply(await client.redo((body as { base_revision: number }).base_revision));
       case '/editor/undo': return reply(await client.undo((body as { base_revision: number }).base_revision));

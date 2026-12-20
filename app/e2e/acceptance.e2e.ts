@@ -252,6 +252,8 @@ const actions = {
   'note.tie': press('t'),
   'event.duration': press('4'),
   'event.articulation': press('s'),
+  'event.fermata': () => w.button('Fermata'),
+  'event.tremolo': async () => { await w.win.getByLabel('Tremolo', { exact: true }).selectOption('single-2'); },
   'event.rest': () => w.button('Make rest'),
   'event.insert': () => w.insert(8, 'end'),
   'event.delete': press('Delete'),
@@ -304,14 +306,48 @@ const actions = {
       await w.button(answer + ' ↵');
     }
   },
+  'structure.break': async () => {
+    await w.button('Split or join systems…');
+    await w.button('Start a new system at staff 2 of system 1');
+  },
   'review.set': press('c'),
 } satisfies Record<Kind, () => Promise<void>>;
 
 describe.runIf(scratch)('undo through the correcting window', () => {
+  it('pairs adjacent notes, edits from the second note and undoes back to the original bytes', async () => {
+    await open('trio');
+    await w.review();
+    for (const number of [2, 3]) {
+      await w.key('ArrowRight');
+      await w.win.getByRole('heading', { name: 'Bar ' + number, exact: true }).waitFor();
+    }
+    const original = await w.export();
+    const select = w.win.getByLabel('Tremolo', { exact: true });
+    const set = (value: string) => w.changed(async () => { await select.selectOption(value); }, 'event.tremolo');
+    await w.click(w.event(0));
+    await set('pair-2');
+    const paired = await w.export();
+    expect(paired.toString()).toContain('<tremolo type="start">2</tremolo>');
+    expect(paired.toString()).toContain('<tremolo type="stop">2</tremolo>');
+    await w.click(w.event(1));
+    expect(await select.inputValue()).toBe('pair-2');
+    await w.changed(() => w.key('1'), 'event.duration');
+    const longer = await w.export();
+    expect(longer.equals(paired)).toBe(false);
+    await w.click(w.event(1));
+    await set('none');
+    expect((await w.export()).toString()).not.toContain('<tremolo');
+    for (const previous of [longer, paired, original]) {
+      await w.undo();
+      expect((await w.export()).equals(previous)).toBe(true);
+    }
+  }, 75000);
+
   for (const kind of Object.keys(actions) as Kind[]) {
+    const structural = kind === 'structure.assign' || kind === 'structure.break';
     it('restores the previous MusicXML bytes after ' + kind, async () => {
-      await open(kind === 'structure.assign' ? 'hidden' : 'trio');
-      if (kind === 'structure.assign') await instruments();
+      await open(structural ? 'hidden' : 'trio');
+      if (structural) await instruments();
       else await w.review();
       if (kind === 'event.delete') {
         await w.changed(actions['event.rest'], 'event.rest');
@@ -320,7 +356,7 @@ describe.runIf(scratch)('undo through the correcting window', () => {
       }
       const before = await w.export();
       // Activate the selected event again after closing the export dialog.
-      if (kind !== 'structure.assign') await w.click(w.event(0));
+      if (!structural) await w.click(w.event(0));
       await w.changed(actions[kind], kind);
       expect((await w.export()).equals(before), 'operation changed the export').toBe(false);
       await w.undo();

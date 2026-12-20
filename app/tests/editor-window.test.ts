@@ -238,6 +238,70 @@ describe.skipIf(!process.env.DISPLAY && process.platform === 'linux')('the struc
     await open('?notes'); await button('Answer').click(); await heading('Is page 1 right?').waitFor();
   });
 
+  it('splits and joins systems with no question open and the setting on automatic, as ordinary undoable commands', async () => {
+    await open('?auto'); await button('Review notes').click();
+    await button('Instruments…').click();
+    await heading('Instruments').waitFor();
+    expect(await page.locator('.system-gap').count()).toBe(0);
+    await button('Split or join systems…').click();
+    await heading('Systems on page 1').waitFor();
+    await page.getByText('Staves in one system play together. A new system holds the next bars.').waitFor();
+    // One system of eight staves: seven places to split, none to join, and nothing sent yet.
+    expect(await page.locator('.system-gap.split button').count()).toBe(7);
+    expect(await page.locator('.system-gap.join').count()).toBe(0);
+    expect(await commands()).toEqual([]);
+    await button('Start a new system at staff 4 of system 1').click();
+    await page.getByText('New system on page 1.').waitFor();
+    expect((await commands()).map((c) => c.ops)).toEqual([[{ op:'structure.break',target:{ page:'0001',staff:'st4' },value:true }]]);
+    expect(await page.locator('.system-bracket').count()).toBe(2);
+    // Reach Join from the keyboard: Tab from the last split above it, then Return.
+    await button('Start a new system at staff 3 of system 1').focus();
+    await page.keyboard.press('Tab');
+    expect(await page.evaluate(() => document.activeElement?.getAttribute('aria-label'))).toBe('Join system 2 with system 1');
+    await page.keyboard.press('Enter');
+    await page.getByText('Systems joined on page 1.').waitFor();
+    expect((await commands())[1].ops).toEqual([{ op:'structure.break',target:{ page:'0001',staff:'st4' },value:false }]);
+    expect(await page.locator('.system-bracket').count()).toBe(1);
+    await page.locator('footer').getByRole('button',{ name:'Undo',exact:true }).click();
+    await page.getByText('Undid: Set instrument').waitFor();
+    expect(await page.locator('.system-bracket').count()).toBe(2);
+    await heading('Systems on page 1').waitFor();
+    expect(await page.evaluate(() => (window as unknown as { historyCalls: string[] }).historyCalls)).toEqual(['undo']);
+    await page.keyboard.press('Escape');
+    await page.getByText('The app decides the instrument rows. Change this in Settings.').waitFor();
+    expect(await page.locator('.system-gap').count()).toBe(0);
+  });
+
+  it('keeps the page as it was and shows the engine refusal when a split is refused', async () => {
+    await open('?refuse-break'); await button('Answer').click(); await heading('Is page 1 right?').waitFor();
+    await button('Split or join systems…').click();
+    await button('Start a new system at staff 2 of system 1').click();
+    await page.locator('.instrument-error').filter({ hasText:'This staff cannot start a system.' }).waitFor();
+    expect(await page.locator('.system-bracket').count()).toBe(1);
+    expect(await commands()).toEqual([]);
+    expect(await page.getByText('New system on page 1.').count()).toBe(0);
+    await page.getByRole('button',{ name:/^Done/ }).click();
+    await heading('Is page 1 right?').waitFor();
+  });
+
+  it('shows the warnings about the whole score once in the preview and in the export, with a way to Instruments', async () => {
+    await open('?notices&notes');
+    const text = 'Clarinet in A: written pitch is shown; it sounds a minor third lower.';
+    await page.getByText(text).waitFor();
+    expect(await page.getByText(text).count()).toBe(1);
+    await button('Review notes').click(); await page.getByRole('region',{ name:'Reviewing notes' }).waitFor();
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent('test-menu',{ detail:'export' })));
+    const sheet = page.getByRole('dialog',{ name:'Export' });
+    await sheet.getByText(text).waitFor();
+    expect(await sheet.getByText(text).count()).toBe(1);
+    expect(await sheet.getByText('Two staves may be one part. Check the instruments.').count()).toBe(1);
+    expect(await button('Export').evaluate((b) => document.activeElement === b)).toBe(true);
+    await sheet.getByRole('button',{ name:'Instruments…' }).click();
+    await sheet.waitFor({ state:'detached' });
+    await heading('Instruments').waitFor();
+    expect(await commands()).toEqual([]);
+  });
+
   it('opens the export sheet from notes, focuses Export, and sends the selected format to save', async () => {
     await open('?notes'); await button('Review notes').click();
     await page.getByRole('region',{ name:'Reviewing notes' }).waitFor();

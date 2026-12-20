@@ -259,7 +259,8 @@ export class StandinEditor implements EditorClient {
       }
       return;
     }
-    if (op.op === 'structure.assign') throw Error('Instrument rows use the structure fixture.');
+    if (op.op === 'structure.assign' || op.op === 'structure.break')
+      throw Error('Instrument rows and system changes use the structure fixture.');
     const pg = pages[op.page];
     if (op.op === 'cell.restore') {
       const cell = doc.cells.find((c) => c.page === op.page && c.cell === op.target)!;
@@ -382,19 +383,45 @@ export class StandinEditor implements EditorClient {
             e.notes.push(addedNote);
             break;
           }
+          case 'event.fermata':
+            e.fermata = op.value;
+            break;
+          case 'event.tremolo': {
+            const { partner, strokes } = op.value;
+            const group = v.events.filter((x) => x === e || x.key === partner);
+            if (partner && group.length !== 2) throw Error('The other note is missing.');
+            group.forEach((x, k) => {
+              const paired = !!x.tremolo && x.tremolo.type !== 'single';
+              const next = !!partner && !!strokes;
+              if (paired !== next) {
+                const before = numberOf(x.duration);
+                const length = next ? before / 2 : before * 2;
+                shift(v, v.events.indexOf(x) + 1, length - before);
+                x.duration = frac(length);
+              }
+              x.tremolo = strokes ? { type: next ? (k ? 'stop' : 'start') : 'single', strokes,
+                partner: next ? group[1 - k].key : null } : null;
+            });
+            break;
+          }
           case 'event.articulation':
             e.articulations = e.articulations.filter((a) => a !== op.value.name);
             if (op.value.on) e.articulations.push(op.value.name);
             break;
           case 'event.duration': {
-            if (e.type === op.value.type && e.dots === op.value.dots) return;
-            const length = duration(op.value) * (e.tuplet ? e.tuplet.normal / e.tuplet.actual : 1);
-            if (!e.grace) shift(v, i + 1, length - numberOf(e.duration));
-            Object.assign(e, op.value, { duration: frac(length) });
+            const { type, dots, partner } = op.value;
+            v.events.forEach((x, j) => {
+              if (x !== e && x.key !== partner) return;
+              const length = duration(op.value) * (x.tuplet ? x.tuplet.normal / x.tuplet.actual : 1)
+                / (partner === undefined ? 1 : 2);
+              if (!x.grace) shift(v, j + 1, length - numberOf(x.duration));
+              Object.assign(x, { type, dots, duration: frac(length) });
+            });
             break;
           }
           case 'event.rest':
             e.kind = 'rest';
+            e.tremolo = null;
             e.notes = [];
             break;
           case 'event.delete':

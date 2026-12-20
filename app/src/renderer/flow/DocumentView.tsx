@@ -17,6 +17,7 @@ import { makeEditorClient } from '../editor/client';
 import { InstrumentSettings } from '../editor/Settings';
 import type { DocumentModel } from '../../shared/editor';
 import { EditorExport, exportScore } from '../editor/Export';
+import { shownNotices } from '../editor/names';
 import { ExportSheet } from './Sheets';
 
 interface PageData {
@@ -181,6 +182,8 @@ function Preview(p: Props & { initial: PreviewPosition; skippedInstruments: bool
     if (flow.editor && hasScore) editorClient.document().then((model) => current && setEditorDoc(model), () => {});
     return () => { current = false; };
   },[flow,editorClient,hasScore,p.settingsVersion,count,p.engine.state,p.othersReading]);
+  // Warnings about the whole score (a transposition, the parts): once for the document, not on every bar.
+  const notices = useMemo(() => shownNotices(editorDoc?.notices), [editorDoc]);
   const pageId = summaries[Math.min(selected, summaries.length - 1)]?.id;
   const summary = summaries.find((s) => s.id === pageId);
   const data = pageId ? pages.get(pageId) : undefined;
@@ -375,6 +378,11 @@ function Preview(p: Props & { initial: PreviewPosition; skippedInstruments: bool
           <button className="tb text outlined" onClick={() => p.onReview(summaries,{ page:selected, view, zoom },true)}>{p.skippedInstruments ? 'Check' : 'Answer'}</button>
           {!p.skippedInstruments && <button className="quiet" onClick={p.onSkip}>Skip</button>}
         </div>}
+      {hasScore && notices.length > 0 &&
+        <div className="instrument-banner score-notices" role="note" aria-label="About the whole score">
+          <div>{notices.map((n, i) => <p key={i}>{n.text}</p>)}</div>
+          <button className="tb text outlined" onClick={() => p.onReview(summaries,{ page:selected, view, zoom },true)}>Instruments</button>
+        </div>}
       {p.banner}
       <div className="body doc">
         <aside className="strip">
@@ -422,7 +430,8 @@ function Preview(p: Props & { initial: PreviewPosition; skippedInstruments: bool
           </div>
         )}
       </div>
-      {exporting && (editorDoc && p.skippedInstruments ? <EditorExport client={editorClient} flow={flow} document={doc.id} skipped={p.skippedInstruments} onClose={() => setExporting(null)} /> :
+      {exporting && (editorDoc && p.skippedInstruments ? <EditorExport client={editorClient} flow={flow} document={doc.id} skipped={p.skippedInstruments} onClose={() => setExporting(null)}
+        onInstruments={() => { setExporting(null); p.onReview(summaries,{ page:selected, view, zoom },true); }} /> :
         <ExportSheet busy={exporting.busy} error={exporting.error} engraved={!!engraving && !('error' in engraving)}
           onExport={(f) => void doExport(f)} onClose={() => setExporting(null)} />
       )}

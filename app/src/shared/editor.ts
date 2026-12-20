@@ -2,7 +2,7 @@
 // Types only, plus the route check the main process applies. The engine's side is src/scorista/service; the window's
 // side is renderer/review (the notes pass) and renderer/editor (the structure step and the frame around both).
 
-import type { Barline, Box, Polyline } from './stage';
+import type { Barline, Box, Polyline, Tremolo } from './stage';
 
 /** A note of one page: `h:<head mark id>` for a note read from a notehead, `u:<id>` for a note the user added. */
 export type NoteKey = string;
@@ -65,6 +65,9 @@ export interface DocumentModel {
   /** Names of the mark classes in musical words, for Show marks: class id -> name and family. */
   classes: { cls: string; name: string; family: string }[];
   cursor: Cursor | null;
+  /** Warnings about the whole score (a transposition, the parts), said once here instead of on every bar. Optional:
+   * an engine without them sends none. */
+  notices?: Reason[];
 }
 
 export interface Cursor { part: string; bar: number; order: 'part' | 'system'; staff?: 1 | 2 }
@@ -94,11 +97,13 @@ export interface EventView {
   tuplet: { actual: number; normal: number } | null;
   grace: boolean;
   articulations: string[];
+  fermata?: boolean;
+  tremolo?: (Tremolo & { partner: EventKey | null }) | null;
   notes: NoteView[];
   /** The event's ink on the page image (union of its marks), or null. */
   box: [number, number, number, number] | null;
   by: Author;
-  /** Fields a user correction sets: "duration", "pitch", "accidental", "articulations", "notes", "added". */
+  /** Fields a user correction sets: "duration", "pitch", "accidental", "articulations", "notes", "added", "tremolo", "fermata". */
   edited: string[];
   /** Index of this event's first <note> element in `BarView.musicxml` order (to find it in the engraving). */
   xml_index: number;
@@ -144,7 +149,13 @@ export interface BarView {
   changed: boolean;
   /** Corrections that no longer find their note (a mark they were keyed on was deleted). */
   unresolved: { transaction: string; op: number; text: string }[];
+  /** Targeted rhythm fixes the engine proposes for this bar at this revision. Nothing applies until the user chooses
+   * one; its ops then go as one command (one undo step). Optional: absent or empty when there is none. */
+  suggestions?: BarSuggestion[];
 }
+
+/** One proposed fix: a short name ("Make the last note a quarter"), why, and the ops that make it. */
+export interface BarSuggestion { label: string; reason: string; ops: Op[] }
 
 export interface PlayNote { part: string; midi: number; start: string; duration: string; key: NoteKey | null }
 export interface PlayView { tempo: number; tempo_source: 'printed' | 'assumed'; notes: PlayNote[]; length: string }
@@ -157,7 +168,9 @@ export type Op =
   | { op: 'note.add'; page: string; target: EventKey; value: { id: string; position: number; accidental: Accidental | null } }
   | { op: 'note.delete'; page: string; target: NoteKey }
   | { op: 'note.tie'; page: string; target: NoteKey; value: boolean }
-  | { op: 'event.duration'; page: string; target: EventKey; value: { type: NoteType; dots: number } }
+  | { op: 'event.duration'; page: string; target: EventKey; value: { type: NoteType; dots: number; partner?: EventKey | null } }
+  | { op: 'event.fermata'; page: string; target: EventKey; value: boolean }
+  | { op: 'event.tremolo'; page: string; target: EventKey; value: { strokes: number; partner: EventKey | null } }
   | { op: 'event.articulation'; page: string; target: EventKey; value: { name: string; on: boolean } }
   | { op: 'event.rest'; page: string; target: EventKey }
   | { op: 'event.insert'; page: string; value: { id: string; cell: string; voice: number; before: EventKey | null; kind: 'note' | 'rest';
@@ -177,6 +190,9 @@ export type Op =
       | { kind: 'key'; value: Key; through: 'next' | 'end' } | { kind: 'time'; value: Time; through: 'next' | 'end' } }
   | { op: 'part.name'; target: { page: string; staff: string }; value: string }
   | { op: 'structure.assign'; value: { staves: { page: string; staff: string; part_of: { page: string; staff: string } }[] } }
+  /** `true`: a new system starts at this staff (split before it). `false`: this staff, the first of its system, joins the
+   * system above it on the same page. Works on the systems of StructureView, the app's effective grouping. */
+  | { op: 'structure.break'; target: { page: string; staff: string }; value: boolean }
   | { op: 'review.set'; target: CellRef; value: { layer: 'notes'; checked: boolean } };
 
 export interface CommandRequest { request: string; base_revision: number; label: string; ops: Op[] }
@@ -242,6 +258,8 @@ export interface ExportSummary {
   questions: number;
   /** Places where the app joined or split systems, in words ("Page 3: two systems read as one"). */
   systems_joined: string[];
+  /** The warnings about the whole score of DocumentModel.notices (optional). */
+  notices?: Reason[];
   /** Per part: printed bar ranges, such as "1–17". */
   parts: { id: string; name: string | null; checked: string[]; unchecked: string[]; doubtful: string[] }[];
 }

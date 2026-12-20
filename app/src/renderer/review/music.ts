@@ -57,6 +57,16 @@ export function hasEnsembleSystem(cells: CellInfo[]) {
   }
   return false;
 }
+/** Keep Instruments available after a bad split has made every staff its own system. */
+export function offersInstruments(doc: Pick<DocumentModel, 'cells' | 'parts' | 'questions' | 'notices'>) {
+  if (doc.parts.length > 1 || doc.questions > 0 || (doc.notices?.length ?? 0) > 0) return true;
+  const first = new Map<string, string>();
+  return doc.cells.some((c) => {
+    const staff = first.get(c.page);
+    if (staff === undefined) first.set(c.page, c.staff_id);
+    return staff !== undefined && staff !== c.staff_id;
+  });
+}
 export function linesOf(box: Box, cell: BarView['cells'][number] | undefined) {
   return (
     cell?.lines ??
@@ -191,7 +201,11 @@ export function noteOp(key: string, page: string, e?: EventView, n?: NoteView, s
       op: 'event.duration',
       page,
       target,
-      value: { type: values[Number(key)] ?? e.type ?? 'quarter', dots: key === '.' ? (e.dots ? 0 : 1) : e.dots },
+      value: {
+        type: values[Number(key)] ?? e.type ?? 'quarter',
+        dots: key === '.' ? (e.dots ? 0 : 1) : e.dots,
+        ...(e.tremolo && e.tremolo.type !== 'single' ? { partner: e.tremolo.partner } : {}),
+      },
     };
   if (key === 's' && n)
     return {
@@ -213,10 +227,17 @@ export function noteOp(key: string, page: string, e?: EventView, n?: NoteView, s
   if (key === 't') return { op: 'note.tie', page, target: n.key, value: !n.tie };
 }
 export function reflow(events: EventView[], target: EventView, value: Value) {
-  const ratio = target.tuplet ? target.tuplet.normal / target.tuplet.actual : 1;
-  const delta = target.grace ? 0 : duration(value) * ratio - numberOf(target.duration);
-  const i = events.findIndex((e) => e.key === target.key);
-  return events.map((e, j) => numberOf(e.onset) + (i >= 0 && j > i ? delta : 0));
+  let shift = 0;
+  return events.map((e) => {
+    const onset = numberOf(e.onset) + shift;
+    const source = e.key === target.key ? target : e.key === target.tremolo?.partner ? e : null;
+    if (source && !source.grace) {
+      const ratio = source.tuplet ? source.tuplet.normal / source.tuplet.actual : 1;
+      const pair = source.tremolo && source.tremolo.type !== 'single';
+      shift += duration(value) * ratio / (pair ? 2 : 1) - numberOf(source.duration);
+    }
+    return onset;
+  });
 }
 export function rhythmValue(e: EventView): Value {
   const f = e.duration.split('/').map(Number);

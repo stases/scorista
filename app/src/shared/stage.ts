@@ -146,6 +146,8 @@ export interface Note {
   head?: string | null;
 }
 
+export interface Tremolo { type: 'single' | 'start' | 'stop'; strokes: number }
+
 export interface Event {
   id: string;
   kind: 'note' | 'rest';
@@ -160,6 +162,8 @@ export interface Event {
   type?: string | null;
   dots?: number;
   tuplet?: { actual: number; normal: number } | null;
+  tremolo?: Tremolo | null;
+  notations?: string[];
   marks?: string[];
 }
 

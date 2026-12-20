@@ -20,6 +20,36 @@ if (query.has('part') || query.has('bar'))
     bar: Number(query.get('bar') ?? 0),
     order: 'part',
   };
+// Optional engine extras for the window tests: a two-step rhythm fix on every bar, and warnings about the whole score.
+if (query.has('suggest'))
+  for (const bar of data.bars) {
+    const first = bar.voices[0]?.events[0];
+    // Both steps always change the bar: another value, and the staccato turned the other way.
+    const eighth = first?.type !== 'eighth';
+    if (first)
+      bar.suggestions = [
+        {
+          label: 'Make the first note ' + (eighth ? 'an eighth' : 'a quarter'),
+          reason: 'The bar does not add up, and the print shows this value.',
+          ops: [
+            {
+              op: 'event.duration',
+              page: bar.cells[0].page,
+              target: first.key,
+              value: { type: eighth ? 'eighth' : 'quarter', dots: 0 },
+            },
+            {
+              op: 'event.articulation',
+              page: bar.cells[0].page,
+              target: first.key,
+              value: { name: 'staccato', on: !first.articulations.includes('staccato') },
+            },
+          ],
+        },
+      ];
+  }
+if (query.has('notices'))
+  data.doc.notices = [{ kind: 'transposition', text: 'The parts are shown at written pitch.', marks: [] }];
 const client = new StandinEditor(data);
 const listeners = new Set<(c: 'undo' | 'redo' | 'export') => void>();
 const commands = {

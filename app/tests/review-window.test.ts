@@ -186,6 +186,40 @@ describe.skipIf(!process.env.DISPLAY && process.platform === 'linux')('notes win
       op: 'event.insert', value: { notes: [{ position }] },
     });
   });
+  it('applies a suggested fix only on an explicit Apply, as one command and one undo step, never on the original', async () => {
+    await page.goto(vite.resolvedUrls!.local[0] + 'standin/editor/index.html?suggest&notices');
+    await page.locator('.rv-verovio g.staff').first().waitFor();
+    const fixes = page.getByRole('group', { name: 'Suggested fixes' });
+    await fixes.getByText('The bar does not add up, and the print shows this value.').waitFor();
+    expect(await commands()).toEqual([]);
+    // The warning about the whole score: said once, with a way to Instruments, and it can be hidden.
+    const notice = page.getByRole('region', { name: 'About the whole score' });
+    expect(await page.getByText('The parts are shown at written pitch.').count()).toBe(1);
+    await notice.getByRole('button', { name: 'Instruments…' }).click();
+    expect(await page.title()).toBe('Instrument rows');
+    const apply = fixes.getByRole('button', { name: /^Apply Make the first note / });
+    const label = (await apply.getAttribute('aria-label'))!.slice('Apply '.length);
+    await apply.focus();
+    await page.keyboard.press('Enter');
+    await expect.poll(async () => (await commands()).length).toBe(1);
+    const sent = (await commands())[0];
+    expect(sent.label).toBe(label);
+    expect(sent.ops.map((op) => op.op)).toEqual(['event.duration', 'event.articulation']);
+    await page.getByText('Applied “' + label + '”.').waitFor();
+    await page.getByRole('button', { name: 'Original', exact: true }).click();
+    await expect.poll(() => fixes.count()).toBe(0);
+    await page.getByRole('button', { name: 'Current', exact: true }).click();
+    await fixes.waitFor();
+    await page.evaluate(() =>
+      (window as unknown as { reviewFixture: { dispatch(c: 'undo'): void } }).reviewFixture.dispatch('undo'));
+    await page.getByText('Undone: ' + label + '.').waitFor();
+    const undo = await page.evaluate(async () =>
+      (await (window as unknown as { reviewFixture: { client: StandinEditor } }).reviewFixture.client.document()).undo);
+    expect(undo).toBeNull();
+    expect(await commands()).toHaveLength(1);
+    await notice.getByRole('button', { name: 'Hide' }).click();
+    expect(await notice.count()).toBe(0);
+  });
   it('applies the preceding key from the reading with Return', async () => {
     await page.getByRole('button', { name: /Clef, key, time/ }).click();
     await page.getByRole('button', { name: 'Key', exact: true }).click();

@@ -337,7 +337,8 @@ export function Reading(p: Props) {
               {v.events.map((e, i) => {
                 const on = e.key === p.selected || e.notes.some((n) => n.key === p.selected);
                 const style = aligned ? { left: positions[i] } : {};
-                const value = preview?.key === e.key ? preview.value : rhythmValue(e);
+                const value = preview && (preview.key === e.key || preview.key === e.tremolo?.partner)
+                  ? preview.value : rhythmValue(e);
                 return (
                   <button
                     key={e.key}

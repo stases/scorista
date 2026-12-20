@@ -3,25 +3,27 @@ import type { BarView, CellInfo, EditorClient, EventView, Op } from '../../share
 import type { EngineState } from '../../shared/flow';
 import { EngineBanner } from '../flow/Sheets';
 import { familyOf } from '../editor/structure/instruments';
+import { shownNotices } from '../editor/names';
 import { ThemeButton } from '../Toolbar';
 import { BarLines } from './BarLines';
 import { Reading } from './Reading';
 import { Overview, Scan, type Tool } from './Scan';
 import { Sheet, RangeSheet, type Change } from './Sheets';
 import { MusicDefs, ValueSign } from './Values';
-import { useReview, type OpenBar } from './useReview';
+import { EventSigns } from './EventSigns';
+import { suggestionsFor, useReview, type OpenBar } from './useReview';
 import { printedSigns, insertionSigns } from './signs';
 import { sound } from './play';
 import {
   anchors,
   beatCount,
   cellId,
-  hasEnsembleSystem,
   insertValue,
   insertion,
   nextDoubt,
   noteOp,
   numberOf,
+  offersInstruments,
   ordered,
   pitch,
   pitchHere,
@@ -233,7 +235,10 @@ export function NotesPass(p: NotesPassProps) {
   const original = originalView && originalView.current === view?.bar ? originalView.reading : null;
   const shown = original ?? view?.bar;
   const signs = useMemo(() => (shown ? printedSigns(shown.musicxml) : []), [shown?.musicxml]);
-  const ensemble = useMemo(() => hasEnsembleSystem(view?.doc.cells ?? []), [view?.doc.cells]);
+  const structure = useMemo(() => !!view && offersInstruments(view.doc), [view?.doc]);
+  // Warnings about the whole score, shown once above the desk until hidden; a different set of warnings shows again.
+  const notices = useMemo(() => shownNotices(view?.doc.notices), [view?.doc.notices]);
+  const [hiddenNotices, hideNotices] = useState('');
   if (!view)
     return (
       <div className={'rv t-' + (p.dark ? 'dark' : 'light')}>
@@ -645,10 +650,13 @@ export function NotesPass(p: NotesPassProps) {
     if (c) changeCell(c);
     else dispatch('export');
   };
+  const noticeKey = notices.map((n) => n.text).join('\n');
+  const saveFault = !!(state.fault && state.pendingLabel);
+  // Only for the current reading at the document's revision, and not while a failed save waits for Try again.
+  const suggestions = saveFault ? [] : suggestionsFor(view.bar, doc.revision, !!original);
   const allChecked = doc.progress.total === doc.progress.checked;
   const nextPartLabel = nextPart && 'Next part: ' + (nextPart.name || 'Part ' + (doc.parts.indexOf(nextPart) + 1));
   const partChecked = partCells.filter((c) => c.checked).length;
-  const saveFault = state.fault && state.pendingLabel;
   const button = (label: string, key: string, action: () => void, pressed?: boolean, disabled = false) => (
     <button onClick={action} aria-pressed={pressed} disabled={disabled}>
       {label}
@@ -688,7 +696,7 @@ export function NotesPass(p: NotesPassProps) {
           Page {Number(page) || page} · System {systemOrdinal(view)}
         </span>
         <i />
-        {ensemble && (
+        {structure && (
           <button className="rv-quiet" onClick={p.onStructure}>
             Instruments
           </button>
@@ -721,6 +729,21 @@ export function NotesPass(p: NotesPassProps) {
         </button>
       </header>
       <ReviewEngineBanner />
+      {notices.length > 0 && hiddenNotices !== noticeKey && (
+        <section className="rv-score-notice" aria-label="About the whole score">
+          <div>
+            {notices.map((n, i) => (
+              <p key={i}>{n.text}</p>
+            ))}
+          </div>
+          <button className="rv-quiet" onClick={p.onStructure}>
+            Instruments…
+          </button>
+          <button className="rv-quiet" title="Hide until the warnings change" onClick={() => hideNotices(noticeKey)}>
+            Hide
+          </button>
+        </section>
+      )}
       <main className="rv-body">
         <article className="rv-desk">
           <section className={'rv-card' + (clean ? ' clean' : '')}>
@@ -1054,6 +1077,29 @@ export function NotesPass(p: NotesPassProps) {
                   </button>
                 )}
               </div>
+              {suggestions.length > 0 && (
+                <div className="rv-suggestions" role="group" aria-label="Suggested fixes">
+                  {suggestions.map((s, i) => (
+                    <div className="rv-suggestion" key={i}>
+                      <div>
+                        <strong>{s.label}</strong>
+                        {s.reason && <small>{s.reason}</small>}
+                      </div>
+                      <button
+                        aria-label={'Apply ' + s.label}
+                        title="Apply this fix. Undo takes it back."
+                        onClick={() => {
+                          stop();
+                          stopTools();
+                          state.suggest(s);
+                        }}
+                      >
+                        Apply
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
               {totals.map(({ voice, beats, total }) => (
                 <div key={voice} className="rv-beat-row">
                   {expected !== null && (
@@ -1350,6 +1396,7 @@ export function NotesPass(p: NotesPassProps) {
                         Make rest
                       </button>
                     </div>
+                    <EventSigns event={event} events={voice?.events ?? []} page={cell.page} send={send} />
                   </>
                 )}
                 <div className="rv-fill">

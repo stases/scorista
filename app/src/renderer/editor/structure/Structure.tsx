@@ -4,7 +4,7 @@ import { icon, ThemeButton } from '../../Toolbar';
 import type { Commands, EditorCommand } from '../Editor';
 import { Rows, type PageSize } from './Rows';
 import { MatchCard, QuestionCard, questionTitle, unsureStaves, type MatchProposal } from './Questions';
-import { namingOps, partName, type Assignment, type Family, type Naming } from './instruments';
+import { namingOps, partName, systemGaps, type Assignment, type Family, type Naming, type SystemGap } from './instruments';
 import './structure.css';
 
 interface Props {
@@ -37,6 +37,8 @@ export function Structure(p: Props) {
   const [match,setMatch] = useState<MatchStep | null>(null);
   const [menu,setMenu] = useState(false);
   const [restAutomatic,setRestAutomatic] = useState(false);
+  // Changing which staves form a system: offered whatever the setting and whether or not questions are open.
+  const [systemsMode,setSystemsMode] = useState(false);
   const tabbed = useRef(false);
   const panel = useRef<HTMLElement>(null);
 
@@ -56,7 +58,7 @@ export function Structure(p: Props) {
     const init = async () => {
       const next = await read();
       if (!current) return;
-      setData(next); setMatch(null); setDraft(null); setMenu(false); setRestAutomatic(false); setError('');
+      setData(next); setMatch(null); setDraft(null); setMenu(false); setRestAutomatic(false); setSystemsMode(false); setError('');
       show(PROPOSAL,next.view);
     };
     retry.current = init;
@@ -199,6 +201,28 @@ export function Structure(p: Props) {
     if (!q || !view) return;
     const next = { ...deferred,[q.id]:text }; defer(next); advance(view,next);
   }
+  /** Split a system before a staff or join a system with the one above, as one command (one undo step). Nothing is
+   * shown as changed before the engine has the new grouping; a refusal leaves the page as it was, with its message. */
+  function restructure(gap: SystemGap) {
+    if (!view) return;
+    const split = gap.kind === 'split';
+    const request = { request:crypto.randomUUID(), base_revision:view.revision, label:split ? 'Split system' : 'Join systems', ops:[gap.op] };
+    const message = `${split ? 'New system' : 'Systems joined'} on page ${index+1}.`;
+    let result: Awaited<ReturnType<EditorClient['command']>> | undefined;
+    void run(async () => {
+      // Retrying after a failed refresh sends nothing again.
+      result ??= await client.command(request);
+      const next = await read();
+      // Systems, staves and parts may be numbered anew: earlier answers and skipped questions no longer point anywhere.
+      setData(next); setMatch(null); setAnswers([]); defer({}); setSystemId('');
+      setStatus(result.transaction ? message : 'No change.');
+    });
+  }
+  function leaveSystems() {
+    setSystemsMode(false);
+    if (view && active !== null && active !== PROPOSAL && !questions.some((item) => item.id === active) &&
+      !answers.some((a) => a.q.id === active)) advance(view);
+  }
   function history(cmd: EditorCommand) {
     if (document.querySelector('[role=dialog]')) return;
     if (cmd === 'export') { void p.onExport(); return; }
@@ -207,7 +231,9 @@ export function Structure(p: Props) {
     void run(async () => {
       step ??= await client[cmd](data.view.revision);
       const next = await read(); setData(next); setMatch(null); defer({});
-      if (approved) advance(next.view); else show(PROPOSAL,next.view);
+      // While changing systems, stay on this page.
+      if (systemsMode) setSystemId('');
+      else if (approved) advance(next.view); else show(PROPOSAL,next.view);
       setStatus(`${cmd === 'undo' ? 'Undid' : 'Redid'}: ${step.label}`);
     });
   }
@@ -217,6 +243,7 @@ export function Structure(p: Props) {
       if (busy || draft || e.defaultPrevented || e.repeat || e.metaKey || e.ctrlKey || e.altKey || document.querySelector('[role=dialog]') ||
           (e.target as Element)?.closest?.('input,textarea,select')) return;
       if (menu) { if (e.key === 'Escape') setMenu(false); return; }
+      if (systemsMode && e.key === 'Escape') { leaveSystems(); return; }
       if (e.key === 'Tab') tabbed.current = true;
       if (!['Enter','1','2','3'].includes(e.key)) return;
       // Preserve keyboard activation of a deliberately focused control.
@@ -269,8 +296,10 @@ export function Structure(p: Props) {
           <span className="thumb-paper"><img loading="lazy" src={p.pageImage(pg.id)} width={pg.width} height={pg.height} alt="" /></span><span>{i+1}
           {questions.some((item) => item.page === pg.id) && <i className="doubt-dot" title="Open questions" />}</span>
         </button>)}</nav>
-      <Rows key={page.id+'/'+view.revision} page={page} systems={displaySystems} image={p.pageImage(page.id)} parts={displayParts} disabled={busy || !!draft || automatic || restAutomatic || !!match}
-        unsure={new Set(questions.filter((item) => item.page === page.id).flatMap(unsureStaves))} onName={name} onSystem={setSystemId} />
+      <Rows key={page.id+'/'+view.revision} page={page} systems={displaySystems} image={p.pageImage(page.id)} parts={displayParts}
+        disabled={busy || !!draft || automatic || restAutomatic || !!match || systemsMode}
+        unsure={new Set(questions.filter((item) => item.page === page.id).flatMap(unsureStaves))} onName={name} onSystem={setSystemId}
+        gaps={systemsMode ? systemGaps(systems) : undefined} gapsDisabled={busy || !!draft} onGap={restructure} />
       <aside className="question-panel" ref={panel}>
         {fault}
         <div className="panel-title"><h1>Instruments</h1><button className="quiet" disabled={busy || !!draft} onClick={skip}>Skip</button>
@@ -282,7 +311,12 @@ export function Structure(p: Props) {
         </div>
         <p className="question-count">{questionCount}</p>
         <fieldset disabled={busy || !!draft}>
-          {match ? <MatchCard key={match.cards[0].name+'/'+match.cards[0].matches[0].block} proposal={match.cards[0]} pages={p.pages} pageImage={p.pageImage}
+          {systemsMode ? <section className="instrument-card systems-card">
+            <h3>Systems on page {index+1}</h3>
+            <p>Staves in one system play together. A new system holds the next bars.</p>
+            <p>Split starts a new system at the staff below. Join puts a system together with the one above.</p>
+            <button className="solid" data-key="Enter" onClick={leaveSystems}>Done <kbd>↵</kbd></button>
+          </section> : match ? <MatchCard key={match.cards[0].name+'/'+match.cards[0].matches[0].block} proposal={match.cards[0]} pages={p.pages} pageImage={p.pageImage}
             confirm={finishMatches} skip={() => finishMatches([])} /> : proposal ? <section className="instrument-card proposal">
             <h3>Is page {pageIndex(full.page)+1} right?</h3><p>{count(full.staves.length,'staff','staves')} · {count(systems.length,'system')}</p>
             <p>Click a name to change it.<br />Drag over staves to name a group.</p>
@@ -291,7 +325,7 @@ export function Structure(p: Props) {
             cells={data!.doc.cells} onAssign={assign} onLabel={(choice) => name(system,[choice],undefined,q)} onSkip={skipQuestion} /> : done ?
             <div className="done-message"><h3>✓ &nbsp;All instruments are set.</h3><p>{count(view.parts.length,'instrument')} · {count(p.pages.length,'page')}</p></div> :
             (automatic || restAutomatic) && <p>The app decides the instrument rows. Change this in Settings.</p>}
-          {!automatic && !restAutomatic && <>
+          {!automatic && !restAutomatic && !systemsMode && <>
             {questions.filter((item) => item.id !== q?.id || !!match).map((item) =>
               <button key={item.id} className="waiting-question" title={questionTitle(item)} disabled={!!match} onClick={() => show(item.id,view,item)}>
                 <i className="doubt-dot" /><span>{questionTitle(item)}</span><small>{deferred[item.id] || `Page ${pageIndex(item.page)+1}`}</small></button>)}
@@ -302,12 +336,15 @@ export function Structure(p: Props) {
                 <i /><span>{location(a.q)} · {a.text}</span><small>Change</small></button>)}
           </>}
           {[...systemNotes].map(([report, text]) => <p key={report} className="joined-note">{text}</p>)}
+          {!systemsMode && <button className="quiet systems-entry" disabled={!!match} onClick={() => { setMenu(false); setSystemsMode(true); }}>
+            Split or join systems…</button>}
         </fieldset>
-        {(done || automatic || (!match && !q && !proposal)) && <div className="panel-foot">{doneButton}
+        {!systemsMode && (done || automatic || (!match && !q && !proposal)) && <div className="panel-foot">{doneButton}
           {done && <button className="quiet" onClick={() => show(PROPOSAL,view)}>Look again</button>}</div>}
       </aside>
     </div>}
     <footer><span>{questionCount} · {count(p.pages.length,'page')}</span>
-      <span role="status">{status}</span>{status.includes(' set on page ') && <button className="quiet" onClick={() => history('undo')}>Undo</button>}</footer>
+      <span role="status">{status}</span>{/ set on page |^New system on page |^Systems joined on page /.test(status) &&
+        <button className="quiet" onClick={() => history('undo')}>Undo</button>}</footer>
   </div>;
 }

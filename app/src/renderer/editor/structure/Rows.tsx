@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type 
 import { createPortal } from 'react-dom';
 import type { PartInfo, StructureStaff, StructureSystem } from '../../../shared/editor';
 import type { PageSummary } from '../../../shared/stage';
-import { families, familyNames, familyOf, groupNames, likelyParts, partName, type Family, type Naming } from './instruments';
+import { families, familyNames, familyOf, groupNames, likelyParts, partName, type Family, type Naming, type SystemGap } from './instruments';
 
 export type PageSize = Pick<PageSummary, 'id' | 'width' | 'height'>;
 export type Box = StructureStaff['box'];
@@ -95,9 +95,11 @@ function NameMenu({ selection, parts, onName, close }: {
   </div>, document.querySelector('.instruments')!);
 }
 
-export function Rows({ page, systems, parts, image, unsure, disabled, onName, onSystem }: {
+export function Rows({ page, systems, parts, image, unsure, disabled, onName, onSystem, gaps, gapsDisabled, onGap }: {
   page: PageSize; systems: StructureSystem[]; parts: PartInfo[]; image: string; unsure: Set<string>; disabled: boolean;
   onName(system: StructureSystem, choices: Naming[], group?: Family): void; onSystem(system: string): void;
+  /** While the user changes systems: a Split or Join button in each gap of the page. */
+  gaps?: SystemGap[]; gapsDisabled?: boolean; onGap?(gap: SystemGap): void;
 }) {
   const paper = useRef<HTMLDivElement>(null);
   const [drag, setDrag] = useState<Selection | null>(null);
@@ -111,7 +113,7 @@ export function Rows({ page, systems, parts, image, unsure, disabled, onName, on
     return sys.staves.reduce((best, row, i) => Math.abs(center(row.box)-y) < Math.abs(center(sys.staves[best].box)-y) ? i : best, 0);
   }
   function start(e: PointerEvent<HTMLDivElement>) {
-    if (disabled || menu || e.button !== 0 || (e.target as Element).closest('.system-sign')) return;
+    if (disabled || menu || e.button !== 0 || (e.target as Element).closest('.system-sign,.system-gap')) return;
     const y = yAt(e.clientY);
     const system = systems.find((s) => y >= s.box[1]-(s.staves[0]?.box[3]-s.box[1]) && y <= s.box[3]+(s.box[3]-s.staves.at(-1)!.box[1]));
     if (!system?.staves.length) return;
@@ -165,6 +167,9 @@ export function Rows({ page, systems, parts, image, unsure, disabled, onName, on
           })}
         </div>;
       })}
+      {gaps?.map((gap) => <div key={gap.kind+'/'+gap.op.target.staff} className={'system-gap '+gap.kind} style={{ top:pct(gap.y) }}>
+        <button aria-label={gap.label} title={gap.kind === 'split' ? 'Start a new system here' : 'Join with the system above'}
+          disabled={gapsDisabled} onClick={() => onGap?.(gap)}>{gap.kind === 'split' ? 'Split' : 'Join'}</button></div>)}
       {band && selection && band.length > 1 && <div className="staff-band" style={{ top:pct(band[0].box[1]),height:pct(band.at(-1)!.box[3]-band[0].box[1]) }}>
         {createPortal(<span className="band-count" style={{ left:Math.min(window.innerWidth-86, Math.max(selection.x+10, paper.current!.getBoundingClientRect().left+6)),
           top:Math.max(4, selection.y-24) }}>{band.length} staves</span>, document.querySelector('.instruments')!)}</div>}

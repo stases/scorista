@@ -55,6 +55,13 @@
   border: 1px solid var(--line); padding: 0 7px; font-size: 12px; }
 .sv .staff-chip.unsure { border: 1.5px solid var(--doubt); color: var(--doubt); }
 .sv .staff-chip.user { border-left: 2px solid var(--user-row); }
+.system-gap { position: absolute; left: 0; right: 0; height: 0; border-top: 1px dashed transparent; pointer-events: none; }
+.system-gap:has(button:hover,button:focus-visible) { border-top-color: var(--user-row); }
+.sv .system-gap button { pointer-events: auto; position: absolute; right: 4px; top: 0; transform: translateY(-50%); height: 18px;
+  padding: 0 7px; border: 1px solid var(--control-line); border-radius: 4px; background: var(--bg); color: var(--ink); font-size: 11px; line-height: 16px; }
+.sv .system-gap.join button { border-color: var(--user-row); }
+.sv .system-gap button:hover:enabled { background: var(--hover); }
+.question-panel .systems-entry { display: block; margin: 8px 0 0 -6px; }
 .staff-band { position: absolute; pointer-events: none; left: -64px; right: 0; background: #8834751f; border: 1.5px solid #883475; border-radius: 4px; }
 .band-count { pointer-events: none; position: fixed; z-index: 5; border-radius: 4px; background: var(--bg); padding: 2px 6px; border: 1px solid var(--line); font-size: 12px; }
 .name-menu, .instrument-options { background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: 8px;
@@ -119,6 +126,8 @@
 .instrument-error { border-left: 3px solid var(--line); padding: 8px 16px; }
 .instrument-banner { min-height: 34px; display: flex; align-items: center; gap: 8px; padding: 0 12px; border-left: 3px solid var(--doubt); border-bottom: 1px solid var(--line); }
 .instrument-banner span { margin-right: auto; }
+.instrument-banner.score-notices > div { margin-right: auto; padding: 6px 0; }
+.instrument-banner.score-notices p { margin: 0; }
 .instrument-settings .choices-list, .editor-export .choices-list { box-shadow: 0 0 0 1px var(--control-line); flex: none; }
 .instrument-settings .choices-list { margin: 12px 0; }
 .sv :is(.instrument-settings,.export) .choice[aria-checked=true] .radio { border-color: var(--ink); }
@@ -126,6 +135,8 @@
 .editor-export .export-list { min-height: 0; overflow-y: auto; }
 .editor-export .buttons { flex: none; }
 .sv .export .choice .ext { font-family: inherit; color: var(--muted); }
+.editor-export .export-notices { display: grid; justify-items: start; gap: 4px; padding: 2px 0 2px 10px; border-left: 3px solid var(--doubt); }
+.editor-export .export-notices .quiet { padding: 2px 6px; margin-left: -6px; }
 .export-parts .export-row { display: grid; grid-template-columns: minmax(0,1fr) 60px 9ch; align-items: center; gap: 8px; min-height: 26px; }
 .export-parts summary { cursor: pointer; font-weight: 600; }
 .export-parts summary span::before { content: '▸'; display: inline-block; margin-right: 6px; }

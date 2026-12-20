@@ -1177,3 +1177,57 @@
 .rv-horizontal-scroll > div {
   height: 1px;
 }
+
+/* Warnings about the whole score, once above the desk. */
+.rv-score-notice {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 34px;
+  padding: 4px 12px;
+  border-left: 3px solid var(--doubt);
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+}
+.rv-score-notice > div {
+  flex: 1;
+  min-width: 0;
+}
+.rv .rv-score-notice button {
+  min-height: 26px;
+  font-size: 12px;
+}
+
+/* Suggested rhythm fixes: what, why, and an explicit Apply. */
+.rv-suggestions {
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+}
+.rv-suggestion {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0 6px 8px;
+  border-left: 2px solid var(--doubt);
+}
+.rv-suggestion > div {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+}
+.rv .rv-suggestion button {
+  flex: none;
+  min-height: 28px;
+}
+
+.rv-event-signs {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.rv-event-signs select {
+  min-width: 0;
+  flex: 1;
+}

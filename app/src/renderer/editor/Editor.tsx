@@ -49,6 +49,7 @@ export function Editor({ api, flow, document, title, pages, instruments, dark, o
       <button className="tb text" onClick={onBack}>Back to preview</button><strong>{title}</strong></div>
       <div className="empty" role="status">{error || 'Opening the score…'} {error &&
         <button className="tb text" onClick={() => setAttempt(attempt + 1)}>Try again</button>}</div></>}
-    </div>{exporting && <EditorExport client={client} skipped={skipped} flow={flow} document={document} onClose={() => setExporting(false)} />}
+    </div>{exporting && <EditorExport client={client} skipped={skipped} flow={flow} document={document} onClose={() => setExporting(false)}
+      onInstruments={step ? () => { setExporting(false); setStep('structure'); } : undefined} />}
   </>;
 }

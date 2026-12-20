@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { positionY } from '../src/shared/geometry';
-import type { BarView, CellInfo, EventView, Op } from '../src/shared/editor';
+import type { BarSuggestion, BarView, CellInfo, EventView, Op } from '../src/shared/editor';
 import {
   anchors,
   beatCount,
@@ -12,6 +12,7 @@ import {
   linesOf,
   nextDoubt,
   noteOp,
+  offersInstruments,
   ordered,
   Pace,
   pitchHere,
@@ -21,7 +22,8 @@ import {
   step,
   xmlKeys,
 } from '../src/renderer/review/music';
-import { failedChange } from '../src/renderer/review/useReview';
+import { failedChange, historyAction, sameSuggestion, suggestionsFor } from '../src/renderer/review/useReview';
+import { nextForPair } from '../src/renderer/review/EventSigns';
 import { schedule } from '../src/renderer/review/play';
 import { StandinEditor, type Fixture } from '../standin/editor/client';
 
@@ -210,6 +212,21 @@ describe('Editing a voice', () => {
       1 / 8,
     );
   });
+  it('names the other end of a tremolo and previews both durations from either note', () => {
+    const a: EventView = { ...e, key: 'h:a', onset: '0', duration: '1/4', kind: 'note', type: 'half',
+      tremolo: { type: 'start', strokes: 2, partner: 'h:b' } };
+    const b: EventView = { ...a, key: 'h:b', onset: '1/4', tremolo: { type: 'stop', strokes: 2, partner: 'h:a' } };
+    const c: EventView = { ...e, key: 'h:c', onset: '1/2', duration: '1/2' };
+    for (const target of [a, b]) {
+      expect(reflow([a, b, c], target, { type: 'quarter', dots: 0 })).toEqual([0, 1 / 8, 1 / 4]);
+      expect(noteOp('2', cell.page, target)).toEqual({ op: 'event.duration', page: cell.page, target: target.key,
+        value: { type: 'quarter', dots: 0, partner: target.tremolo!.partner } });
+    }
+    const first = { ...a, tremolo: null }, second = { ...b, tremolo: null };
+    expect(nextForPair(first, [first, second])).toBe(second.key);
+    for (const invalid of [b, c, { ...second, grace: true }, { ...second, kind: 'rest' as const }, { ...second, onset: '1/2' }])
+      expect(nextForPair(first, [first, invalid])).toBeNull();
+  });
   it('maps chords per head, rests and both voices by the XML index', () => {
     const bar = {
       voices: [
@@ -332,6 +349,71 @@ it('restores several note corrections together and keeps the original available 
   expect((await client.bar(cell.part, cell.bar, 0)).musicxml).toBe(changed.musicxml);
   await client.redo(4);
   expect((await client.bar(cell.part, cell.bar, 0)).changed).toBe(false);
+});
+
+describe('Suggested fixes', () => {
+  const fix: BarSuggestion = {
+    label: 'Make the first note an eighth',
+    reason: 'The bar is an eighth too long.',
+    ops: [
+      // Both steps change the fixture bar whatever it holds now.
+      { op: 'event.duration', page: cell.page, target: e.key, value: { type: e.type === 'eighth' ? 'quarter' : 'eighth', dots: 0 } },
+      { op: 'event.articulation', page: cell.page, target: e.key, value: { name: 'staccato', on: !e.articulations.includes('staccato') } },
+    ],
+  };
+  const offered = (revision = 4): BarView => ({ ...bar, revision, suggestions: [fix] });
+  it('offers fixes only for the current reading at the document revision', () => {
+    expect(suggestionsFor(offered(), 4)).toEqual([fix]);
+    expect(suggestionsFor(offered(), 4, true)).toEqual([]);
+    expect(suggestionsFor(offered(3), 4)).toEqual([]);
+    expect(suggestionsFor({ ...bar, revision: 4 }, 4)).toEqual([]);
+    expect(suggestionsFor(null, 4)).toEqual([]);
+    const broken = { ...offered(), suggestions: [fix, { label: '', reason: 'x', ops: fix.ops }, { label: 'No ops', reason: '', ops: [] }] };
+    expect(suggestionsFor(broken, 4)).toEqual([fix]);
+  });
+  it('applies only a fix that the newest reading still offers unchanged', () => {
+    expect(sameSuggestion(offered(), 4, structuredClone(fix))).toEqual(fix);
+    expect(sameSuggestion(offered(5), 4, fix)).toBeUndefined();
+    expect(sameSuggestion({ ...offered(), suggestions: [{ ...fix, ops: [fix.ops[0]] }] }, 4, fix)).toBeUndefined();
+    expect(sameSuggestion({ ...offered(), suggestions: [{ ...fix, label: 'Another fix' }] }, 4, fix)).toBeUndefined();
+  });
+  it('names a failed fix as a whole, and undo by its own name', () => {
+    expect(failedChange({ request: 'r', base_revision: 0, label: fix.label, ops: fix.ops }, bar)).toBe(
+      'Change: make the first note an eighth.',
+    );
+    expect(historyAction(fix.label)).toBe(fix.label);
+    expect(historyAction('Split system')).toBe('system split');
+    expect(historyAction('Join systems')).toBe('systems joined');
+  });
+  it('applies all steps of a fix as one transaction that one undo takes back', async () => {
+    const client = new StandinEditor(trio);
+    const base = await client.bar(cell.part, cell.bar, 0);
+    await client.command({ request: 'fix', base_revision: 0, label: fix.label, ops: fix.ops });
+    const fixed = await client.bar(cell.part, cell.bar, 0);
+    expect(fixed.musicxml).not.toBe(base.musicxml);
+    expect((await client.document()).undo).toEqual({ label: fix.label });
+    await client.undo(1);
+    expect((await client.bar(cell.part, cell.bar, 0)).musicxml).toBe(base.musicxml);
+    expect((await client.document()).undo).toBeNull();
+    await client.redo(2);
+    expect((await client.bar(cell.part, cell.bar, 0)).musicxml).toBe(fixed.musicxml);
+  });
+});
+
+it('offers Instruments for any score of more than one staff or part, even below five staves', () => {
+  const one = doc.cells[0];
+  const solo = { cells: [one, { ...one, cell: 'b', bar: 1 }], parts: [doc.parts[0]], questions: 0 };
+  expect(offersInstruments(solo)).toBe(false);
+  // Two staves the app reads as one system: the user must be able to split them.
+  expect(offersInstruments({ ...solo, cells: [one, { ...one, cell: 'c', staff_id: 'other' }] })).toBe(true);
+  // Two single-staff systems on the same page can also be a mistaken split.
+  const second = { ...one, cell: 'c', staff_id: 'other', system_id: 'other' };
+  expect(offersInstruments({ ...solo, cells: [one, second] })).toBe(true);
+  expect(offersInstruments({ ...solo, cells: [one, { ...second, page: 'other' }] })).toBe(false);
+  expect(offersInstruments({ ...solo, questions: 1 })).toBe(true);
+  expect(offersInstruments({ ...solo, notices: [{ kind: 'transposition', text: 'Written pitch.', marks: [] }] })).toBe(true);
+  expect(doc.parts.length).toBeLessThan(5);
+  expect(offersInstruments(doc)).toBe(true);
 });
 
 it('fills an irregular meter with a whole-bar rest and retains the selected cursor staff', async () => {
