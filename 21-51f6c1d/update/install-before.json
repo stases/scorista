@@ -1,0 +1,6 @@
+{
+ "source": "/Users/runner/work/scorista/scorista/build/update-test/source",
+ "path": "/Users/runner/work/_temp/uv-python-dir:/Users/runner/hostedtoolcache/uv/0.14.0/aarch64:/Users/runner/.local/bin:/Users/runner/hostedtoolcache/node/22.24.0/arm64/bin:/opt/homebrew/opt/rustup/bin:/opt/homebrew/lib/ruby/gems/3.4.0/bin:/opt/homebrew/opt/ruby@3.4/bin:/Users/runner/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/Users/runner/.cargo/bin:/usr/local/opt/curl/bin:/usr/local/bin:/usr/local/sbin:/Users/runner/bin:/Users/runner/.yarn/bin:/Users/runner/Library/Android/sdk/tools:/Users/runner/Library/Android/sdk/platform-tools:/Library/Frameworks/Python.framework/Versions/Current/bin:/Library/Frameworks/Mono.framework/Versions/Current/Commands:/usr/bin:/bin:/usr/sbin:/sbin:/Users/runner/.dotnet/tools",
+ "commit": "51f6c1d89e133f37efba5fe2ba2c70b2bbf6f80c",
+ "branch": "main"
+}

@@ -1,0 +1,43 @@
+2026-12-20 14:00:35.260 Df syspolicyd[181:32039] [com.apple.securityd:SecError] Error checking with notarization daemon: 3
+2026-12-20 14:00:35.302 Df syspolicyd[181:32037] [com.apple.securityd:SecError] Error checking with notarization daemon: 3
+2026-12-20 14:00:35.346 Df syspolicyd[181:32039] [com.apple.securityd:SecError] Error checking with notarization daemon: 3
+2026-12-20 14:00:35.498 Df syspolicyd[181:32036] [com.apple.securityd:SecError] Error checking with notarization daemon: 3
+2026-12-20 14:00:35.587 Df CoreServicesUIAgent[333:3d63] [com.apple.xpc:connection] [0xbbd0b1380] activating connection: mach=false listener=false peer=true name=com.apple.coreservices.quarantine-resolver.peer[67827].0xbbd0b1380
+2026-12-20 14:00:35.655 Df CoreServicesUIAgent[333:3d63] [com.apple.xpc:connection] [0xbbd089540] activating connection: mach=true listener=false peer=false name=com.apple.security.translocation
+2026-12-20 14:00:35.848 Df CoreServicesUIAgent[333:3d63] [com.apple.xpc:connection] [0xbbd089900] activating connection: mach=true listener=false peer=false name=com.apple.coreservices.quarantine-resolver
+2026-12-20 14:00:35.848 Df CoreServicesUIAgent[333:321f3] [com.apple.xpc:connection] [0xbbd0b1980] activating connection: mach=false listener=false peer=true name=com.apple.coreservices.quarantine-resolver.peer[333].0xbbd0b1980
+2026-12-20 14:00:35.857 Df CoreServicesUIAgent[333:32212] [com.apple.launchservices:uiagent] GKQuarantineResolver initWithProperties: <private>
+2026-12-20 14:00:36.120 Df syspolicyd[181:32036] [com.apple.securityd:SecError] Error checking with notarization daemon: 3
+2026-12-20 14:00:36.511 Df syspolicyd[181:32036] [com.apple.securityd:SecError] Error checking with notarization daemon: 3
+2026-12-20 14:00:36.543 Df syspolicyd[181:32039] [com.apple.securityd:SecError] Error checking with notarization daemon: 3
+2026-12-20 14:00:36.574 Df syspolicyd[181:32036] [com.apple.securityd:SecError] Error checking with notarization daemon: 3
+2026-12-20 14:00:36.599 Df syspolicyd[181:32039] [com.apple.securityd:SecError] Error checking with notarization daemon: 3
+2026-12-20 14:00:36.624 Df syspolicyd[181:32036] [com.apple.securityd:SecError] Error checking with notarization daemon: 3
+2026-12-20 14:00:36.657 Df syspolicyd[181:32039] [com.apple.securityd:SecError] Error checking with notarization daemon: 3
+2026-12-20 14:00:36.690 Df syspolicyd[181:32036] [com.apple.securityd:SecError] Error checking with notarization daemon: 3
+2026-12-20 14:00:37.861 Df syspolicyd[181:32038] [com.apple.securityd:SecError] Error checking with notarization daemon: 3
+2026-12-20 14:00:37.900 Df syspolicyd[181:32039] [com.apple.securityd:SecError] Error checking with notarization daemon: 3
+2026-12-20 14:00:37.924 Df syspolicyd[181:32038] [com.apple.securityd:SecError] Error checking with notarization daemon: 3
+2026-12-20 14:00:38.073 Df syspolicyd[181:32036] [com.apple.securityd:SecError] Error checking with notarization daemon: 3
+2026-12-20 14:00:40.177 Df syspolicyd[181:32036] [com.apple.xpc.activity:Client] _xpc_activity_dispatch: beginning dispatch, activity name com.apple.security.syspolicy.gatekeeper.policy-metrics, seqno 0
+2026-12-20 14:00:40.177 Df syspolicyd[181:32036] [com.apple.xpc.activity:Client] _xpc_activity_dispatch: com.apple.security.syspolicy.gatekeeper.policy-metrics (0x8f8c49720): found an activity with matching seqno 0
+2026-12-20 14:00:40.178 Df syspolicyd[181:32036] [com.apple.xpc.activity:Client] _xpc_activity_begin_running: com.apple.security.syspolicy.gatekeeper.policy-metrics (0x8f8c49720) seqno: 0.
+2026-12-20 14:00:40.178 Df syspolicyd[181:32036] [com.apple.xpc.activity:Client] _xpc_activity_dispatch: lower half, activity name com.apple.security.syspolicy.gatekeeper.policy-metrics (0x8f8c49720), seqno from top half was 0
+2026-12-20 14:00:40.178 Df syspolicyd[181:32036] [com.apple.xpc.activity:Client] _xpc_activity_dispatch: created connection 0x8f90aa6c0 for activity name com.apple.security.syspolicy.gatekeeper.policy-metrics (0x8f8c49720), seqno 0
+2026-12-20 14:00:40.178 Df syspolicyd[181:32036] [com.apple.xpc.activity:Client] _xpc_activity_set_state: com.apple.security.syspolicy.gatekeeper.policy-metrics (0x8f8c49720), 2
+2026-12-20 14:00:40.178 Df syspolicyd[181:32036] [com.apple.xpc.activity:Client] _xpc_activity_set_state: send new state to CTS: com.apple.security.syspolicy.gatekeeper.policy-metrics (0x8f8c49720), 2
+2026-12-20 14:00:40.180 Df syspolicyd[181:32036] [com.apple.xpc.activity:Client] _xpc_activity_set_state_from_cts: com.apple.security.syspolicy.gatekeeper.policy-metrics (0x8f8c49720), set activity state to 2
+2026-12-20 14:00:40.180 Df syspolicyd[181:32036] [com.apple.xpc.activity:Client] __XPC_ACTIVITY_CALLING_HANDLER__: com.apple.security.syspolicy.gatekeeper.policy-metrics (0x8f8c49720), current state 2, pending state 0
+2026-12-20 14:00:42.744 Df syspolicyd[181:32036] [com.apple.xpc.activity:Client] __XPC_ACTIVITY_CALLING_HANDLER__ returned from handler: com.apple.security.syspolicy.gatekeeper.policy-metrics (0x8f8c49720), current state 2, pending state 0
+2026-12-20 14:00:42.744 Df syspolicyd[181:32036] [com.apple.xpc.activity:Client] _xpc_activity_set_state: com.apple.security.syspolicy.gatekeeper.policy-metrics (0x8f8c49720), 5
+2026-12-20 14:00:42.744 Df syspolicyd[181:32036] [com.apple.xpc.activity:Client] _xpc_activity_set_state: send new state to CTS: com.apple.security.syspolicy.gatekeeper.policy-metrics (0x8f8c49720), 5
+2026-12-20 14:00:42.771 Df syspolicyd[181:32036] [com.apple.xpc.activity:Client] _xpc_activity_set_state_from_cts: com.apple.security.syspolicy.gatekeeper.policy-metrics (0x8f8c49720), set activity state to 1
+2026-12-20 14:00:42.775 Df syspolicyd[181:32036] [com.apple.xpc.activity:Client] _xpc_activity_end_running: com.apple.security.syspolicy.gatekeeper.policy-metrics (0x8f8c49720) seqno: 0.
+2026-12-20 14:00:42.928 Df syspolicyd[181:31c5f] [com.apple.syspolicy.exec:default] Fast Gatekeeper overrides are: inactive
+2026-12-20 14:00:51.753 Df CoreServicesUIAgent[333:3265f] [com.apple.xpc.transaction:all] os_transaction: 'CSUIQuarantineMessageHandler', created 15 sec ago
+2026-12-20 14:00:52.253 Df CoreServicesUIAgent[333:3265f] [com.apple.xpc.transaction:all] os_transaction: 'CSUIQuarantineMessageHandler', created 16 sec ago
+2026-12-20 14:00:52.751 Df CoreServicesUIAgent[333:3265f] [com.apple.xpc.transaction:all] os_transaction: 'CSUIQuarantineMessageHandler', created 16 sec ago
+2026-12-20 14:00:53.256 Df CoreServicesUIAgent[333:3265f] [com.apple.xpc.transaction:all] os_transaction: 'CSUIQuarantineMessageHandler', created 17 sec ago
+2026-12-20 14:00:53.751 Df CoreServicesUIAgent[333:3264f] [com.apple.xpc.transaction:all] os_transaction: 'CSUIQuarantineMessageHandler', created 17 sec ago
+2026-12-20 14:00:54.253 Df CoreServicesUIAgent[333:3265f] [com.apple.xpc.transaction:all] os_transaction: 'CSUIQuarantineMessageHandler', created 18 sec ago
+2026-12-20 14:00:54.627 Df CoreServicesUIAgent[333:3265f] [com.apple.xpc.transaction:all] os_transaction: 'CSUIQuarantineMessageHandler', created 18 sec ago

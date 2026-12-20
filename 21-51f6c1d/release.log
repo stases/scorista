@@ -1,0 +1,37 @@
+**Scorista 0.2.1-beta.1** · Mac with Apple silicon · macOS 15 or later
+
+Try the correcting editor on a score you know. Scorista reads PDFs and page images locally and exports MusicXML.
+
+**Use a fresh import.** This beta shares your document library with earlier builds. Version 0.2.0-beta.1 cannot open a project with a new kind of edit in its undo or redo history. Keep older projects intact.
+
+### What changed since 0.2.0-beta.1
+
+- **Review notes** can now suggest a rhythm change or flag a possible duplicate. Read the reason and compare the scan before choosing **Apply**. One undo reverses the entire suggestion.
+- Select a note to set **Tremolo** or a note or rest to toggle **Fermata**. The score and MusicXML keep these signs. **Play bar** sounds measured tremolos and keeps the written time at a fermata.
+- **Instruments → Split or join systems…** lets you decide which staves play together. Check the names and bar numbers afterwards.
+- Score-wide warnings appear together. **D** moves between doubtful bars. Check pitches and accidentals even when the beats add up.
+
+### Try it
+
+1. Quit Scorista. Download the **arm64 DMG** from Assets and copy the app into a separate folder so you can keep your previous build.
+2. The app has an ad hoc signature and lacks Apple notarization. If macOS displays an alert, see [Apple’s guidance for opening downloaded apps](https://support.apple.com/en-us/102445).
+3. Open a fresh PDF, choose **Review notes**, click a note and try ↑ or ↓ for pitch and **3** for an eighth note. **P** plays the bar. **⌘Z** undoes a change.
+4. Follow the [five-minute tour](https://github.com/stases/scorista/blob/app-v0.2.1-beta.1/docs/app/editor-v2/TRIAL-021.md) and open an export in your notation program.
+
+For feedback, include the instrument, bar number and what you expected to see or hear. The [technical review](https://github.com/stases/scorista/blob/app-v0.2.1-beta.1/docs/app/editor-v2/REVIEW-020.md) explains the changes, tests and remaining limitations.
+
+Built from commit 51f6c1d89e133f37efba5fe2ba2c70b2bbf6f80c, models of 2026-12-06:
+- layout model layout-pages-v1-inked-yolo26s-best, layout-pages-v1-inked-yolo26s after 59 epochs
+- symbol reader reader-v2-a-e033-best, reader-v2-a after 33 epochs
+
+SHA-256:
+```
+43b751561cbbbdff607fafbc1ad3dfa5c96b42440467daa533382694b10ff9d1  Scorista-0.2.1-beta.1-arm64.dmg
+02a3e26db363ed3e8c0ca0472b1d37a90e4da04d7edd559bda98434e702b3a9f  Scorista-0.2.1-beta.1-arm64-mac.zip
+```
+gh version 2.107.0 (2026-12-10)
+release not found
+https://github.com/stases/scorista/releases/tag/app-v0.2.1-beta.1
+https://github.com/stases/scorista/releases/tag/app-v0.2.1-beta.1
+Scorista-0.2.1-beta.1-arm64-mac.zip 280172274
+Scorista-0.2.1-beta.1-arm64.dmg 285922096
