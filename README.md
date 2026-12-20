@@ -6,7 +6,7 @@ The design reads a score one cell at a time, where a cell is one staff in one ba
 
 ## Editor development
 
-**0.2.1-beta.1** adds suggested corrections, tremolo and fermata controls, and a way to split or join systems. See the [five-minute tour](docs/app/editor-v2/TRIAL-021.md) before trying the [Mac pre-release](https://github.com/stases/scorista/releases/tag/app-v0.2.1-beta.1). Use a fresh import because new edits can prevent older versions from reopening a project.
+**0.2.1-beta.2** adds suggested corrections, tremolo and fermata controls, and a way to split or join systems. You can now click the center of a hollow note in Reading. See the [five-minute tour](docs/app/editor-v2/TRIAL-021.md) before trying the [Mac pre-release](https://github.com/stases/scorista/releases/tag/app-v0.2.1-beta.2). Use a fresh import because new edits can prevent older versions from reopening a project.
 
 The [December review and change log](docs/app/editor-v2/REVIEW-020.md) compares the new editor with [0.2.0-beta.1](https://github.com/stases/scorista/releases/tag/app-v0.2.0-beta.1). The historical measurements below describe earlier builds.
 

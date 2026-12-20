@@ -1,8 +1,8 @@
-# Trying Scorista 0.2.1-beta.1
+# Trying Scorista 0.2.1-beta.2
 
 A five-minute tour for musicians moving from [0.2.0-beta.1](TRY.md). The editor works offline. This build uses the same recognition models and adds ways to inspect and repair their readings.
 
-**Before you start**, quit the previous build. Keep it in place and copy this test app into a different folder. Open only one copy at a time. Check **Scorista → About Scorista** for version **0.2.1-beta.1**. The two versions share a document library. Import your PDF again as a new document and leave existing projects intact.
+**Before you start**, quit the previous build. Keep it in place and copy this test app into a different folder. Open only one copy at a time. Check **Scorista → About Scorista** for version **0.2.1-beta.2**. The two versions share a document library. Import your PDF again as a new document and leave existing projects intact.
 
 The Mac build requires Apple silicon and macOS 15 or later. It is signed ad hoc and lacks Apple notarization. See [Apple’s guidance on downloaded apps](https://support.apple.com/en-us/102445) if macOS displays an alert.
 
@@ -15,7 +15,7 @@ The Mac build requires Apple silicon and macOS 15 or later. It is signed ad hoc 
 
 ## Change a note by hand
 
-Click its head in the enlarged scan, its head in **Reading**, or its symbol under the engraved staff. The box and the note name at the right identify the selection. If you see a rest, select a pitched note before trying the pitch or tremolo buttons.
+Click its head in the enlarged scan, its head in **Reading**, or its symbol under the engraved staff. In 0.2.1-beta.2 the hollow center of a half or whole note in **Reading** selects it as well. The box and the note name at the right identify the selection. If you see a rest, select a pitched note before trying the pitch or tremolo buttons.
 
 | Action | Key or control |
 |---|---|

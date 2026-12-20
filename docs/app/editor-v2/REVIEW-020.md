@@ -6,7 +6,7 @@
 
 **What changed.** The app retains the local models. It preserves tremolos and fermatas in the export, plays the tremolos, offers rhythm and duplicate-note corrections, and lets the musician split or join systems. No suggestion calls a language model. On 70 familiar quartet pages, Review notes located 622 of 725 note-error bars, up from 516, with 423 fewer checks. Automatic note F1 stayed the same.
 
-**Version note.** This report compares the [original beta](https://github.com/stases/scorista/releases/tag/app-v0.2.0-beta.1) with the development work now packaged as **0.2.1-beta.1**. The terms “beta” and “development” below refer to those two readings, respectively. See the [trial guide](TRIAL-021.md) to try the newer version.
+**Version note.** This report compares the [original beta](https://github.com/stases/scorista/releases/tag/app-v0.2.0-beta.1) with the corrections first packaged in **0.2.1-beta.1**. The [0.2.1-beta.2 update](#clicking-a-hollow-note-in-021-beta2) improves selection in Reading. The terms “beta” and “development” below refer to those two readings, respectively. See the [trial guide](TRIAL-021.md) to try the newer version.
 
 [Musician’s tour](#how-to-try-the-changes) · [Published beta](#what-was-already-in-the-published-beta) · [Pipeline](#how-a-page-becomes-music) · [Case studies](#what-happened-on-the-example-pages) · [Design decisions](#decisions-and-implementation) · [Results](#results) · [Reproduction](#reproducing-the-measurements) · [Mac trial](#trying-the-source-build-on-a-mac) · [Next steps](#what-to-try-next)
 
@@ -195,7 +195,15 @@ The release comparison used the exact published tag. A focused Python baseline p
 | Real-image walks | Both crops through the service. In Electron, applied and undid suggestions, changed strokes and timing, added a fermata, split and rejoined, and exported MusicXML. Inspected the editor at 1,350 × 825 and 910 × 600. |
 | Compatibility | Beta to development, undo and redo across restarts, explicit refusal of the extended redo stack by the beta, and return to a beta-readable history. |
 
-The tests ran on Linux CPU workers with existing Python and Node dependencies. We used the repository’s acceptance harness with a temporary virtual display and local copies of missing shared libraries on those workers. The Mac app, signing process and disk image still need verification on a Mac. No dependency, model, updater, bundle ID or app version changed.
+The tests ran on Linux CPU workers with existing Python and Node dependencies. We used the repository’s acceptance harness with a temporary virtual display and local copies of missing shared libraries on those workers. The original comparison preceded Mac packaging and versioning. The [0.2.1-beta.1 Mac build](https://github.com/stases/scorista/actions/runs/50633891613) subsequently passed the engine, app launch, quarantine and update checks. These test builds use ad hoc signing and lack Apple notarization.
+
+### Clicking a hollow note in 0.2.1-beta.2
+
+In the first 0.2.1 beta, clicking the white center of an engraved half note could clear the selection. At that point the pointer reached the staff line or background. The enlarged scan and the buttons beneath the bar already selected the correct pitch.
+
+In Reading, each selectable engraved notehead now uses its own SVG bounding box for pointer events. The target follows the rendered head at any scale and excludes the extent of the stem and the rest of the chord. The existing note identifier still resolves the selection. The fix adds no pitch, duration or score-specific rule. Recognition, editing history, playback and export are unchanged.
+
+The desktop regression test changes a note in the trio fixture to a half and then a whole, selects a different note and clicks the measured center of the hollow head each time. It checks which event is selected. This failed on the earlier hit area and passed with the change. On the Octet example the centers of both hollow heads now select the right event. The manual sequence **3**, **K**, **3** brings the bar from seven to five and a half to four beats. Two undos restore the initial reading. Accepting the suggestion reaches four beats in one action and takes one undo.
 
 ## Reproducing the measurements
 
@@ -254,4 +262,4 @@ The project’s build script targets macOS 15 or later on Apple silicon and uses
 2. **Have a musician try the copy.** Ask for the two opening bars, a genuine duplet or unison to leave alone and an orchestral join. Record time to a correct bar, unwanted suggestions, undo use, missed mistakes and whether the target notation program preserves the exported pairs, ties and holds. Verify the clean case remains clean. Test a genuine multi-bar rest before a new section.
 3. **Improve automatic layout with intact pages.** Compare continuations using aligned barlines, repeated clefs, labels, brackets and expected players across adjacent systems. Count displaced bars, silent parts inserted in error and correct part identities. Show an uncertain boundary for confirmation when two groupings fit. Keep the manual repair.
 4. **Investigate remaining scan errors.** On new, eligible material stratify results by line versus space, ledger lines, print weight, resolution and font. Include both directions of error, legitimate duplets, true unisons, multiple voices, hollow tremolo heads and off-staff ink. Test matched degradation and targeted reader changes on different works than those used to set rules. Preserve the quartet baseline and check notation separately.
-5. **Before another beta.** Validate rollback on Mac, compare exports in the musician’s notation program, give the build its own pre-release version and review the release notes. This review was completed before packaging 0.2.1-beta.1.
+5. **On the musician’s Mac.** Keep the previous app and project available, confirm the new version in About and compare exports in the musician’s notation program.

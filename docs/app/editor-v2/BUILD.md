@@ -1,6 +1,6 @@
 # Building the first correcting editor: the contract
 
-The published 0.2.0-beta.1 introduced the notes pass and the assisted structure step. The six original work packages share one service contract and one correction log. The beta kept the 0.1.4 output on the four smoke fixtures. The operation and endpoint tables below also cover the [December corrections in 0.2.1-beta.1](REVIEW-020.md). The design decisions and historical measurements refer to the beta.
+The published 0.2.0-beta.1 introduced the notes pass and the assisted structure step. The six original work packages share one service contract and one correction log. The beta kept the 0.1.4 output on the four smoke fixtures. The operation and endpoint tables below also cover the [December corrections in 0.2.1-beta.2](REVIEW-020.md). The design decisions and historical measurements refer to the beta.
 
 | Package (worktree) | What it builds | Round |
 |---|---|---|

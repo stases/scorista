@@ -1,7 +1,7 @@
 {
   "name": "scorista",
   "productName": "Scorista",
-  "version": "0.2.1-beta.1",
+  "version": "0.2.1-beta.2",
   "description": "Reads sheet music from scans and PDFs and exports MusicXML.",
   "author": "Scorista",
   "private": true,
